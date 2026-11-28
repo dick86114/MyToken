@@ -1,6 +1,17 @@
 package ai.routin.mytoken.feature.settings
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -161,6 +172,7 @@ fun SettingsScreen(
     onClose: (() -> Unit)? = null,
 ) {
     var themeSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    val motionEnabled = rememberMyTokenMotionEnabled()
     // 主题设置是设置面板内的下级页：系统返回先回到设置主列表。
     BackHandler(enabled = themeSettingsOpen) { themeSettingsOpen = false }
     var showReleaseHistory by remember { mutableStateOf(false) }
@@ -253,7 +265,34 @@ fun SettingsScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
-        if (themeSettingsOpen) {
+        AnimatedContent(
+            targetState = themeSettingsOpen,
+            transitionSpec = {
+                // 与 App 页面切换一致：弹簧横推 + 轻微淡入淡出；减少动画时直接切页。
+                if (!motionEnabled) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    val forward = targetState
+                    val enter = slideInHorizontally(
+                        animationSpec = spring(
+                            dampingRatio = 1f,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                        initialOffsetX = { width -> if (forward) width else -width / 6 },
+                    ) + fadeIn(animationSpec = tween(durationMillis = 180))
+                    val exit = slideOutHorizontally(
+                        animationSpec = spring(
+                            dampingRatio = 1f,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                        targetOffsetX = { width -> if (forward) -width / 6 else width },
+                    ) + fadeOut(animationSpec = tween(durationMillis = 140))
+                    enter togetherWith exit
+                }
+            },
+            label = "themeSettingsTransition",
+        ) { themeOpen ->
+        if (themeOpen) {
             ThemeSettingsPane(
                 display = state.display,
                 drawerMode = drawerMode,
@@ -521,6 +560,7 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
         }
         }
         }

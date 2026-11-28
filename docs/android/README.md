@@ -60,7 +60,13 @@ cd android
 
 宽屏首页上滑收合后，报告胶囊与右侧网格/列表开关同高（32dp）、同圆角
 （16dp）并垂直居中，开关停靠在顶部琥珀条内保持可用：
-[收合条对齐](screenshots/home-collapsed-bar.png)。
+[收合条对齐](screenshots/home-collapsed-bar.png)。手机竖屏沿用同一对齐规则，
+按竖屏 34dp 按钮尺寸计算：收合条胶囊与右侧设置/切换按钮同为 34dp 高、10dp
+圆角：[竖屏收合条对齐](screenshots/home-portrait-collapsed.png)。
+
+「全部供应商」筛选在手机竖屏恢复改动前的紧凑尺寸（34dp 触控行、30dp 胶囊、
+label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portrait.png)；
+大屏保持 42dp 行与 section 字号。
 
 - 主题设置页：[浅色](screenshots/theme-settings-light.png) ·
   [深色](screenshots/theme-settings-dark.png)
@@ -130,11 +136,14 @@ cd android
 - [ ] 点击健康度短条时列表平滑滚动到目标卡片，随后卡片以较缓的节奏弹跳提示。
 - [ ] 从凭证/设置抽屉进入新增、编辑或迁移页后返回首页，不残留旧抽屉方向；设置和左滑都能正常打开对应抽屉。
 - [ ] 新增凭证、详情、编辑和迁移等二级页面使用横向推入过渡，返回时沿相反路径退出。
+- [ ] 设置内「主题设置」下级页使用横向推入 + 轻微淡入、返回时反向推出，时长与缓动和 App 页面切换一致；系统开启减少动画时无过渡：
+  [进入/返回首尾帧](screenshots/theme-settings-transition.png)。
 - [ ] 从首页进入详情等二级页面再返回时，保留进入前的首页滚动位置。
 - [ ] 卡片别名字号按长度自适应，套餐到期时间位于别名下方；完整模式的配额型凭证使用非聚焦环双栏结构，窄卡宽时自动改为上下堆叠。
 - [ ] Routin / GLM / 火山方舟 / OpenCode / Command Code / New API / 套餐卡均保留重置卡、状态与全部统计字段。
 - [ ] DeepSeek / MiMo API 完整模式使用全宽余额主信息，模型数量收进金额行；MiMo 31 天用量位于下方，不再出现空栏和底部裁切。
-- [ ] Command Code 的额度构成在独立全宽摘要行内单行展示，本周期消费与累计请求并列。
+- [ ] Command Code 的额度构成在独立全宽摘要行内单行展示，本周期消费与累计请求并列；完整卡片底部「余额构成」显示购买剩余与赠送剩余，放不下时自动换行：
+  [Command Code 完整卡](screenshots/command-code-full-card.png)。
 - [ ] 应用冷启动自动检查一次更新；发现新版本时首页设置入口显示提示点，且同进程内不会重复检查。
 - [ ] 深色模式下首页、凭证抽屉和详情页的供应商 Logo 均保持清晰可辨。
 - [ ] 说明、删除确认、刷新失败、日志导出和历史版本弹窗共用统一结构，明暗模式下分区清晰且操作可辨。

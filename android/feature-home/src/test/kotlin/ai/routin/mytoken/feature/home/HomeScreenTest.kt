@@ -609,8 +609,8 @@ class HomeScreenTest {
             }
         }
 
-        // 顶部导航与报告刷新保持 48dp 触控；设计稿 §5 把供应商筛选与
-        // 密度切换器收成 42dp 行 / 32dp 轨道，尺寸在下方单独断言。
+        // 顶部导航与报告刷新保持 48dp 触控；竖屏供应商筛选恢复 34dp 触控 /
+        // 30dp 胶囊，密度切换器保持 32dp 轨道，尺寸在下方单独断言。
         mapOf(
             "credential_refresh_${credential.id}" to 48.dp,
             "report_refresh" to 48.dp,
@@ -628,8 +628,8 @@ class HomeScreenTest {
         val filterBounds = composeRule.onNodeWithTag("provider_filter_menu", useUnmergedTree = true)
             .getUnclippedBoundsInRoot()
         assertEquals(
-            "供应商筛选行应与设计稿的 42dp 行同高",
-            42f,
+            "竖屏供应商筛选应恢复 34dp 触控行",
+            34f,
             (filterBounds.bottom - filterBounds.top).value,
             1f,
         )
@@ -1760,7 +1760,7 @@ class HomeScreenTest {
 
     @Test
     @Config(qualifiers = "w360dp-h1200dp")
-    fun commandCodeFullCardShowsPeriodLedgerOnly() {
+    fun commandCodeFullCardShowsPeriodLedgerAndRemainingBreakdown() {
         val command = credential("Command Code", ProviderId.CommandCode)
         fun metric(
             id: String,
@@ -1829,6 +1829,20 @@ class HomeScreenTest {
         listOf("月度 \$34.42", "购买 \$0.00", "赠送 \$0.00").forEach { legend ->
             composeRule.onNodeWithText(legend, useUnmergedTree = true).assertDoesNotExist()
         }
+        // 完整卡补上余额构成：购买剩余 / 赠送剩余，数值来自 provider 的 credits 指标。
+        composeRule.onNodeWithText("余额构成").assertIsDisplayed()
+        composeRule.onNodeWithText("购买剩余 \$0.00", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("赠送剩余 \$0.00", useUnmergedTree = true).assertIsDisplayed()
+        val purchasedBounds = composeRule.onNodeWithText("购买剩余 \$0.00", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val freeBounds = composeRule.onNodeWithText("赠送剩余 \$0.00", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        assertEquals(
+            "常规宽度下购买/赠送剩余应在同一行",
+            purchasedBounds.top.value,
+            freeBounds.top.value,
+            1f,
+        )
     }
 
     @Test

@@ -91,6 +91,12 @@ internal fun FullSplitUsageContent(
                 ),
                 leftLabel = primary?.let(::commandCodeWindowLabel) ?: "当前额度",
                 labelFormatter = ::commandCodeWindowLabel,
+                footer = {
+                    CommandCodeBalanceBreakdown(
+                        purchased = byId["purchased-remaining"],
+                        free = byId["free-remaining"],
+                    )
+                },
             )
         }
 
@@ -228,6 +234,7 @@ private fun FullQuotaSplit(
     endLabel: String = "重置",
     labelFormatter: (UsageMetric) -> String = ::windowLabel,
     facts: List<SplitFact> = emptyList(),
+    footer: (@Composable () -> Unit)? = null,
 ) {
     if (primary == null) {
         EmptyUsageText()
@@ -236,37 +243,47 @@ private fun FullQuotaSplit(
 
     if (secondary.isEmpty()) {
         // 只有单一窗口时不再留空右栏，仪表居中铺满卡片。
-        FullHeroFocus(
-            metric = primary,
-            label = leftLabel,
-            endLabel = endLabel,
-        )
-        return
-    }
-
-    FullSplitLayout(
-        left = {
+        Column(modifier = Modifier.fillMaxWidth()) {
             FullHeroFocus(
                 metric = primary,
                 label = leftLabel,
                 endLabel = endLabel,
             )
-        },
-        right = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                secondary.forEach { metric ->
-                    FullPeriodRow(
-                        metric = metric,
-                        endLabel = endLabel,
-                        labelFormatter = labelFormatter,
-                    )
-                }
-                if (facts.isNotEmpty()) {
-                    FullFactsGrid(facts = facts)
-                }
+            if (footer != null) {
+                Box(modifier = Modifier.padding(top = 14.dp)) { footer() }
             }
-        },
-    )
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        FullSplitLayout(
+            left = {
+                FullHeroFocus(
+                    metric = primary,
+                    label = leftLabel,
+                    endLabel = endLabel,
+                )
+            },
+            right = {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    secondary.forEach { metric ->
+                        FullPeriodRow(
+                            metric = metric,
+                            endLabel = endLabel,
+                            labelFormatter = labelFormatter,
+                        )
+                    }
+                    if (facts.isNotEmpty()) {
+                        FullFactsGrid(facts = facts)
+                    }
+                }
+            },
+        )
+        if (footer != null) {
+            Box(modifier = Modifier.padding(top = 14.dp)) { footer() }
+        }
+    }
 }
 
 @Composable
@@ -667,6 +684,56 @@ private fun FullBalanceLegend(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * Command Code 完整卡的购买/赠送剩余：沿用余额类卡片的「余额构成」图例样式，
+ * 两项在窄卡或大字号下自动换成两行。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CommandCodeBalanceBreakdown(
+    purchased: UsageMetric?,
+    free: UsageMetric?,
+) {
+    if (purchased == null && free == null) return
+    val colors = MyTokenThemeTokens.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("command_code_balance_breakdown"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "余额构成",
+            style = MyTokenType.caption,
+            color = colors.muted,
+        )
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("command_code_balance_legend"),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            purchased?.let {
+                FullBalanceLegend(
+                    label = "购买剩余",
+                    metric = it,
+                    currencyCode = it.currencyCode,
+                    color = colors.ink,
+                )
+            }
+            free?.let {
+                FullBalanceLegend(
+                    label = "赠送剩余",
+                    metric = it,
+                    currencyCode = it.currencyCode,
+                    color = colors.actionFill,
+                )
+            }
+        }
     }
 }
 

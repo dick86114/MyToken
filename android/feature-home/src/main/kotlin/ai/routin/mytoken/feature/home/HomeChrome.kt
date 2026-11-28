@@ -62,6 +62,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -179,8 +180,9 @@ internal fun HomeToolbar(
                     .drawBehind {
                         val p = progress()
                         if (p <= 0.001f) return@drawBehind
-                        val inset = 5.dp.toPx()
-                        val corner = 11.dp.toPx()
+                        // 与同一行右侧设置按钮的 34dp 胶囊同高、同 10dp 圆角。
+                        val inset = 7.dp.toPx()
+                        val corner = 10.dp.toPx()
                         drawRoundRect(
                             color = palette.collapsedPillBg,
                             topLeft = Offset(-inset, inset),
@@ -459,26 +461,38 @@ internal fun ProviderFilter(
     val filterLabel = selectedProvider
         ?.let { ProviderCatalog.displayName(it) }
         ?: "全部供应商"
-    val pillShape = RoundedCornerShape(MyTokenRadius.pill)
-    Box(modifier = modifier) {
+    // 竖屏恢复改动前的紧凑尺寸（34dp 触控 / 30dp 胶囊 / label 字号）；
+    // 大屏保持当前 42dp 行与 section 字号。
+    val portrait = LocalConfiguration.current.let { it.screenHeightDp >= it.screenWidthDp }
+    val pillShape = RoundedCornerShape(MyTokenSize.switchHeight)
+    val touchHeight = if (portrait) 34.dp else 42.dp
+    val pillHeight = if (portrait) 30.dp else 42.dp
+    val textStyle = if (portrait) MyTokenType.label else MyTokenType.section
+    val contentSpacing = if (portrait) 5.dp else 7.dp
+    Box(
+        modifier = modifier
+            .height(touchHeight)
+            .widthIn(min = MyTokenSize.touch)
+            .clip(pillShape)
+            .clickable(role = Role.Button) { expanded = true }
+            .semantics { selected = selectedProvider != null }
+            .testTag("provider_filter_menu"),
+        contentAlignment = Alignment.CenterStart,
+    ) {
         Row(
             modifier = Modifier
-                .height(42.dp)
-                .widthIn(min = MyTokenSize.touch)
+                .height(pillHeight)
                 .clip(pillShape)
                 // 筛选条落在滚动渐变上，用主题 pillBg 做一层很轻的可读底。
                 .background(palette.pillBg)
                 .border(1.dp, palette.decStroke, pillShape)
-                .clickable(role = Role.Button) { expanded = true }
-                .semantics { selected = selectedProvider != null }
-                .testTag("provider_filter_menu")
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            horizontalArrangement = Arrangement.spacedBy(contentSpacing),
         ) {
             Text(
                 text = filterLabel,
-                style = MyTokenType.section,
+                style = textStyle,
                 color = colors.ink,
                 maxLines = 1,
             )
