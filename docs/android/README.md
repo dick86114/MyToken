@@ -76,6 +76,66 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
 - 宽屏（左轨 + 报告 + 收合条）：[主题矩阵](screenshots/theme-matrix.png)
 - 手机竖屏（报告 + 收合胶囊）：[手机主题矩阵](screenshots/theme-matrix-phone.png)
 
+## 首页卡片与收合细节
+
+- 手机竖屏收合条：凭证胶囊与左侧品牌 Logo 留出 14dp 间距，右侧设置按钮收合后
+  只保留图标，不再画胶囊外框；收合胶囊与设置按钮同为 34dp 高、10dp 圆角：
+  [竖屏收合间距](screenshots/portrait-collapsed-gap.png)。
+- 大屏收合：报告整块带不透明底衬（画布色 + 同一条 washBg 切片）上滑，藏在顶部
+  琥珀导航条和状态栏后面，减少两层交错；收合后卡片顶部用 12dp 渐隐过渡（同小屏），
+  不再画硬边分割线：
+  [收合中](screenshots/wide-collapse-mid.png) ·
+  [收合后](screenshots/wide-collapse-after.png)。
+- 大屏左轨底部不再保留凭证入口；卡片区末尾的「管理凭证」按钮补上原左轨的凭证
+  图标：[管理凭证按钮](screenshots/manage-credentials-icon.png)。
+- Command Code 完整卡直接显示「购买剩余 / 赠送剩余」两行图例，不再显示
+  「余额构成」小标题：[Command Code 完整卡](screenshots/command-code-full-card-clean.png)。
+- 简洁/完整切换器选中块改用报告健康表盘「无告警刻度条」的颜色
+  （gaugeTrack 叠票面实色，琥珀主题下呈橄榄金），图标按底色明暗自动取黑/白，
+  六套主题下都保持对比：[切换器选中色](screenshots/density-switch-color.png)。
+- 每张卡首行右上角常驻刷新按钮，图标即状态色：异常红、告警琥珀、其余常规；
+  不再显示状态圆点。数据过期时仍按已有指标的最差等级着色：
+  [刷新按钮三态](screenshots/refresh-button-states.png)。
+- 低用量进度（环形仪表与十二格进度条）使用当前主题 accent，替代此前的黑/白墨色：
+  [进度条主题色](screenshots/progress-accent-color.png)。
+- 定位呼吸：大小屏统一 3 次、脉冲之间不停顿，最大上浮 4dp / 放大 2%
+  （手机 2dp / 1.2%），不再额外描边；点选卡片也不再出现选中边框：
+  [定位呼吸峰值与静态对比](screenshots/locate-breath.png)。
+
+## 「用量正常」判定说明
+
+排查结论（对应本轮第 5 条）：
+
+1. 卡片健康 `usageCardHealth`（`UsageCardSkeleton.kt`）按以下顺序短路：
+   已停用 → Disabled；刷新失败或带错误 → Failed；刷新中 → Loading；数据过期 →
+   Stale；否则取各指标最差等级（Critical/Unavailable → Critical，Warning →
+   Warning，其余 Normal）。
+2. 指标等级 `metricHealthTone`：Critical/Unavailable → Critical，Warning →
+   Warning，Normal → Normal；Unknown 与 Stale 返回 null（被忽略，不参与判定）。
+3. 阈值来源：默认「已用 80% 警告 / 95% 严重」，定义在
+   `UsageHealthThresholds`（与 `shared/provider-contracts` 及 macOS 一致）。用户可在
+   设置 → 通知里改全局 low/high，也可在凭证编辑里单独覆盖（`AlertThresholds`，
+   1–99 且 low < high）；`UsageHealthNormalizer` 在拉取后和缓存恢复时只对
+   UsedQuota / RemainingQuota 重新计算，Unavailable/Stale 保留，Balance/Status/Value
+   保留 provider 结果。
+4. 报告只收录 `homeHealthTone != Normal` 的卡片；`homeHealthTone` 把 Stale、
+   Loading、Disabled 都映射为 Normal。报告尾部文案：无 finding →「用量正常」；
+   任一失败 →「需注意」；任一 Critical →「已达上限」；其余 →「接近上限」。
+   卡片自身文案：正常 / 接近上限 / 已达上限 / 待刷新 / 更新失败 / 刷新中 / 已停用。
+
+为什么很多不健康的凭证仍显示「用量正常」：
+
+- 主因是**数据过期**：`isStale` 在指标评估之前短路，整卡变成 Stale，而报告又把
+  Stale 当作 Normal。截图里 Routin Pro 的周用量 96%（红条）仍显示「用量正常」，
+  就是缓存过期后这条路径造成的。
+- 刷新中、已停用同样被归为 Normal；停用凭证还会被首页过滤，不计入总数。
+- 指标没有 limit（余额、Token 计数、请求数）或 healthState 为 Unknown 时无法算
+  出已用百分比，直接忽略；余额类指标只保留 provider 的绝对余额阈值，不参与
+  80/95 的百分比判定。
+- 本轮只补充了刷新按钮的着色（`usageCardRefreshTone` 会在 Stale 时回看指标最差
+  等级），报告与卡片文案的 Stale 短路尚未改动，是否把「过期 + 上次告警」计入报告
+  待产品确认。
+
 ## CI
 
 - `.github/workflows/android-ci.yml`：`./gradlew test` 全模块 JVM 单元测试 +

@@ -40,7 +40,7 @@ class CredentialUsageSurfaceStyleTest {
     fun `进度条改为十二格分段仪表`() {
         val meter = sourceText("UsageSegmentMeter.kt")
         assertTrue("统一 12 格", meter.contains("SegmentCells = 12"))
-        assertTrue("正常态使用墨色", meter.contains("UsageMetricTone.Normal -> colors.ink"))
+        assertTrue("正常态使用主题 accent", meter.contains("UsageMetricTone.Normal -> colors.actionFill"))
         assertTrue("简洁卡窗口行使用分段仪表", source.contains("UsageSegmentMeter("))
         assertTrue(
             "完整卡周期行使用分段仪表",
@@ -279,13 +279,13 @@ class CredentialUsageSurfaceStyleTest {
         assertFalse("分页过程中切换组件不应播放颜色加载动画", chrome.contains("animateColorAsState"))
         assertTrue(
             "选中图标为强调色上的 accentInk，未选中用中性色",
-            chrome.contains("tint = if (selected) palette.accentInk else colors.muted"),
+            chrome.contains("tint = if (selected) selectedInk else colors.muted"),
         )
         val densitySwitch = chrome
             .substringAfter("internal fun DensityModeSwitch")
             .substringBefore("@Composable\nprivate fun DensityIconOption")
         assertTrue("轨道使用凭证卡片 surface", densitySwitch.contains(".background(colors.surface)"))
-        assertTrue("选中块使用主题强调色", densitySwitch.contains(".background(palette.accent)"))
+        assertTrue("选中块使用报告正常刻度的主题色", densitySwitch.contains(".background(selectedFill)"))
     }
 
     @Test
@@ -304,18 +304,19 @@ class CredentialUsageSurfaceStyleTest {
     }
 
     @Test
-    fun `正常进度条由绿色改为墨色`() {
+    fun `正常进度条使用主题accent色`() {
         val ring = sourceText("UsageRing.kt")
-        assertTrue("弧线正常态应使用墨色", ring.contains("else -> colors.ink"))
+        assertTrue("弧线正常态应使用主题 accent", ring.contains("else -> colors.actionFill"))
         assertFalse(ring.contains("else -> colors.positiveFill"))
+        assertFalse(ring.contains("else -> colors.ink"))
 
         listOf("UsageCardSkeleton.kt", "CredentialUsageCard.kt", "CredentialDetailHero.kt").forEach { name ->
             val text = sourceText(name)
             assertFalse("$name 正常细条不再使用绿色", text.contains("UsageMetricTone.Normal -> colors.positiveFill"))
         }
         assertTrue(
-            "紧凑卡细条正常态应使用墨色",
-            sourceText("UsageCardSkeleton.kt").contains("UsageMetricTone.Normal -> colors.ink"),
+            "紧凑卡细条正常态应使用主题 accent",
+            sourceText("UsageCardSkeleton.kt").contains("UsageMetricTone.Normal -> colors.actionFill"),
         )
         assertTrue(
             "详情页进度条改用分段仪表",

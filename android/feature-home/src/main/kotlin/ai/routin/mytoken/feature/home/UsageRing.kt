@@ -58,7 +58,8 @@ internal fun UsageArcGauge(
         inactive -> colors.track
         tone == UsageMetricTone.Warning -> colors.warningFill
         tone == UsageMetricTone.Critical -> colors.criticalFill
-        else -> colors.ink
+        // 低用量区间不再用黑/白墨色，改用当前主题的 accent，深浅色下都与卡片协调。
+        else -> colors.actionFill
     }
     val clamped = ((percent ?: 0.0).coerceIn(0.0, 100.0)).toFloat()
     // 数值变化时弧线平滑过渡；系统关闭动画时退化为瞬间跳变。

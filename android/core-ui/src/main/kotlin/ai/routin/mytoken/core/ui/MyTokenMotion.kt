@@ -16,7 +16,8 @@ object MyTokenMotion {
     const val modeSwitchMillis = 320
     const val ringMillis = 500
     const val locateMillis = 300
-    const val locatePulseGapMillis = 90
+    /** 大小屏统一 3 次呼吸，脉冲之间不再插入停顿，节奏更连贯。 */
+    const val locatePulseGapMillis = 0
     const val wideLocatePulseCount = 3
     const val starMillis = 2400
 

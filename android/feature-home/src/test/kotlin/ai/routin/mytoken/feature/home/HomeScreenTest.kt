@@ -612,7 +612,6 @@ class HomeScreenTest {
         // 顶部导航与报告刷新保持 48dp 触控；竖屏供应商筛选恢复 34dp 触控 /
         // 30dp 胶囊，密度切换器保持 32dp 轨道，尺寸在下方单独断言。
         mapOf(
-            "credential_refresh_${credential.id}" to 48.dp,
             "report_refresh" to 48.dp,
             "home_open_credentials" to 48.dp,
             "home_open_settings" to 48.dp,
@@ -624,6 +623,17 @@ class HomeScreenTest {
             assertTrue("触控目标 $tag 高度应 ≥$minSize（实际 $height）", height >= minSize)
             assertTrue("触控目标 $tag 宽度应 ≥48dp（实际 $width）", width >= 48.dp)
         }
+        // 简洁与完整两页都预组合，刷新按钮在每页都会出现：取当前活动页的那个。
+        val refreshBounds = activeNode("credential_refresh_${credential.id}")
+            .getUnclippedBoundsInRoot()
+        assertTrue(
+            "刷新按钮高度应 ≥48dp（实际 ${refreshBounds.bottom - refreshBounds.top}）",
+            refreshBounds.bottom - refreshBounds.top >= 48.dp,
+        )
+        assertTrue(
+            "刷新按钮宽度应 ≥48dp（实际 ${refreshBounds.right - refreshBounds.left}）",
+            refreshBounds.right - refreshBounds.left >= 48.dp,
+        )
 
         val filterBounds = composeRule.onNodeWithTag("provider_filter_menu", useUnmergedTree = true)
             .getUnclippedBoundsInRoot()
@@ -664,7 +674,7 @@ class HomeScreenTest {
     }
 
     @Test
-    fun 简洁卡正常状态不显示圆点只有报警才显示() {
+    fun 简洁卡刷新按钮常驻且不再显示状态圆点() {
         val normal = credential("简洁正常")
         val warning = credential("简洁报警")
         composeRule.setContent {
@@ -686,14 +696,19 @@ class HomeScreenTest {
             }
         }
 
+        // 状态圆点已去掉，状态色改由右上角刷新按钮承载；每张卡默认都有刷新按钮。
         composeRule.onAllNodesWithTag("credential_status_dot_${normal.id}", useUnmergedTree = true)
             .assertCountEquals(0)
-        composeRule.onNodeWithTag("credential_status_dot_${warning.id}", useUnmergedTree = true)
+        composeRule.onAllNodesWithTag("credential_status_dot_${warning.id}", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onNodeWithTag("credential_refresh_${normal.id}", useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithTag("credential_refresh_${warning.id}", useUnmergedTree = true)
             .assertExists()
     }
 
     @Test
-    fun 完整卡正常状态不显示圆点只有报警才显示() {
+    fun 完整卡刷新按钮常驻且不再显示状态圆点() {
         val normal = credential("完整正常")
         val warning = credential("完整报警")
         composeRule.setContent {
@@ -717,8 +732,46 @@ class HomeScreenTest {
 
         composeRule.onAllNodesWithTag("credential_status_dot_${normal.id}", useUnmergedTree = true)
             .assertCountEquals(0)
-        composeRule.onNodeWithTag("credential_status_dot_${warning.id}", useUnmergedTree = true)
+        composeRule.onAllNodesWithTag("credential_status_dot_${warning.id}", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onNodeWithTag("credential_refresh_${normal.id}", useUnmergedTree = true)
             .assertExists()
+        composeRule.onNodeWithTag("credential_refresh_${warning.id}", useUnmergedTree = true)
+            .assertExists()
+        // 完整卡仍保留状态文字，只去掉圆点。
+        composeRule.onNodeWithText("接近上限").assertExists()
+    }
+
+    @Test
+    fun 数据过期时刷新按钮仍按指标显示异常级别() {
+        val credential = credential("过期告警")
+        val staleCritical = card(
+            credential,
+            metrics = listOf(progress(96.0, 100.0)),
+            isStale = true,
+        )
+        assertEquals(
+            UsageCardHealth.Critical,
+            usageCardRefreshTone(staleCritical, usageCardHealth(staleCritical)),
+        )
+        val staleWarning = card(
+            credential,
+            metrics = listOf(progress(90.0, 100.0)),
+            isStale = true,
+        )
+        assertEquals(
+            UsageCardHealth.Warning,
+            usageCardRefreshTone(staleWarning, usageCardHealth(staleWarning)),
+        )
+        val staleNormal = card(
+            credential,
+            metrics = listOf(progress(20.0, 100.0)),
+            isStale = true,
+        )
+        assertEquals(
+            UsageCardHealth.Stale,
+            usageCardRefreshTone(staleNormal, usageCardHealth(staleNormal)),
+        )
     }
 
     @Test
@@ -1829,8 +1882,9 @@ class HomeScreenTest {
         listOf("月度 \$34.42", "购买 \$0.00", "赠送 \$0.00").forEach { legend ->
             composeRule.onNodeWithText(legend, useUnmergedTree = true).assertDoesNotExist()
         }
-        // 完整卡补上余额构成：购买剩余 / 赠送剩余，数值来自 provider 的 credits 指标。
-        composeRule.onNodeWithText("余额构成").assertIsDisplayed()
+        // 完整卡补上购买剩余 / 赠送剩余，数值来自 provider 的 credits 指标；
+        // 不再保留「余额构成」小标题，数据直接作为两行图例出现。
+        composeRule.onNodeWithText("余额构成").assertDoesNotExist()
         composeRule.onNodeWithText("购买剩余 \$0.00", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("赠送剩余 \$0.00", useUnmergedTree = true).assertIsDisplayed()
         val purchasedBounds = composeRule.onNodeWithText("购买剩余 \$0.00", useUnmergedTree = true)
@@ -3974,6 +4028,33 @@ class HomeScreenTest {
             "credential_avatar_${credential.id}",
             useUnmergedTree = true,
         ).assertExists()
+    }
+
+    @Test
+    fun 简洁卡失败详情可从页脚打开() {
+        val credential = credential("简洁失败")
+        val failed = card(
+            credential,
+            status = RefreshStatus.Failed,
+            metrics = listOf(balance(20.0)),
+            isStale = true,
+            error = AppError.Authentication("凭证无效"),
+        )
+        composeRule.setContent {
+            MyTokenTheme {
+                CredentialUsageCard(
+                    failed,
+                    usageCardDensity = UsageCardDensity.COMPACT,
+                    onOpen = {},
+                    onRetry = {},
+                )
+            }
+        }
+
+        // 简洁卡去掉状态圆点后，页脚「更新失败」文案仍可打开失败详情。
+        composeRule.onNodeWithTag("card_footer_left", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithText("刷新失败").assertIsDisplayed()
+        composeRule.onNodeWithText("凭证无效").assertIsDisplayed()
     }
 
     @Test

@@ -8,7 +8,6 @@ import ai.routin.mytoken.core.ui.MyTokenDialogSection
 import ai.routin.mytoken.core.ui.MyTokenDialogStatus
 import ai.routin.mytoken.core.ui.MyTokenDialogTone
 import ai.routin.mytoken.core.ui.MyTokenLayoutMode
-import ai.routin.mytoken.core.ui.MyTokenRadius
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.domain.model.ProviderId
@@ -22,7 +21,6 @@ import androidx.compose.animation.core.tween
 import ai.routin.mytoken.core.ui.MyTokenMotion
 import ai.routin.mytoken.core.ui.rememberMyTokenMotionEnabled
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Text
@@ -46,12 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -120,7 +112,8 @@ fun CredentialUsageCard(
         }
         locateLift.snapTo(0f)
         val duration = MyTokenMotion.locateDurationMillis(motionEnabled)
-        val pulses = if (wide) MyTokenMotion.wideLocatePulseCount else 1
+        // 大小屏统一呼吸 3 次，脉冲之间不再插停顿，节奏连贯。
+        val pulses = MyTokenMotion.wideLocatePulseCount
         repeat(pulses) { pulse ->
             locateLift.animateTo(
                 1f,
@@ -133,41 +126,17 @@ fun CredentialUsageCard(
             if (pulse < pulses - 1) delay(MyTokenMotion.locatePulseGapMillis.toLong())
         }
     }
-    val highlightInk = MyTokenThemeTokens.colors.ink
+    // 定位呼吸只做柔和的缩放 + 轻微上浮，不再额外描边；
+    // 大屏幅度略大于手机，但都比旧版克制。
     val locateBounceModifier = if (highlightSignal > 0) {
         Modifier
             .graphicsLayer {
                 val lift = locateLift.value
-                val scale = if (wide) 0.045f else 0.02f
+                val scale = if (wide) 0.02f else 0.012f
                 scaleX = 1f + scale * lift
                 scaleY = 1f + scale * lift
-                translationY = (if (wide) -9.dp else -4.dp).toPx() * lift
+                translationY = (if (wide) -4.dp else -2.dp).toPx() * lift
             }
-            // 大屏定位用高对比描边 + 位移，多次脉冲时远看也能辨认。
-            .then(
-                if (wide) {
-                    Modifier.drawWithContent {
-                        drawContent()
-                        val lift = locateLift.value
-                        if (lift > 0.01f) {
-                            val stroke = 2.dp.toPx()
-                            drawRoundRect(
-                                color = highlightInk,
-                                alpha = (0.18f + 0.82f * lift).coerceIn(0f, 1f),
-                                topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
-                                size = Size(size.width - stroke, size.height - stroke),
-                                cornerRadius = CornerRadius(
-                                    x = MyTokenRadius.card.toPx(),
-                                    y = MyTokenRadius.card.toPx(),
-                                ),
-                                style = Stroke(width = stroke),
-                            )
-                        }
-                    }
-                } else {
-                    Modifier
-                },
-            )
     } else {
         Modifier
     }
@@ -186,21 +155,11 @@ fun CredentialUsageCard(
         primaryText.takeIf { it.isNotBlank() },
     ).joinToString("，")
 
-    val selectionModifier = if (selected) {
-        Modifier.border(
-            width = 2.dp,
-            color = MyTokenThemeTokens.colors.ink,
-            shape = RoundedCornerShape(MyTokenRadius.card),
-        )
-    } else {
-        Modifier
-    }
     UsageCardFrame(
         density = usageCardDensity,
         onClick = onOpen,
         flat = flat,
         modifier = modifier
-            .then(selectionModifier)
             .then(locateBounceModifier)
             .semantics { contentDescription = cardDescription }
             .testTag("credential_card_${card.credential.id}"),
@@ -209,7 +168,17 @@ fun CredentialUsageCard(
                 showsSkeleton -> UsageCardSkeletonFooter()
                 compact -> {
                     val (left, right) = usageCardFooterParts(card, health)
-                    UsageCardFooterColumns(left = left, right = right, health = health)
+                    UsageCardFooterColumns(
+                        left = left,
+                        right = right,
+                        health = health,
+                        // 简洁卡没有状态圆点后，失败详情改由页脚「更新失败」文案承载点击。
+                        onLeftClick = if (health == UsageCardHealth.Failed) {
+                            { showsFailureDetails = true }
+                        } else {
+                            null
+                        },
+                    )
                 }
                 else -> UsageCardFooter(
                     text = usageCardFooterText(card, health),

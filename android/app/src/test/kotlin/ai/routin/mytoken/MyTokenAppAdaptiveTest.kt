@@ -27,13 +27,13 @@ class MyTokenAppAdaptiveTest {
 
     @Test
     @Config(qualifiers = "w700dp-h1100dp")
-    fun 中等宽度仍保留双侧抽屉导航() {
+    fun 中等宽度左轨不再保留凭证入口() {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bottom_navigation").assertDoesNotExist()
-        // 大屏左轨顶部品牌 logo 现在是“全部供应商”入口，凭证抽屉改由左轨底部凭证按钮打开。
-        composeRule.onNodeWithTag("home_wide_rail_credentials").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("edge_drawer_start").assertIsDisplayed()
+        // 大屏左轨顶部品牌 logo 是“全部供应商”入口；底部凭证按钮已移除，
+        // 凭证管理统一走卡片区末尾的「管理凭证」按钮。
+        composeRule.onNodeWithTag("home_wide_rail_all").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_wide_rail_credentials").assertDoesNotExist()
     }
 
     @Test

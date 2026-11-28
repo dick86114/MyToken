@@ -1,6 +1,5 @@
 package ai.routin.mytoken.feature.home
 
-import ai.routin.mytoken.core.ui.MyTokenStatus
 import ai.routin.mytoken.core.ui.MyTokenStatusTone
 import ai.routin.mytoken.core.ui.myTokenPressScale
 import ai.routin.mytoken.core.ui.MyTokenSurface
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -79,6 +77,23 @@ internal fun metricHealthTone(metric: UsageMetric): UsageCardHealth? = when (met
     UsageMetricHealthState.Stale,
     -> null
 }
+
+/**
+ * 刷新按钮的状态色：卡片级 health 已给出告警时直接采用；待刷新 / 加载 / 停用
+ * 时再回看指标的最差等级，避免数据过期把 96% 的红条藏成常规色。
+ */
+internal fun usageCardRefreshTone(card: CredentialCardUi, health: UsageCardHealth): UsageCardHealth =
+    when (health) {
+        UsageCardHealth.Warning, UsageCardHealth.Critical, UsageCardHealth.Failed -> health
+        else -> {
+            val tones = card.snapshot?.metrics.orEmpty().mapNotNull(::metricHealthTone)
+            when {
+                tones.any { it == UsageCardHealth.Critical } -> UsageCardHealth.Critical
+                tones.any { it == UsageCardHealth.Warning } -> UsageCardHealth.Warning
+                else -> health
+            }
+        }
+    }
 
 internal fun usageCardStatusText(health: UsageCardHealth): String = when (health) {
     UsageCardHealth.Normal -> "正常"
@@ -223,8 +238,10 @@ internal fun UsageCardIdentity(
         Row(
             modifier = Modifier.padding(top = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            val tone = usageCardStatusTone(health)
+            val alert = tone != MyTokenStatusTone.Neutral
             val statusModifier = if (health == UsageCardHealth.Failed) {
                 Modifier
                     .testTag("credential_failure_${card.credential.id}")
@@ -233,69 +250,51 @@ internal fun UsageCardIdentity(
             } else {
                 Modifier
             }
-            if (showStatus) {
-                val tone = usageCardStatusTone(health)
-                val alert = tone != MyTokenStatusTone.Neutral
-                if (compact) {
-                    // 简洁卡只在报警时显示状态点；正常状态不再常驻圆点。
-                    if (alert) {
-                        Box(
-                            modifier = statusModifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (tone) {
-                                        MyTokenStatusTone.Warning -> colors.warningFill
-                                        MyTokenStatusTone.Critical -> colors.criticalFill
-                                        MyTokenStatusTone.Positive -> colors.positiveFill
-                                        MyTokenStatusTone.Neutral -> colors.statusDotNormal
-                                    },
-                                )
-                                .testTag("credential_status_dot_${card.credential.id}"),
-                        )
-                    }
-                } else if (alert) {
-                    MyTokenStatus(
-                        text = statusText,
-                        tone = tone,
-                        modifier = statusModifier
-                            .testTag("credential_status_dot_${card.credential.id}"),
+            // 状态圆点已去掉：完整卡保留状态文字，简洁卡只靠刷新按钮的颜色表达状态。
+            if (showStatus && !compact) {
+                Text(
+                    text = statusText,
+                    modifier = statusModifier.testTag("credential_status_${card.credential.id}"),
+                    style = MyTokenType.caption,
+                    fontWeight = if (alert) FontWeight.SemiBold else FontWeight.Normal,
+                    color = when (tone) {
+                        MyTokenStatusTone.Warning -> colors.warningText
+                        MyTokenStatusTone.Critical -> colors.criticalText
+                        else -> colors.muted
+                    },
+                    maxLines = 1,
+                )
+            }
+            // 每张卡都在第一行右上角带刷新按钮；状态色直接落在图标上：
+            // 异常红、告警琥珀、其余沿用常规次级色。
+            val refreshTone = usageCardRefreshTone(card, health)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("credential_refresh_${card.credential.id}")
+                    .semantics { contentDescription = "刷新 ${card.credential.name}" }
+                    .clickable(
+                        enabled = card.status != RefreshStatus.Loading && card.credential.isEnabled,
+                        onClick = onRetry,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (card.status == RefreshStatus.Loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.8.dp,
                     )
                 } else {
-                    Text(
-                        text = statusText,
-                        modifier = statusModifier,
-                        style = MyTokenType.caption,
-                        color = colors.muted,
-                        maxLines = 1,
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        tint = when (refreshTone) {
+                            UsageCardHealth.Warning -> colors.warningFill
+                            UsageCardHealth.Critical, UsageCardHealth.Failed -> colors.criticalFill
+                            else -> colors.muted
+                        },
+                        modifier = Modifier.size(15.dp),
                     )
-                }
-            }
-            if (!compact || health == UsageCardHealth.Failed) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("credential_refresh_${card.credential.id}")
-                        .semantics { contentDescription = "刷新 ${card.credential.name}" }
-                        .clickable(
-                            enabled = card.status != RefreshStatus.Loading && card.credential.isEnabled,
-                            onClick = onRetry,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (card.status == RefreshStatus.Loading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(12.dp),
-                            strokeWidth = 1.8.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = null,
-                            tint = colors.muted,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
                 }
             }
         }
@@ -352,7 +351,7 @@ internal fun UsageCardWindowRow(
             color = when (tone) {
                 UsageMetricTone.Warning -> colors.warningFill
                 UsageMetricTone.Critical -> colors.criticalFill
-                UsageMetricTone.Normal -> colors.ink
+                UsageMetricTone.Normal -> colors.actionFill
             },
             modifier = Modifier.padding(top = 3.dp),
             height = 3.dp,
@@ -486,12 +485,20 @@ internal fun UsageCardFooterColumns(
     right: String,
     health: UsageCardHealth,
     modifier: Modifier = Modifier,
+    onLeftClick: (() -> Unit)? = null,
 ) {
     val colors = MyTokenThemeTokens.colors
     val leftColor = when (health) {
         UsageCardHealth.Warning -> colors.warningText
         UsageCardHealth.Critical, UsageCardHealth.Failed -> colors.criticalText
         else -> colors.muted
+    }
+    val leftClickModifier = if (onLeftClick != null) {
+        Modifier
+            .clickable(role = Role.Button, onClick = onLeftClick)
+            .semantics { contentDescription = "查看刷新失败详情" }
+    } else {
+        Modifier
     }
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -502,7 +509,8 @@ internal fun UsageCardFooterColumns(
             text = left,
             modifier = Modifier
                 .weight(1f)
-                .testTag("card_footer_left"),
+                .testTag("card_footer_left")
+                .then(leftClickModifier),
             style = MyTokenType.caption,
             fontWeight = if (leftColor != colors.muted) FontWeight(600) else FontWeight.Normal,
             color = leftColor,

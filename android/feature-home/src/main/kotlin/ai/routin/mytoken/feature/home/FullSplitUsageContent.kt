@@ -699,40 +699,28 @@ private fun CommandCodeBalanceBreakdown(
 ) {
     if (purchased == null && free == null) return
     val colors = MyTokenThemeTokens.colors
-    Column(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("command_code_balance_breakdown"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(
-            text = "余额构成",
-            style = MyTokenType.caption,
-            color = colors.muted,
-        )
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("command_code_balance_legend"),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            purchased?.let {
-                FullBalanceLegend(
-                    label = "购买剩余",
-                    metric = it,
-                    currencyCode = it.currencyCode,
-                    color = colors.ink,
-                )
-            }
-            free?.let {
-                FullBalanceLegend(
-                    label = "赠送剩余",
-                    metric = it,
-                    currencyCode = it.currencyCode,
-                    color = colors.actionFill,
-                )
-            }
+        purchased?.let {
+            FullBalanceLegend(
+                label = "购买剩余",
+                metric = it,
+                currencyCode = it.currencyCode,
+                color = colors.ink,
+            )
+        }
+        free?.let {
+            FullBalanceLegend(
+                label = "赠送剩余",
+                metric = it,
+                currencyCode = it.currencyCode,
+                color = colors.actionFill,
+            )
         }
     }
 }

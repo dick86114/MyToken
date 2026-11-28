@@ -58,7 +58,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.ArrowCircleUp
-import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -145,7 +144,6 @@ internal fun WideHomeScreen(
     onRefreshAll: () -> Unit,
     onRefreshCredential: (UUID) -> Unit,
     onRetryCredential: (UUID) -> Unit,
-    onOpenCredentials: () -> Unit,
     onManageCredentials: () -> Unit,
     onOpenSettings: () -> Unit,
     onImportFromMac: () -> Unit,
@@ -197,6 +195,7 @@ internal fun WideHomeScreen(
     )
     var pagerHasUserInput by remember { mutableStateOf(false) }
     var headerHeightPx by remember { mutableIntStateOf(0) }
+    var windowHeightPx by remember { mutableIntStateOf(0) }
     var collapsedPx by remember { mutableFloatStateOf(0f) }
     var highlightedCredentialId by remember { mutableStateOf<UUID?>(null) }
     var flashTick by remember { mutableIntStateOf(0) }
@@ -374,6 +373,25 @@ internal fun WideHomeScreen(
     val pinnedDensityVisible by remember {
         derivedStateOf { collapseProgress() > 0.55f }
     }
+    // 收合后卡片与顶部琥珀条的交界处用一条柔和渐隐过渡，替代硬边分割线。
+    val collapsedEdgeVisible by remember {
+        derivedStateOf {
+            collapseProgress() > 0.5f &&
+                when (scrollModeFor(pageDensity(pagerState.currentPage))) {
+                    HomeScrollMode.CompactGrid ->
+                        homeScrollStates.compact.firstVisibleItemIndex > 0 ||
+                            homeScrollStates.compact.firstVisibleItemScrollOffset > 0
+
+                    HomeScrollMode.FullWideGrid ->
+                        homeScrollStates.fullWide.firstVisibleItemIndex > 0 ||
+                            homeScrollStates.fullWide.firstVisibleItemScrollOffset > 0
+
+                    HomeScrollMode.FullList ->
+                        homeScrollStates.full.firstVisibleItemIndex > 0 ||
+                            homeScrollStates.full.firstVisibleItemScrollOffset > 0
+                }
+        }
+    }
 
     // 全窗背景：顶部（状态栏 + 报告行）整块不透明主题实色，向下使用 washBg 渐变到画布色。
     // 预渲染成整窗位图，滚动时只贴一张图，不逐帧新建 shader。
@@ -522,6 +540,7 @@ internal fun WideHomeScreen(
             // 整窗统一背景：左轨、卡片区和系统栏后面都是同一张画布 + 票面黄渐变。
             // 滚动时 drawBehind 只贴一张缓存位图，不重组、不逐帧新建 shader。
             .background(colors.canvas)
+            .onSizeChanged { windowHeightPx = it.height }
             .drawBehind {
                 val p = collapseProgress()
                 if (p > 0.001f) {
@@ -589,7 +608,6 @@ internal fun WideHomeScreen(
                 hasUpdateAvailable = hasUpdateAvailable,
                 onRefreshAll = onRefreshAll,
                 onOpenSettings = onOpenSettings,
-                onOpenCredentials = onOpenCredentials,
                 onUpdateClick = onOpenUpdate,
                 railWidth = railWidth,
                 collapseProgress = collapseProgress,
@@ -680,45 +698,6 @@ internal fun WideHomeScreen(
                             }
 
                             if (chromeVisible) {
-                                // 顶部只保留这一条不透明琥珀 app bar（状态栏 + 48dp 报告行）：
-                                // 卡片从它下方立刻出现，向上滚动经过时被它完全盖住。
-                                // 淡入随收合进度推进，但会在第一张卡片可能进入 app bar 区域
-                                // 之前就达到完全不透明，因此任何卡片都不会透过 app bar 显示。
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(systemBarTopDp + headerBarHeight)
-                                        .drawBehind {
-                                            val p = collapseProgress()
-                                            if (p > 0.001f) {
-                                                val headerPx = headerHeightPx.toFloat()
-                                                // 第一张卡片顶部 = headerPx + 2dp - 滚动距离；
-                                                // 它进入 app bar 区域时的收合进度即最迟不透明点。
-                                                val opaqueBy = if (headerPx > 0f) {
-                                                    (
-                                                        1f -
-                                                            (size.height - 2.dp.toPx()) / headerPx
-                                                        ).coerceIn(0.01f, 1f)
-                                                } else {
-                                                    1f
-                                                }
-                                                val alpha = (p / opaqueBy).coerceIn(0f, 1f)
-                                                drawRect(
-                                                    color = palette.solid,
-                                                    alpha = alpha,
-                                                )
-                                                // 收合条底部一小截齿孔线，和报告票头的装饰接续。
-                                                drawLine(
-                                                    color = palette.decStroke,
-                                                    start = Offset(0f, size.height),
-                                                    end = Offset(size.width, size.height),
-                                                    strokeWidth = 1.dp.toPx(),
-                                                    alpha = alpha,
-                                                )
-                                            }
-                                        }
-                                        .testTag("home_wide_app_bar"),
-                                )
                                 // 报告和工具条是覆盖层：只做图层位移，不改变分页区高度。
                                 // 背景统一由整窗渐变承担，这里不再额外叠一层底衬。
                                 Column(
@@ -736,6 +715,29 @@ internal fun WideHomeScreen(
                                         )
                                         .graphicsLayer {
                                             translationY = -headerHeightPx * collapseProgress()
+                                        }
+                                        // 与小屏一致：报告区域自带不透明底衬（画布色 + 同一条
+                                        // washBg 切片），上滑时整块“纸面”一起藏到导航条和状态栏
+                                        // 后面，下方卡片不会从报告中间透出来造成两层交错。
+                                        .drawBehind {
+                                            val p = collapseProgress()
+                                            drawRect(colors.canvas)
+                                            val pageHeight = windowHeightPx.toFloat()
+                                            if (p > 0.001f && pageHeight > 0f) {
+                                                val topPx = -headerHeightPx * p
+                                                val startFraction =
+                                                    (topPx / pageHeight).coerceIn(0f, 1f)
+                                                val endFraction =
+                                                    ((topPx + size.height) / pageHeight)
+                                                        .coerceIn(0f, 1f)
+                                                drawRect(
+                                                    brush = palette.washGradient.verticalSlice(
+                                                        startFraction = startFraction,
+                                                        endFraction = endFraction,
+                                                    ),
+                                                    alpha = p,
+                                                )
+                                            }
                                         }
                                         // 报告本身不可滚动：在头部直接上/下拖也驱动当前列表滚动。
                                         .pointerInput(Unit) {
@@ -782,6 +784,30 @@ internal fun WideHomeScreen(
                                         showDensitySwitch = !pinnedDensityVisible,
                                     )
                                 }
+                                // 顶部导航条画在报告之上：上滑时报告整块滑到它后面，
+                                // 状态栏区域也不会露出报告内容，减少两层交错。
+                                // 顶部只保留这一条不透明琥珀 app bar（状态栏 + 48dp 报告行）：
+                                // 卡片从它下方立刻出现，向上滚动经过时被它完全盖住。
+                                // 淡入随收合进度推进，但会在第一张卡片可能进入 app bar 区域
+                                // 之前就达到完全不透明，因此任何卡片都不会透过 app bar 显示。
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(systemBarTopDp + headerBarHeight)
+                                        .drawBehind {
+                                            val p = collapseProgress()
+                                            if (p > 0.001f) {
+                                                // 顶部导航条尽早变实：上滑一开始就把报告压在它后面，
+                                                // 而不是长时间半透明、与下面的卡片互相透叠。
+                                                val alpha = (p / 0.15f).coerceIn(0f, 1f)
+                                                drawRect(
+                                                    color = palette.solid,
+                                                    alpha = alpha,
+                                                )
+                                            }
+                                        }
+                                        .testTag("home_wide_app_bar"),
+                                )
                             }
                         }
                     }
@@ -831,6 +857,26 @@ internal fun WideHomeScreen(
                         trackTestTag = "usage_density_toggle_pinned",
                     )
                 }
+            }
+            // 收合后卡片顶部渐隐到琥珀条，接近小屏的模糊过渡，避免交界处割裂。
+            if (collapsedEdgeVisible) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(
+                            start = railWidth + 16.dp,
+                            top = systemBarTopDp + headerBarHeight,
+                            end = systemBarEndDp + 16.dp,
+                        )
+                        .fillMaxWidth()
+                        .height(12.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(colors.line, colors.line.copy(alpha = 0f)),
+                            ),
+                        )
+                        .testTag("home_scroll_edge"),
+                )
             }
             // 底部导航栏/手势条区域保持画布色，收合时也不跟着变琥珀。
             Box(
@@ -889,23 +935,6 @@ private fun WideCardsPage(
     val compact = density.isCompact()
     val spacing = if (compact) WideHomeSpec.compactCardSpacing else WideHomeSpec.fullCardSpacing
     val mode = if (compact) HomeScrollMode.CompactGrid else HomeScrollMode.FullWideGrid
-    val isScrolled by remember(mode) {
-        derivedStateOf {
-            when (mode) {
-                HomeScrollMode.CompactGrid ->
-                    scrollStates.compact.firstVisibleItemIndex > 0 ||
-                        scrollStates.compact.firstVisibleItemScrollOffset > 0
-
-                HomeScrollMode.FullWideGrid ->
-                    scrollStates.fullWide.firstVisibleItemIndex > 0 ||
-                        scrollStates.fullWide.firstVisibleItemScrollOffset > 0
-
-                HomeScrollMode.FullList ->
-                    scrollStates.full.firstVisibleItemIndex > 0 ||
-                        scrollStates.full.firstVisibleItemScrollOffset > 0
-            }
-        }
-    }
     val contentPadding = PaddingValues(
         top = headerHeightDp + 2.dp,
         bottom = 12.dp + bottomInset,
@@ -991,20 +1020,6 @@ private fun WideCardsPage(
             }
 
             HomeScrollMode.FullList -> Unit
-        }
-        if (isScrolled) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(12.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(colors.line, colors.line.copy(alpha = 0f)),
-                        ),
-                    )
-                    .testTag("home_scroll_edge"),
-            )
         }
     }
 }
@@ -1139,7 +1154,6 @@ private fun WideProviderRail(
     hasUpdateAvailable: Boolean,
     onRefreshAll: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenCredentials: () -> Unit,
     onUpdateClick: () -> Unit,
     railWidth: Dp,
     collapseProgress: () -> Float,
@@ -1304,18 +1318,6 @@ private fun WideProviderRail(
         ) {
             Icon(
                 imageVector = Icons.Filled.Settings,
-                contentDescription = null,
-                tint = colors.muted,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        RailActionButton(
-            contentDescription = "凭证管理",
-            tag = "home_wide_rail_credentials",
-            onClick = onOpenCredentials,
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.CreditCard,
                 contentDescription = null,
                 tint = colors.muted,
                 modifier = Modifier.size(20.dp),

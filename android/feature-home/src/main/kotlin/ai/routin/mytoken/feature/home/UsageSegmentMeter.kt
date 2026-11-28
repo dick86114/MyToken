@@ -40,7 +40,8 @@ internal fun UsageSegmentMeter(
     val litColor = when (tone) {
         UsageMetricTone.Warning -> colors.warningFill
         UsageMetricTone.Critical -> colors.criticalFill
-        UsageMetricTone.Normal -> colors.ink
+        // 正常刻度跟随主题 accent，替代此前的黑/白墨色。
+        UsageMetricTone.Normal -> colors.actionFill
     }
     val clamped = ((percent ?: 0.0).coerceIn(0.0, 100.0)).toFloat()
     val motionEnabled = rememberMyTokenMotionEnabled()

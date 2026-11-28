@@ -53,6 +53,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -236,7 +237,6 @@ fun HomeScreen(
             onRefreshAll = onRefreshAll,
             onRefreshCredential = onRefreshCredential,
             onRetryCredential = onRetryCredential,
-            onOpenCredentials = onOpenCredentials,
             onManageCredentials = onManageCredentials,
             onOpenSettings = onOpenSettings,
             onImportFromMac = onImportFromMac,
@@ -579,7 +579,13 @@ fun HomeScreen(
             collapsedPx = collapseTargetFromList()
             highlightedCredentialId = id
             flashTick += 1
-            delay(1_000)
+            // 与卡片内 3 次呼吸动画同窗；减少动画时退化为短提示。
+            delay(
+                MyTokenMotion.locateHighlightWindowMillis(
+                    enabled = motionEnabled,
+                    pulses = MyTokenMotion.wideLocatePulseCount,
+                ).toLong(),
+            )
             if (highlightedCredentialId == id) {
                 highlightedCredentialId = null
             }
@@ -1099,6 +1105,13 @@ internal fun CredentialEndActions(
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Icon(
+                    imageVector = Icons.Outlined.CreditCard,
+                    contentDescription = null,
+                    tint = colors.muted,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.size(6.dp))
                 Text(
                     text = "管理凭证",
                     style = MyTokenType.caption,

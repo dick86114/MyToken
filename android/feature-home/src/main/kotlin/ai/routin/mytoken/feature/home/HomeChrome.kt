@@ -60,8 +60,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -175,25 +177,27 @@ internal fun HomeToolbar(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .padding(start = 9.dp)
+                    // 收合摘要与产品 Logo 之间留出更明确的间距，顶部三段视觉更均衡。
+                    .padding(start = 14.dp)
                     // 收合后的摘要使用主题胶囊底，随滚动进度淡入，不额外撑高布局。
                     .drawBehind {
                         val p = progress()
                         if (p <= 0.001f) return@drawBehind
-                        // 与同一行右侧设置按钮的 34dp 胶囊同高、同 10dp 圆角。
-                        val inset = 7.dp.toPx()
+                        // 与同一行右侧设置按钮的 34dp 胶囊同高、同 10dp 圆角；
+                        // 左沿不再向 Logo 方向负向扩展，保留 14dp 呼吸间距。
+                        val verticalInset = 7.dp.toPx()
                         val corner = 10.dp.toPx()
                         drawRoundRect(
                             color = palette.collapsedPillBg,
-                            topLeft = Offset(-inset, inset),
-                            size = Size(size.width + inset, size.height - inset * 2f),
+                            topLeft = Offset(0f, verticalInset),
+                            size = Size(size.width, size.height - verticalInset * 2f),
                             cornerRadius = CornerRadius(corner),
                             alpha = p,
                         )
                         drawRoundRect(
                             color = palette.decStroke,
-                            topLeft = Offset(-inset, inset),
-                            size = Size(size.width + inset, size.height - inset * 2f),
+                            topLeft = Offset(0f, verticalInset),
+                            size = Size(size.width, size.height - verticalInset * 2f),
                             cornerRadius = CornerRadius(corner),
                             style = Stroke(width = 1.dp.toPx()),
                             alpha = p,
@@ -277,32 +281,7 @@ internal fun HomeToolbar(
                         "打开设置"
                     }
                 }
-                // 收合后设置按钮落在主题票面上，给一层主题胶囊底帮助辨识。
-                .drawBehind {
-                    val p = progress()
-                    if (p <= 0.001f) return@drawBehind
-                    val side = 34.dp.toPx()
-                    val corner = 10.dp.toPx()
-                    val topLeft = Offset(
-                        x = (size.width - side) / 2f,
-                        y = (size.height - side) / 2f,
-                    )
-                    drawRoundRect(
-                        color = palette.collapsedPillBg,
-                        topLeft = topLeft,
-                        size = Size(side, side),
-                        cornerRadius = CornerRadius(corner),
-                        alpha = p,
-                    )
-                    drawRoundRect(
-                        color = palette.decStroke,
-                        topLeft = topLeft,
-                        size = Size(side, side),
-                        cornerRadius = CornerRadius(corner),
-                        style = Stroke(width = 1.dp.toPx()),
-                        alpha = p,
-                    )
-                }
+                // 收合后只保留图标本身：琥珀条已是完整底衬，不再额外画胶囊外框。
                 .testTag("home_open_settings"),
             contentAlignment = Alignment.Center,
         ) {
@@ -801,6 +780,17 @@ internal fun DensityModeSwitch(
         }
         travel.toPx()
     }
+    // 选中块取报告健康仪表盘「无告警刻度条」的颜色：gaugeTrack 叠在票面实色上，
+    // 得到与报告圆环里正常刻度一致的橄榄绿，而不是票头的亮琥珀。
+    val selectedFill = palette.gaugeTrack.compositeOver(palette.solid)
+    fun contrastRatio(a: Color, b: Color): Float {
+        val la = a.luminance()
+        val lb = b.luminance()
+        return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f)
+    }
+    // 从现有墨色 token 里挑对比度最高的一档，保持深浅主题都可读，不引入内联颜色。
+    val selectedInk = listOf(colors.ink, palette.accentInk, colors.surface)
+        .maxBy { contrastRatio(it, selectedFill) }
     Box(
         modifier = modifier
             .width(trackWidth)
@@ -821,8 +811,8 @@ internal fun DensityModeSwitch(
                     if (vertical) translationY = itemTravelPx * p else translationX = itemTravelPx * p
                 }
                 .clip(RoundedCornerShape(DensitySwitchSpec.itemRadius))
-                // 选中块使用主题强调色，图标用 accentInk，各主题下都保持对比。
-                .background(palette.accent)
+                // 选中块使用报告正常刻度的主题色，图标按底色明暗自动取黑/白。
+                .background(selectedFill)
                 .testTag("usage_density_thumb"),
         )
         if (vertical) {
@@ -836,6 +826,7 @@ internal fun DensityModeSwitch(
                 DensityIconOption(
                     compact = true,
                     selected = compact,
+                    selectedInk = selectedInk,
                     testTag = "usage_density_option_compact",
                     onClick = { if (!compact) onToggle() },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -843,6 +834,7 @@ internal fun DensityModeSwitch(
                 DensityIconOption(
                     compact = false,
                     selected = !compact,
+                    selectedInk = selectedInk,
                     testTag = "usage_density_option_full",
                     onClick = { if (compact) onToggle() },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -859,6 +851,7 @@ internal fun DensityModeSwitch(
                 DensityIconOption(
                     compact = true,
                     selected = compact,
+                    selectedInk = selectedInk,
                     testTag = "usage_density_option_compact",
                     onClick = { if (!compact) onToggle() },
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -866,6 +859,7 @@ internal fun DensityModeSwitch(
                 DensityIconOption(
                     compact = false,
                     selected = !compact,
+                    selectedInk = selectedInk,
                     testTag = "usage_density_option_full",
                     onClick = { if (compact) onToggle() },
                     modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -879,12 +873,12 @@ internal fun DensityModeSwitch(
 private fun DensityIconOption(
     compact: Boolean,
     selected: Boolean,
+    selectedInk: Color,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
-    val palette = MyTokenThemeTokens.palette
     Box(
         modifier = modifier
             .selectable(
@@ -902,7 +896,7 @@ private fun DensityIconOption(
         // 分页过程中滑块已跟手；图标直接使用当前选中态，禁止加载动画。
         DensityGlyph(
             compact = compact,
-            tint = if (selected) palette.accentInk else colors.muted,
+            tint = if (selected) selectedInk else colors.muted,
             emphasized = selected,
         )
     }

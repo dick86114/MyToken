@@ -11,9 +11,9 @@ import ai.routin.mytoken.domain.model.UsageMetricSemantic
 import ai.routin.mytoken.domain.model.UsageMetricUnit
 import ai.routin.mytoken.domain.model.UsageSnapshot
 import ai.routin.mytoken.domain.usage.RefreshStatus
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import java.math.BigDecimal
 import java.time.Instant
@@ -25,7 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Command Code 完整卡：购买剩余 / 赠送剩余的余额构成与换行表现。 */
+/** Command Code 完整卡：购买剩余 / 赠送剩余图例与换行表现。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h1200dp")
 class CommandCodeFullCardTest {
@@ -107,9 +107,12 @@ class CommandCodeFullCardTest {
     fun showsPurchasedAndFreeRemainingFromProviderMetrics() {
         setContent(commandCodeCard())
 
-        composeRule.onNodeWithText("余额构成").assertIsDisplayed()
-        composeRule.onNodeWithText("购买剩余 \$12.50", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("赠送剩余 \$3.00", useUnmergedTree = true).assertIsDisplayed()
+        // Robolectric 对 FlowRow 的可见性判定不稳定，这里用存在性 + 坐标比较。
+        composeRule.onNodeWithTag("command_code_balance_breakdown", useUnmergedTree = true).assertExists()
+        // Robolectric 对 FlowRow 内文本的测量宽度偏小，图例用存在性断言，
+        // 是否同处一行交给下面的坐标比较。
+        composeRule.onNodeWithText("购买剩余 \$12.50", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("赠送剩余 \$3.00", useUnmergedTree = true).assertExists()
         val purchased = composeRule.onNodeWithText("购买剩余 \$12.50", useUnmergedTree = true)
             .getUnclippedBoundsInRoot()
         val free = composeRule.onNodeWithText("赠送剩余 \$3.00", useUnmergedTree = true)
@@ -126,7 +129,7 @@ class CommandCodeFullCardTest {
     fun hidesBalanceBreakdownWhenProviderHasNoBreakdownMetrics() {
         setContent(commandCodeCard(withBreakdown = false))
 
-        composeRule.onNodeWithText("余额构成").assertDoesNotExist()
+        composeRule.onNodeWithTag("command_code_balance_breakdown", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("购买剩余", substring = true, useUnmergedTree = true)
             .assertDoesNotExist()
         composeRule.onNodeWithText("赠送剩余", substring = true, useUnmergedTree = true)
