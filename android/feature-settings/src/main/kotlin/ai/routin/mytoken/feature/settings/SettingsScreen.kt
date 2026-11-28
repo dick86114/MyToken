@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -30,7 +29,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.outlined.ArrowCircleUp
@@ -45,7 +43,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.BrightnessAuto
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -82,14 +80,9 @@ import ai.routin.mytoken.core.ui.MyTokenRow
 import ai.routin.mytoken.core.ui.MyTokenSection
 import ai.routin.mytoken.core.ui.MyTokenSize
 import ai.routin.mytoken.core.ui.MyTokenSpacing
-import ai.routin.mytoken.core.ui.MyTokenThemePreviewColors
-import ai.routin.mytoken.core.ui.MyTokenThemeFamily
-import ai.routin.mytoken.core.ui.MyTokenThemePalette
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
-import ai.routin.mytoken.core.ui.MyTokenThemes
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.core.ui.MyTokenIcons
-import ai.routin.mytoken.core.ui.isMyTokenDarkTheme
 import ai.routin.mytoken.core.ui.MyTokenUpdateDialog
 import ai.routin.mytoken.core.ui.MyTokenDialog
 import ai.routin.mytoken.core.ui.MyTokenDialogRow
@@ -105,7 +98,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.core.RepeatMode
@@ -139,8 +131,7 @@ fun SettingsScreen(
     releaseHistoryState: AppReleaseHistoryUiState = AppReleaseHistoryUiState.Idle,
     onOpenAppRefreshChange: (Boolean) -> Unit,
     onRetryOnFailureChange: (Boolean) -> Unit,
-    onThemeModeChange: (AppThemeMode) -> Unit,
-    onThemeFamilyChange: (MyTokenThemeFamily) -> Unit = {},
+    onOpenThemeSettings: () -> Unit = {},
     onOpenTransfer: () -> Unit,
     onCredentialFailureAlertsChange: (Boolean) -> Unit = {},
     onNotificationsEnabledChange: (Boolean) -> Unit = {},
@@ -279,20 +270,28 @@ fun SettingsScreen(
                 }
             }
             item(key = "theme") {
-                SectionCard(
+                MyTokenSection(
                     title = "外观",
                     modifier = Modifier.testTag("settings_theme_cell"),
                     contentPadding = MyTokenSpacing.cardCompact,
                     contentSpacing = MyTokenSpacing.sm,
                 ) {
-                    ThemeSelector(
-                        selected = state.display.themeMode,
-                        onSelect = onThemeModeChange,
-                    )
-                    Spacer(modifier = Modifier.height(MyTokenSpacing.lg))
-                    ThemeFamilySelector(
-                        selected = state.display.themeFamily,
-                        onSelect = onThemeFamilyChange,
+                    MyTokenRow(
+                        icon = Icons.Outlined.Brush,
+                        title = "主题设置",
+                        supportingText = themeSettingsSummary(state.display),
+                        iconTint = MyTokenThemeTokens.colors.actionFill,
+                        iconSize = 22.dp,
+                        onClick = onOpenThemeSettings,
+                        modifier = Modifier.testTag("settings_theme_settings"),
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MyTokenThemeTokens.colors.muted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
                     )
                 }
             }
@@ -1000,6 +999,16 @@ private fun SettingsHeader(drawerMode: Boolean, onClose: (() -> Unit)?) {
     }
 }
 
+/** 主题设置入口的一行摘要；完整选择在独立页面完成，避免两套重复设置。 */
+private fun themeSettingsSummary(display: DisplaySettings): String {
+    val mode = when (display.themeMode) {
+        AppThemeMode.SYSTEM -> "跟随系统"
+        AppThemeMode.LIGHT -> "浅色"
+        AppThemeMode.DARK -> "深色"
+    }
+    return "$mode · ${display.themeFamily.displayName} · ${display.decoration.shortLabel}"
+}
+
 @Composable
 private fun SettingsProfileCard(appVersion: String) {
     val colors = MyTokenThemeTokens.colors
@@ -1052,321 +1061,11 @@ private fun SettingsProfileCard(appVersion: String) {
     }
 }
 
-@Composable
-private fun ThemeSelector(
-    selected: AppThemeMode,
-    onSelect: (AppThemeMode) -> Unit,
-) {
-    val colors = MyTokenThemeTokens.colors
-    val options = listOf(
-        "跟随系统" to AppThemeMode.SYSTEM,
-        "浅色" to AppThemeMode.LIGHT,
-        "深色" to AppThemeMode.DARK,
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        options.forEach { (label, mode) ->
-            val isSelected = mode == selected
-            // 外观选项只保留描边反馈，不叠默认的灰色按压遮罩。
-            val interactionSource = remember { MutableInteractionSource() }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("theme_option_${mode.name}")
-                    .selectable(
-                        selected = isSelected,
-                        interactionSource = interactionSource,
-                        indication = null,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(mode) },
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                ThemePreviewScene(
-                    mode = mode,
-                    selected = isSelected,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("theme_scene_${mode.name}"),
-                )
-                Text(
-                    text = label,
-                    modifier = Modifier.padding(top = 7.dp),
-                    style = MyTokenType.caption,
-                    fontWeight = if (isSelected) FontWeight(650) else FontWeight(550),
-                    color = if (isSelected) colors.ink else colors.muted,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-    }
-}
-
-/** 三张主题预览卡：固定展示浅色/深色场景，选中时用黄色强调描边。 */
-@Composable
-private fun ThemePreviewScene(
-    mode: AppThemeMode,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MyTokenThemeTokens.colors
-    val preview = MyTokenThemePreviewColors
-    val shape = RoundedCornerShape(10.dp)
-    val isSystem = mode == AppThemeMode.SYSTEM
-    val isDark = mode == AppThemeMode.DARK
-    val baseColor = when (mode) {
-        AppThemeMode.DARK -> preview.darkScene
-        else -> preview.lightScene
-    }
-    val lineColor = when {
-        isSystem -> preview.systemLine
-        isDark -> preview.darkLine
-        else -> preview.lightLine
-    }
-    val cardColor = when {
-        isSystem -> preview.systemCard
-        isDark -> preview.darkCard
-        else -> preview.lightCard
-    }
-    val borderColor = when {
-        selected -> colors.actionFill
-        isDark -> preview.darkBorder
-        else -> preview.sceneBorder
-    }
-    Box(
-        modifier = modifier
-            .height(54.dp)
-            .clip(shape)
-            .background(baseColor)
-            .border(if (selected) 2.dp else 1.dp, borderColor, shape),
-    ) {
-        if (isSystem) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .background(preview.lightScene),
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxSize()
-                        .background(preview.darkScene),
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 8.dp, top = 9.dp)
-                .fillMaxWidth(0.36f)
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(lineColor),
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 8.dp, end = 8.dp, top = 21.dp)
-                .fillMaxWidth()
-                .height(11.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(cardColor),
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 8.dp, end = 8.dp, top = 36.dp)
-                .fillMaxWidth()
-                .height(11.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(cardColor),
-        )
-    }
-}
-
 private val DEFAULT_UPDATE_CDN_BASES = listOf(
     "https://ghfast.top",
     "https://gh-proxy.com",
     "https://ghproxy.net",
 )
-
-/**
- * 主题配色选择：每套给出 solid / headerBg / accent 拼成的色卡、名称、标签和一句话说明。
- * 色卡使用当前深/浅外观下的候选主题 token，选中后立即由 MainActivity 重新提供主题。
- */
-@Composable
-private fun ThemeFamilySelector(
-    selected: MyTokenThemeFamily,
-    onSelect: (MyTokenThemeFamily) -> Unit,
-) {
-    val colors = MyTokenThemeTokens.colors
-    val darkTheme = isMyTokenDarkTheme()
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = "主题配色",
-            modifier = Modifier.testTag("theme_family_title"),
-            style = MyTokenType.label,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.ink,
-        )
-        Text(
-            text = "跟随深浅色设置；卡片底色保持中性。",
-            style = MyTokenType.caption,
-            color = colors.muted,
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        MyTokenThemes.families.chunked(2).forEach { rowFamilies ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                rowFamilies.forEach { family ->
-                    ThemeFamilyCard(
-                        family = family,
-                        selected = family == selected,
-                        darkTheme = darkTheme,
-                        onSelect = { onSelect(family) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (rowFamilies.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ThemeFamilyCard(
-    family: MyTokenThemeFamily,
-    selected: Boolean,
-    darkTheme: Boolean,
-    onSelect: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = MyTokenThemeTokens.colors
-    val palette = remember(family, darkTheme) {
-        MyTokenThemes.palette(family, darkTheme)
-    }
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(colors.subtle)
-            .border(
-                width = if (selected) 2.dp else 1.dp,
-                color = if (selected) colors.actionFill else colors.line,
-                shape = shape,
-            )
-            .selectable(
-                selected = selected,
-                role = Role.RadioButton,
-                onClick = onSelect,
-            )
-            .semantics {
-                stateDescription = if (selected) "已选" else "未选"
-            }
-            .testTag("theme_family_${family.name}")
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ThemeFamilySwatch(
-                palette = palette,
-                modifier = Modifier
-                    .width(38.dp)
-                    .height(28.dp)
-                    .testTag("theme_family_swatch_${family.name}"),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = family.displayName,
-                        style = MyTokenType.label,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (selected) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = colors.actionFill,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-                Text(
-                    text = family.tag,
-                    style = MyTokenType.micro,
-                    fontWeight = FontWeight(600),
-                    color = palette.accentText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Text(
-            text = family.description,
-            style = MyTokenType.caption,
-            color = colors.muted,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** 主题色卡：主题色票头渐变 + 底部 solid 条 + 中心 accent 圆点。 */
-@Composable
-private fun ThemeFamilySwatch(
-    palette: MyTokenThemePalette,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(9.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(palette.headerBrush)
-            .border(1.dp, palette.decStroke, shape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(9.dp)
-                .background(palette.solid),
-        )
-        Box(
-            modifier = Modifier
-                .size(14.dp)
-                .clip(CircleShape)
-                .background(palette.accent)
-                .border(1.dp, palette.rim, CircleShape),
-        )
-    }
-}
 
 @Composable
 internal fun Section(

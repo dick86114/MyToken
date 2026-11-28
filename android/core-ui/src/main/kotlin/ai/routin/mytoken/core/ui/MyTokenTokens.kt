@@ -183,6 +183,10 @@ internal val LocalMyTokenColors: ProvidableCompositionLocal<MyTokenColors> =
 internal val LocalMyTokenThemePalette: ProvidableCompositionLocal<MyTokenThemePalette> =
     staticCompositionLocalOf { MyTokenThemes.palette(MyTokenThemeFamily.default, darkTheme = false) }
 
+/** 当前报告票头装饰；默认精密票券蚀刻。 */
+internal val LocalMyTokenThemeDecoration: ProvidableCompositionLocal<MyTokenDecoration> =
+    staticCompositionLocalOf { MyTokenDecoration.default }
+
 /**
  * 设置页主题预览卡的固定场景色：无论当前外观如何，预览卡都要展示
  * 浅色、深色和跟随系统的真实对比，因此不能取自当前主题。
@@ -212,4 +216,10 @@ object MyTokenThemeTokens {
         @Composable
         @ReadOnlyComposable
         get() = LocalMyTokenThemePalette.current
+
+    /** 当前报告票头装饰方案。 */
+    val decoration: MyTokenDecoration
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalMyTokenThemeDecoration.current
 }

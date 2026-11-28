@@ -1,5 +1,6 @@
 package ai.routin.mytoken.feature.settings
 
+import ai.routin.mytoken.core.ui.MyTokenDecoration
 import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import ai.routin.mytoken.domain.model.UsageCardDensity
 import android.content.Context
@@ -24,6 +25,7 @@ class DataStoreDisplaySettingsStoreTest {
         // 全新安装：没有任何旧显示设置，默认简洁；主题配色默认琥珀。
         assertEquals(UsageCardDensity.COMPACT, store.settings.first().usageCardDensity)
         assertEquals(MyTokenThemeFamily.AMBER, store.settings.first().themeFamily)
+        assertEquals(MyTokenDecoration.GUILLOCHE, store.settings.first().decoration)
 
         // 升级用户：已有其他显示设置但从未写过密度键，维持完整。
         store.setThemeMode(AppThemeMode.DARK)
@@ -39,6 +41,13 @@ class DataStoreDisplaySettingsStoreTest {
         assertEquals(
             MyTokenThemeFamily.IRIS,
             DataStoreDisplaySettingsStore(context).settings.first().themeFamily,
+        )
+
+        store.setDecoration(MyTokenDecoration.AURORA)
+        assertEquals(MyTokenDecoration.AURORA, store.settings.first().decoration)
+        assertEquals(
+            MyTokenDecoration.AURORA,
+            DataStoreDisplaySettingsStore(context).settings.first().decoration,
         )
     }
 }

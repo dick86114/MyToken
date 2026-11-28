@@ -30,8 +30,7 @@ class SettingsScreenAdaptiveTest {
                     layoutMode = MyTokenLayoutMode.Medium,
                     onOpenAppRefreshChange = {},
                     onRetryOnFailureChange = {},
-                    onThemeModeChange = {},
-                    onOpenTransfer = {},
+                                        onOpenTransfer = {},
                 )
             }
         }

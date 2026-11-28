@@ -87,6 +87,9 @@ class SettingsViewModel(
     fun setThemeFamily(family: ai.routin.mytoken.core.ui.MyTokenThemeFamily) =
         launch { displayStore.setThemeFamily(family) }
 
+    fun setDecoration(decoration: ai.routin.mytoken.core.ui.MyTokenDecoration) =
+        launch { displayStore.setDecoration(decoration) }
+
     fun setUsageCardDensity(density: ai.routin.mytoken.domain.model.UsageCardDensity) =
         launch { displayStore.setUsageCardDensity(density) }
 

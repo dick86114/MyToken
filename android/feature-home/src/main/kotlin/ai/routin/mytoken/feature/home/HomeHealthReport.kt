@@ -207,6 +207,7 @@ internal fun HomeHealthReport(
             MyTokenTicketDecoration(
                 modifier = Modifier.matchParentSize(),
                 perforation = MyTokenTicketPerforation.Bottom,
+                clipShape = MyTokenReportTicketShape,
             )
             Row(
                 modifier = Modifier

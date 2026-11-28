@@ -41,13 +41,26 @@ cd android
 跨端迁移协议常量见 `shared/transfer-schema/wire-contract.md` 与
 `shared/transfer-schema/transfer-schema-v1.json`。
 
-## 主题配色
+## 主题与报告装饰
 
-设置 → 外观 → 主题配色提供 6 套方案：经典琥珀（默认）、曜石钛灰、峡湾雾蓝、
-松烟青瓷、燕麦暖砂、暮雾丁香。主题跟随浅色/深色外观，本地持久化；只影响
-凭证报告票头、滚动 wash 渐变、收合条/胶囊与强调色，卡片底色和绿/红/琥珀
-告警语义色保持中性不变。
+设置 → 外观 → 主题设置是一页式外观面板：外观（浅色/深色/跟随系统）、
+主题配色、报告装饰。所有选择即时生效并持久化到本地 DataStore。
 
+主题配色提供 6 套方案：经典琥珀（默认）、曜石钛灰、峡湾雾蓝、松烟青瓷、
+燕麦暖砂、暮雾丁香。主题跟随浅色/深色外观；只影响凭证报告票头、滚动 wash
+渐变、收合条/胶囊与强调色，卡片底色和绿/红/琥珀告警语义色保持中性不变。
+
+报告装饰提供 5 种票头方案：A · 精密票券蚀刻（guilloche，默认）、现行纯色
+（none）、B · 极光柔雾光晕（aurora）、C · 建筑几何切面（facet）、
+D · 脉动等高波纹（contour）。装饰全部用 Compose Canvas 绘制，只取当前
+主题的装饰 token，低透明度、裁剪在票头内且始终位于文字下层；票头顶边不再
+绘制 rim 高光，避免出现细白线。
+
+- 主题设置页：[浅色](screenshots/theme-settings-light.png) ·
+  [深色](screenshots/theme-settings-dark.png)
+- 主题设置页 · 报告装饰区：[浅色](screenshots/theme-settings-decorations-light.png) ·
+  [深色](screenshots/theme-settings-decorations-dark.png)
+- 5 种装饰 × 浅/深色报告效果：[装饰矩阵](screenshots/decoration-matrix.png)
 - 宽屏（左轨 + 报告 + 收合条）：[主题矩阵](screenshots/theme-matrix.png)
 - 手机竖屏（报告 + 收合胶囊）：[手机主题矩阵](screenshots/theme-matrix-phone.png)
 

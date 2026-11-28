@@ -96,6 +96,7 @@ private object NoIndication : IndicationNodeFactory {
 fun MyTokenTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     themeFamily: MyTokenThemeFamily = MyTokenThemeFamily.default,
+    decoration: MyTokenDecoration = MyTokenDecoration.default,
     content: @Composable () -> Unit,
 ) {
     val palette = remember(themeFamily, darkTheme) {
@@ -116,6 +117,7 @@ fun MyTokenTheme(
         CompositionLocalProvider(
             LocalMyTokenColors provides tokens,
             LocalMyTokenThemePalette provides palette,
+            LocalMyTokenThemeDecoration provides decoration,
             LocalMyTokenDarkTheme provides darkTheme,
             LocalIndication provides NoIndication,
             LocalOverscrollConfiguration provides null,

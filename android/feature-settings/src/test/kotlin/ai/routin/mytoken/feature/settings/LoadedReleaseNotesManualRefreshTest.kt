@@ -43,8 +43,7 @@ class LoadedReleaseNotesManualRefreshTest {
                     releaseHistoryState = AppReleaseHistoryUiState.Loaded(releases),
                     onOpenAppRefreshChange = {},
                     onRetryOnFailureChange = {},
-                    onThemeModeChange = {},
-                    onOpenTransfer = {},
+                                        onOpenTransfer = {},
                     onLoadReleaseHistory = { refreshCount.incrementAndGet() },
                 )
             }

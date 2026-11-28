@@ -14,6 +14,7 @@ import ai.routin.mytoken.feature.home.HomeViewModel
 import ai.routin.mytoken.feature.home.CredentialDetailScreen
 import ai.routin.mytoken.feature.settings.AppUpdateUiState
 import ai.routin.mytoken.feature.settings.SettingsScreen
+import ai.routin.mytoken.feature.settings.ThemeSettingsScreen
 import ai.routin.mytoken.feature.settings.SettingsViewModel
 import ai.routin.mytoken.feature.transfer.ImportConflictMode
 import ai.routin.mytoken.feature.transfer.TransferCompletedScreen
@@ -85,6 +86,7 @@ sealed interface AppScreen {
     data class Detail(val credentialId: UUID) : AppScreen
     data class Editor(val credentialId: UUID?) : AppScreen
     data object Transfer : AppScreen
+    data object ThemeSettings : AppScreen
 }
 
 /** 首页卡片末尾的两个凭证入口；都从底部滑入。 */
@@ -335,8 +337,7 @@ fun MyTokenApp(
                         releaseHistoryState = releaseHistoryState,
                         onOpenAppRefreshChange = settingsViewModel::setOpenAppRefresh,
                         onRetryOnFailureChange = settingsViewModel::setRetryOnFailure,
-                        onThemeModeChange = settingsViewModel::setThemeMode,
-                        onThemeFamilyChange = settingsViewModel::setThemeFamily,
+                        onOpenThemeSettings = { navigate(AppScreen.ThemeSettings) },
                         onOpenTransfer = { navigate(AppScreen.Transfer) },
                         onCredentialFailureAlertsChange = settingsViewModel::setCredentialFailureAlertsEnabled,
                         onNotificationsEnabledChange = settingsViewModel::setNotificationsEnabled,
@@ -420,6 +421,16 @@ fun MyTokenApp(
                             }
                     },
                 )            }
+        }
+
+        AppScreen.ThemeSettings -> {
+            ThemeSettingsScreen(
+                display = settingsState.display,
+                onBack = { goBack() },
+                onThemeModeChange = settingsViewModel::setThemeMode,
+                onThemeFamilyChange = settingsViewModel::setThemeFamily,
+                onDecorationChange = settingsViewModel::setDecoration,
+            )
         }
 
         is AppScreen.Detail -> {

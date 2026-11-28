@@ -70,7 +70,7 @@ class SettingsIconographyTest {
         val settings = sourceText("SettingsScreen.kt")
         val profile = settings
             .substringAfter("private fun SettingsProfileCard")
-            .substringBefore("@Composable\nprivate fun ThemeSelector")
+            .substringBefore("private val DEFAULT_UPDATE_CDN_BASES")
 
         assertTrue(
             "铭牌外形应与凭证报告一致（圆角票据）",
@@ -119,9 +119,9 @@ class SettingsIconographyTest {
 
     @Test
     fun `外观选项点击不显示灰色遮罩`() {
-        val settings = sourceText("SettingsScreen.kt")
+        val settings = sourceText("ThemeSettingsScreen.kt")
         val selector = settings
-            .substringAfter("private fun ThemeSelector")
+            .substringAfter("private fun ThemeModeSelector")
             .substringBefore("/** 三张主题预览卡")
 
         assertTrue("外观选项不显示按压遮罩", selector.contains("indication = null"))
@@ -133,10 +133,10 @@ class SettingsIconographyTest {
 
     @Test
     fun `外观选中边框使用黄色`() {
-        val settings = sourceText("SettingsScreen.kt")
+        val settings = sourceText("ThemeSettingsScreen.kt")
         val scene = settings
             .substringAfter("private fun ThemePreviewScene")
-            .substringBefore("private val DEFAULT_UPDATE_CDN_BASES")
+            .substringBefore("/**\n * 主题配色选择：")
 
         assertTrue("选中的主题预览应使用黄色描边", scene.contains("selected -> colors.actionFill"))
         assertFalse("选中的主题预览不再使用墨色描边", scene.contains("selected -> colors.ink"))

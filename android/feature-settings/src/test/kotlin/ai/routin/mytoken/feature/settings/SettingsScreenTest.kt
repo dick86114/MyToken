@@ -59,6 +59,7 @@ class SettingsScreenTest {
         logExportState: LogExportUiState = LogExportUiState.Idle,
         onExportLogs: () -> Unit = {},
         onShareLogs: () -> Unit = {},
+        onOpenThemeSettings: () -> Unit = {},
         drawerMode: Boolean = false,
         onClose: (() -> Unit)? = null,
     ) {
@@ -79,17 +80,12 @@ class SettingsScreenTest {
             ),
         )
         composeRule.setContent {
-            var themeMode by remember { mutableStateOf(displayStore.state.value.themeMode) }
-            var themeFamily by remember { mutableStateOf(displayStore.state.value.themeFamily) }
             MaterialTheme {
                 SettingsScreen(
                     state = SettingsUiState(
                         isLoading = false,
                         refresh = refreshStore.state.value,
-                        display = displayStore.state.value.copy(
-                            themeMode = themeMode,
-                            themeFamily = themeFamily,
-                        ),
+                        display = displayStore.state.value,
                         update = UpdateSettings(
                             mirrorBase = mirrorBase,
                             githubTokenMask = tokenMask,
@@ -100,14 +96,7 @@ class SettingsScreenTest {
                     releaseHistoryState = releaseHistoryState,
                     onOpenAppRefreshChange = { refreshStore.state.value = refreshStore.state.value.copy(openAppRefresh = it) },
                     onRetryOnFailureChange = { refreshStore.state.value = refreshStore.state.value.copy(retryOnFailure = it) },
-                    onThemeModeChange = {
-                        themeMode = it
-                        displayStore.state.value = displayStore.state.value.copy(themeMode = it)
-                    },
-                    onThemeFamilyChange = {
-                        themeFamily = it
-                        displayStore.state.value = displayStore.state.value.copy(themeFamily = it)
-                    },
+                    onOpenThemeSettings = onOpenThemeSettings,
                     onOpenTransfer = onOpenTransfer,
                     onOpenInstallPermissionSettings = onOpenInstallPermissionSettings,
                     onCheckForUpdates = onCheckForUpdates,
@@ -175,47 +164,12 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun themeSelectorUsesThreePreviewTilesInOneRow() {
-        setContent()
+    fun themeSettingsEntryOpensDedicatedPage() {
+        var opened = 0
+        setContent(onOpenThemeSettings = { opened++ })
 
-        val tags = listOf("theme_option_SYSTEM", "theme_option_LIGHT", "theme_option_DARK")
-        val tops = tags.map { tag ->
-            composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot().top.value
-        }
-        assertEquals("三个主题选项应在同一行", 1, tops.distinct().size)
-        tags.forEach { tag ->
-            composeRule.onNodeWithTag(tag).assertIsDisplayed()
-            composeRule.onNodeWithTag(
-                tag.replace("theme_option_", "theme_scene_"),
-                useUnmergedTree = true,
-            ).assertIsDisplayed()
-        }
-        composeRule.onNodeWithTag("theme_option_SYSTEM").assertIsSelected()
-        composeRule.onNodeWithTag("theme_option_DARK").performClick().assertIsSelected()
-        composeRule.onNodeWithTag("theme_option_SYSTEM").assertIsNotSelected()
-    }
-
-    @Test
-    fun themeFamilySelectorShowsSixFamiliesAndPersistsSelection() {
-        setContent()
-
-        MyTokenThemeFamily.entries.forEach { family ->
-            composeRule.onNodeWithTag("settings_list")
-                .performScrollToNode(hasTestTag("theme_family_${family.name}"))
-            composeRule.onNodeWithTag("theme_family_${family.name}").assertIsDisplayed()
-            composeRule.onNodeWithTag(
-                "theme_family_swatch_${family.name}",
-                useUnmergedTree = true,
-            ).assertIsDisplayed()
-        }
-
-        composeRule.onNodeWithTag("settings_list")
-            .performScrollToNode(hasTestTag("theme_family_FJORD"))
-        composeRule.onNodeWithTag("theme_family_FJORD").performClick().assertIsSelected()
-        composeRule.waitUntil(5_000) {
-            displayStore.state.value.themeFamily == MyTokenThemeFamily.FJORD
-        }
-        assertEquals(MyTokenThemeFamily.FJORD, displayStore.state.value.themeFamily)
+        composeRule.onNodeWithTag("settings_theme_settings").performClick()
+        assertEquals(1, opened)
     }
 
     @Test
@@ -253,8 +207,7 @@ class SettingsScreenTest {
                         appVersion = "0.1.0",
                         onOpenAppRefreshChange = {},
                         onRetryOnFailureChange = {},
-                        onThemeModeChange = {},
-                        onOpenTransfer = {},
+                                                onOpenTransfer = {},
                         drawerMode = true,
                         onClose = {},
                     )
