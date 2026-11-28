@@ -1,5 +1,6 @@
 package ai.routin.mytoken.feature.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,6 +74,8 @@ import ai.routin.mytoken.core.ui.MyTokenLayoutMode
 import ai.routin.mytoken.core.ui.MyTokenButton
 import ai.routin.mytoken.core.ui.MyTokenButtonTone
 import ai.routin.mytoken.core.ui.MyTokenBrandMark
+import ai.routin.mytoken.core.ui.MyTokenDecoration
+import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import ai.routin.mytoken.core.ui.MyTokenReportBodyShape
 import ai.routin.mytoken.core.ui.MyTokenReportTicketShape
 import ai.routin.mytoken.core.ui.MyTokenRadius
@@ -131,7 +134,9 @@ fun SettingsScreen(
     releaseHistoryState: AppReleaseHistoryUiState = AppReleaseHistoryUiState.Idle,
     onOpenAppRefreshChange: (Boolean) -> Unit,
     onRetryOnFailureChange: (Boolean) -> Unit,
-    onOpenThemeSettings: () -> Unit = {},
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
+    onThemeFamilyChange: (MyTokenThemeFamily) -> Unit = {},
+    onDecorationChange: (MyTokenDecoration) -> Unit = {},
     onOpenTransfer: () -> Unit,
     onCredentialFailureAlertsChange: (Boolean) -> Unit = {},
     onNotificationsEnabledChange: (Boolean) -> Unit = {},
@@ -155,6 +160,9 @@ fun SettingsScreen(
     drawerMode: Boolean = false,
     onClose: (() -> Unit)? = null,
 ) {
+    var themeSettingsOpen by rememberSaveable { mutableStateOf(false) }
+    // 主题设置是设置面板内的下级页：系统返回先回到设置主列表。
+    BackHandler(enabled = themeSettingsOpen) { themeSettingsOpen = false }
     var showReleaseHistory by remember { mutableStateOf(false) }
     var showUpdateSettings by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
@@ -245,6 +253,17 @@ fun SettingsScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
+        if (themeSettingsOpen) {
+            ThemeSettingsPane(
+                display = state.display,
+                drawerMode = drawerMode,
+                onBack = { themeSettingsOpen = false },
+                onClose = onClose,
+                onThemeModeChange = onThemeModeChange,
+                onThemeFamilyChange = onThemeFamilyChange,
+                onDecorationChange = onDecorationChange,
+            )
+        } else {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             modifier = Modifier
@@ -282,7 +301,7 @@ fun SettingsScreen(
                         supportingText = themeSettingsSummary(state.display),
                         iconTint = MyTokenThemeTokens.colors.actionFill,
                         iconSize = 22.dp,
-                        onClick = onOpenThemeSettings,
+                        onClick = { themeSettingsOpen = true },
                         modifier = Modifier.testTag("settings_theme_settings"),
                         trailing = {
                             Icon(
@@ -502,6 +521,7 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
         }
         }
     }

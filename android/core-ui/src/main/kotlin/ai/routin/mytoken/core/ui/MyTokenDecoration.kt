@@ -18,26 +18,26 @@ enum class MyTokenDecoration(
     ),
     GUILLOCHE(
         storageValue = "guilloche",
-        shortLabel = "A 精密票券",
-        displayName = "A · 精密票券蚀刻",
+        shortLabel = "精密票券",
+        displayName = "精密票券蚀刻",
         note = "表盘同心轨线 + 底部游标刻度 + 虚线齿孔接缝，零模糊高性能，把「凭证券」质感做实。",
     ),
     AURORA(
         storageValue = "aurora",
-        shortLabel = "B 极光柔雾",
-        displayName = "B · 极光柔雾光晕",
+        shortLabel = "极光柔雾",
+        displayName = "极光柔雾光晕",
         note = "双层纯矢量径向柔光 + 右侧渐隐微点阵，左侧文字区 0 干扰，轻盈呼吸感。",
     ),
     FACET(
         storageValue = "facet",
-        shortLabel = "C 几何切面",
-        displayName = "C · 建筑几何切面",
+        shortLabel = "几何切面",
+        displayName = "建筑几何切面",
         note = "118° 半透明光面切割 + 右下角大号 MT 暗纹线标 + 仪器角标，硬朗极客硬件风。",
     ),
     CONTOUR(
         storageValue = "contour",
-        shortLabel = "D 脉动波纹",
-        displayName = "D · 脉动等高波纹",
+        shortLabel = "脉动波纹",
+        displayName = "脉动等高波纹",
         note = "三条层叠遥测等高线 + 波峰脉冲锚点 + 轻量化状态微标，体现配额实时流动感。",
     );
 

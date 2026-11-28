@@ -372,6 +372,33 @@ class WideHomeScreenTest {
             (ticket.top.value + ticket.bottom.value) / 2f,
             2f,
         )
+        // 收合报告胶囊与右侧停靠的密度开关同高、同圆角、垂直居中。
+        val pill = composeRule.onNodeWithTag(
+            "home_wide_collapsed_pill",
+            useUnmergedTree = true,
+        ).getUnclippedBoundsInRoot()
+        val pinnedToggle = composeRule.onNodeWithTag("usage_density_toggle_pinned")
+            .getUnclippedBoundsInRoot()
+        assertEquals("收合报告胶囊应与密度开关同高", pill.bottom - pill.top, pinnedToggle.bottom - pinnedToggle.top)
+        assertEquals(32.dp, pill.bottom - pill.top)
+        assertEquals(32.dp, pinnedToggle.bottom - pinnedToggle.top)
+        assertEquals(
+            "收合报告胶囊与密度开关应垂直居中对齐",
+            (pill.top.value + pill.bottom.value) / 2f,
+            (pinnedToggle.top.value + pinnedToggle.bottom.value) / 2f,
+            1f,
+        )
+        // 收合状态保留一行控制条高度（48dp），与顶部琥珀条一致。
+        val controls = composeRule.onNodeWithTag(
+            "home_wide_report_controls",
+            useUnmergedTree = true,
+        ).getUnclippedBoundsInRoot()
+        assertEquals(
+            "收合报告行应与密度控制条同高",
+            ticket.bottom - ticket.top,
+            controls.bottom - controls.top,
+        )
+        assertEquals(48.dp, ticket.bottom - ticket.top)
         // 顶部只保留一条不透明琥珀 app bar：从窗口最顶部（状态栏）开始，只包住报告行。
         // 不再有 200dp 前景渐变盖层，琥珀→画布渐变由整窗背景在卡片背后承担。
         val appBar = composeRule.onNodeWithTag(

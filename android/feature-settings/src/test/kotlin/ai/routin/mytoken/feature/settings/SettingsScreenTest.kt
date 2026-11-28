@@ -59,7 +59,6 @@ class SettingsScreenTest {
         logExportState: LogExportUiState = LogExportUiState.Idle,
         onExportLogs: () -> Unit = {},
         onShareLogs: () -> Unit = {},
-        onOpenThemeSettings: () -> Unit = {},
         drawerMode: Boolean = false,
         onClose: (() -> Unit)? = null,
     ) {
@@ -96,7 +95,9 @@ class SettingsScreenTest {
                     releaseHistoryState = releaseHistoryState,
                     onOpenAppRefreshChange = { refreshStore.state.value = refreshStore.state.value.copy(openAppRefresh = it) },
                     onRetryOnFailureChange = { refreshStore.state.value = refreshStore.state.value.copy(retryOnFailure = it) },
-                    onOpenThemeSettings = onOpenThemeSettings,
+                    onThemeModeChange = { displayStore.state.value = displayStore.state.value.copy(themeMode = it) },
+                    onThemeFamilyChange = { displayStore.state.value = displayStore.state.value.copy(themeFamily = it) },
+                    onDecorationChange = { displayStore.state.value = displayStore.state.value.copy(decoration = it) },
                     onOpenTransfer = onOpenTransfer,
                     onOpenInstallPermissionSettings = onOpenInstallPermissionSettings,
                     onCheckForUpdates = onCheckForUpdates,
@@ -164,12 +165,16 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun themeSettingsEntryOpensDedicatedPage() {
-        var opened = 0
-        setContent(onOpenThemeSettings = { opened++ })
+    fun themeSettingsOpensInsideSettingsAndBackReturns() {
+        setContent()
 
         composeRule.onNodeWithTag("settings_theme_settings").performClick()
-        assertEquals(1, opened)
+        composeRule.onNodeWithTag("theme_settings_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("theme_settings_back").performClick()
+        composeRule.onNodeWithTag("settings_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("theme_settings_header").assertDoesNotExist()
     }
 
     @Test

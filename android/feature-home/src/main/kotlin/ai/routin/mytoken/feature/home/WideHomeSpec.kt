@@ -34,8 +34,23 @@ internal object WideHomeSpec {
     val normalReportHeight = 80.dp
     val alertReportHeight = 110.dp
 
-    /** 报告下方的密度/操作条高度；密度开关始终横排右对齐。 */
-    val reportControlsHeight = 44.dp
+    /** 收合后的报告条高度；与左轨 logo 行保持一致。 */
+    val headerBarHeight = 48.dp
+
+    /**
+     * 报告下方的密度/操作条高度；密度开关始终横排右对齐。
+     * 与收合报告条同高，上滑收合时密度条正好填满顶部琥珀条，两行上下沿齐平。
+     */
+    val reportControlsHeight = headerBarHeight
+
+    /** 密度开关轨道宽度；收合报告条在右侧为它预留同样的空间。 */
+    val densitySwitchWidth = 74.dp
+
+    /** 密度开关轨道高度；收合报告胶囊与其同高，默认圆角取高度的一半。 */
+    val densitySwitchHeight = 32.dp
+
+    /** 收合后的报告胶囊高度：与右侧密度开关完全一致。 */
+    val collapsedTicketHeight = densitySwitchHeight
 
     fun railWidth(layoutMode: MyTokenLayoutMode): Dp =
         if (layoutMode == MyTokenLayoutMode.Expanded) railWidthExpanded else railWidthMedium

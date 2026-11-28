@@ -70,8 +70,14 @@ class WideHomeSpecTest {
     }
 
     @Test
-    fun 报告控制条高度为四十四() {
-        assertEquals(44.dp, WideHomeSpec.reportControlsHeight)
+    fun 报告控制条与收合报告条同高() {
+        assertEquals(48.dp, WideHomeSpec.headerBarHeight)
+        assertEquals(48.dp, WideHomeSpec.reportControlsHeight)
+        assertEquals(WideHomeSpec.headerBarHeight, WideHomeSpec.reportControlsHeight)
+        // 收合报告胶囊与右侧密度开关同高，圆角都取高度一半（16dp）。
+        assertEquals(32.dp, WideHomeSpec.densitySwitchHeight)
+        assertEquals(WideHomeSpec.densitySwitchHeight, WideHomeSpec.collapsedTicketHeight)
+        assertEquals(16.dp, WideHomeSpec.collapsedTicketHeight / 2)
     }
 
     @Test

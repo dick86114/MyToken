@@ -9,19 +9,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** 独立主题设置页：外观、六套配色、五种报告装饰。 */
+/** 设置面板内的主题设置下级页：外观、六套配色（三列）、五种装饰（两列）。 */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h1100dp")
 class ThemeSettingsScreenTest {
@@ -32,14 +34,18 @@ class ThemeSettingsScreenTest {
     private fun setContent(
         initial: DisplaySettings = DisplaySettings(),
         onBack: () -> Unit = {},
+        onClose: (() -> Unit)? = null,
+        drawerMode: Boolean = false,
         onDisplayChange: (DisplaySettings) -> Unit = {},
     ) {
         composeRule.setContent {
             var display by remember { mutableStateOf(initial) }
             MyTokenTheme {
-                ThemeSettingsScreen(
+                ThemeSettingsPane(
                     display = display,
+                    drawerMode = drawerMode,
                     onBack = onBack,
+                    onClose = onClose,
                     onThemeModeChange = {
                         display = display.copy(themeMode = it)
                         onDisplayChange(display)
@@ -89,6 +95,28 @@ class ThemeSettingsScreenTest {
     }
 
     @Test
+    fun themeColorsUseThreeColumnsAndDecorationsUseTwo() {
+        setContent()
+
+        val amber = composeRule.onNodeWithTag("theme_family_AMBER").getUnclippedBoundsInRoot()
+        val obsidian = composeRule.onNodeWithTag("theme_family_OBSIDIAN").getUnclippedBoundsInRoot()
+        val fjord = composeRule.onNodeWithTag("theme_family_FJORD").getUnclippedBoundsInRoot()
+        val celadon = composeRule.onNodeWithTag("theme_family_CELADON").getUnclippedBoundsInRoot()
+        assertEquals("主题配色第一行应有三列", amber.top.value, obsidian.top.value, 1f)
+        assertEquals("主题配色第一行应有三列", amber.top.value, fjord.top.value, 1f)
+        assertTrue("第四个主题应换到第二行", celadon.top.value > amber.bottom.value)
+
+        composeRule.onNodeWithTag("theme_settings_list")
+            .performScrollToNode(hasTestTag("decoration_option_contour"))
+        val none = composeRule.onNodeWithTag("decoration_option_none").getUnclippedBoundsInRoot()
+        val guilloche = composeRule.onNodeWithTag("decoration_option_guilloche")
+            .getUnclippedBoundsInRoot()
+        val aurora = composeRule.onNodeWithTag("decoration_option_aurora").getUnclippedBoundsInRoot()
+        assertEquals("报告装饰第一行应有两列", none.top.value, guilloche.top.value, 1f)
+        assertTrue("第三个装饰应换到第二行", aurora.top.value > none.bottom.value)
+    }
+
+    @Test
     fun selectionsUpdateStateImmediately() {
         var latest = DisplaySettings()
         setContent(onDisplayChange = { latest = it })
@@ -114,5 +142,14 @@ class ThemeSettingsScreenTest {
 
         composeRule.onNodeWithTag("theme_settings_back").performClick()
         assertEquals(1, backs)
+    }
+
+    @Test
+    fun drawerModeKeepsCloseAction() {
+        var closes = 0
+        setContent(drawerMode = true, onClose = { closes++ })
+
+        composeRule.onNodeWithTag("settings_close", useUnmergedTree = true).performClick()
+        assertEquals(1, closes)
     }
 }

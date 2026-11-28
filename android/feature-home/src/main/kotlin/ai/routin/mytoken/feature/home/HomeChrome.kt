@@ -731,8 +731,8 @@ internal enum class DensitySwitchOrientation { Horizontal, Vertical }
 
 /** 设计稿 §5：32dp 轨道 + 34×28dp 按钮，选中块随分页进度滑动。 */
 private object DensitySwitchSpec {
-    val trackWidth = 74.dp
-    val trackHeight = 32.dp
+    val trackWidth = WideHomeSpec.densitySwitchWidth
+    val trackHeight = WideHomeSpec.densitySwitchHeight
     val verticalTrackWidth = 32.dp
     val verticalTrackHeight = 74.dp
     val trackRadius = 16.dp
@@ -753,6 +753,7 @@ internal fun DensityModeSwitch(
     progress: () -> Float,
     modifier: Modifier = Modifier,
     orientation: DensitySwitchOrientation = DensitySwitchOrientation.Horizontal,
+    trackTestTag: String = "usage_density_toggle",
 ) {
     val compact = density.isCompact()
     val colors = MyTokenThemeTokens.colors
@@ -793,7 +794,7 @@ internal fun DensityModeSwitch(
             .clip(RoundedCornerShape(DensitySwitchSpec.trackRadius))
             // 轨道用卡片 surface：浅色白底、深色卡片深色，和页面协调。
             .background(colors.surface)
-            .testTag("usage_density_toggle"),
+            .testTag(trackTestTag),
     ) {
         Box(
             modifier = Modifier

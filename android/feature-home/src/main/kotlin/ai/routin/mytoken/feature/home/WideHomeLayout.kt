@@ -23,6 +23,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -185,10 +186,10 @@ internal fun WideHomeScreen(
     val systemBarEndDp = with(density) {
         systemBars.getRight(density, layoutDirection).toDp()
     }
-    // 收合头部只有顶部一条不透明琥珀 app bar（状态栏 + 48dp 报告行）；
+    // 收合头部只有顶部一条不透明琥珀 app bar（状态栏 + 报告行）；
     // 其下的琥珀→画布渐变放在整窗背景里、位于卡片背后，一直铺到导航栏上方，
     // 按当前窗口可用高度计算终点，不再使用固定 200dp 的半屏渐变。
-    val headerBarHeight = 48.dp
+    val headerBarHeight = WideHomeSpec.headerBarHeight
 
     val pagerState = rememberPagerState(
         initialPage = if (usageCardDensity == UsageCardDensity.COMPACT) 0 else 1,
@@ -369,6 +370,10 @@ internal fun WideHomeScreen(
         }
     }
     val collapseProgress: () -> Float = { collapseProgressState.value }
+    // 收合到一半后密度开关停靠进顶部琥珀条；滚动时只在越过阈值时重组一次。
+    val pinnedDensityVisible by remember {
+        derivedStateOf { collapseProgress() > 0.55f }
+    }
 
     // 全窗背景：顶部（状态栏 + 报告行）整块不透明主题实色，向下使用 washBg 渐变到画布色。
     // 预渲染成整窗位图，滚动时只贴一张图，不逐帧新建 shader。
@@ -774,6 +779,7 @@ internal fun WideHomeScreen(
                                         density = usageCardDensity,
                                         onToggleDensity = ::toggleDensity,
                                         densityProgress = densityProgress,
+                                        showDensitySwitch = !pinnedDensityVisible,
                                     )
                                 }
                             }
@@ -801,10 +807,31 @@ internal fun WideHomeScreen(
                     .fillMaxWidth()
                     .height(headerBarHeight)
                     .graphicsLayer {
-                        alpha = ((collapseProgress() - 0.45f) / 0.55f).coerceIn(0f, 1f)
+                        // 在密度控制条仍位于顶部琥珀条内时就完成淡入，
+                        // 让收合报告条与右侧密度开关同排时都是清晰可读的状态。
+                        alpha = ((collapseProgress() - 0.35f) / 0.35f).coerceIn(0f, 1f)
                     }
                     .testTag("home_wide_collapsed_ticket"),
             )
+            // 收合后密度开关停靠在顶部琥珀条右侧，与左侧报告胶囊同高、同圆角、垂直居中；
+            // 未收合时仍使用报告下方的控制条，避免两套控件同时可点。
+            if (pinnedDensityVisible) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = systemBarTopDp, end = systemBarEndDp + 16.dp)
+                        .height(headerBarHeight)
+                        .testTag("home_wide_pinned_density"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DensityModeSwitch(
+                        density = usageCardDensity,
+                        onToggle = ::toggleDensity,
+                        progress = densityProgress,
+                        trackTestTag = "usage_density_toggle_pinned",
+                    )
+                }
+            }
             // 底部导航栏/手势条区域保持画布色，收合时也不跟着变琥珀。
             Box(
                 modifier = Modifier
@@ -995,6 +1022,7 @@ private fun WideReportHeader(
     density: UsageCardDensity,
     onToggleDensity: () -> Unit,
     densityProgress: () -> Float,
+    showDensitySwitch: Boolean,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         WideHomeHealthReport(
@@ -1007,15 +1035,19 @@ private fun WideReportHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(WideHomeSpec.reportControlsHeight),
+                .height(WideHomeSpec.reportControlsHeight)
+                .testTag("home_wide_report_controls"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End,
         ) {
-            DensityModeSwitch(
-                density = density,
-                onToggle = onToggleDensity,
-                progress = densityProgress,
-            )
+            // 停靠开关出现后，原控制条只保留占位高度，避免同屏出现两个开关。
+            if (showDensitySwitch) {
+                DensityModeSwitch(
+                    density = density,
+                    onToggle = onToggleDensity,
+                    progress = densityProgress,
+                )
+            }
         }
     }
 }
@@ -1032,49 +1064,66 @@ private fun WideCollapsedReportTicket(
 ) {
     val colors = MyTokenThemeTokens.colors
     val palette = MyTokenThemeTokens.palette
+    val pillShape = RoundedCornerShape(WideHomeSpec.collapsedTicketHeight / 2)
     Row(
         modifier = modifier.padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = "$headlineCount 个凭证",
-            style = MyTokenType.label,
-            fontWeight = FontWeight.SemiBold,
-            color = palette.ink,
-            maxLines = 1,
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = tail,
-            style = MyTokenType.caption,
-            fontWeight = FontWeight.Medium,
-            color = severityAccent(
-                tone,
-                palette.sub,
-                colors.reportNavCritical,
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        // 复用手机竖屏收合报告的告警 logo 呈现：告警凭证对应供应商的图标（去重、最多 4 个）。
-        alertProviders.forEachIndexed { index, provider ->
-            Spacer(modifier = Modifier.width(5.dp))
-            ProviderLogoPlate(
-                painter = painterResource(ProviderCatalog.logoRes(provider)),
-                contentDescription = null,
-                size = 20.dp,
-                shape = RoundedCornerShape(6.dp),
-                contentPadding = 2.dp,
-                modifier = Modifier.testTag("home_wide_alert_logo_$index"),
+        // 报告胶囊与右侧密度开关同高（32dp）、同圆角（16dp），
+        // 两者在同一行内垂直居中，收合后上下沿齐平。
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(WideHomeSpec.collapsedTicketHeight)
+                .clip(pillShape)
+                .background(palette.collapsedPillBg)
+                .border(width = 1.dp, color = palette.decStroke, shape = pillShape)
+                .padding(horizontal = 12.dp)
+                .testTag("home_wide_collapsed_pill"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$headlineCount 个凭证",
+                style = MyTokenType.label,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.ink,
+                maxLines = 1,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = tail,
+                style = MyTokenType.caption,
+                fontWeight = FontWeight.Medium,
+                color = severityAccent(
+                    tone,
+                    palette.sub,
+                    colors.reportNavCritical,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // 复用手机竖屏收合报告的告警 logo 呈现：告警凭证对应供应商的图标（去重、最多 4 个）。
+            alertProviders.forEachIndexed { index, provider ->
+                Spacer(modifier = Modifier.width(5.dp))
+                ProviderLogoPlate(
+                    painter = painterResource(ProviderCatalog.logoRes(provider)),
+                    contentDescription = null,
+                    size = 20.dp,
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = 2.dp,
+                    modifier = Modifier.testTag("home_wide_alert_logo_$index"),
+                )
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = "最近同步 ${reportSyncLabel(syncText)}",
+                style = MyTokenType.caption,
+                color = palette.sub,
+                maxLines = 1,
             )
         }
-        Spacer(modifier = Modifier.weight(1f))
-        Text(
-            text = "最近同步 ${reportSyncLabel(syncText)}",
-            style = MyTokenType.caption,
-            color = palette.sub,
-            maxLines = 1,
-        )
+        // 右侧给固定在琥珀条内的密度开关留出同样的宽度，8dp 间距与票面胶囊分隔。
+        Spacer(modifier = Modifier.width(WideHomeSpec.densitySwitchWidth + 8.dp))
     }
 }
 

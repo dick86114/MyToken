@@ -20,10 +20,25 @@ class MyTokenDecorationTest {
             assertTrue(decoration.note.isNotBlank())
         }
         assertEquals("现行纯色", MyTokenDecoration.NONE.displayName)
-        assertEquals("A · 精密票券蚀刻", MyTokenDecoration.GUILLOCHE.displayName)
-        assertEquals("B · 极光柔雾光晕", MyTokenDecoration.AURORA.displayName)
-        assertEquals("C · 建筑几何切面", MyTokenDecoration.FACET.displayName)
-        assertEquals("D · 脉动等高波纹", MyTokenDecoration.CONTOUR.displayName)
+        assertEquals("精密票券蚀刻", MyTokenDecoration.GUILLOCHE.displayName)
+        assertEquals("极光柔雾光晕", MyTokenDecoration.AURORA.displayName)
+        assertEquals("建筑几何切面", MyTokenDecoration.FACET.displayName)
+        assertEquals("脉动等高波纹", MyTokenDecoration.CONTOUR.displayName)
+        // 主题设置里只保留名称，不再带 A/B/C/D 方案字母。
+        MyTokenDecoration.entries.forEach { decoration ->
+            assertTrue(
+                "装饰名称不应带方案字母：${decoration.displayName}",
+                !decoration.displayName.contains("A ·") &&
+                    !decoration.displayName.contains("B ·") &&
+                    !decoration.displayName.contains("C ·") &&
+                    !decoration.displayName.contains("D ·"),
+            )
+            val first = decoration.shortLabel.first()
+            assertTrue(
+                "摘要名称不应带方案字母：${decoration.shortLabel}",
+                first !in 'A'..'Z' && first !in 'a'..'z',
+            )
+        }
     }
 
     @Test
