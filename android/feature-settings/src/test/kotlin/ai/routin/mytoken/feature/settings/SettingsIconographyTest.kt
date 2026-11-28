@@ -77,11 +77,11 @@ class SettingsIconographyTest {
             profile.contains(".background(colors.ticketStubSurface, MyTokenReportBodyShape)"),
         )
         assertTrue(
-            "黄色票面承载 Logo 与名称",
-            profile.contains(".background(colors.reportTicket, MyTokenReportTicketShape)"),
+            "票头使用当前主题的 ticker 渐变",
+            profile.contains(".background(palette.headerBrush, MyTokenReportTicketShape)"),
         )
-        assertTrue("铭牌 Logo 固定使用黑色版本", profile.contains("darkTheme = false"))
-        assertTrue("铭牌名称必须固定为黑色", profile.contains("color = colors.reportTicketInk"))
+        assertTrue("铭牌 Logo 按主题票头明暗反色", profile.contains("darkTheme = palette.lightInk"))
+        assertTrue("铭牌名称使用主题票头墨色", profile.contains("color = palette.ink"))
         assertTrue("黑色部分显示版本号", profile.contains("text = \"v\$appVersion\""))
         assertTrue("版本号使用票根反色墨水", profile.contains("color = colors.ticketStubInk"))
         assertFalse("铭牌不再使用整块黄底", profile.contains("colors.actionFill"))

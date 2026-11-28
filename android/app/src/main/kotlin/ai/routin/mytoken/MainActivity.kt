@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import ai.routin.mytoken.core.ui.MyTokenTheme
+import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import ai.routin.mytoken.feature.settings.AppThemeMode
 import ai.routin.mytoken.feature.settings.DisplaySettings
 import androidx.compose.runtime.MutableState
@@ -36,6 +37,9 @@ class MainActivity : ComponentActivity() {
     private val pendingCredentialId = mutableStateOf<UUID?>(null)
     private val debugForceUpdate = mutableStateOf(false)
     private val debugSuppressUpdate = mutableStateOf(false)
+    /** 仅 debug 包使用：截图/验收时通过 adb extra 临时覆盖外观与主题配色。 */
+    private val debugThemeMode = mutableStateOf<AppThemeMode?>(null)
+    private val debugThemeFamily = mutableStateOf<MyTokenThemeFamily?>(null)
 
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* silent: status is visible in Settings */ }
@@ -65,6 +69,8 @@ class MainActivity : ComponentActivity() {
         pendingCredentialId.value = intent?.getStringExtra(EXTRA_CREDENTIAL_ID)?.let(UUID::fromString)
         debugForceUpdate.value = readDebugForceUpdate(intent)
         debugSuppressUpdate.value = readDebugSuppressUpdate(intent)
+        debugThemeMode.value = readDebugThemeMode(intent)
+        debugThemeFamily.value = readDebugThemeFamily(intent)
         val appVersion = try {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0"
         } catch (_: Exception) {
@@ -73,7 +79,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val displaySettings by graph.displaySettingsStore.settings
                 .collectAsState(initial = DisplaySettings())
-            val darkTheme = when (displaySettings.themeMode) {
+            val themeMode = debugThemeMode.value ?: displaySettings.themeMode
+            val themeFamily = debugThemeFamily.value ?: displaySettings.themeFamily
+            val darkTheme = when (themeMode) {
                 AppThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
                 AppThemeMode.LIGHT -> false
                 AppThemeMode.DARK -> true
@@ -83,7 +91,7 @@ class MainActivity : ComponentActivity() {
                 WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
                 WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !darkTheme
             }
-            MyTokenTheme(darkTheme = darkTheme) {
+            MyTokenTheme(darkTheme = darkTheme, themeFamily = themeFamily) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     MyTokenApp(
                         graph = graph,
@@ -110,6 +118,8 @@ class MainActivity : ComponentActivity() {
         pendingCredentialId.value = intent.getStringExtra(EXTRA_CREDENTIAL_ID)?.let(UUID::fromString)
         debugForceUpdate.value = readDebugForceUpdate(intent)
         debugSuppressUpdate.value = readDebugSuppressUpdate(intent)
+        debugThemeMode.value = readDebugThemeMode(intent)
+        debugThemeFamily.value = readDebugThemeFamily(intent)
     }
 
     /** 只有 debuggable 包接受该 extra，release 包即使被传入也不会显示假更新。 */
@@ -123,10 +133,30 @@ class MainActivity : ComponentActivity() {
         return debuggable && intent?.getBooleanExtra(EXTRA_DEBUG_SUPPRESS_UPDATE, false) == true
     }
 
+    private fun readDebugThemeMode(intent: Intent?): AppThemeMode? {
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debuggable) return null
+        return when (intent?.getStringExtra(EXTRA_DEBUG_THEME_MODE)) {
+            "light" -> AppThemeMode.LIGHT
+            "dark" -> AppThemeMode.DARK
+            "system" -> AppThemeMode.SYSTEM
+            else -> null
+        }
+    }
+
+    private fun readDebugThemeFamily(intent: Intent?): MyTokenThemeFamily? {
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!debuggable) return null
+        val raw = intent?.getStringExtra(EXTRA_DEBUG_THEME_FAMILY)
+        return MyTokenThemeFamily.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+    }
+
     companion object {
         const val ACTION_OPEN_CREDENTIAL = "ai.routin.mytoken.action.OPEN_CREDENTIAL"
         const val EXTRA_CREDENTIAL_ID = "credentialId"
         const val EXTRA_DEBUG_FORCE_UPDATE = "debugForceUpdate"
         const val EXTRA_DEBUG_SUPPRESS_UPDATE = "debugSuppressUpdate"
+        const val EXTRA_DEBUG_THEME_MODE = "debugThemeMode"
+        const val EXTRA_DEBUG_THEME_FAMILY = "debugThemeFamily"
     }
 }

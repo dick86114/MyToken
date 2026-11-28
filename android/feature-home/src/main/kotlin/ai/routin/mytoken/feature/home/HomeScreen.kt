@@ -12,6 +12,7 @@ import ai.routin.mytoken.core.ui.MyTokenSize
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
 import ai.routin.mytoken.core.ui.MyTokenUpdateDialog
 import ai.routin.mytoken.core.ui.MyTokenType
+import ai.routin.mytoken.core.ui.findMyTokenActivity
 import ai.routin.mytoken.core.ui.rememberMyTokenMotionEnabled
 import ai.routin.mytoken.domain.model.ProviderId
 import ai.routin.mytoken.domain.model.UsageCardDensity
@@ -58,6 +59,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -79,8 +81,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -88,6 +90,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -95,6 +98,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import java.util.UUID
 import kotlin.math.min
 import kotlinx.coroutines.Job
@@ -136,6 +140,7 @@ fun HomeScreen(
     onDeleteCredential: (UUID) -> Unit = {},
 ) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     var selectedProvider by remember { mutableStateOf<ProviderId?>(null) }
     val allCards = remember(state.cards) {
         state.cards.filter { it.status != RefreshStatus.Disabled }
@@ -432,6 +437,34 @@ fun HomeScreen(
     }
     val collapseProgress: () -> Float = { collapseProgressState.value }
 
+    // 状态栏图标跟随顶部实际颜色：浅色票头用深色图标，深色票头反白。
+    val view = LocalView.current
+    val activity = remember(view) { view.context.findMyTokenActivity() }
+    LaunchedEffect(activity, view, palette, colors.canvas) {
+        val window = activity?.window ?: return@LaunchedEffect
+        snapshotFlow {
+            val progress = collapseProgress()
+            if (progress > 0.02f) {
+                palette.solid.luminance() > 0.5f
+            } else {
+                colors.canvas.luminance() > 0.5f
+            }
+        }
+            .distinctUntilChanged()
+            .collect { darkIcons ->
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = darkIcons
+            }
+    }
+    DisposableEffect(activity, view, colors.canvas) {
+        onDispose {
+            val window = activity?.window
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars =
+                    colors.canvas.luminance() > 0.5f
+            }
+        }
+    }
+
     // 手势拖动由 Pager 自然跟手；只有真正停稳后才把落点页同步回持久化的模式。
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
@@ -704,18 +737,13 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { rootHeightPx = it.height.toFloat() }
-                // 整页背景随收起进度从顶部黄色渐变到画布色；深色主题即黄到黑。
+                // 整页背景使用主题 washBg 的向下渐变，按收起进度淡入；深色即主题深色渐变。
                 .drawBehind {
-                    drawRect(
-                        Brush.verticalGradient(
-                            0f to lerp(
-                                colors.canvas,
-                                colors.reportTicket,
-                                collapseProgress(),
-                            ),
-                            1f to colors.canvas,
-                        ),
-                    )
+                    drawRect(colors.canvas)
+                    val progress = collapseProgress()
+                    if (progress > 0.001f) {
+                        drawRect(brush = palette.washBrush, alpha = progress)
+                    }
                 },
         ) {
             MyTokenAdaptiveContent(
@@ -817,25 +845,19 @@ fun HomeScreen(
                                         } else {
                                             0f
                                         }
-                                        val highlight = lerp(
-                                            colors.canvas,
-                                            colors.reportTicket,
-                                            collapseProgress(),
-                                        )
-                                        drawRect(
-                                            brush = Brush.verticalGradient(
-                                                0f to lerp(
-                                                    highlight,
-                                                    colors.canvas,
-                                                    startFraction,
+                                        // 先铺画布色再叠当前进度的同一条 washBg 切片：
+                                        // 与整页背景完全一致，同时保持不透明以挡住滚动到下方的卡片。
+                                        drawRect(colors.canvas)
+                                        val progress = collapseProgress()
+                                        if (progress > 0.001f) {
+                                            drawRect(
+                                                brush = palette.washGradient.verticalSlice(
+                                                    startFraction = startFraction,
+                                                    endFraction = endFraction,
                                                 ),
-                                                1f to lerp(
-                                                    highlight,
-                                                    colors.canvas,
-                                                    endFraction,
-                                                ),
-                                            ),
-                                        )
+                                                alpha = progress,
+                                            )
+                                        }
                                     }
                                     // 完全收起后不再绘制整块报告，深列表快速 fling 更轻。
                                     .drawWithContent {

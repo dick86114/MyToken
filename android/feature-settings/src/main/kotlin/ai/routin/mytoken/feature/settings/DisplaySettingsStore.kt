@@ -1,6 +1,7 @@
 package ai.routin.mytoken.feature.settings
 
 import android.content.Context
+import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import ai.routin.mytoken.domain.model.UsageCardDensity
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -16,6 +17,8 @@ enum class AppThemeMode { SYSTEM, LIGHT, DARK }
 /** Android-only home display preferences; none of these sync to the Mac. */
 data class DisplaySettings(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    /** 主题配色家族；默认琥珀，未设置过的旧版本保持原观感。 */
+    val themeFamily: MyTokenThemeFamily = MyTokenThemeFamily.default,
     val usageCardDensity: UsageCardDensity = UsageCardDensity.COMPACT,
     val showDisabledCredentials: Boolean = true,
     val defaultExpandGroups: Boolean = true,
@@ -27,6 +30,7 @@ data class DisplaySettings(
 interface DisplaySettingsStore {
     val settings: Flow<DisplaySettings>
     suspend fun setThemeMode(mode: AppThemeMode)
+    suspend fun setThemeFamily(family: MyTokenThemeFamily)
     suspend fun setUsageCardDensity(density: UsageCardDensity)
     suspend fun setShowDisabledCredentials(enabled: Boolean)
     suspend fun setDefaultExpandGroups(enabled: Boolean)
@@ -46,6 +50,7 @@ class DataStoreDisplaySettingsStore(private val context: Context) : DisplaySetti
             themeMode = prefs[THEME_MODE]?.let { stored ->
                 AppThemeMode.entries.firstOrNull { it.name == stored }
             } ?: AppThemeMode.SYSTEM,
+            themeFamily = MyTokenThemeFamily.fromStorage(prefs[THEME_FAMILY]),
             usageCardDensity = prefs[USAGE_CARD_DENSITY]?.let { stored ->
                 UsageCardDensity.entries.firstOrNull { it.name == stored }
             } ?: if (prefs.asMap().isEmpty()) UsageCardDensity.COMPACT else UsageCardDensity.FULL,
@@ -59,6 +64,9 @@ class DataStoreDisplaySettingsStore(private val context: Context) : DisplaySetti
 
     override suspend fun setThemeMode(mode: AppThemeMode) =
         edit { it[THEME_MODE] = mode.name }
+
+    override suspend fun setThemeFamily(family: MyTokenThemeFamily) =
+        edit { it[THEME_FAMILY] = family.name }
 
     override suspend fun setUsageCardDensity(density: UsageCardDensity) =
         edit { it[USAGE_CARD_DENSITY] = density.name }
@@ -84,6 +92,7 @@ class DataStoreDisplaySettingsStore(private val context: Context) : DisplaySetti
 
     private companion object {
         val THEME_MODE = stringPreferencesKey("themeMode")
+        val THEME_FAMILY = stringPreferencesKey("themeFamily")
         val USAGE_CARD_DENSITY = stringPreferencesKey("usageCardDensity")
         val SHOW_DISABLED = booleanPreferencesKey("showDisabledCredentials")
         val DEFAULT_EXPAND = booleanPreferencesKey("defaultExpandGroups")

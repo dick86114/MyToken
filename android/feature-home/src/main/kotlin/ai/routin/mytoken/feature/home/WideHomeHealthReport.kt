@@ -3,6 +3,8 @@ package ai.routin.mytoken.feature.home
 import ai.routin.mytoken.core.ui.MyTokenMotion
 import ai.routin.mytoken.core.ui.MyTokenReportBodyShape
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
+import ai.routin.mytoken.core.ui.MyTokenTicketDecoration
+import ai.routin.mytoken.core.ui.MyTokenTicketPerforation
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.core.ui.rememberMyTokenMotionEnabled
 import androidx.compose.animation.animateContentSize
@@ -156,6 +158,7 @@ private fun HorizontalReport(
                 total = total,
                 tones = tones,
                 dialDiameter = 72.dp,
+                perforation = MyTokenTicketPerforation.End,
                 modifier = Modifier
                     .width(headWidth)
                     .fillMaxHeight(),
@@ -236,6 +239,7 @@ private fun VerticalReport(
         tones = tones,
         dialDiameter = if (isNormal) 42.dp else 64.dp,
         compact = isNormal,
+        perforation = MyTokenTicketPerforation.Bottom,
         modifier = Modifier.fillMaxWidth(),
     )
     if (isNormal) {
@@ -294,7 +298,7 @@ private fun VerticalReport(
     }
 }
 
-/** 琥珀票头：数量 / 结论 / 表盘；内容与手机报告完全一致。 */
+/** 主题票头：数量 / 结论 / 表盘；内容与手机报告完全一致。 */
 @Composable
 private fun ReportTicketHead(
     headlineCount: Int,
@@ -305,47 +309,59 @@ private fun ReportTicketHead(
     dialDiameter: Dp,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    perforation: MyTokenTicketPerforation = MyTokenTicketPerforation.Bottom,
 ) {
-    val colors = MyTokenThemeTokens.colors
-    Row(
-        modifier = modifier
-            .background(colors.reportTicket)
-            .padding(horizontal = 16.dp, vertical = if (compact) 5.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val palette = MyTokenThemeTokens.palette
+    Box(
+        modifier = modifier.background(palette.headerBrush),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.Bottom) {
+        MyTokenTicketDecoration(
+            modifier = Modifier.matchParentSize(),
+            perforation = perforation,
+            dialEndPadding = dialDiameter / 2 + 16.dp,
+            showRuler = !compact,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = if (compact) 5.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = headlineCount.toString(),
+                        modifier = Modifier.testTag("report_attention_count"),
+                        style = if (compact) MyTokenType.section else MyTokenType.title,
+                        color = palette.ink,
+                    )
+                    Text(
+                        text = "个凭证",
+                        modifier = Modifier.padding(start = 4.dp, bottom = if (compact) 1.dp else 3.dp),
+                        style = if (compact) MyTokenType.caption else MyTokenType.label,
+                        fontWeight = FontWeight(550),
+                        color = palette.ink,
+                        maxLines = 1,
+                    )
+                }
                 Text(
-                    text = headlineCount.toString(),
-                    modifier = Modifier.testTag("report_attention_count"),
-                    style = if (compact) MyTokenType.section else MyTokenType.title,
-                    color = colors.reportTicketInk,
-                )
-                Text(
-                    text = "个凭证",
-                    modifier = Modifier.padding(start = 4.dp, bottom = if (compact) 1.dp else 3.dp),
-                    style = if (compact) MyTokenType.caption else MyTokenType.label,
-                    fontWeight = FontWeight(550),
-                    color = colors.reportTicketInk,
+                    text = tail,
+                    modifier = Modifier.testTag("report_tail"),
+                    style = if (compact) MyTokenType.caption else MyTokenType.section,
+                    fontWeight = if (compact) FontWeight.SemiBold else FontWeight.Normal,
+                    color = palette.ink,
                     maxLines = 1,
                 )
             }
-            Text(
-                text = tail,
-                modifier = Modifier.testTag("report_tail"),
-                style = if (compact) MyTokenType.caption else MyTokenType.section,
-                fontWeight = if (compact) FontWeight.SemiBold else FontWeight.Normal,
-                color = colors.reportTicketInk,
-                maxLines = 1,
+            ReportDial(
+                tones = tones,
+                normal = normal,
+                total = total,
+                diameter = dialDiameter,
+                showCaption = !compact,
             )
         }
-        ReportDial(
-            tones = tones,
-            normal = normal,
-            total = total,
-            diameter = dialDiameter,
-            showCaption = !compact,
-        )
     }
 }
 

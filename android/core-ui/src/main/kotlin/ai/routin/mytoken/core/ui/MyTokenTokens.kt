@@ -179,6 +179,10 @@ internal val MyTokenDarkColors = MyTokenColors(
 internal val LocalMyTokenColors: ProvidableCompositionLocal<MyTokenColors> =
     staticCompositionLocalOf { MyTokenLightColors }
 
+/** 当前主题配色的票面/渐变/强调 token；默认琥珀浅色，与旧观感一致。 */
+internal val LocalMyTokenThemePalette: ProvidableCompositionLocal<MyTokenThemePalette> =
+    staticCompositionLocalOf { MyTokenThemes.palette(MyTokenThemeFamily.default, darkTheme = false) }
+
 /**
  * 设置页主题预览卡的固定场景色：无论当前外观如何，预览卡都要展示
  * 浅色、深色和跟随系统的真实对比，因此不能取自当前主题。
@@ -202,4 +206,10 @@ object MyTokenThemeTokens {
         @Composable
         @ReadOnlyComposable
         get() = LocalMyTokenColors.current
+
+    /** 票头、滚动渐变、收合胶囊与强调色的主题 token。 */
+    val palette: MyTokenThemePalette
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalMyTokenThemePalette.current
 }

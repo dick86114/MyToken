@@ -53,14 +53,15 @@ class MyTokenComponentsTest {
     }
 
     @Test
-    fun switchUsesWhiteThumbInLightAndBlackInDark() {
+    fun switchUsesThemeAccentAndKeepsWhiteThumbInLightThemes() {
         val source = File(System.getProperty("user.dir"))
             .walkTopDown()
             .first { it.name == "Components.kt" }
             .readText()
 
-        assertTrue(source.contains("if (checked) colors.reportTicket else colors.track"))
-        assertTrue(source.contains("if (darkTheme) colors.reportTicketInk else colors.surface"))
+        assertTrue(source.contains("targetValue = if (checked) palette.accent else colors.track"))
+        assertTrue(source.contains("palette.dark -> palette.accentInk"))
+        assertTrue(source.contains("else -> colors.surface"))
     }
 
     @Test
@@ -87,7 +88,7 @@ class MyTokenComponentsTest {
     }
 
     @Test
-    fun primaryButtonUsesDarkInkOnAmberFill() {
+    fun primaryButtonUsesThemeAccentAndAccentInk() {
         val source = File(System.getProperty("user.dir"))
             .walkTopDown()
             .first { it.name == "Components.kt" }
@@ -95,7 +96,7 @@ class MyTokenComponentsTest {
 
         assertTrue(
             source.contains(
-                "MyTokenButtonTone.Primary -> ButtonToneColors(colors.actionFill, colors.reportTicketInk, colors.actionFill)",
+                "MyTokenButtonTone.Primary -> ButtonToneColors(palette.accent, palette.accentInk, palette.accent)",
             ),
         )
     }

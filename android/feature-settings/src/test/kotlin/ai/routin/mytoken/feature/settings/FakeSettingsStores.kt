@@ -1,5 +1,6 @@
 package ai.routin.mytoken.feature.settings
 
+import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import ai.routin.mytoken.domain.model.UsageCardDensity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,9 @@ class FakeDisplaySettingsStore(initial: DisplaySettings = DisplaySettings()) : D
 
     override suspend fun setThemeMode(mode: AppThemeMode) =
         state.update { it.copy(themeMode = mode) }
+
+    override suspend fun setThemeFamily(family: MyTokenThemeFamily) =
+        state.update { it.copy(themeFamily = family) }
 
     override suspend fun setUsageCardDensity(density: UsageCardDensity) =
         state.update { it.copy(usageCardDensity = density) }

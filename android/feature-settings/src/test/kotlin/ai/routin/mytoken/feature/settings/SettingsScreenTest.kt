@@ -1,5 +1,6 @@
 package ai.routin.mytoken.feature.settings
 
+import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
@@ -79,12 +80,16 @@ class SettingsScreenTest {
         )
         composeRule.setContent {
             var themeMode by remember { mutableStateOf(displayStore.state.value.themeMode) }
+            var themeFamily by remember { mutableStateOf(displayStore.state.value.themeFamily) }
             MaterialTheme {
                 SettingsScreen(
                     state = SettingsUiState(
                         isLoading = false,
                         refresh = refreshStore.state.value,
-                        display = displayStore.state.value.copy(themeMode = themeMode),
+                        display = displayStore.state.value.copy(
+                            themeMode = themeMode,
+                            themeFamily = themeFamily,
+                        ),
                         update = UpdateSettings(
                             mirrorBase = mirrorBase,
                             githubTokenMask = tokenMask,
@@ -98,6 +103,10 @@ class SettingsScreenTest {
                     onThemeModeChange = {
                         themeMode = it
                         displayStore.state.value = displayStore.state.value.copy(themeMode = it)
+                    },
+                    onThemeFamilyChange = {
+                        themeFamily = it
+                        displayStore.state.value = displayStore.state.value.copy(themeFamily = it)
                     },
                     onOpenTransfer = onOpenTransfer,
                     onOpenInstallPermissionSettings = onOpenInstallPermissionSettings,
@@ -187,6 +196,29 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun themeFamilySelectorShowsSixFamiliesAndPersistsSelection() {
+        setContent()
+
+        MyTokenThemeFamily.entries.forEach { family ->
+            composeRule.onNodeWithTag("settings_list")
+                .performScrollToNode(hasTestTag("theme_family_${family.name}"))
+            composeRule.onNodeWithTag("theme_family_${family.name}").assertIsDisplayed()
+            composeRule.onNodeWithTag(
+                "theme_family_swatch_${family.name}",
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        }
+
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("theme_family_FJORD"))
+        composeRule.onNodeWithTag("theme_family_FJORD").performClick().assertIsSelected()
+        composeRule.waitUntil(5_000) {
+            displayStore.state.value.themeFamily == MyTokenThemeFamily.FJORD
+        }
+        assertEquals(MyTokenThemeFamily.FJORD, displayStore.state.value.themeFamily)
+    }
+
+    @Test
     fun drawerShowsCloseButton() {
         var closed = 0
         setContent(drawerMode = true, onClose = { closed++ })
@@ -231,8 +263,12 @@ class SettingsScreenTest {
         }
 
         composeRule.onNodeWithTag("settings_close", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_theme_cell").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_refresh_cell").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_drawer_content")
+            .performScrollToNode(hasTestTag("settings_theme_cell"))
+        composeRule.onNodeWithTag("settings_theme_cell").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_drawer_content")
+            .performScrollToNode(hasTestTag("settings_refresh_cell"))
+        composeRule.onNodeWithTag("settings_refresh_cell").assertIsDisplayed()
         // 列表可滚动到底部的数据/关于分组，说明底部留白与手势区不遮挡内容。
         composeRule.onNodeWithTag("settings_drawer_content").performScrollToNode(hasText("关于"))
         composeRule.onNodeWithText("关于").assertIsDisplayed()
@@ -312,13 +348,7 @@ class SettingsScreenTest {
     fun settingsRowsAndSectionsUseDesignRhythm() {
         setContent()
 
-        // 设计稿为开关行补了说明文案；两行行高不再显得空旷。
-        composeRule.onNodeWithText("启动后立即拉取一次用量").assertIsDisplayed()
-        composeRule.onNodeWithText("网络波动时静默重试一次").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_list")
-            .performScrollToNode(hasText("Key 失效或权限不足时通知"))
-        composeRule.onNodeWithText("Key 失效或权限不足时通知").assertIsDisplayed()
-
+        // 先量首屏几何：滚到后续分组后，懒加载网格可能回收页头与资料卡。
         val header = composeRule.onNodeWithTag("settings_header").getUnclippedBoundsInRoot()
         val profile = composeRule.onNodeWithTag("settings_profile").getUnclippedBoundsInRoot()
         val headerGap = profile.top.value - header.bottom.value
@@ -327,6 +357,15 @@ class SettingsScreenTest {
         val appearance = composeRule.onNodeWithText("外观").getUnclippedBoundsInRoot()
         val groupGap = appearance.top.value - profile.bottom.value
         assertTrue("资料卡与首个分组间距应≤18dp，实际 ${groupGap}dp", groupGap <= 18f)
+
+        // 设计稿为开关行补了说明文案；两行行高不再显得空旷。
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasText("启动后立即拉取一次用量"))
+        composeRule.onNodeWithText("启动后立即拉取一次用量").assertIsDisplayed()
+        composeRule.onNodeWithText("网络波动时静默重试一次").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasText("Key 失效或权限不足时通知"))
+        composeRule.onNodeWithText("Key 失效或权限不足时通知").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("通知"))
         val refresh = composeRule.onNodeWithTag("settings_refresh_cell").getUnclippedBoundsInRoot()

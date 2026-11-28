@@ -336,6 +336,7 @@ fun MyTokenApp(
                         onOpenAppRefreshChange = settingsViewModel::setOpenAppRefresh,
                         onRetryOnFailureChange = settingsViewModel::setRetryOnFailure,
                         onThemeModeChange = settingsViewModel::setThemeMode,
+                        onThemeFamilyChange = settingsViewModel::setThemeFamily,
                         onOpenTransfer = { navigate(AppScreen.Transfer) },
                         onCredentialFailureAlertsChange = settingsViewModel::setCredentialFailureAlertsEnabled,
                         onNotificationsEnabledChange = settingsViewModel::setNotificationsEnabled,

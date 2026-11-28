@@ -1,5 +1,6 @@
 package ai.routin.mytoken.feature.settings
 
+import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import ai.routin.mytoken.domain.model.UsageCardDensity
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -20,8 +21,9 @@ class DataStoreDisplaySettingsStoreTest {
 
     @Test
     fun freshInstallDefaultsToCompactUpgradeUsersKeepFullAndDensityRoundTrips() = runTest {
-        // 全新安装：没有任何旧显示设置，默认简洁。
+        // 全新安装：没有任何旧显示设置，默认简洁；主题配色默认琥珀。
         assertEquals(UsageCardDensity.COMPACT, store.settings.first().usageCardDensity)
+        assertEquals(MyTokenThemeFamily.AMBER, store.settings.first().themeFamily)
 
         // 升级用户：已有其他显示设置但从未写过密度键，维持完整。
         store.setThemeMode(AppThemeMode.DARK)
@@ -30,5 +32,13 @@ class DataStoreDisplaySettingsStoreTest {
         // 用户显式选择后写回并持久化。
         store.setUsageCardDensity(UsageCardDensity.COMPACT)
         assertEquals(UsageCardDensity.COMPACT, store.settings.first().usageCardDensity)
+
+        // 主题配色同样持久化，重建 store 仍能读回。
+        store.setThemeFamily(MyTokenThemeFamily.IRIS)
+        assertEquals(MyTokenThemeFamily.IRIS, store.settings.first().themeFamily)
+        assertEquals(
+            MyTokenThemeFamily.IRIS,
+            DataStoreDisplaySettingsStore(context).settings.first().themeFamily,
+        )
     }
 }

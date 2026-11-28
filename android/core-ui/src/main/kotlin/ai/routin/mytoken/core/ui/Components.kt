@@ -61,6 +61,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -100,9 +101,10 @@ private data class ButtonToneColors(
 @Composable
 private fun buttonToneColors(tone: MyTokenButtonTone): ButtonToneColors {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     return when (tone) {
-        // 黄色主按钮统一使用深墨字，避免白字在票面黄上失去对比。
-        MyTokenButtonTone.Primary -> ButtonToneColors(colors.actionFill, colors.reportTicketInk, colors.actionFill)
+        // 主按钮跟随主题强调色，文字用 accentInk 保证各主题下都有足够对比。
+        MyTokenButtonTone.Primary -> ButtonToneColors(palette.accent, palette.accentInk, palette.accent)
         MyTokenButtonTone.Neutral -> ButtonToneColors(colors.ink, colors.ink, colors.subtle)
         MyTokenButtonTone.Destructive -> ButtonToneColors(colors.criticalFill, colors.onAction, colors.criticalFill)
     }
@@ -173,11 +175,16 @@ fun MyTokenSwitch(
     enabled: Boolean = true,
 ) {
     val colors = MyTokenThemeTokens.colors
-    val darkTheme = LocalMyTokenDarkTheme.current
-    // 开关统一使用报告票面黄；浅色主题用白色滑块，深色主题保持黑滑块。
-    val thumbColor = if (darkTheme) colors.reportTicketInk else colors.surface
+    val palette = MyTokenThemeTokens.palette
+    // 开关轨道与滑块跟随主题强调色；浅色外观的浅色轨道沿用白滑块，保持原观感。
+    val thumbColor = when {
+        !checked -> colors.surface
+        palette.dark -> palette.accentInk
+        palette.accent.luminance() < 0.5f -> palette.accentInk
+        else -> colors.surface
+    }
     val trackColor by animateColorAsState(
-        targetValue = if (checked) colors.reportTicket else colors.track,
+        targetValue = if (checked) palette.accent else colors.track,
         animationSpec = spring(dampingRatio = 1f, stiffness = 700f),
         label = "myTokenSwitchTrack",
     )

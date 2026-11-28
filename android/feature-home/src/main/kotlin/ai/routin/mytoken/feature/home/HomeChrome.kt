@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -110,6 +111,7 @@ internal fun HomeToolbar(
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     val darkTheme = isMyTokenDarkTheme()
     // 进度只在绘制/图层阶段读取；滚动时这里不会整棵导航重组。
     fun progress(): Float = collapseProgress().coerceIn(0f, 1f)
@@ -146,23 +148,25 @@ internal fun HomeToolbar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(modifier = Modifier.size(28.dp)) {
-                if (darkTheme) {
+                if (darkTheme == palette.lightInk) {
                     MyTokenBrandMark(
                         size = 28.dp,
-                        modifier = Modifier
-                            .graphicsLayer { alpha = 1f - progress() }
-                            .testTag("home_brand"),
-                    )
-                    // 黄色导航上用黑色标，避免深色外观的白标失去对比。
-                    MyTokenBrandMark(
-                        size = 28.dp,
-                        darkTheme = false,
-                        modifier = Modifier.graphicsLayer { alpha = progress() },
+                        darkTheme = darkTheme,
+                        modifier = Modifier.testTag("home_brand"),
                     )
                 } else {
                     MyTokenBrandMark(
                         size = 28.dp,
-                        modifier = Modifier.testTag("home_brand"),
+                        darkTheme = darkTheme,
+                        modifier = Modifier
+                            .graphicsLayer { alpha = 1f - progress() }
+                            .testTag("home_brand"),
+                    )
+                    // 收合后票头换成主题色，品牌标按主题明暗反色。
+                    MyTokenBrandMark(
+                        size = 28.dp,
+                        darkTheme = palette.lightInk,
+                        modifier = Modifier.graphicsLayer { alpha = progress() },
                     )
                 }
             }
@@ -170,7 +174,29 @@ internal fun HomeToolbar(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .padding(start = 9.dp),
+                    .padding(start = 9.dp)
+                    // 收合后的摘要使用主题胶囊底，随滚动进度淡入，不额外撑高布局。
+                    .drawBehind {
+                        val p = progress()
+                        if (p <= 0.001f) return@drawBehind
+                        val inset = 5.dp.toPx()
+                        val corner = 11.dp.toPx()
+                        drawRoundRect(
+                            color = palette.collapsedPillBg,
+                            topLeft = Offset(-inset, inset),
+                            size = Size(size.width + inset, size.height - inset * 2f),
+                            cornerRadius = CornerRadius(corner),
+                            alpha = p,
+                        )
+                        drawRoundRect(
+                            color = palette.decStroke,
+                            topLeft = Offset(-inset, inset),
+                            size = Size(size.width + inset, size.height - inset * 2f),
+                            cornerRadius = CornerRadius(corner),
+                            style = Stroke(width = 1.dp.toPx()),
+                            alpha = p,
+                        )
+                    },
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
@@ -205,7 +231,7 @@ internal fun HomeToolbar(
                             modifier = Modifier.testTag("home_nav_summary_count"),
                             style = MyTokenType.label,
                             fontWeight = FontWeight.SemiBold,
-                            color = colors.reportTicketInk,
+                            color = palette.ink,
                             maxLines = 1,
                         )
                         Text(
@@ -217,7 +243,7 @@ internal fun HomeToolbar(
                             fontWeight = FontWeight.Medium,
                             color = severityAccent(
                                 summaryTone,
-                                colors.reportTicketMuted,
+                                palette.sub,
                                 colors.reportNavCritical,
                             ),
                             maxLines = 1,
@@ -249,10 +275,43 @@ internal fun HomeToolbar(
                         "打开设置"
                     }
                 }
+                // 收合后设置按钮落在主题票面上，给一层主题胶囊底帮助辨识。
+                .drawBehind {
+                    val p = progress()
+                    if (p <= 0.001f) return@drawBehind
+                    val side = 34.dp.toPx()
+                    val corner = 10.dp.toPx()
+                    val topLeft = Offset(
+                        x = (size.width - side) / 2f,
+                        y = (size.height - side) / 2f,
+                    )
+                    drawRoundRect(
+                        color = palette.collapsedPillBg,
+                        topLeft = topLeft,
+                        size = Size(side, side),
+                        cornerRadius = CornerRadius(corner),
+                        alpha = p,
+                    )
+                    drawRoundRect(
+                        color = palette.decStroke,
+                        topLeft = topLeft,
+                        size = Size(side, side),
+                        cornerRadius = CornerRadius(corner),
+                        style = Stroke(width = 1.dp.toPx()),
+                        alpha = p,
+                    )
+                }
                 .testTag("home_open_settings"),
             contentAlignment = Alignment.Center,
         ) {
-            if (darkTheme) {
+            if (colors.ink == palette.ink) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = null,
+                    tint = colors.ink,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
                 Icon(
                     imageVector = Icons.Filled.Settings,
                     contentDescription = null,
@@ -264,17 +323,10 @@ internal fun HomeToolbar(
                 Icon(
                     imageVector = Icons.Filled.Settings,
                     contentDescription = null,
-                    tint = colors.reportTicketInk,
+                    tint = palette.ink,
                     modifier = Modifier
                         .size(20.dp)
                         .graphicsLayer { alpha = progress() },
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = null,
-                    tint = colors.ink,
-                    modifier = Modifier.size(20.dp),
                 )
             }
             if (hasUpdateAvailable) {
@@ -284,7 +336,7 @@ internal fun HomeToolbar(
                         .padding(top = 9.dp, end = 9.dp)
                         .size(7.dp)
                         .clip(CircleShape)
-                        .background(colors.reportTicket)
+                        .background(palette.accent)
                         .border(1.dp, colors.surface, CircleShape)
                         .testTag("home_update_badge"),
                 )
@@ -402,18 +454,25 @@ internal fun ProviderFilter(
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     var expanded by remember { mutableStateOf(false) }
     val filterLabel = selectedProvider
         ?.let { ProviderCatalog.displayName(it) }
         ?: "全部供应商"
+    val pillShape = RoundedCornerShape(MyTokenRadius.pill)
     Box(modifier = modifier) {
         Row(
             modifier = Modifier
                 .height(42.dp)
                 .widthIn(min = MyTokenSize.touch)
+                .clip(pillShape)
+                // 筛选条落在滚动渐变上，用主题 pillBg 做一层很轻的可读底。
+                .background(palette.pillBg)
+                .border(1.dp, palette.decStroke, pillShape)
                 .clickable(role = Role.Button) { expanded = true }
                 .semantics { selected = selectedProvider != null }
-                .testTag("provider_filter_menu"),
+                .testTag("provider_filter_menu")
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
@@ -697,6 +756,7 @@ internal fun DensityModeSwitch(
 ) {
     val compact = density.isCompact()
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     val vertical = orientation == DensitySwitchOrientation.Vertical
     val trackWidth = if (vertical) {
         DensitySwitchSpec.verticalTrackWidth
@@ -746,8 +806,8 @@ internal fun DensityModeSwitch(
                     if (vertical) translationY = itemTravelPx * p else translationX = itemTravelPx * p
                 }
                 .clip(RoundedCornerShape(DensitySwitchSpec.itemRadius))
-                // 选中块与报告票头同色：两套外观都是琥珀，图标用琥珀上的深色 ink。
-                .background(colors.reportTicket)
+                // 选中块使用主题强调色，图标用 accentInk，各主题下都保持对比。
+                .background(palette.accent)
                 .testTag("usage_density_thumb"),
         )
         if (vertical) {
@@ -809,6 +869,7 @@ private fun DensityIconOption(
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     Box(
         modifier = modifier
             .selectable(
@@ -826,7 +887,7 @@ private fun DensityIconOption(
         // 分页过程中滑块已跟手；图标直接使用当前选中态，禁止加载动画。
         DensityGlyph(
             compact = compact,
-            tint = if (selected) colors.reportTicketInk else colors.muted,
+            tint = if (selected) palette.accentInk else colors.muted,
             emphasized = selected,
         )
     }

@@ -3,6 +3,8 @@ package ai.routin.mytoken.feature.home
 import ai.routin.mytoken.core.ui.MyTokenReportBodyShape
 import ai.routin.mytoken.core.ui.MyTokenReportTicketShape
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
+import ai.routin.mytoken.core.ui.MyTokenTicketDecoration
+import ai.routin.mytoken.core.ui.MyTokenTicketPerforation
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.core.ui.ProviderLogoPlate
 import ai.routin.mytoken.core.ui.rememberMyTokenMotionEnabled
@@ -172,6 +174,7 @@ internal fun HomeHealthReport(
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     val motionEnabled = rememberMyTokenMotionEnabled()
     val refreshSpin = rememberInfiniteTransition(label = "report-refresh")
     val spin by refreshSpin.animateFloat(
@@ -195,42 +198,52 @@ internal fun HomeHealthReport(
             .background(colors.reportSurface, MyTokenReportBodyShape)
             .testTag("home_health_report"),
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.reportTicket, MyTokenReportTicketShape)
                 .heightIn(min = 106.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .background(palette.headerBrush, MyTokenReportTicketShape),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.Bottom) {
+            MyTokenTicketDecoration(
+                modifier = Modifier.matchParentSize(),
+                perforation = MyTokenTicketPerforation.Bottom,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 106.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = headlineCount.toString(),
+                            modifier = Modifier.testTag("report_attention_count"),
+                            style = MyTokenType.display,
+                            color = palette.ink,
+                        )
+                        Text(
+                            text = "个凭证",
+                            modifier = Modifier.padding(start = 5.dp, bottom = 5.dp),
+                            style = MyTokenType.body,
+                            fontWeight = FontWeight(550),
+                            color = palette.ink,
+                        )
+                    }
                     Text(
-                        text = headlineCount.toString(),
-                        modifier = Modifier.testTag("report_attention_count"),
-                        style = MyTokenType.display,
-                        color = colors.reportTicketInk,
-                    )
-                    Text(
-                        text = "个凭证",
-                        modifier = Modifier.padding(start = 5.dp, bottom = 5.dp),
-                        style = MyTokenType.body,
-                        fontWeight = FontWeight(550),
-                        color = colors.reportTicketInk,
+                        text = tail,
+                        modifier = Modifier.testTag("report_tail"),
+                        style = MyTokenType.section,
+                        color = palette.ink,
                     )
                 }
-                Text(
-                    text = tail,
-                    modifier = Modifier.testTag("report_tail"),
-                    style = MyTokenType.section,
-                    color = colors.reportTicketInk,
+                ReportDial(
+                    tones = cards.map(::homeHealthTone),
+                    normal = normal,
+                    total = total,
                 )
             }
-            ReportDial(
-                tones = cards.map(::homeHealthTone),
-                normal = normal,
-                total = total,
-            )
         }
 
         if (!isNormal) {
@@ -377,7 +390,7 @@ internal fun ReportDial(
     diameter: Dp = 88.dp,
     showCaption: Boolean = true,
 ) {
-    val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     // 小尺寸只画环：22sp 计数会溢出 42dp 圆环并盖住票面文字。
     val showCount = diameter >= 56.dp
     Box(
@@ -399,9 +412,9 @@ internal fun ReportDial(
             tones.forEachIndexed { index, tone ->
                 drawArc(
                     color = if (tone == HomeHealthTone.Normal) {
-                        colors.reportDialTrack
+                        palette.gaugeTrack
                     } else {
-                        colors.reportTicketInk
+                        palette.gauge
                     },
                     startAngle = 135f + index * step + gap / 2f,
                     sweepAngle = (step - gap).coerceAtLeast(1f),
@@ -421,20 +434,20 @@ internal fun ReportDial(
                     Text(
                         text = normal.toString(),
                         style = MyTokenType.title,
-                        color = colors.reportTicketInk,
+                        color = palette.ink,
                     )
                     Text(
                         text = " / $total",
                         modifier = Modifier.padding(bottom = 2.dp),
                         style = MyTokenType.caption,
-                        color = colors.reportTicketMuted,
+                        color = palette.sub,
                     )
                 }
                 if (showCaption) {
                     Text(
                         text = "用量正常",
                         style = MyTokenType.caption,
-                        color = colors.reportTicketMuted,
+                        color = palette.sub,
                     )
                 }
             }

@@ -382,6 +382,7 @@ internal fun formatDetailMetricValue(metric: UsageMetric): String = when {
 @Composable
 private fun DetailWindowRow(metric: UsageMetric) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     val percent = progressPercent(metric)
     val tone = CompactUsageCardPresentation.tone(metric)
     val end = metric.windowEnd
@@ -453,7 +454,7 @@ private fun DetailWindowRow(metric: UsageMetric) {
                             .fillMaxWidth()
                             .height(IntrinsicSize.Min)
                             .clip(MyTokenReportBodyShape)
-                            .background(colors.reportTicket)
+                            .background(palette.headerBrush)
                             .testTag("detail_reset_ticket"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -489,7 +490,7 @@ private fun DetailWindowRow(metric: UsageMetric) {
                                 .height(30.dp)
                                 .drawBehind {
                                     drawLine(
-                                        color = colors.reportTicketMuted.copy(alpha = 0.65f),
+                                        color = palette.perf,
                                         start = Offset(size.width / 2f, 0f),
                                         end = Offset(size.width / 2f, size.height),
                                         strokeWidth = 1.dp.toPx(),

@@ -143,10 +143,10 @@ class CredentialUsageSurfaceStyleTest {
     }
 
     @Test
-    fun `报告票面在所有severity下保持琥珀`() {
+    fun `报告票面使用主题票头且不随severity变红`() {
         val report = sourceText("HomeHealthReport.kt")
         // 用户明确要求：整块面板不随 Critical 变红，只有折叠行保留严重度颜色。
-        assertTrue(report.contains(".background(colors.reportTicket, MyTokenReportTicketShape)"))
+        assertTrue(report.contains(".background(palette.headerBrush, MyTokenReportTicketShape)"))
         assertFalse(report.contains("reportTicketCritical"))
         assertFalse(report.contains("reportTicketNormal"))
         assertFalse(report.contains("reportDialTrackNormal"))
@@ -228,15 +228,15 @@ class CredentialUsageSurfaceStyleTest {
     }
 
     @Test
-    fun `主页背景从上到下渐变为黄色`() {
+    fun `主页背景使用主题wash渐变`() {
         val home = sourceText("HomeScreen.kt")
         val root = home
             .substringAfter("Scaffold { padding ->")
             .substringBefore("MyTokenAdaptiveContent(")
 
-        assertTrue("整页背景应使用垂直渐变", root.contains("Brush.verticalGradient"))
-        assertTrue("渐变顶部随收起进度变黄", root.contains("collapseProgress()"))
-        assertTrue("渐变底部回落到画布色", root.contains("1f to colors.canvas"))
+        assertTrue("整页背景应使用主题 washBg 刷子", root.contains("palette.washBrush"))
+        assertTrue("渐变随收起进度显现", root.contains("collapseProgress()"))
+        assertTrue("渐变叠在画布色之上", root.contains("drawRect(colors.canvas)"))
         assertFalse("不再单独铺 60dp 导航色块", root.contains("height(60.dp)"))
 
         val chrome = sourceText("HomeChrome.kt")
@@ -278,14 +278,14 @@ class CredentialUsageSurfaceStyleTest {
 
         assertFalse("分页过程中切换组件不应播放颜色加载动画", chrome.contains("animateColorAsState"))
         assertTrue(
-            "选中图标为琥珀底上的深色 ink，未选中用中性色",
-            chrome.contains("tint = if (selected) colors.reportTicketInk else colors.muted"),
+            "选中图标为强调色上的 accentInk，未选中用中性色",
+            chrome.contains("tint = if (selected) palette.accentInk else colors.muted"),
         )
         val densitySwitch = chrome
             .substringAfter("internal fun DensityModeSwitch")
             .substringBefore("@Composable\nprivate fun DensityIconOption")
         assertTrue("轨道使用凭证卡片 surface", densitySwitch.contains(".background(colors.surface)"))
-        assertTrue("选中块使用报告票头琥珀", densitySwitch.contains(".background(colors.reportTicket)"))
+        assertTrue("选中块使用主题强调色", densitySwitch.contains(".background(palette.accent)"))
     }
 
     @Test

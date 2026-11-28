@@ -11,6 +11,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -94,9 +95,19 @@ private object NoIndication : IndicationNodeFactory {
 @Composable
 fun MyTokenTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    themeFamily: MyTokenThemeFamily = MyTokenThemeFamily.default,
     content: @Composable () -> Unit,
 ) {
-    val tokens = if (darkTheme) MyTokenDarkColors else MyTokenLightColors
+    val palette = remember(themeFamily, darkTheme) {
+        MyTokenThemes.palette(themeFamily, darkTheme)
+    }
+    // 主题只叠加票面/强调角色，中性卡片与语义色保持原色板。
+    val tokens = remember(darkTheme, palette) {
+        myTokenColorsFor(
+            base = if (darkTheme) MyTokenDarkColors else MyTokenLightColors,
+            palette = palette,
+        )
+    }
     MaterialTheme(
         colorScheme = if (darkTheme) DarkColors else LightColors,
         typography = MyTokenTypography,
@@ -104,6 +115,7 @@ fun MyTokenTheme(
         // OriginOS 等机型上系统拉伸 overscroll 会额外走一层 RenderEffect，滑动容易掉帧。
         CompositionLocalProvider(
             LocalMyTokenColors provides tokens,
+            LocalMyTokenThemePalette provides palette,
             LocalMyTokenDarkTheme provides darkTheme,
             LocalIndication provides NoIndication,
             LocalOverscrollConfiguration provides null,

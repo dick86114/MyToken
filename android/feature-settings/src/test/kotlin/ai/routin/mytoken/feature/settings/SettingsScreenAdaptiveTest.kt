@@ -3,8 +3,10 @@ package ai.routin.mytoken.feature.settings
 import ai.routin.mytoken.core.ui.MyTokenLayoutMode
 import ai.routin.mytoken.core.ui.MyTokenTheme
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,14 +37,20 @@ class SettingsScreenAdaptiveTest {
         }
 
         composeRule.onNodeWithTag("settings_theme_cell").assertExists()
-        composeRule.onNodeWithTag("settings_migration_cell").assertExists()
         composeRule.onNodeWithTag("settings_refresh_cell").assertExists()
-        composeRule.onNodeWithTag("settings_about_span").assertExists()
 
         val themeTop = composeRule.onNodeWithTag("settings_theme_cell")
             .getUnclippedBoundsInRoot().top
         val refreshTop = composeRule.onNodeWithTag("settings_refresh_cell")
             .getUnclippedBoundsInRoot().top
         assertEquals(themeTop, refreshTop)
+
+        // 主题卡片变高后，后续分组在懒加载网格中需要滚动到位才会组合。
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_migration_cell"))
+        composeRule.onNodeWithTag("settings_migration_cell").assertExists()
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("settings_about_span"))
+        composeRule.onNodeWithTag("settings_about_span").assertExists()
     }
 }

@@ -13,10 +13,11 @@ class WideGradientStyleTest {
 
         // 不允许再出现固定渐变距离。
         assertFalse(source.contains("headerFadeDistance"))
-        // 渐变终点由窗口高度减去系统导航栏高度得到。
+        // 渐变终点由窗口高度减去系统导航栏高度得到，背景使用主题 washBg。
         assertTrue(source.contains("size.height - systemBarBottomDp.toPx()"))
         assertTrue(source.contains("gradientBottomPx"))
-        assertTrue(source.contains("canvasStop = (gradientBottomPx / height)"))
+        assertTrue(source.contains("drawRect(brush = palette.washBrush)"))
+        assertTrue(source.contains("color = palette.solid"))
     }
 
     private fun sourceText(name: String): String {

@@ -41,6 +41,16 @@ cd android
 跨端迁移协议常量见 `shared/transfer-schema/wire-contract.md` 与
 `shared/transfer-schema/transfer-schema-v1.json`。
 
+## 主题配色
+
+设置 → 外观 → 主题配色提供 6 套方案：经典琥珀（默认）、曜石钛灰、峡湾雾蓝、
+松烟青瓷、燕麦暖砂、暮雾丁香。主题跟随浅色/深色外观，本地持久化；只影响
+凭证报告票头、滚动 wash 渐变、收合条/胶囊与强调色，卡片底色和绿/红/琥珀
+告警语义色保持中性不变。
+
+- 宽屏（左轨 + 报告 + 收合条）：[主题矩阵](screenshots/theme-matrix.png)
+- 手机竖屏（报告 + 收合胶囊）：[手机主题矩阵](screenshots/theme-matrix-phone.png)
+
 ## CI
 
 - `.github/workflows/android-ci.yml`：`./gradlew test` 全模块 JVM 单元测试 +

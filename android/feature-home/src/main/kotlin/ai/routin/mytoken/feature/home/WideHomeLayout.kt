@@ -159,6 +159,7 @@ internal fun WideHomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     val motionEnabled = rememberMyTokenMotionEnabled()
     val density = LocalDensity.current
     val fontScale = density.fontScale
@@ -369,15 +370,15 @@ internal fun WideHomeScreen(
     }
     val collapseProgress: () -> Float = { collapseProgressState.value }
 
-    // 全窗背景：顶部（状态栏 + 报告行）整块不透明票面黄，向下渐变到画布色。
+    // 全窗背景：顶部（状态栏 + 报告行）整块不透明主题实色，向下使用 washBg 渐变到画布色。
     // 预渲染成整窗位图，滚动时只贴一张图，不逐帧新建 shader。
-    val gradientCache = remember(colors.canvas, colors.reportTicket) {
+    val gradientCache = remember(palette) {
         WideGradientBitmapCache()
     }
     val view = LocalView.current
     val activity = remember(view) { view.context.findActivity() }
     val latestDetailId by rememberUpdatedState(selectedDetailId)
-    LaunchedEffect(activity, view, colors.canvas, colors.reportTicket) {
+    LaunchedEffect(activity, view, colors.canvas, palette) {
         val window = activity?.window ?: return@LaunchedEffect
         // 状态栏图标深浅跟随状态栏后面的渐变颜色；只在跨过明暗阈值时写一次。
         snapshotFlow {
@@ -386,8 +387,9 @@ internal fun WideHomeScreen(
                 Triple(false, false, true)
             } else {
                 val p = collapseProgressState.value
-                val statusDark = lerp(colors.canvas, colors.reportTicket, p).luminance() > 0.5f
-                // 导航栏/手势条始终是画布色，图标深浅只跟画布明暗走，不再跟随收合变琥珀。
+                val statusDark =
+                    lerp(colors.canvas, palette.solid, p).luminance() > 0.5f
+                // 导航栏/手势条始终是画布色，图标深浅只跟画布明暗走，不再跟随收合变主题色。
                 val navDark = colors.canvas.luminance() > 0.5f
                 Triple(statusDark, navDark, false)
             }
@@ -546,17 +548,12 @@ internal fun WideHomeScreen(
                             canvas = Canvas(created),
                             size = Size(target.width.toFloat(), target.height.toFloat()),
                         ) {
-                            val height = size.height.coerceAtLeast(1f)
-                            val solidStop = (headerPx / height).coerceIn(0f, 1f)
-                            val canvasStop = (gradientBottomPx / height)
-                                .coerceIn(solidStop, 1f)
+                            // washBg 本身从主题实色过渡到画布色；顶部 app bar 区域再压一层实色，
+                            // 保证状态栏与报告行收起后始终不透明。
+                            drawRect(brush = palette.washBrush)
                             drawRect(
-                                brush = Brush.verticalGradient(
-                                    0f to colors.reportTicket,
-                                    solidStop to colors.reportTicket,
-                                    canvasStop to colors.canvas,
-                                    1f to colors.canvas,
-                                ),
+                                color = palette.solid,
+                                size = Size(size.width, headerPx.coerceAtMost(size.height)),
                             )
                         }
                         gradientCache.bitmap = created
@@ -700,9 +697,18 @@ internal fun WideHomeScreen(
                                                 } else {
                                                     1f
                                                 }
+                                                val alpha = (p / opaqueBy).coerceIn(0f, 1f)
                                                 drawRect(
-                                                    color = colors.reportTicket,
-                                                    alpha = (p / opaqueBy).coerceIn(0f, 1f),
+                                                    color = palette.solid,
+                                                    alpha = alpha,
+                                                )
+                                                // 收合条底部一小截齿孔线，和报告票头的装饰接续。
+                                                drawLine(
+                                                    color = palette.decStroke,
+                                                    start = Offset(0f, size.height),
+                                                    end = Offset(size.width, size.height),
+                                                    strokeWidth = 1.dp.toPx(),
+                                                    alpha = alpha,
                                                 )
                                             }
                                         }
@@ -1025,6 +1031,7 @@ private fun WideCollapsedReportTicket(
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     Row(
         modifier = modifier.padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1033,7 +1040,7 @@ private fun WideCollapsedReportTicket(
             text = "$headlineCount 个凭证",
             style = MyTokenType.label,
             fontWeight = FontWeight.SemiBold,
-            color = colors.reportTicketInk,
+            color = palette.ink,
             maxLines = 1,
         )
         Spacer(modifier = Modifier.width(6.dp))
@@ -1043,7 +1050,7 @@ private fun WideCollapsedReportTicket(
             fontWeight = FontWeight.Medium,
             color = severityAccent(
                 tone,
-                colors.reportTicketMuted,
+                palette.sub,
                 colors.reportNavCritical,
             ),
             maxLines = 1,
@@ -1065,7 +1072,7 @@ private fun WideCollapsedReportTicket(
         Text(
             text = "最近同步 ${reportSyncLabel(syncText)}",
             style = MyTokenType.caption,
-            color = colors.reportTicketMuted,
+            color = palette.sub,
             maxLines = 1,
         )
     }
@@ -1089,6 +1096,7 @@ private fun WideProviderRail(
     collapseProgress: () -> Float,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     val darkTheme = colors.canvas.luminance() < 0.5f
     val motionEnabled = rememberMyTokenMotionEnabled()
     // 只有刷新时才启动旋转动画，避免静止时还有一个无限动画在跑。
@@ -1136,25 +1144,27 @@ private fun WideProviderRail(
             // 收起时底盘随进度融回琥珀票面，不压住反色后的黑色商标。
             RailLogoPlate(collapseProgress = collapseProgress) {
                 Box(modifier = Modifier.size(30.dp)) {
-                    if (darkTheme) {
+                    if (darkTheme == palette.lightInk) {
                         MyTokenBrandMark(
                             size = 30.dp,
-                            modifier = Modifier
-                                .graphicsLayer { alpha = 1f - collapseProgress() }
-                                .testTag("home_wide_rail_brand"),
-                        )
-                        // 琥珀底上用深色标，保证收起后仍可读。
-                        MyTokenBrandMark(
-                            size = 30.dp,
-                            darkTheme = false,
-                            modifier = Modifier
-                                .graphicsLayer { alpha = collapseProgress() }
-                                .testTag("home_wide_rail_brand_amber"),
+                            darkTheme = darkTheme,
+                            modifier = Modifier.testTag("home_wide_rail_brand"),
                         )
                     } else {
                         MyTokenBrandMark(
                             size = 30.dp,
-                            modifier = Modifier.testTag("home_wide_rail_brand"),
+                            darkTheme = darkTheme,
+                            modifier = Modifier
+                                .graphicsLayer { alpha = 1f - collapseProgress() }
+                                .testTag("home_wide_rail_brand"),
+                        )
+                        // 收起后底盘融进主题票面，品牌标按票头明暗反色。
+                        MyTokenBrandMark(
+                            size = 30.dp,
+                            darkTheme = palette.lightInk,
+                            modifier = Modifier
+                                .graphicsLayer { alpha = collapseProgress() }
+                                .testTag("home_wide_rail_brand_themed"),
                         )
                     }
                 }

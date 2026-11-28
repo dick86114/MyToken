@@ -97,6 +97,7 @@ class SettingsViewModelTest {
         vm.setShowUsageProgress(false)
         vm.setShowBalance(false)
         vm.setShowResetTime(false)
+        vm.setThemeFamily(ai.routin.mytoken.core.ui.MyTokenThemeFamily.IRIS)
         advanceUntilIdle()
 
         val display = displayStore.state.value
@@ -105,6 +106,7 @@ class SettingsViewModelTest {
         assertFalse(display.showUsageProgress)
         assertFalse(display.showBalance)
         assertFalse(display.showResetTime)
+        assertEquals(ai.routin.mytoken.core.ui.MyTokenThemeFamily.IRIS, display.themeFamily)
     }
 
     @Test

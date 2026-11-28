@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -29,6 +30,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.outlined.ArrowCircleUp
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -80,9 +83,13 @@ import ai.routin.mytoken.core.ui.MyTokenSection
 import ai.routin.mytoken.core.ui.MyTokenSize
 import ai.routin.mytoken.core.ui.MyTokenSpacing
 import ai.routin.mytoken.core.ui.MyTokenThemePreviewColors
+import ai.routin.mytoken.core.ui.MyTokenThemeFamily
+import ai.routin.mytoken.core.ui.MyTokenThemePalette
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
+import ai.routin.mytoken.core.ui.MyTokenThemes
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.core.ui.MyTokenIcons
+import ai.routin.mytoken.core.ui.isMyTokenDarkTheme
 import ai.routin.mytoken.core.ui.MyTokenUpdateDialog
 import ai.routin.mytoken.core.ui.MyTokenDialog
 import ai.routin.mytoken.core.ui.MyTokenDialogRow
@@ -98,6 +105,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.core.RepeatMode
@@ -132,6 +140,7 @@ fun SettingsScreen(
     onOpenAppRefreshChange: (Boolean) -> Unit,
     onRetryOnFailureChange: (Boolean) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    onThemeFamilyChange: (MyTokenThemeFamily) -> Unit = {},
     onOpenTransfer: () -> Unit,
     onCredentialFailureAlertsChange: (Boolean) -> Unit = {},
     onNotificationsEnabledChange: (Boolean) -> Unit = {},
@@ -279,6 +288,11 @@ fun SettingsScreen(
                     ThemeSelector(
                         selected = state.display.themeMode,
                         onSelect = onThemeModeChange,
+                    )
+                    Spacer(modifier = Modifier.height(MyTokenSpacing.lg))
+                    ThemeFamilySelector(
+                        selected = state.display.themeFamily,
+                        onSelect = onThemeFamilyChange,
                     )
                 }
             }
@@ -989,6 +1003,7 @@ private fun SettingsHeader(drawerMode: Boolean, onClose: (() -> Unit)?) {
 @Composable
 private fun SettingsProfileCard(appVersion: String) {
     val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -999,7 +1014,7 @@ private fun SettingsProfileCard(appVersion: String) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.reportTicket, MyTokenReportTicketShape)
+                .background(palette.headerBrush, MyTokenReportTicketShape)
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1007,12 +1022,12 @@ private fun SettingsProfileCard(appVersion: String) {
             MyTokenBrandMark(
                 modifier = Modifier.testTag("settings_brand_logo"),
                 size = 44.dp,
-                darkTheme = false,
+                darkTheme = palette.lightInk,
             )
             Text(
                 text = "MyToken",
                 style = MyTokenType.profileName,
-                color = colors.reportTicketInk,
+                color = palette.ink,
             )
         }
         Row(
@@ -1182,6 +1197,176 @@ private val DEFAULT_UPDATE_CDN_BASES = listOf(
     "https://gh-proxy.com",
     "https://ghproxy.net",
 )
+
+/**
+ * 主题配色选择：每套给出 solid / headerBg / accent 拼成的色卡、名称、标签和一句话说明。
+ * 色卡使用当前深/浅外观下的候选主题 token，选中后立即由 MainActivity 重新提供主题。
+ */
+@Composable
+private fun ThemeFamilySelector(
+    selected: MyTokenThemeFamily,
+    onSelect: (MyTokenThemeFamily) -> Unit,
+) {
+    val colors = MyTokenThemeTokens.colors
+    val darkTheme = isMyTokenDarkTheme()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "主题配色",
+            modifier = Modifier.testTag("theme_family_title"),
+            style = MyTokenType.label,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.ink,
+        )
+        Text(
+            text = "跟随深浅色设置；卡片底色保持中性。",
+            style = MyTokenType.caption,
+            color = colors.muted,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        MyTokenThemes.families.chunked(2).forEach { rowFamilies ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowFamilies.forEach { family ->
+                    ThemeFamilyCard(
+                        family = family,
+                        selected = family == selected,
+                        darkTheme = darkTheme,
+                        onSelect = { onSelect(family) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (rowFamilies.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeFamilyCard(
+    family: MyTokenThemeFamily,
+    selected: Boolean,
+    darkTheme: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MyTokenThemeTokens.colors
+    val palette = remember(family, darkTheme) {
+        MyTokenThemes.palette(family, darkTheme)
+    }
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(colors.subtle)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) colors.actionFill else colors.line,
+                shape = shape,
+            )
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            )
+            .semantics {
+                stateDescription = if (selected) "已选" else "未选"
+            }
+            .testTag("theme_family_${family.name}")
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ThemeFamilySwatch(
+                palette = palette,
+                modifier = Modifier
+                    .width(38.dp)
+                    .height(28.dp)
+                    .testTag("theme_family_swatch_${family.name}"),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = family.displayName,
+                        style = MyTokenType.label,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = colors.actionFill,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = family.tag,
+                    style = MyTokenType.micro,
+                    fontWeight = FontWeight(600),
+                    color = palette.accentText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text(
+            text = family.description,
+            style = MyTokenType.caption,
+            color = colors.muted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 主题色卡：主题色票头渐变 + 底部 solid 条 + 中心 accent 圆点。 */
+@Composable
+private fun ThemeFamilySwatch(
+    palette: MyTokenThemePalette,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(palette.headerBrush)
+            .border(1.dp, palette.decStroke, shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(9.dp)
+                .background(palette.solid),
+        )
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .clip(CircleShape)
+                .background(palette.accent)
+                .border(1.dp, palette.rim, CircleShape),
+        )
+    }
+}
 
 @Composable
 internal fun Section(
