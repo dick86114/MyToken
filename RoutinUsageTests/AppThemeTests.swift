@@ -184,6 +184,17 @@ final class AppThemeTests: XCTestCase {
         XCTAssertEqual(palette.progressTrack(dark: true), palette.gaugeTrack)
     }
 
+    func test浅色过亮主题的选中描边会压暗() {
+        let amberLight = AppThemeFamily.amber.palette(dark: false)
+        XCTAssertNotEqual(amberLight.selectionAccent(dark: false), amberLight.accent)
+
+        let amberDark = AppThemeFamily.amber.palette(dark: true)
+        XCTAssertEqual(amberDark.selectionAccent(dark: true), amberDark.accent)
+
+        let fjordLight = AppThemeFamily.fjord.palette(dark: false)
+        XCTAssertEqual(fjordLight.selectionAccent(dark: false), fjordLight.accent)
+    }
+
     func test票头装饰对比度高于原始主题token() {
         for family in AppThemeFamily.allCases {
             for dark in [false, true] {

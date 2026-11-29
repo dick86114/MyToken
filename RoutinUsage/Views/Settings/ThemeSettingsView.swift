@@ -157,13 +157,14 @@ private struct ThemeFamilySwatch: View {
     var body: some View {
         let palette = family.palette(dark: dark)
         let accent = palette.accent.color
+        let selectionColor = palette.selectionAccent(dark: dark).color
 
         Button(action: action) {
             VStack(spacing: 4) {
                 ZStack {
                     if isSelected {
                         Circle()
-                            .stroke(accent, lineWidth: 2)
+                            .stroke(selectionColor, lineWidth: 2)
                             .frame(width: 34, height: 34)
                     }
 
@@ -213,6 +214,7 @@ private struct ThemeDecorationThumbnail: View {
 
     var body: some View {
         let accent = palette.accent.color
+        let selectionColor = palette.selectionAccent(dark: colorScheme == .dark).color
 
         Button {
             if reduceMotion {
@@ -249,7 +251,7 @@ private struct ThemeDecorationThumbnail: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(
-                            isSelected ? accent : SettingsDesign.fieldBorder(colorScheme),
+                            isSelected ? selectionColor : SettingsDesign.fieldBorder(colorScheme),
                             lineWidth: isSelected ? 2 : 1
                         )
                 }

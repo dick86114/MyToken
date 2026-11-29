@@ -219,6 +219,14 @@ struct AppThemePalette: Equatable, Sendable {
         return accent.composited(over: ThemeColor(0x101318), opacity: 0.84)
     }
 
+    /// 设置页选中描边：浅色下过亮的 accent（如琥珀）压暗，保证白底可辨认。
+    func selectionAccent(dark: Bool) -> ThemeColor {
+        guard !dark else { return accent }
+        let luminance = 0.2126 * accent.red + 0.7152 * accent.green + 0.0722 * accent.blue
+        guard luminance > 0.55 else { return accent }
+        return accent.composited(over: ThemeColor(0x101318), opacity: 0.55)
+    }
+
     /// 票头装饰专用：在原始 token 上适度提高对比度，保证实际弹窗与小缩略图都看得清。
     var decorationStroke: ThemeColor {
         decStroke.withAlpha(min(0.50, max(0.22, decStroke.alpha * 1.6)))
