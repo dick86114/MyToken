@@ -71,6 +71,30 @@ final class MenuBarIndicatorStyleTests: XCTestCase {
         )
     }
 
+    func test自动切换优先选择百分比样式() {
+        let progress = NormalizedUsageMetric(
+            id: "five-hour",
+            label: "5 小时",
+            used: 85,
+            limit: 100,
+            remaining: 15,
+            unit: .token,
+            presentation: .progress,
+            semantic: .usedQuota
+        )
+        let status = NormalizedUsageMetric(
+            id: "availability",
+            label: "账户状态",
+            unit: .boolean,
+            presentation: .status,
+            semantic: .status
+        )
+
+        XCTAssertEqual(MenuBarIndicatorStyle.numericStyle(for: progress), .stacked)
+        XCTAssertNil(MenuBarIndicatorStyle.numericStyle(for: status))
+        XCTAssertNil(MenuBarIndicatorStyle.numericStyle(for: nil))
+    }
+
     func test设置菜单图标跟随当前样式和指标类型() {
         let balance = NormalizedUsageMetric(
             id: "balance",

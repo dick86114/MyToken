@@ -62,6 +62,65 @@ final class MenuBarLabelViewTests: XCTestCase {
         XCTAssertFalse(MenuBarMultiUsageIcon.image(indicators: []).isTemplate)
     }
 
+    func test上下样式的百分比在提醒区间沿用告警颜色() {
+        let rules = MenuBarColorRules.standard
+        let foreground = NSColor.black
+        let normal = MenuBarIndicatorModel(
+            shortCode: "GLM",
+            percent: 50,
+            healthState: .normal,
+            accessibilityLabel: ""
+        )
+        let warning = MenuBarIndicatorModel(
+            shortCode: "GLM",
+            percent: 85,
+            healthState: .warning,
+            accessibilityLabel: ""
+        )
+        let critical = MenuBarIndicatorModel(
+            shortCode: "GLM",
+            percent: 96,
+            healthState: .critical,
+            accessibilityLabel: ""
+        )
+        let balance = MenuBarIndicatorModel(
+            shortCode: "DS",
+            percent: nil,
+            healthState: .warning,
+            accessibilityLabel: "",
+            content: .balance("10")
+        )
+
+        XCTAssertTrue(
+            MenuBarMultiUsageIcon.stackedValueColor(
+                for: normal,
+                foregroundColor: foreground,
+                rules: rules
+            ).isEqual(foreground)
+        )
+        XCTAssertTrue(
+            MenuBarMultiUsageIcon.stackedValueColor(
+                for: warning,
+                foregroundColor: foreground,
+                rules: rules
+            ).isEqual(rules.warningColor.nsColor)
+        )
+        XCTAssertTrue(
+            MenuBarMultiUsageIcon.stackedValueColor(
+                for: critical,
+                foregroundColor: foreground,
+                rules: rules
+            ).isEqual(rules.criticalColor.nsColor)
+        )
+        XCTAssertTrue(
+            MenuBarMultiUsageIcon.stackedValueColor(
+                for: balance,
+                foregroundColor: foreground,
+                rules: rules
+            ).isEqual(foreground)
+        )
+    }
+
     func test状态和无数据指标使用独立内容类型() throws {
        let configuration = KeyConfiguration(
            id: UUID(),

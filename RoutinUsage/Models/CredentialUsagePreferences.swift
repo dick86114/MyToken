@@ -3,12 +3,15 @@ import Foundation
 struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     var menuBarMetricID: String?
     var menuBarStyle: MenuBarIndicatorStyle
+    /// 菜单栏样式自动切换已结束：自动切换过一次，或用户手动改过样式。
+    var menuBarStyleAutoSwitchCompleted: Bool
     var notificationsEnabled: Bool
     var alertRules: [MetricAlertRule]
 
     static let defaultValue = Self(
         menuBarMetricID: nil,
         menuBarStyle: .progressBar,
+        menuBarStyleAutoSwitchCompleted: false,
         notificationsEnabled: true,
         alertRules: []
     )
@@ -16,6 +19,7 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case menuBarMetricID
         case menuBarStyle
+        case menuBarStyleAutoSwitchCompleted
         case notificationsEnabled
         case alertRules
     }
@@ -23,11 +27,13 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     init(
         menuBarMetricID: String? = nil,
         menuBarStyle: MenuBarIndicatorStyle = .progressBar,
+        menuBarStyleAutoSwitchCompleted: Bool = false,
         notificationsEnabled: Bool = true,
         alertRules: [MetricAlertRule] = []
     ) {
         self.menuBarMetricID = menuBarMetricID
         self.menuBarStyle = menuBarStyle
+        self.menuBarStyleAutoSwitchCompleted = menuBarStyleAutoSwitchCompleted
         self.notificationsEnabled = notificationsEnabled
         self.alertRules = alertRules
     }
@@ -39,6 +45,10 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
             MenuBarIndicatorStyle.self,
             forKey: .menuBarStyle
         ) ?? .progressBar
+        menuBarStyleAutoSwitchCompleted = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .menuBarStyleAutoSwitchCompleted
+        ) ?? false
         notificationsEnabled = try container.decode(
             Bool.self,
             forKey: .notificationsEnabled

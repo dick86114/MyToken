@@ -751,6 +751,157 @@ final class UsageStoreTests: XCTestCase {
         let requestCount = await fetcher.requestCount(for: secret)
         XCTAssertEqual(requestCount, 1)
     }
+
+    func test刷新跨入提醒区间时自动切换菜单栏样式且只切一次() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let normal = makeSnapshot(planName: "正常", percent: 20, fetchedAt: context.now)
+        let warning = makeSnapshot(
+            planName: "预警",
+            percent: 85,
+            fetchedAt: context.now.addingTimeInterval(60)
+        )
+        let fetcher = ScriptedUsageFetcher(responses: [secret: .success(normal)])
+        let storedPreferences = UsagePreferenceStore()
+        let store = context.makeStore(
+            fetcher: fetcher,
+            usagePreferences: { id in
+                storedPreferences.preferences[id] ?? .defaultValue
+            },
+            setUsagePreferences: { preferences, id in
+                storedPreferences.preferences[id] = preferences
+            }
+        )
+
+        await store.refresh(keyID: key.id)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .progressBar)
+
+        await fetcher.setResponse(.success(warning), for: secret)
+        await store.refresh(keyID: key.id)
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .stacked)
+        XCTAssertTrue(
+            storedPreferences.preferences[key.id]?.menuBarStyleAutoSwitchCompleted == true
+        )
+
+        await fetcher.setResponse(.success(normal), for: secret)
+        await store.refresh(keyID: key.id)
+        await fetcher.setResponse(.success(warning), for: secret)
+        await store.refresh(keyID: key.id)
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .stacked)
+    }
+
+    func test刷新时下调凭证自定义阈值同样触发自动切换() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-threshold-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let snapshot = makeSnapshot(planName: "稳定用量", percent: 60, fetchedAt: context.now)
+        let fetcher = ScriptedUsageFetcher(responses: [secret: .success(snapshot)])
+        let storedPreferences = UsagePreferenceStore()
+        let store = context.makeStore(
+            fetcher: fetcher,
+            usagePreferences: { id in
+                storedPreferences.preferences[id] ?? .defaultValue
+            },
+            setUsagePreferences: { preferences, id in
+                storedPreferences.preferences[id] = preferences
+            }
+        )
+
+        await store.refresh(keyID: key.id)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .progressBar)
+
+        var preferences = try XCTUnwrap(storedPreferences.preferences[key.id])
+        let ruleIndex = try XCTUnwrap(
+            preferences.alertRules.firstIndex { $0.metricID == "token" }
+        )
+        preferences.alertRules[ruleIndex].thresholds = [
+            MetricAlertThreshold(level: .low, value: 50),
+            MetricAlertThreshold(level: .high, value: 90)
+        ]
+        storedPreferences.preferences[key.id] = preferences
+
+        await store.refresh(keyID: key.id)
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .stacked)
+        XCTAssertTrue(
+            storedPreferences.preferences[key.id]?.menuBarStyleAutoSwitchCompleted == true
+        )
+    }
+
+    func test用户手动改回进度条后刷新不再自动切换() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-manual-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let normal = makeSnapshot(planName: "正常", percent: 20, fetchedAt: context.now)
+        let warning = makeSnapshot(
+            planName: "预警",
+            percent: 85,
+            fetchedAt: context.now.addingTimeInterval(60)
+        )
+        try context.cache.save(normal, for: key.id)
+        var preferences = CredentialUsagePreferences.defaultValue
+        preferences.applyManualMenuBarStyle(.progressBar)
+        let storedPreferences = UsagePreferenceStore()
+        storedPreferences.preferences[key.id] = preferences
+        let fetcher = ScriptedUsageFetcher(responses: [secret: .success(warning)])
+        let store = context.makeStore(
+            fetcher: fetcher,
+            usagePreferences: { id in
+                storedPreferences.preferences[id] ?? .defaultValue
+            },
+            setUsagePreferences: { preferences, id in
+                storedPreferences.preferences[id] = preferences
+            }
+        )
+
+        await store.refresh(keyID: key.id)
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .progressBar)
+        XCTAssertTrue(
+            storedPreferences.preferences[key.id]?.menuBarStyleAutoSwitchCompleted == true
+        )
+    }
+
+    func test菜单栏不是进度条时刷新不自动切换也不记录标记() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-stacked-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let normal = makeSnapshot(planName: "正常", percent: 20, fetchedAt: context.now)
+        let warning = makeSnapshot(
+            planName: "预警",
+            percent: 85,
+            fetchedAt: context.now.addingTimeInterval(60)
+        )
+        try context.cache.save(normal, for: key.id)
+        var preferences = CredentialUsagePreferences.defaultValue
+        preferences.menuBarStyle = .stacked
+        let storedPreferences = UsagePreferenceStore()
+        storedPreferences.preferences[key.id] = preferences
+        let fetcher = ScriptedUsageFetcher(responses: [secret: .success(warning)])
+        let store = context.makeStore(
+            fetcher: fetcher,
+            usagePreferences: { id in
+                storedPreferences.preferences[id] ?? .defaultValue
+            },
+            setUsagePreferences: { preferences, id in
+                storedPreferences.preferences[id] = preferences
+            }
+        )
+
+        await store.refresh(keyID: key.id)
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .stacked)
+        XCTAssertFalse(
+            storedPreferences.preferences[key.id]?.menuBarStyleAutoSwitchCompleted == true
+        )
+    }
 }
 
 private extension UsageStoreTests {

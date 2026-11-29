@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -14,6 +15,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private var notificationsEnabled: Bool
     private var currentAppearance: AppAppearance = .system
     private var isPopoverClosing = false
+    private var lastIndicatorStyles: [MenuBarIndicatorStyle] = []
     private var popoverWindowResignObserver: NSObjectProtocol?
     private var applicationDidBecomeActiveObserver: NSObjectProtocol?
 
@@ -245,8 +247,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             let displayedIndicators = Array(
                 selectedIndicators.prefix(MenuBarMultiUsageIcon.maximumCount)
             )
+            let indicatorStyles = displayedIndicators.map(\.style)
+            let shouldAnimateStyleChange = !lastIndicatorStyles.isEmpty
+                && indicatorStyles != lastIndicatorStyles
+            lastIndicatorStyles = indicatorStyles
             let imageWidth = MenuBarMultiUsageIcon.imageWidth(for: displayedIndicators)
             statusItem.length = imageWidth + 8
+            if shouldAnimateStyleChange {
+                beginIndicatorStyleTransition(on: button)
+            }
             button.title = ""
             button.image = MenuBarMultiUsageIcon.image(
                 indicators: selectedIndicators,
@@ -259,6 +268,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             button.toolTip = hoverSummary
             return
         }
+        lastIndicatorStyles = []
         let state: KeyUsageState? = nil
         let text = "尚未配置 Key"
         statusItem.length = 24
@@ -268,6 +278,22 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         button.imageScaling = .scaleProportionallyDown
         button.setAccessibilityLabel(text)
         button.toolTip = helpText(for: state)
+    }
+
+    /// 样式切换时做一次克制的淡入，避免菜单栏数字突然出现。
+    private func beginIndicatorStyleTransition(on button: NSStatusBarButton) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            return
+        }
+        button.wantsLayer = true
+        guard let layer = button.layer else {
+            return
+        }
+        let transition = CATransition()
+        transition.type = .fade
+        transition.duration = 0.18
+        transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(transition, forKey: "menuBarIndicatorStyleTransition")
     }
 
     private func helpText(for state: KeyUsageState?) -> String {

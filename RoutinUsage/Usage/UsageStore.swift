@@ -87,6 +87,7 @@ final class UsageStore {
     @ObservationIgnored private static let maximumConcurrentRefreshes = 4
     @ObservationIgnored private var refreshingKeyIDs: Set<UUID> = []
     @ObservationIgnored private var refreshGenerationByKeyID: [UUID: UUID] = [:]
+    @ObservationIgnored private var lastMenuBarHealthByKeyID: [UUID: MenuBarHealthSnapshot] = [:]
     @ObservationIgnored private var invalidKeyFingerprintsByKeyID: [UUID: CredentialFingerprint] = [:]
 
     init(
@@ -218,6 +219,7 @@ final class UsageStore {
         }
         refreshGenerationByKeyID[keyID] = UUID()
         invalidKeyFingerprintsByKeyID.removeValue(forKey: keyID)
+        let previousSnapshot = state.snapshot
         state.snapshot = snapshot
         state.lastSuccessAt = snapshot?.fetchedAt ?? validatedAt
         state.isRefreshing = refreshingKeyIDs.contains(keyID)
@@ -229,12 +231,11 @@ final class UsageStore {
 
         if let snapshot {
             try? cache.save(snapshot, for: keyID)
-            var preferences = usagePreferencesProvider(keyID)
-            preferences = MetricAlertRuleResolver.reconcile(
-                existing: preferences,
-                metrics: snapshot.normalizedMetrics,
-                capabilities: metricCapabilitiesProvider(state.configuration),
-                legacyThresholds: .init()
+            let preferences = refreshedPreferences(
+                for: keyID,
+                configuration: state.configuration,
+                previousSnapshot: previousSnapshot,
+                snapshot: snapshot
             )
             setUsagePreferencesHandler(preferences, keyID)
             scheduleNotification(NotificationWork(
@@ -309,12 +310,11 @@ final class UsageStore {
             try? cache.save(result, for: configuration.id)
             let refreshGeneration = UUID()
             refreshGenerationByKeyID[configuration.id] = refreshGeneration
-            var preferences = usagePreferencesProvider(configuration.id)
-            preferences = MetricAlertRuleResolver.reconcile(
-                existing: preferences,
-                metrics: result.normalizedMetrics,
-                capabilities: metricCapabilitiesProvider(configuration),
-                legacyThresholds: .init()
+            let preferences = refreshedPreferences(
+                for: configuration.id,
+                configuration: configuration,
+                previousSnapshot: nil,
+                snapshot: result
             )
             setUsagePreferencesHandler(preferences, configuration.id)
             scheduleNotification(NotificationWork(
@@ -346,6 +346,7 @@ final class UsageStore {
         alertEvaluator.clearState(for: id)
         refreshingKeyIDs.remove(id)
         refreshGenerationByKeyID.removeValue(forKey: id)
+        lastMenuBarHealthByKeyID.removeValue(forKey: id)
         invalidKeyFingerprintsByKeyID.removeValue(forKey: id)
         states.removeValue(forKey: id)
         orderedKeyIDs.removeAll { $0 == id }
@@ -388,6 +389,7 @@ final class UsageStore {
         let validIDs = Set(configurations.map(\.id))
         states = states.filter { validIDs.contains($0.key) }
         refreshGenerationByKeyID = refreshGenerationByKeyID.filter { validIDs.contains($0.key) }
+        lastMenuBarHealthByKeyID = lastMenuBarHealthByKeyID.filter { validIDs.contains($0.key) }
         invalidKeyFingerprintsByKeyID = invalidKeyFingerprintsByKeyID.filter { validIDs.contains($0.key) }
         orderedKeyIDs = configurations.map(\.id)
 
@@ -417,6 +419,41 @@ final class UsageStore {
 
     private func publishWidgetSnapshot() {
         widgetPublisher?(states, orderedKeyIDs)
+    }
+
+    /// 刷新成功后：补齐默认提醒规则，并在用量跨入提醒区间时自动切换菜单栏样式。
+    private func refreshedPreferences(
+        for keyID: UUID,
+        configuration: KeyConfiguration,
+        previousSnapshot: UsageSnapshot?,
+        snapshot: UsageSnapshot
+    ) -> CredentialUsagePreferences {
+        let capabilities = metricCapabilitiesProvider(configuration)
+        var preferences = usagePreferencesProvider(keyID)
+        preferences = MetricAlertRuleResolver.reconcile(
+            existing: preferences,
+            metrics: snapshot.normalizedMetrics,
+            capabilities: capabilities,
+            legacyThresholds: .init()
+        )
+        let currentHealth = MenuBarStyleAutoSwitchEvaluator.healthSnapshot(
+            preferences: preferences,
+            snapshot: snapshot,
+            capabilities: capabilities
+        )
+        let previousHealth = lastMenuBarHealthByKeyID[keyID]
+            ?? MenuBarStyleAutoSwitchEvaluator.healthSnapshot(
+                preferences: preferences,
+                snapshot: previousSnapshot,
+                capabilities: capabilities
+            )
+        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
+            preferences: preferences,
+            previousHealth: previousHealth,
+            currentHealth: currentHealth
+        )
+        lastMenuBarHealthByKeyID[keyID] = currentHealth
+        return updated
     }
 
     private func prepareRefreshRequest(for keyID: UUID) -> RefreshRequest? {
@@ -620,6 +657,7 @@ final class UsageStore {
         switch outcome.result {
         case let .success(snapshot):
             invalidKeyFingerprintsByKeyID.removeValue(forKey: outcome.keyID)
+            let previousSnapshot = state.snapshot
             state.snapshot = snapshot
             state.lastSuccessAt = snapshot?.fetchedAt ?? outcome.requestedAt
             state.isStale = false
@@ -629,12 +667,11 @@ final class UsageStore {
             states[outcome.keyID] = state
             if let snapshot {
                 try? cache.save(snapshot, for: outcome.keyID)
-                var preferences = usagePreferencesProvider(outcome.keyID)
-                preferences = MetricAlertRuleResolver.reconcile(
-                    existing: preferences,
-                    metrics: snapshot.normalizedMetrics,
-                    capabilities: metricCapabilitiesProvider(state.configuration),
-                    legacyThresholds: .init()
+                let preferences = refreshedPreferences(
+                    for: outcome.keyID,
+                    configuration: state.configuration,
+                    previousSnapshot: previousSnapshot,
+                    snapshot: snapshot
                 )
                 setUsagePreferencesHandler(preferences, outcome.keyID)
                 return NotificationWork(

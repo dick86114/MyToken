@@ -5,6 +5,15 @@ enum MenuBarIndicatorStyle: String, CaseIterable, Codable, Equatable, Sendable {
     case progressBar
     case stacked = "shortCodePercent"
 
+    /// 自动切换时优先选择的数字/百分比样式；没有可用的数字样式时返回 nil。
+    static func numericStyle(for metric: NormalizedUsageMetric?) -> Self? {
+        let numericStyles = availableStyles(for: metric).filter { $0 != .progressBar }
+        if numericStyles.contains(.stacked) {
+            return .stacked
+        }
+        return numericStyles.first
+    }
+
     static func availableStyles(
         for metric: NormalizedUsageMetric?
     ) -> [Self] {

@@ -613,7 +613,7 @@ struct MenuBarManagementView: View {
 
     private func setMenuBarStyle(_ style: MenuBarIndicatorStyle, for id: UUID) {
         var preferences = environment.settings.usagePreferences(for: id)
-        preferences.menuBarStyle = style
+        preferences.applyManualMenuBarStyle(style)
         environment.settings.setUsagePreferences(preferences, for: id)
     }
 

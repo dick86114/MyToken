@@ -315,6 +315,11 @@ enum MenuBarMultiUsageIcon {
                 drawStackedValue(
                     indicator: indicator,
                     valueText: stackedPercentText(percent),
+                    valueColor: stackedValueColor(
+                        for: indicator,
+                        foregroundColor: foregroundColor,
+                        rules: colorRules
+                    ),
                     foregroundColor: foregroundColor,
                     in: rect
                 )
@@ -323,6 +328,7 @@ enum MenuBarMultiUsageIcon {
                 drawStackedValue(
                     indicator: indicator,
                     valueText: indicator.balanceCurrencyText ?? text,
+                    valueColor: foregroundColor,
                     foregroundColor: foregroundColor,
                     in: rect
                 )
@@ -391,6 +397,7 @@ enum MenuBarMultiUsageIcon {
     private static func drawStackedValue(
         indicator: MenuBarIndicatorModel,
         valueText: String,
+        valueColor: NSColor,
         foregroundColor: NSColor,
         in rect: NSRect
     ) {
@@ -417,10 +424,29 @@ enum MenuBarMultiUsageIcon {
             text: valueText,
             font: valueFont,
             tracking: stackedTracking,
-            color: foregroundColor,
+            color: valueColor,
             baselineY: valueBaseline,
             in: rect
         )
+    }
+
+    /// 上下样式的百分比沿用进度条的风险色；正常区间仍保持菜单栏前景色。
+    static func stackedValueColor(
+        for indicator: MenuBarIndicatorModel,
+        foregroundColor: NSColor,
+        rules: MenuBarColorRules
+    ) -> NSColor {
+        guard let percent = indicator.percent else {
+            return foregroundColor
+        }
+        switch MenuBarUsageRisk.level(for: percent, rules: rules) {
+        case .normal:
+            return foregroundColor
+        case .warning:
+            return rules.color(for: .warning)
+        case .critical:
+            return rules.color(for: .critical)
+        }
     }
 
     static func stackedPercentText(_ percent: Double) -> String {
