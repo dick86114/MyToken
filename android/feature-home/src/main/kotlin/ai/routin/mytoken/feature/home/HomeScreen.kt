@@ -571,8 +571,10 @@ fun HomeScreen(
                 states = homeScrollStates,
                 mode = homeScrollMode(usageCardDensity, screenWidthDp),
                 index = index,
-                // 列表带有与覆盖层等高的顶部留白；居中时要同时补偿导航与留白。
-                centerBiasPx = topNavHeightPx / 2f + headerHeightPx,
+                // 定位过程中头部会同步收起，最终可见区就是导航条以下的整个分页区；
+                // 只需补偿分页区相对整窗下移的导航高度的一半，不能再叠加报告高度，
+                // 否则小屏上目标会被推到视口上方（表现为定位失效）。
+                centerBiasPx = topNavHeightPx / 2f,
                 durationMillis = MyTokenMotion.locateDurationMillis(motionEnabled),
             )
             collapseTracker.cancel()

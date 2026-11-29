@@ -599,7 +599,7 @@ private fun FullBalanceHero(
                         label = primaryLabel,
                         metric = group.toppedUp,
                         currencyCode = group.balance.currencyCode,
-                        color = colors.ink,
+                        color = themeGaugeTickColor(),
                     )
                     FullBalanceLegend(
                         label = secondaryLabel,

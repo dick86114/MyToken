@@ -146,8 +146,8 @@ internal fun UsageMultiSegmentMeter(
 }
 
 /**
- * 余额构成的分段条：左段墨色表示充值/现金，右段黄色表示赠送。
- * [primaryWeight] 为 null 时整条回到轨道色（没有可拆分的构成）。
+ * 余额构成的分段条：左段主题刻度色表示充值/现金，右段主题 accent 表示赠送。
+ * [primaryWeight] 为 null 时整条回到主题刻度色（没有可拆分的构成）。
  */
 @Composable
 internal fun UsageCompositionMeter(
@@ -156,6 +156,7 @@ internal fun UsageCompositionMeter(
     height: Dp = 9.dp,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val primaryColor = themeGaugeTickColor()
     val motionEnabled = rememberMyTokenMotionEnabled()
     val target = (primaryWeight ?: 0.0).coerceIn(0.0, 1.0).toFloat()
     val animatedWeight by animateFloatAsState(
@@ -184,8 +185,8 @@ internal fun UsageCompositionMeter(
     ) {
         repeat(SegmentCells) { index ->
             val color = when {
-                primaryWeight == null -> colors.track
-                index < primaryCells -> colors.ink
+                primaryWeight == null -> primaryColor
+                index < primaryCells -> primaryColor
                 else -> colors.actionFill
             }
             Box(

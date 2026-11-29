@@ -30,6 +30,9 @@ class AppGraph(context: Context) {
 
     private val appContext = context.applicationContext
 
+    /** 打开应用刷新每次进程只触发一次，配置变化重建 Activity 保持静默。 */
+    internal val openAppRefreshGate = OpenAppRefreshGate()
+
     val database: MyTokenDatabase by lazy {
         Room.databaseBuilder(appContext, MyTokenDatabase::class.java, MyTokenDatabase.NAME)
             .addMigrations(MyTokenDatabase.MIGRATION_1_2)

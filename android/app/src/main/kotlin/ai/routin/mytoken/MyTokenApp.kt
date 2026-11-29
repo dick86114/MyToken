@@ -255,7 +255,10 @@ fun MyTokenApp(
     }
 
     LaunchedEffect(settingsState.isLoading) {
-        if (!settingsState.isLoading && settingsState.refresh.openAppRefresh) {
+        if (settingsState.isLoading) return@LaunchedEffect
+        // 屏幕旋转、折叠屏展开会重建 Activity 并让设置重新经历加载态；
+        // 打开应用刷新由进程级闸门控制，每次进程只触发一次，避免配置变化引发全量刷新。
+        if (graph.openAppRefreshGate.consume(settingsState.refresh.openAppRefresh)) {
             homeViewModel.refreshAll(settingsState.refresh.retryOnFailure)
         }
     }

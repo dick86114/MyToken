@@ -236,7 +236,8 @@ internal fun UsageCardIdentity(
         }
 
         Row(
-            modifier = Modifier.padding(top = 3.dp),
+            // 刷新图标与左侧别名首行中线对齐；不再用整行顶部留白把图标压到副标题行。
+            modifier = Modifier,
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -282,8 +283,9 @@ internal fun UsageCardIdentity(
                 if (card.status == RefreshStatus.Loading) {
                     CircularProgressIndicator(
                         modifier = Modifier
-                            .padding(top = 4.dp)
-                            .size(12.dp),
+                            .padding(top = 2.dp)
+                            .size(12.dp)
+                            .testTag("credential_refresh_icon_${card.credential.id}"),
                         strokeWidth = 1.8.dp,
                     )
                 } else {
@@ -296,8 +298,9 @@ internal fun UsageCardIdentity(
                             else -> colors.muted
                         },
                         modifier = Modifier
-                            .padding(top = 4.dp)
-                            .size(15.dp),
+                            .padding(top = 2.dp)
+                            .size(15.dp)
+                            .testTag("credential_refresh_icon_${card.credential.id}"),
                     )
                 }
             }

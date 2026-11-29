@@ -102,21 +102,32 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
   叠卡片底色，琥珀主题下呈暗金），与卡片环形/十二格未点亮刻度同色；图标按底色
   明暗自动取黑/白，六套主题下都保持对比：
   [切换器选中色](screenshots/density-switch-color.png)。
-- 每张卡第一行右上角常驻刷新按钮，与标题同一行垂直对齐（图标 15dp，触控热区
-  48dp），图标即状态色：异常红、告警琥珀、其余常规；不再显示状态圆点。数据过期
-  时仍按已有指标的最差等级着色：
+- 每张卡第一行右上角常驻刷新按钮，图标中线与左侧别名首行对齐（图标 15dp、顶部
+  仅 2dp 内边距，触控热区 48dp），不会落到副标题行；图标即状态色：异常红、告警
+  琥珀、其余常规；不再显示状态圆点。数据过期时仍按已有指标的最差等级着色：
   [刷新按钮位置](screenshots/refresh-button-first-row.png) ·
   [刷新按钮三态](screenshots/refresh-button-states.png)。
 - 低用量进度（环形仪表与十二格进度条）使用当前主题 accent，替代此前的黑/白墨色；
-  未点亮的刻度格也改用主题刻度色（accent 42% 叠卡片底色），不再是中性灰 track：
+  未点亮的刻度格也改用主题刻度色（accent 42% 叠卡片底色），不再是中性灰 track；
+  DeepSeek / MiMo 等余额卡的「余额构成」分段条同样改用主题色（充值/现金 = 主题
+  刻度色，赠金 = 主题 accent）：
   [进度条主题色](screenshots/progress-accent-color.png) ·
-  [刻度随主题](screenshots/gauge-ticks-theme.png)。
+  [刻度随主题](screenshots/gauge-ticks-theme.png) ·
+  [余额构成条](screenshots/balance-meter-theme.png)。
 - 手机报告最多列 3 条告警，其余折叠为「另有 N 个凭证需处理」；失效凭证一多时
-  报告不再无限长高，「全部供应商」筛选与简洁/完整切换器始终留在首屏可点：
-  [失败较多时的报告](screenshots/report-findings-capped.png)。
+  报告不再无限长高，「全部供应商」筛选与简洁/完整切换器始终留在首屏可点；点
+  「查看全部」打开可滚动列表，所有告警凭证都能查看并点选定位：
+  [失败较多时的报告](screenshots/report-findings-capped.png) ·
+  [全部告警列表](screenshots/report-findings-all.png)。
 - 定位呼吸：大小屏统一 3 次、脉冲之间不停顿，最大上浮 4dp / 放大 2%
-  （手机 2dp / 1.2%），不再额外描边；点选卡片也不再出现选中边框：
-  [定位呼吸峰值与静态对比](screenshots/locate-breath.png)。
+  （手机 2dp / 1.2%），不再额外描边；点选卡片也不再出现选中边框。定位会先确保
+  目标项真正进入可视区，再按列表真实 contentPadding 计算居中位移，360×640dp
+  小屏也能居中并呼吸：
+  [定位呼吸峰值与静态对比](screenshots/locate-breath.png) ·
+  [竖屏小屏定位](screenshots/portrait-locate-center.png)。
+- 打开应用刷新（默认开启）由进程级 `OpenAppRefreshGate` 控制，每个进程只触发
+  一次；旋转屏幕、折叠屏展开重建 Activity 时设置会重新加载，但不会再触发全量
+  刷新，保持静默（`OpenAppRefreshGateTest` 覆盖）。
 
 ## 「用量正常」判定说明
 

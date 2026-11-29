@@ -310,6 +310,33 @@ class CredentialUsageSurfaceStyleTest {
     }
 
     @Test
+    fun `余额构成条与图例使用主题刻度色`() {
+        val meter = sourceText("UsageSegmentMeter.kt")
+        assertTrue(
+            "余额构成条主段改用主题刻度色",
+            meter.contains("val primaryColor = themeGaugeTickColor()"),
+        )
+        assertTrue(
+            "充值/现金分段不再使用中性墨色",
+            meter.contains("index < primaryCells -> primaryColor"),
+        )
+        assertFalse(
+            "充值/现金分段不再使用 colors.ink",
+            meter.contains("index < primaryCells -> colors.ink"),
+        )
+        assertTrue(
+            "完整卡余额图例的主段圆点使用主题刻度色",
+            sourceText("FullSplitUsageContent.kt").contains("color = themeGaugeTickColor()"),
+        )
+        assertTrue(
+            "详情页余额图例的主段圆点使用主题刻度色",
+            sourceText("CredentialDetailHero.kt").contains(
+                "BalanceLegend(\"充值\", toppedUp?.value, balance.currencyCode, themeGaugeTickColor())",
+            ),
+        )
+    }
+
+    @Test
     fun `主页渐变延伸到状态栏形成沉浸式导航`() {
         val home = sourceText("HomeScreen.kt")
         val root = home
@@ -354,7 +381,7 @@ class CredentialUsageSurfaceStyleTest {
     }
 
     @Test
-    fun `额度构成条统一黑黄双色`() {
+    fun `额度构成条统一主题双色`() {
         val full = sourceText("FullSplitUsageContent.kt")
         listOf(
             full.substringAfter("private fun FullBalanceHero")
@@ -375,8 +402,11 @@ class CredentialUsageSurfaceStyleTest {
         assertTrue("详情页构成条改用统一分段条", composition.contains("UsageCompositionMeter("))
 
         val meter = sourceText("UsageSegmentMeter.kt")
-        assertTrue("充值/现金构成段为墨色", meter.contains("index < primaryCells -> colors.ink"))
-        assertTrue("赠送构成段为黄色", meter.contains("else -> colors.actionFill"))
+        assertTrue(
+            "充值/现金构成段为主题刻度色",
+            meter.contains("index < primaryCells -> primaryColor"),
+        )
+        assertTrue("赠送构成段为主题 accent", meter.contains("else -> colors.actionFill"))
     }
 
     private fun sourceText(name: String): String {

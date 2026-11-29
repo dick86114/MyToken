@@ -489,7 +489,9 @@ internal fun WideHomeScreen(
                 states = homeScrollStates,
                 mode = currentMode,
                 index = index,
-                centerBiasPx = headerHeightPx.toFloat(),
+                // 宽屏列表铺满窗口，contentPadding 的顶部留白由定位函数内部补偿；
+                // 目标在可见区内居中即可，不再叠加报告高度。
+                centerBiasPx = 0f,
                 durationMillis = MyTokenMotion.locateDurationMillis(motionEnabled),
             )
             collapseTracker.cancel()

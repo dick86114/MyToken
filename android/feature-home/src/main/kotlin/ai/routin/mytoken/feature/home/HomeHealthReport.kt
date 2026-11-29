@@ -1,5 +1,7 @@
 package ai.routin.mytoken.feature.home
 
+import ai.routin.mytoken.core.ui.MyTokenDialog
+import ai.routin.mytoken.core.ui.MyTokenDialogTone
 import ai.routin.mytoken.core.ui.MyTokenReportBodyShape
 import ai.routin.mytoken.core.ui.MyTokenReportTicketShape
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
@@ -32,12 +34,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -190,6 +198,7 @@ internal fun HomeHealthReport(
         label = "report-refresh-spin",
     )
     val findings = remember(cards) { homeReportFindings(cards) }
+    var showAllFindings by remember { mutableStateOf(false) }
     val total = cards.size
     val attention = findings.size
     val normal = total - attention
@@ -268,16 +277,38 @@ internal fun HomeHealthReport(
                 }
                 val hiddenCount = findings.size - visibleFindings.size
                 if (hiddenCount > 0) {
-                    Text(
-                        text = "另有 $hiddenCount 个凭证需处理",
+                    Row(
                         modifier = Modifier
-                            .padding(vertical = 8.dp)
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp)
+                            .clickable(role = Role.Button) { showAllFindings = true }
+                            .semantics {
+                                contentDescription = "查看全部 ${findings.size} 个需处理凭证"
+                            }
                             .testTag("report_findings_more"),
-                        style = MyTokenType.caption,
-                        color = colors.reportMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "另有 $hiddenCount 个凭证需处理",
+                            modifier = Modifier.weight(1f),
+                            style = MyTokenType.caption,
+                            color = colors.reportMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "查看全部",
+                            style = MyTokenType.caption,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.reportAccent,
+                        )
+                        Text(
+                            text = "›",
+                            modifier = Modifier.padding(start = 4.dp, end = 2.dp),
+                            style = MyTokenType.label,
+                            color = colors.reportMuted,
+                        )
+                    }
                 }
             }
         }
@@ -329,6 +360,55 @@ internal fun HomeHealthReport(
             }
         }
     }
+
+    if (showAllFindings) {
+        HomeReportFindingsDialog(
+            findings = findings,
+            onDismiss = { showAllFindings = false },
+            onLocate = { id ->
+                showAllFindings = false
+                onLocate(id)
+            },
+        )
+    }
+}
+
+/** 报告汇总入口：列出全部需处理凭证，手机小屏也能逐条查看并定位。 */
+@Composable
+private fun HomeReportFindingsDialog(
+    findings: List<HomeReportFinding>,
+    onDismiss: () -> Unit,
+    onLocate: (UUID) -> Unit,
+) {
+    val tone = if (findings.any { it.tone == HomeHealthTone.Critical || it.failed }) {
+        MyTokenDialogTone.Danger
+    } else {
+        MyTokenDialogTone.Warning
+    }
+    MyTokenDialog(
+        title = "需处理的凭证",
+        subtitle = "共 ${findings.size} 个，点选可定位到对应卡片",
+        icon = Icons.Outlined.Warning,
+        tone = tone,
+        onDismissRequest = onDismiss,
+        content = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 340.dp)
+                    .testTag("report_findings_dialog_list"),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                items(findings, key = { it.credentialId }) { finding ->
+                    ReportFindingRow(
+                        finding = finding,
+                        onClick = { onLocate(finding.credentialId) },
+                        tagPrefix = "report_all_finding",
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -336,6 +416,7 @@ private fun ReportFindingRow(
     finding: HomeReportFinding,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    tagPrefix: String = "health_finding",
 ) {
     val colors = MyTokenThemeTokens.colors
     Row(
@@ -347,7 +428,7 @@ private fun ReportFindingRow(
                 contentDescription =
                     "${finding.name}，${finding.detail}，${finding.value}${finding.valueLabel}"
             }
-            .testTag("health_finding_${finding.credentialId}"),
+            .testTag("${tagPrefix}_${finding.credentialId}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ProviderLogoPlate(

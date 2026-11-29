@@ -812,6 +812,26 @@ class HomeScreenTest {
         composeRule.onNodeWithText("另有 2 个凭证需处理").assertExists()
         // 关键：失败再多，简洁/完整切换器仍在首屏可见可点。
         composeRule.onNodeWithTag("usage_density_toggle").assertIsDisplayed()
+
+        // 点汇总可查看全部告警凭证（不再只显示一行文案）。
+        composeRule.onNodeWithTag("report_findings_more")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("report_findings_dialog_list").assertExists()
+        failedCards.forEach { failed ->
+            composeRule.onNodeWithTag("report_all_finding_${failed.credential.id}", useUnmergedTree = true)
+                .assertExists()
+        }
+        // 从列表里点最后一条也能定位到对应卡片并关闭弹窗。
+        composeRule.onNodeWithTag("report_all_finding_${failedCards[4].credential.id}", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("report_findings_dialog_list").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("credential_card_${failedCards[4].credential.id}")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
     }
 
     @Test
@@ -842,13 +862,16 @@ class HomeScreenTest {
                 "credential_name_${credential.id}",
                 useUnmergedTree = true,
             ).getUnclippedBoundsInRoot()
-            val refresh = composeRule.onNodeWithTag(
-                "credential_refresh_${credential.id}",
+            val icon = composeRule.onNodeWithTag(
+                "credential_refresh_icon_${credential.id}",
                 useUnmergedTree = true,
             ).getUnclippedBoundsInRoot()
+            // Robolectric 的字体度量会把首行高度放大到整行高度，无法可靠比较中线；
+            // 这里锁定布局契约：图标顶边只比别名顶边低 2dp，视觉中线对齐由截图验收。
+            val offset = icon.top.value - name.top.value
             assertTrue(
-                "刷新按钮应与标题同处第一行（name.top=${name.top} refresh.top=${refresh.top}）",
-                refresh.top.value <= name.top.value + 4f,
+                "刷新图标应与别名首行对齐（name.top=${name.top} icon.top=${icon.top}）",
+                abs(offset - 2f) <= 1f,
             )
         }
     }
@@ -2739,6 +2762,54 @@ class HomeScreenTest {
         val cardCenter = (card.top.value + card.bottom.value) / 2f
         assertTrue(
             "卡片中心应贴近屏幕中心，实际偏差 ${abs(cardCenter - rootCenter)}dp",
+            abs(cardCenter - rootCenter) < 16f,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp")
+    fun 竖屏小屏报告定位把卡片置于屏幕中心() {
+        val cards = (1..12).map { index ->
+            card(
+                credential("小屏定位 $index"),
+                metrics = listOf(progress(if (index == 10) 90.0 else 10.0, 100.0)),
+            )
+        }
+        composeRule.setContent {
+            MyTokenTheme {
+                HomeScreen(
+                    state = HomeUiState(
+                        isLoading = false,
+                        cards = cards,
+                        groups = emptyList(),
+                        credentialCount = cards.size,
+                    ),
+                    onRefreshAll = {},
+                    onRefreshCredential = {},
+                    onOpenCredential = {},
+                    onImportFromMac = {},
+                    onAddManually = {},
+                    usageCardDensity = UsageCardDensity.COMPACT,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("health_finding_${cards[9].credential.id}")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("credential_card_${cards[9].credential.id}")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
+
+        val root = composeRule.onRoot().getUnclippedBoundsInRoot()
+        val card = activeNode("credential_card_${cards[9].credential.id}")
+            .getUnclippedBoundsInRoot()
+        val rootCenter = (root.top.value + root.bottom.value) / 2f
+        val cardCenter = (card.top.value + card.bottom.value) / 2f
+        assertTrue(
+            "竖屏小屏定位后卡片应位于屏幕中心，实际偏差 ${abs(cardCenter - rootCenter)}dp",
             abs(cardCenter - rootCenter) < 16f,
         )
     }

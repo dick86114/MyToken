@@ -4,8 +4,10 @@ import ai.routin.mytoken.core.ui.MyTokenMotion
 
 import ai.routin.mytoken.domain.model.UsageCardDensity
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridItemInfo
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.runtime.Composable
@@ -14,7 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import java.util.UUID
@@ -115,37 +116,64 @@ internal suspend fun locateInStaggeredGrid(
     centerBiasPx: Float,
     durationMillis: Int,
 ) {
-    val viewportHeight = state.layoutInfo.viewportSize.height
-    state.animateScrollToItem(index, -viewportHeight / 3)
-    withFrameNanos { }
-    var item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-    if (item == null) {
-        delay(16)
-        item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-    }
-    item ?: return
-    val viewportCenter = state.layoutInfo.viewportSize.height / 2f
-    val itemCenter = item.offset.y + item.size.height / 2f
+    val item = ensureStaggeredItemVisible(state, index) ?: return
+    val layout = state.layoutInfo
+    val viewportCenter = layout.viewportSize.height / 2f
+    // item.offset 不含 contentPadding；顶部留白（报告覆盖层高度）要补进来才是屏幕上的真实位置。
+    val itemCenter = item.offset.y + layout.beforeContentPadding + item.size.height / 2f
     val delta = itemCenter - (viewportCenter - centerBiasPx)
     if (abs(delta) > 1f) {
         state.animateScrollBy(delta, tween(durationMillis, easing = FastOutSlowInEasing))
     }
 }
 
-private suspend fun locateInList(state: LazyListState, index: Int, centerBiasPx: Float, durationMillis: Int) {
-    val viewportHeight = state.layoutInfo.viewportSize.height
-    state.animateScrollToItem(index, -viewportHeight / 3)
-    withFrameNanos { }
-    var item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-    if (item == null) {
+/**
+ * 先让目标项真正进入可视区再算居中位移。
+ * Lazy 列表对未测量项的高度只是估算，一次 animateScrollToItem 可能落在目标之前，
+ * 目标未组合时 visibleItemsInfo 里找不到它，直接放弃会表现为“定位没反应”。
+ */
+private suspend fun ensureStaggeredItemVisible(
+    state: LazyStaggeredGridState,
+    index: Int,
+): LazyStaggeredGridItemInfo? {
+    state.animateScrollToItem(index, 0)
+    repeat(6) {
+        state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.let { return it }
         delay(16)
-        item = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
     }
-    item ?: return
-    val viewportCenter = state.layoutInfo.viewportSize.height / 2f
-    val itemCenter = item.offset + item.size / 2f
+    // 估算落点不够时再直接定位一次，已测量的项会给出准确位置。
+    state.scrollToItem(index, 0)
+    repeat(6) {
+        state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.let { return it }
+        delay(16)
+    }
+    return state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+}
+
+private suspend fun locateInList(state: LazyListState, index: Int, centerBiasPx: Float, durationMillis: Int) {
+    val item = ensureListItemVisible(state, index) ?: return
+    val layout = state.layoutInfo
+    val viewportCenter = layout.viewportSize.height / 2f
+    val itemCenter = item.offset + layout.beforeContentPadding + item.size / 2f
     val delta = itemCenter - (viewportCenter - centerBiasPx)
     if (abs(delta) > 1f) {
         state.animateScrollBy(delta, tween(durationMillis, easing = FastOutSlowInEasing))
     }
+}
+
+private suspend fun ensureListItemVisible(
+    state: LazyListState,
+    index: Int,
+): LazyListItemInfo? {
+    state.animateScrollToItem(index, 0)
+    repeat(6) {
+        state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.let { return it }
+        delay(16)
+    }
+    state.scrollToItem(index, 0)
+    repeat(6) {
+        state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.let { return it }
+        delay(16)
+    }
+    return state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
 }

@@ -263,7 +263,7 @@ private fun BalanceHero(card: CredentialCardUi, balance: UsageMetric) {
             height = 9.dp,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            BalanceLegend("充值", toppedUp?.value, balance.currencyCode, colors.ink)
+            BalanceLegend("充值", toppedUp?.value, balance.currencyCode, themeGaugeTickColor())
             BalanceLegend("赠金", granted?.value, balance.currencyCode, colors.actionFill)
         }
     }
