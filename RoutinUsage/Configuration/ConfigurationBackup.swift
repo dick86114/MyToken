@@ -6,6 +6,9 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
     var displayDimension: DisplayDimension
     var usageCardDensity: UsageCardDensity
     var appearance: AppAppearance
+    var appTheme: AppThemeFamily
+    var ringStyle: AppRingStyle
+    var headerDecoration: AppDecoration
     var menuBarStyle: MenuBarStyle
     var notificationsEnabled: Bool
     var thresholds: AlertThresholds
@@ -21,6 +24,9 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         case displayDimension
         case usageCardDensity
         case appearance
+        case appTheme
+        case ringStyle
+        case headerDecoration
         case menuBarStyle
         case notificationsEnabled
         case thresholds
@@ -37,6 +43,9 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         displayDimension: DisplayDimension,
         usageCardDensity: UsageCardDensity,
         appearance: AppAppearance,
+        appTheme: AppThemeFamily,
+        ringStyle: AppRingStyle,
+        headerDecoration: AppDecoration,
         menuBarStyle: MenuBarStyle,
         notificationsEnabled: Bool,
         thresholds: AlertThresholds,
@@ -51,6 +60,9 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         self.displayDimension = displayDimension
         self.usageCardDensity = usageCardDensity
         self.appearance = appearance
+        self.appTheme = appTheme
+        self.ringStyle = ringStyle
+        self.headerDecoration = headerDecoration
         self.menuBarStyle = menuBarStyle
         self.notificationsEnabled = notificationsEnabled
         self.thresholds = thresholds
@@ -74,6 +86,18 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
             AppAppearance.self,
             forKey: .appearance
         ) ?? .system
+        appTheme = try container.decodeIfPresent(
+            AppThemeFamily.self,
+            forKey: .appTheme
+        ) ?? .standard
+        ringStyle = try container.decodeIfPresent(
+            AppRingStyle.self,
+            forKey: .ringStyle
+        ) ?? .focus
+        headerDecoration = try container.decodeIfPresent(
+            AppDecoration.self,
+            forKey: .headerDecoration
+        ) ?? .guilloche
         menuBarStyle = try container.decode(MenuBarStyle.self, forKey: .menuBarStyle)
         notificationsEnabled = try container.decode(Bool.self, forKey: .notificationsEnabled)
         thresholds = try container.decode(AlertThresholds.self, forKey: .thresholds)

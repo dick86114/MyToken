@@ -48,15 +48,10 @@ struct UsagePopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar
-                .padding(.horizontal, 15)
-                .padding(.top, 13)
-                .padding(.bottom, 8)
+            headerBand
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
-                    usageListHeader
-
                     usageList
                         .padding(.top, 2)
                         .padding(.bottom, 10)
@@ -88,12 +83,41 @@ struct UsagePopoverView: View {
         }
         .frame(width: 440)
         .environment(\.menuBarColorRules, settings.menuBarColorRules)
+        .environment(\.appThemeFamily, settings.appTheme)
+        .environment(\.appRingStyle, settings.ringStyle)
+        .environment(\.appDecoration, settings.headerDecoration)
         // 窗口偶尔高于内容时固定顶部对齐，避免内容悬浮居中。
         .frame(maxHeight: maxPopoverHeight, alignment: .top)
-        .liquidGlassWindowBackground()
+        .themePopoverBackground(settings.appTheme)
         .overlay {
             updateReleaseOverlay
         }
+    }
+
+    /// 票头：品牌栏 + 标题/筛选，共用一条主题 wash 与装饰。
+    private var headerBand: some View {
+        VStack(spacing: 0) {
+            toolbar
+                .padding(.horizontal, 15)
+                .padding(.top, 13)
+                .padding(.bottom, 8)
+
+            usageListHeader
+        }
+        .background(alignment: .top) {
+            HeaderDecorationView(
+                decoration: settings.headerDecoration,
+                palette: bandPalette
+            )
+        }
+    }
+
+    private var bandPalette: AppThemePalette {
+        settings.appTheme.palette(dark: colorScheme == .dark)
+    }
+
+    private var band: PopoverBandStyle {
+        PopoverBandStyle(palette: bandPalette)
     }
 }
 
@@ -122,7 +146,7 @@ private extension UsagePopoverView {
                                         Circle()
                                             .trim(from: 0.08, to: 0.78)
                                             .stroke(
-                                                CompactPopoverPalette.brand(colorScheme),
+                                                band.ink,
                                                 style: StrokeStyle(lineWidth: 1.6, lineCap: .round)
                                             )
                                             .rotationEffect(.degrees(angle))
@@ -147,7 +171,7 @@ private extension UsagePopoverView {
                         Text("MyToken")
                             .font(.system(size: 13, weight: .semibold))
                             .tracking(-0.01)
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(band.ink)
                     }
                     .buttonStyle(.plain)
                     .help("打开 MyToken 官网")
@@ -203,17 +227,17 @@ private extension UsagePopoverView {
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                 }
-                .foregroundStyle(CompactPopoverPalette.brand(colorScheme))
+                .foregroundStyle(band.ink)
                 .padding(.horizontal, 7)
                 .frame(height: 22)
                 .background {
                     Capsule(style: .continuous)
-                        .fill(CompactPopoverPalette.brand(colorScheme).opacity(isUpdateChipHovered ? 0.16 : 0.10))
+                        .fill(band.ink.opacity(isUpdateChipHovered ? 0.16 : 0.09))
                 }
                 .overlay {
                     Capsule(style: .continuous)
                         .strokeBorder(
-                            CompactPopoverPalette.brand(colorScheme).opacity(isUpdateChipHovered ? 0.28 : 0.16),
+                            band.ink.opacity(isUpdateChipHovered ? 0.26 : 0.14),
                             lineWidth: 1
                         )
                 }
@@ -231,7 +255,7 @@ private extension UsagePopoverView {
                 Text("v\(RoutinUsageApp.currentVersion)")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
+                    .foregroundStyle(band.sub)
                     .padding(.horizontal, 3)
                     .frame(height: 22)
                     .contentShape(Rectangle())
@@ -371,7 +395,7 @@ private extension UsagePopoverView {
                 Text("账户用量")
                     .font(.system(size: 23, weight: .bold))
                     .tracking(-0.02)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(band.ink)
 
                 HStack(spacing: 5) {
                     Circle()
@@ -388,14 +412,14 @@ private extension UsagePopoverView {
                     if accountAttentionCount > 0 {
                         Text("· \(accountAttentionCount) 个需注意")
                             .monospacedDigit()
-                            .foregroundStyle(CompactPopoverPalette.warningColor)
+                            .foregroundStyle(band.sub)
                     }
 
                     Text("· \(shortSyncDescription)")
                         .monospacedDigit()
                 }
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
+                .foregroundStyle(band.sub)
             }
 
             Spacer(minLength: 8)
@@ -1092,20 +1116,23 @@ private struct GlassIconButton<Label: View>: View {
     @State private var isHovered = false
     @State private var isPressed = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeFamily) private var themeFamily
 
     var body: some View {
-        Button {
+        let band = themeFamily.bandStyle(dark: colorScheme == .dark)
+        return Button {
             action()
         } label: {
             label()
+                .foregroundStyle(band.ink)
                 .frame(width: 28, height: 28)
                 .background {
                     Circle()
-                        .fill(Color.primary.opacity(isPressed ? 0.10 : isHovered ? 0.075 : 0.05))
+                        .fill(isPressed ? band.ink.opacity(0.18) : isHovered ? band.ink.opacity(0.13) : band.pill)
                 }
                 .overlay {
                     Circle()
-                        .strokeBorder(CompactPopoverPalette.cardStroke(colorScheme), lineWidth: 1)
+                        .strokeBorder(band.stroke, lineWidth: 1)
                 }
                 .contentShape(Circle())
         }

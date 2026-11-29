@@ -144,6 +144,7 @@ enum UsageMetricPresentation {
 
 struct UsageMetricProgressBar: View {
     @Environment(\.menuBarColorRules) private var menuBarColorRules
+    @Environment(\.appThemeFamily) private var themeFamily
     @Environment(\.colorScheme) private var colorScheme
     let percent: Double
     let height: CGFloat
@@ -170,7 +171,8 @@ struct UsageMetricProgressBar: View {
                             for: percent,
                             rules: menuBarColorRules
                         ),
-                        colorScheme
+                        colorScheme,
+                        theme: themeFamily
                     ))
                     .frame(
                         width: max(

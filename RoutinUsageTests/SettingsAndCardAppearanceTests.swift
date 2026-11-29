@@ -232,7 +232,9 @@ final class SettingsAndCardAppearanceTests: XCTestCase {
         )
         let gaugeTile = compactSource[tileStart.lowerBound..<valueStart.lowerBound]
         XCTAssertTrue(gaugeTile.contains("CompactUsageCardPresentation.gaugeTone"))
-        XCTAssertTrue(gaugeTile.contains("UsageMetricPresentation.color("))
+        // 低用量环改用主题 accent，不再把菜单栏颜色规则透传给仪表。
+        XCTAssertFalse(gaugeTile.contains("UsageMetricPresentation.color("))
+        XCTAssertTrue(gaugeTile.contains("tone: tone"))
         XCTAssertTrue(gaugeTile.contains("compactPeriodLabel(for: metric)"))
         XCTAssertTrue(gaugeTile.contains("UsageResetCardsBadge("))
         XCTAssertFalse(gaugeTile.contains("UsageMetricProgressBar"))

@@ -47,6 +47,7 @@ struct ProviderFilterMenu: View {
 
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeFamily) private var themeFamily
 
     private var selectedTitle: String {
         if let selection {
@@ -79,38 +80,39 @@ struct ProviderFilterMenu: View {
     }
 
     private var filterChip: some View {
-        HStack(spacing: 6) {
+        let band = themeFamily.bandStyle(dark: colorScheme == .dark)
+        return HStack(spacing: 6) {
             FunnelIcon()
                 .stroke(
-                    CompactPopoverPalette.chipSecondary(colorScheme),
+                    band.sub,
                     style: StrokeStyle(lineWidth: 1.15, lineCap: .round, lineJoin: .round)
                 )
                 .frame(width: 11, height: 11)
-                .foregroundStyle(CompactPopoverPalette.chipSecondary(colorScheme))
+                .foregroundStyle(band.sub)
             Text(selectedTitle)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(CompactPopoverPalette.chipText(colorScheme))
+                .foregroundStyle(band.ink)
                 .lineLimit(1)
             Image(systemName: "chevron.down")
                 .font(.system(size: 8, weight: .semibold))
-                .foregroundStyle(CompactPopoverPalette.chipSecondary(colorScheme))
+                .foregroundStyle(band.sub)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background {
-            chipBackground
+            chipBackground(band: band)
         }
         .overlay {
             RoundedRectangle(cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button), style: .continuous)
-                .strokeBorder(CompactPopoverPalette.cardStroke(colorScheme), lineWidth: 1)
+                .strokeBorder(band.stroke, lineWidth: 1)
                 .allowsHitTesting(false)
         }
         .onHover { isHovered = $0 }
     }
 
-    private var chipBackground: some View {
+    private func chipBackground(band: PopoverBandStyle) -> some View {
         RoundedRectangle(cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button), style: .continuous)
-            .fill(CompactPopoverPalette.chipFill(hovered: isHovered, colorScheme))
+            .fill(isHovered ? band.ink.opacity(0.14) : band.pill)
     }
 }
 

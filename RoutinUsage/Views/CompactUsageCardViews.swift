@@ -6,7 +6,7 @@ enum CompactPopoverMetrics {
     static var metricCornerRadius: CGFloat { PopoverVisualPolicy.cornerRadius(for: .inner) }
     static let avatarSize: CGFloat = 28
     static let fullAvatarSize: CGFloat = 28
-    static let gaugeSize: CGFloat = 36
+    static let gaugeSize: CGFloat = 44
     static let actionSize: CGFloat = 25
     static let contentIndent: CGFloat = 38
     static let fullContentIndent: CGFloat = 38
@@ -68,6 +68,19 @@ enum CompactPopoverPalette {
     static func statusColor(for tone: UsageMetricTone, _ scheme: ColorScheme) -> Color {
         switch PopoverVisualPolicy.gaugeAccentRole(for: tone) {
         case .brand: return brand(scheme)
+        case .warning: return warningColor
+        case .critical: return criticalColor
+        }
+    }
+
+    /// 低用量跟随主题 accent；提醒琥珀、紧急红不随主题变化。
+    static func statusColor(
+        for tone: UsageMetricTone,
+        _ scheme: ColorScheme,
+        theme: AppThemeFamily
+    ) -> Color {
+        switch PopoverVisualPolicy.gaugeAccentRole(for: tone) {
+        case .brand: return theme.ringNormalColor(dark: isDark(scheme)).color
         case .warning: return warningColor
         case .critical: return criticalColor
         }
@@ -201,13 +214,40 @@ struct CompactUsageGauge: View {
     var color: Color? = nil
     var size: CGFloat = CompactPopoverMetrics.gaugeSize
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appRingStyle) private var ringStyle
+    @Environment(\.appThemeFamily) private var themeFamily
 
     var body: some View {
+        ZStack {
+            switch ringStyle {
+            case .focus:
+                FocusRingGauge(
+                    percent: percent,
+                    tone: tone,
+                    size: size,
+                    accent: gaugeColor
+                )
+            case .progress:
+                progressRing
+            }
+
+            gaugeLabel
+                .foregroundStyle(percentTextColor)
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+                .frame(width: size - 10)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var progressRing: some View {
         let clamped = UsageMetricPresentation.clampedPercent(percent ?? 0)
         let ringColor = gaugeColor
         ZStack {
             Circle()
-                .stroke(CompactPopoverPalette.gaugeTrack(colorScheme), lineWidth: lineWidth)
+                .stroke(progressTrackColor, lineWidth: lineWidth)
             if clamped > 0 {
                 GaugeSectorShape(progress: clamped / 100)
                     .fill(ringColor.opacity(colorScheme == .dark ? 0.18 : 0.12))
@@ -221,22 +261,27 @@ struct CompactUsageGauge: View {
                     )
                     .rotationEffect(.degrees(-90))
             }
-            gaugeLabel
-                .foregroundStyle(percentTextColor)
-                .minimumScaleFactor(0.7)
-                .lineLimit(1)
-                .frame(width: size - 10)
         }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 
     private var lineWidth: CGFloat {
         size * 3 / 36
     }
 
+    private var progressTrackColor: Color {
+        themeFamily
+            .palette(dark: colorScheme == .dark)
+            .progressTrack(dark: colorScheme == .dark)
+            .color
+    }
+
     private var gaugeColor: Color {
-        color ?? CompactPopoverPalette.statusColor(for: tone, colorScheme)
+        if let color { return color }
+        return CompactPopoverPalette.statusColor(
+            for: tone,
+            colorScheme,
+            theme: themeFamily
+        )
     }
 
     /// 数字放大突出，百分号缩小并轻微上移。
@@ -325,10 +370,6 @@ struct CompactMetricGaugeTile: View {
                 CompactUsageGauge(
                     percent: metric.displayedPercent,
                     tone: tone,
-                    color: UsageMetricPresentation.color(
-                        for: tone,
-                        rules: menuBarColorRules
-                    ),
                     size: CompactPopoverMetrics.gaugeSize
                 )
 
@@ -513,12 +554,12 @@ private struct BalanceCompositionSegment: Identifiable, Equatable {
         }
     }
 
-    func color(_ scheme: ColorScheme) -> Color {
+    func color(_ scheme: ColorScheme, theme: AppThemeFamily) -> Color {
         switch kind {
         case .toppedUp:
             return CompactPopoverPalette.positive(scheme)
         case .granted:
-            return CompactPopoverPalette.brand(scheme)
+            return theme.palette(for: scheme).accent.color
         }
     }
 }
@@ -559,9 +600,10 @@ private struct BalanceCompositionDetailItem: View {
     let segment: BalanceCompositionSegment
     let currencyCode: String?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeFamily) private var themeFamily
 
     var body: some View {
-        let tint = segment.color(colorScheme)
+        let tint = segment.color(colorScheme, theme: themeFamily)
         HStack(spacing: BalanceCompositionDetailMetrics.itemSpacing) {
             Circle()
                 .fill(tint)

@@ -18,6 +18,10 @@ final class GeneralSettingsViewTests: XCTestCase {
         XCTAssertFalse(source.contains(".formStyle(.grouped)"))
         XCTAssertFalse(source.contains("displayDimension"))
         XCTAssertFalse(source.contains("settings.thresholds"))
+        XCTAssertFalse(source.contains("外观与显示"))
+        XCTAssertFalse(source.contains("AppAppearanceSegmentedControl"))
+        XCTAssertFalse(source.contains("卡片显示"))
+        XCTAssertFalse(source.contains("settings.usageCardDensity"))
     }
 
     func test进度颜色设置使用色带和色板而不是独立滑杆() throws {
@@ -51,25 +55,32 @@ final class GeneralSettingsViewTests: XCTestCase {
         XCTAssertFalse(menuBar.contains("ColorPicker("))
     }
 
-    func test通用页提供卡片简洁完整显示() throws {
-        let source = try TestSourceReader.read([
+    func test通用页不再提供卡片显示和外观设置() throws {
+        let general = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "GeneralSettingsView.swift"
         ])
+        let theme = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ThemeSettingsView.swift"
+        ])
 
-        XCTAssertTrue(source.contains("卡片显示"))
-        XCTAssertTrue(source.contains("简洁模式只保留各供应商最常用的用量信息。"))
-        XCTAssertTrue(source.contains("settings.usageCardDensity"))
+        XCTAssertFalse(general.contains("卡片显示"))
+        XCTAssertFalse(general.contains("settings.usageCardDensity"))
+        XCTAssertTrue(theme.contains("AppAppearanceSegmentedControl"))
+        XCTAssertTrue(theme.contains("settings.appearance"))
+        XCTAssertTrue(theme.contains("AppThemeFamily.allCases"))
+        XCTAssertTrue(theme.contains("AppRingStyle.allCases"))
+        XCTAssertTrue(theme.contains("AppDecoration.allCases"))
     }
 
-    func test通用页提供横向刷新和外观控件() throws {
+    func test通用页提供横向刷新控件() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "GeneralSettingsView.swift"
         ])
 
         XCTAssertTrue(source.contains("RefreshIntervalControl"))
         XCTAssertFalse(source.contains(".pickerStyle(.menu)"))
-        XCTAssertTrue(source.contains("AppAppearanceSegmentedControl"))
-        XCTAssertTrue(source.contains("settings.appearance"))
+        XCTAssertFalse(source.contains("AppAppearanceSegmentedControl"))
+        XCTAssertFalse(source.contains("settings.appearance"))
     }
 
     func test外观设置显式同步菜单栏弹窗() throws {
@@ -79,12 +90,16 @@ final class GeneralSettingsViewTests: XCTestCase {
         let controller = try TestSourceReader.read([
             "RoutinUsage", "App", "StatusBarController.swift"
         ])
+        let theme = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ThemeSettingsView.swift"
+        ])
 
         XCTAssertTrue(environment.contains(
             "StatusBarController.shared?.appearanceDidChange(to: appearance)"
         ))
         XCTAssertTrue(controller.contains("popover.appearance = resolved"))
         XCTAssertTrue(controller.contains("settingsWindow?.appearance = resolved"))
+        XCTAssertTrue(theme.contains("environment.appearanceDidChange(to: appearance)"))
     }
 
     func test帮助页提供GitHub令牌设置() throws {

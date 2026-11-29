@@ -129,6 +129,24 @@ final class AppSettings {
         }
     }
 
+    var appTheme: AppThemeFamily {
+        didSet {
+            defaults.set(appTheme.rawValue, forKey: Keys.appTheme)
+        }
+    }
+
+    var ringStyle: AppRingStyle {
+        didSet {
+            defaults.set(ringStyle.rawValue, forKey: Keys.ringStyle)
+        }
+    }
+
+    var headerDecoration: AppDecoration {
+        didSet {
+            defaults.set(headerDecoration.rawValue, forKey: Keys.headerDecoration)
+        }
+    }
+
     /// nil = 直连 GitHub；非空 = 走该镜像前缀下载和检测。
     var updateMirrorBase: String? {
         updateChannel == .cdn && !updateCDNBase.isEmpty ? updateCDNBase : nil
@@ -183,6 +201,9 @@ final class AppSettings {
             displayDimension: displayDimension,
             usageCardDensity: usageCardDensity,
             appearance: appearance,
+            appTheme: appTheme,
+            ringStyle: ringStyle,
+            headerDecoration: headerDecoration,
             menuBarStyle: menuBarStyle,
             notificationsEnabled: notificationsEnabled,
             thresholds: thresholds,
@@ -202,6 +223,9 @@ final class AppSettings {
         displayDimension = backup.displayDimension
         usageCardDensity = backup.usageCardDensity
         appearance = backup.appearance
+        appTheme = backup.appTheme
+        ringStyle = backup.ringStyle
+        headerDecoration = backup.headerDecoration
         menuBarStyle = backup.menuBarStyle
         notificationsEnabled = backup.notificationsEnabled
         thresholds = backup.thresholds
@@ -342,6 +366,13 @@ final class AppSettings {
         appearance = defaults.string(forKey: Keys.appearance)
             .flatMap(AppAppearance.init(rawValue:)) ?? .system
 
+        appTheme = defaults.string(forKey: Keys.appTheme)
+            .flatMap(AppThemeFamily.init(rawValue:)) ?? .standard
+        ringStyle = defaults.string(forKey: Keys.ringStyle)
+            .flatMap(AppRingStyle.init(rawValue:)) ?? .focus
+        headerDecoration = defaults.string(forKey: Keys.headerDecoration)
+            .flatMap(AppDecoration.init(rawValue:)) ?? .guilloche
+
         syncUpdateMirrorBase()
     }
 }
@@ -362,6 +393,9 @@ private extension AppSettings {
         static let availableCredentialIDs = "availableCredentialIDs"
         static let usageCardDensity = "usageCardDensity"
         static let appearance = "appearance"
+        static let appTheme = "themeFamily"
+        static let ringStyle = "ringStyle"
+        static let headerDecoration = "headerDecoration"
     }
 
     static let displayOrderKey = "displayOrder.v1"

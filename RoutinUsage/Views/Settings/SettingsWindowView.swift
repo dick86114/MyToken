@@ -3,6 +3,7 @@ import SwiftUI
 enum SettingsSection: String, CaseIterable, Identifiable {
     case credentials
     case menuBar
+    case theme
     case general
     case help
 
@@ -12,6 +13,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .credentials: "凭证管理"
         case .menuBar: "菜单栏管理"
+        case .theme: "主题"
         case .general: "通用"
         case .help: "帮助与更新"
         }
@@ -21,6 +23,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .credentials: "key.horizontal.fill"
         case .menuBar: "menubar.rectangle"
+        case .theme: "paintpalette.fill"
         case .general: "slider.horizontal.3"
         case .help: "questionmark.circle"
         }
@@ -64,6 +67,9 @@ struct SettingsWindowView: View {
         }
         .liquidGlassWindowBackground()
         .environment(\.menuBarColorRules, environment.settings.menuBarColorRules)
+        .environment(\.appThemeFamily, environment.settings.appTheme)
+        .environment(\.appRingStyle, environment.settings.ringStyle)
+        .environment(\.appDecoration, environment.settings.headerDecoration)
         .background(WindowFramePersistence())
         .background(SettingsWindowDockIconAnchor())
         .frame(minWidth: 1120, idealWidth: 1180, minHeight: 640, idealHeight: 720)
@@ -80,6 +86,8 @@ struct SettingsWindowView: View {
                 ordering: ordering,
                 openCredentials: { selectedSection = .credentials }
             )
+        case .theme:
+            ThemeSettingsView(environment: environment)
         case .general:
             GeneralSettingsView(environment: environment)
         case .help:

@@ -561,12 +561,15 @@ final class ProjectBootstrapTests: XCTestCase {
         XCTAssertTrue(projectSpec.contains("macOS: \"14.0\""))
     }
 
-    func test设置页和用量弹窗使用统一玻璃窗口背景() throws {
+    func test设置页保持玻璃背景且弹窗使用主题wash背景() throws {
         let settings = try sourceText(at: "RoutinUsage/Views/Settings/SettingsWindowView.swift")
         let popover = try sourceText(at: "RoutinUsage/Views/UsagePopoverView.swift")
+        let theme = try sourceText(at: "RoutinUsage/Views/PopoverTheme.swift")
 
         XCTAssertTrue(settings.contains(".liquidGlassWindowBackground()"))
-        XCTAssertTrue(popover.contains(".liquidGlassWindowBackground()"))
+        XCTAssertTrue(popover.contains(".themePopoverBackground(settings.appTheme)"))
+        XCTAssertTrue(theme.contains(".regularMaterial"))
+        XCTAssertTrue(theme.contains(".opacity(0.8)"))
     }
 
     func test设置页使用品牌化分组侧栏并避免嵌套玻璃容器() throws {
@@ -603,7 +606,7 @@ final class ProjectBootstrapTests: XCTestCase {
         XCTAssertTrue(popover.contains("UpdateReleasePopup"))
         XCTAssertTrue(popover.contains("var bottomBar: some View"))
         XCTAssertFalse(popover.contains(".liquidGlassButton()"))
-        XCTAssertTrue(popover.contains(".liquidGlassWindowBackground()"))
+        XCTAssertTrue(popover.contains(".themePopoverBackground(settings.appTheme)"))
         XCTAssertFalse(popover.contains(".liquidGlassSurface(cornerRadius:"))
         XCTAssertFalse(popover.contains(".liquidGlassControlSurface()"))
         XCTAssertFalse(popover.contains(".liquidGlassProgressSurface()"))
@@ -1075,6 +1078,8 @@ final class ProjectBootstrapTests: XCTestCase {
             resource = ("UsagePopoverView.swift", "txt")
         case "RoutinUsage/Views/LiquidGlassSurface.swift":
             resource = ("LiquidGlassSurface.swift", "txt")
+        case "RoutinUsage/Views/PopoverTheme.swift":
+            resource = ("PopoverTheme.swift", "txt")
         default:
             throw CocoaError(.fileNoSuchFile)
         }

@@ -20,11 +20,10 @@ struct GeneralSettingsView: View {
         SettingsPageScroll {
             SettingsPageHeader(
                 title: "通用",
-                subtitle: "刷新、外观、启动与本地数据"
+                subtitle: "刷新、通知、启动与本地数据"
             )
 
             syncSection
-            appearanceSection
             launchSection
             dataMigrationSection
             backupSection
@@ -61,9 +60,6 @@ struct GeneralSettingsView: View {
             }
         } message: {
             Text("当前凭证、用量提醒和展示顺序会被备份文件覆盖。导入后建议立即刷新用量。")
-        }
-        .onChange(of: settings.appearance) { _, appearance in
-            environment.appearanceDidChange(to: appearance)
         }
         .alert(
             "无法完成操作",
@@ -110,34 +106,6 @@ struct GeneralSettingsView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .accessibilityLabel("启用通知")
-            }
-        }
-    }
-
-    private var appearanceSection: some View {
-        SettingsGroup(title: "外观与显示") {
-            SettingsRow(
-                systemImage: "circle.lefthalf.filled",
-                title: "外观方案",
-                detail: "跟随系统，或固定使用浅色、深色。"
-            ) {
-                AppAppearanceSegmentedControl(
-                    selection: $settings.appearance
-                )
-                .accessibilityLabel("外观")
-            }
-
-            SettingsRowDivider()
-
-            SettingsRow(
-                systemImage: "rectangle.grid.1x2",
-                title: "卡片显示",
-                detail: "简洁模式只保留各供应商最常用的用量信息。"
-            ) {
-                UsageCardDensitySegmentedControl(
-                    selection: $settings.usageCardDensity
-                )
-                .accessibilityLabel("卡片显示")
             }
         }
     }

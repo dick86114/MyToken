@@ -5,6 +5,7 @@ struct UsageCardDensitySegmentedControl: View {
     @Binding var selection: UsageCardDensity
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appThemeFamily) private var themeFamily
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragTranslation: CGFloat = 0
     @State private var isDragging = false
@@ -100,14 +101,18 @@ struct UsageCardDensitySegmentedControl: View {
         }
     }
 
+    private var band: PopoverBandStyle {
+        themeFamily.bandStyle(dark: colorScheme == .dark)
+    }
+
     private var selectionIndicator: some View {
         Capsule(style: .continuous)
-            .fill(CompactPopoverPalette.selectedSegmentFill(colorScheme))
+            .fill(band.ink.opacity(0.94))
             .frame(width: segmentWidth, height: segmentHeight)
             .overlay {
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        CompactPopoverPalette.selectedSegmentStroke(colorScheme),
+                        band.ink.opacity(0.16),
                         lineWidth: 1
                     )
             }
@@ -125,14 +130,14 @@ struct UsageCardDensitySegmentedControl: View {
 
         if #available(macOS 26.0, *) {
             shape
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.045 : 0.025))
+                .fill(band.pill)
                 .glassEffect(
-                    .regular.tint(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.03)),
+                    .regular.tint(band.pill),
                     in: shape
                 )
                 .overlay {
                     shape.strokeBorder(
-                        CompactPopoverPalette.cardStroke(colorScheme).opacity(0.8),
+                        band.stroke,
                         lineWidth: 0.8
                     )
                 }
@@ -140,8 +145,11 @@ struct UsageCardDensitySegmentedControl: View {
             shape
                 .fill(.ultraThinMaterial)
                 .overlay {
+                    shape.fill(band.pill)
+                }
+                .overlay {
                     shape.strokeBorder(
-                        CompactPopoverPalette.cardStroke(colorScheme).opacity(0.8),
+                        band.stroke,
                         lineWidth: 0.8
                     )
                 }
@@ -160,8 +168,8 @@ struct UsageCardDensitySegmentedControl: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(
                     isHighlighted
-                        ? Color.primary
-                        : Color.secondary.opacity(0.72)
+                        ? band.solid
+                        : band.ink.opacity(0.62)
                 )
                 .frame(width: segmentWidth, height: segmentHeight)
                 .contentShape(Rectangle())
