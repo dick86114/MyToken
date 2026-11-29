@@ -15,4 +15,10 @@ final class UsageMetricPresentationTests: XCTestCase {
         XCTAssertEqual(UsageMetricPresentation.tone(for: 94.9), .warning)
         XCTAssertEqual(UsageMetricPresentation.tone(for: 95), .critical)
     }
+
+    func test完整模式卡片进度条保持清晰厚度() {
+        // 2pt 在浅色/深色外观下都偏细；完整模式卡片统一到 3pt。
+        XCTAssertEqual(UsageMetricsVisualStyle.popover.progressHeight, 3)
+        XCTAssertEqual(UsageMetricsVisualStyle.standard.progressHeight, 3)
+    }
 }

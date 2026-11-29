@@ -42,7 +42,8 @@ enum UsageMetricsVisualStyle: Equatable {
     var progressHeight: CGFloat {
         switch self {
         case .standard: return 3
-        case .popover: return 2
+        // 完整模式卡片直接用 3pt：2pt 在浅色/深色外观下都偏细，端头也容易发虚。
+        case .popover: return 3
         }
     }
 
@@ -173,7 +174,8 @@ struct UsageMetricProgressBar: View {
                     ))
                     .frame(
                         width: max(
-                            clampedPercent == 0 ? 0 : 2,
+                            // 极小占比保留一个完整端头，圆角半径始终是厚度的一半。
+                            clampedPercent == 0 ? 0 : height,
                             geometry.size.width * clampedPercent / 100
                         )
                     )
