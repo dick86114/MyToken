@@ -116,6 +116,7 @@ targets:
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/MenuBarManagementView.swift" "$resource_dir/MenuBarManagementView.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/GeneralSettingsView.swift" "$resource_dir/GeneralSettingsView.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/ThemeSettingsView.swift" "$resource_dir/ThemeSettingsView.swift.txt"
+          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/ThemeLivePreview.swift" "$resource_dir/ThemeLivePreview.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Models/AppTheme.swift" "$resource_dir/AppTheme.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/PopoverTheme.swift" "$resource_dir/PopoverTheme.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/FocusRingGauge.swift" "$resource_dir/FocusRingGauge.swift.txt"

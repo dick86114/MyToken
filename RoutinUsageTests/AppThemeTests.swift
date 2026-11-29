@@ -184,6 +184,34 @@ final class AppThemeTests: XCTestCase {
         XCTAssertEqual(palette.progressTrack(dark: true), palette.gaugeTrack)
     }
 
+    func test票头装饰对比度高于原始主题token() {
+        for family in AppThemeFamily.allCases {
+            for dark in [false, true] {
+                let palette = family.palette(dark: dark)
+                XCTAssertGreaterThan(
+                    palette.decorationStroke.alpha,
+                    palette.decStroke.alpha,
+                    "\(family) dark=\(dark)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    palette.decorationFill.alpha,
+                    palette.decFill.alpha,
+                    "\(family) dark=\(dark)"
+                )
+                XCTAssertGreaterThan(
+                    palette.decorationGlowA.alpha,
+                    palette.glowA.alpha,
+                    "\(family) dark=\(dark)"
+                )
+                XCTAssertGreaterThan(
+                    palette.decorationGlowB.alpha,
+                    palette.glowB.alpha,
+                    "\(family) dark=\(dark)"
+                )
+            }
+        }
+    }
+
     func test主题与装饰名称完整() {
         XCTAssertEqual(
             AppThemeFamily.allCases.map(\.displayName),

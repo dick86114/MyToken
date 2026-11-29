@@ -219,6 +219,23 @@ struct AppThemePalette: Equatable, Sendable {
         return accent.composited(over: ThemeColor(0x101318), opacity: 0.84)
     }
 
+    /// 票头装饰专用：在原始 token 上适度提高对比度，保证实际弹窗与小缩略图都看得清。
+    var decorationStroke: ThemeColor {
+        decStroke.withAlpha(min(0.50, max(0.22, decStroke.alpha * 1.6)))
+    }
+
+    var decorationFill: ThemeColor {
+        decFill.withAlpha(min(0.65, max(0.28, decFill.alpha * 1.3)))
+    }
+
+    var decorationGlowA: ThemeColor {
+        glowA.withAlpha(min(0.95, max(0.32, glowA.alpha * 1.6 + 0.14)))
+    }
+
+    var decorationGlowB: ThemeColor {
+        glowB.withAlpha(min(0.70, max(0.26, glowB.alpha * 1.7 + 0.10)))
+    }
+
     /// 进度环轨道：浅色主题若票头是亮字（如曜石），设计稿会把轨道压暗以保证可见。
     func progressTrack(dark: Bool) -> ThemeColor {
         if !dark, prefersLightInk {

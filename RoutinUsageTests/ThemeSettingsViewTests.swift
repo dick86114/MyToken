@@ -1,51 +1,106 @@
 import XCTest
 
 final class ThemeSettingsViewTests: XCTestCase {
-    func test主题页包含外观配色环样式和装饰四组选择() throws {
+    func test主题页使用mac设置页分组行布局() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "ThemeSettingsView.swift"
         ])
 
         XCTAssertTrue(source.contains("SettingsPageHeader("))
+        XCTAssertTrue(source.contains("SettingsGroup("))
+        XCTAssertTrue(source.contains("SettingsRow("))
+        XCTAssertTrue(source.contains("SettingsDesign.sectionSpacing"))
+        XCTAssertTrue(source.contains("SettingsDesign.pageHorizontalPadding"))
+        XCTAssertTrue(source.contains("ScrollView {"))
+        XCTAssertTrue(source.contains("ThemePreviewPanel(settings: settings)"))
         XCTAssertTrue(source.contains("\"外观\""))
         XCTAssertTrue(source.contains("\"主题配色\""))
         XCTAssertTrue(source.contains("\"环样式\""))
         XCTAssertTrue(source.contains("\"票头装饰\""))
         XCTAssertTrue(source.contains("AppAppearanceSegmentedControl"))
-        XCTAssertTrue(source.contains("AppThemeFamily.allCases"))
+        XCTAssertTrue(source.contains("SettingsSegmentedControl("))
         XCTAssertTrue(source.contains("AppRingStyle.allCases"))
+        XCTAssertTrue(source.contains("ThemeFamilySwatchGrid("))
+        XCTAssertTrue(source.contains("ThemeDecorationThumbnail("))
+        XCTAssertTrue(source.contains("AppThemeFamily.allCases"))
         XCTAssertTrue(source.contains("AppDecoration.allCases"))
-        XCTAssertTrue(source.contains("LazyVGrid(columns: familyColumns"))
-        XCTAssertTrue(source.contains("LazyVGrid(columns: decorationColumns"))
-        XCTAssertTrue(source.contains("FocusRingGauge("))
-        XCTAssertTrue(source.contains("HeaderDecorationView("))
         XCTAssertTrue(source.contains("accessibilityAddTraits"))
         XCTAssertTrue(source.contains("environment.appearanceDidChange(to: appearance)"))
         XCTAssertFalse(source.contains("glassEffect("))
+        // 旧的 Android 式大卡片布局必须移除。
+        XCTAssertFalse(source.contains("ThemeFamilyTile"))
+        XCTAssertFalse(source.contains("DecorationTile("))
+        XCTAssertFalse(source.contains("familyColumns"))
+        XCTAssertFalse(source.contains("decorationColumns"))
     }
 
-    func test配色一行三列装饰一行两列() throws {
+    func test配色使用紧凑四列色圈网格() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "ThemeSettingsView.swift"
         ])
-        let familyColumns = try XCTUnwrap(
-            source.range(of: "private let familyColumns")
-        )
-        let decorationColumns = try XCTUnwrap(
-            source.range(of: "private let decorationColumns")
-        )
-        let familyBlock = source[familyColumns.lowerBound..<decorationColumns.lowerBound]
-        let decorationTail = source[decorationColumns.lowerBound...]
-        let decorationBlock = String(decorationTail.prefix(400))
+        let gridStart = try XCTUnwrap(source.range(of: "private struct ThemeFamilySwatchGrid"))
+        let swatchStart = try XCTUnwrap(source.range(of: "private struct ThemeFamilySwatch:"))
+        let decorationStart = try XCTUnwrap(source.range(of: "private struct ThemeDecorationThumbnail"))
+        let grid = source[gridStart.lowerBound..<swatchStart.lowerBound]
+        let swatch = source[swatchStart.lowerBound..<decorationStart.lowerBound]
 
-        XCTAssertEqual(
-            familyBlock.components(separatedBy: "GridItem(.flexible(), spacing: 8)").count - 1,
-            3
-        )
-        XCTAssertEqual(
-            decorationBlock.components(separatedBy: "GridItem(.flexible(), spacing: 8)").count - 1,
-            2
-        )
+        XCTAssertTrue(grid.contains("count: 4"))
+        XCTAssertTrue(grid.contains("LazyVGrid(columns: columns"))
+        XCTAssertTrue(swatch.contains("Circle()"))
+        XCTAssertTrue(swatch.contains(".stroke(accent, lineWidth: 2)"))
+        XCTAssertTrue(swatch.contains("frame(width: 28, height: 28)"))
+        XCTAssertTrue(swatch.contains("isSelected ? .semibold : .medium"))
+        XCTAssertFalse(swatch.contains("padding(.vertical, 10)"))
+    }
+
+    func test装饰使用横向缩略图条() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ThemeSettingsView.swift"
+        ])
+        let section = try XCTUnwrap(source.range(of: "private var decorationSection"))
+        let body = String(source[section.lowerBound...].prefix(1200))
+
+        XCTAssertTrue(body.contains("HStack(spacing: 6)"))
+        XCTAssertTrue(body.contains("ForEach(AppDecoration.allCases)"))
+        XCTAssertTrue(body.contains("ThemeDecorationThumbnail("))
+        XCTAssertTrue(body.contains(".frame(maxWidth: .infinity)"))
+        XCTAssertTrue(source.contains("HeaderDecorationView(decoration: decoration, palette: palette)"))
+        XCTAssertTrue(source.contains(".frame(height: 46)"))
+        XCTAssertFalse(source.contains("LazyVGrid(columns: decorationColumns"))
+    }
+
+    func test实时预览面板随外观配色环和装饰更新() throws {
+        let preview = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ThemeLivePreview.swift"
+        ])
+
+        XCTAssertTrue(preview.contains("struct ThemePreviewPanel"))
+        XCTAssertTrue(preview.contains("struct ThemePopoverPreview"))
+        XCTAssertTrue(preview.contains("SettingsPanel(title: \"实时预览\""))
+        XCTAssertTrue(preview.contains("settings.appTheme"))
+        XCTAssertTrue(preview.contains("settings.ringStyle"))
+        XCTAssertTrue(preview.contains("settings.headerDecoration"))
+        XCTAssertTrue(preview.contains("HeaderDecorationView("))
+        XCTAssertTrue(preview.contains("FocusRingGauge("))
+        XCTAssertTrue(preview.contains("palette.wash.verticalGradient"))
+        XCTAssertTrue(preview.contains("palette.ringNormal"))
+        XCTAssertTrue(preview.contains("previewMetric(title:"))
+    }
+
+    func test票头装饰按固定基准绘制且描边不缩放() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "PopoverTheme.swift"
+        ])
+
+        XCTAssertTrue(source.contains("originX = size.width - 432 * scale"))
+        XCTAssertTrue(source.contains("originY = size.height - 140 * scale"))
+        XCTAssertTrue(source.contains("lineWidth: 1.4"))
+        XCTAssertTrue(source.contains("decorationStroke"))
+        XCTAssertTrue(source.contains("decorationFill"))
+        XCTAssertTrue(source.contains("decorationGlowA"))
+        XCTAssertFalse(source.contains("preserveAspectRatio"))
+        XCTAssertFalse(source.contains("scaleBy("))
+        XCTAssertFalse(source.contains("context.scale"))
     }
 
     func test主题选择立即写入独立全局偏好() throws {
