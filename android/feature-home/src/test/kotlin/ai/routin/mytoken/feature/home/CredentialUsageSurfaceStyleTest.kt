@@ -305,35 +305,88 @@ class CredentialUsageSurfaceStyleTest {
         assertTrue(
             "刻度色由当前主题 accent 叠卡片 surface 得出",
             sourceText("ThemeGaugeTick.kt")
-                .contains("palette.accent.copy(alpha = ThemeGaugeTick.alpha).compositeOver(colors.surface)"),
+                .contains("palette.accent.copy(alpha = alpha).compositeOver(colors.surface)"),
+        )
+        assertTrue(
+            "共享刻度色复用 42% 透明度",
+            sourceText("ThemeGaugeTick.kt").contains("themeAccentTint(ThemeGaugeTick.alpha)"),
         )
     }
 
     @Test
-    fun `余额构成条与图例使用主题刻度色`() {
+    fun `余额构成条与图例使用主题双色`() {
         val meter = sourceText("UsageSegmentMeter.kt")
         assertTrue(
-            "余额构成条主段改用主题刻度色",
-            meter.contains("val primaryColor = themeGaugeTickColor()"),
+            "赠送/次要构成段使用主题刻度色",
+            meter.contains("val secondaryColor = themeGaugeTickColor()"),
         )
         assertTrue(
-            "充值/现金分段不再使用中性墨色",
-            meter.contains("index < primaryCells -> primaryColor"),
+            "充值/现金分段改用主题 accent",
+            meter.contains("index < primaryCells -> colors.actionFill"),
         )
         assertFalse(
-            "充值/现金分段不再使用 colors.ink",
+            "充值/现金分段不再使用中性墨色",
             meter.contains("index < primaryCells -> colors.ink"),
         )
+        val full = sourceText("FullSplitUsageContent.kt")
+        val primaryLegend = full.substringAfter("label = primaryLabel")
+            .substringBefore("FullBalanceLegend(")
         assertTrue(
-            "完整卡余额图例的主段圆点使用主题刻度色",
-            sourceText("FullSplitUsageContent.kt").contains("color = themeGaugeTickColor()"),
+            "完整卡充值图例使用主题 accent",
+            primaryLegend.contains("color = colors.actionFill"),
+        )
+        val secondaryLegend = full.substringAfter("label = secondaryLabel")
+            .substringBefore("FullBalanceLegend(")
+        assertTrue(
+            "完整卡赠金图例使用主题刻度色",
+            secondaryLegend.contains("color = themeGaugeTickColor()"),
         )
         assertTrue(
-            "详情页余额图例的主段圆点使用主题刻度色",
+            "详情页充值图例使用主题 accent",
             sourceText("CredentialDetailHero.kt").contains(
-                "BalanceLegend(\"充值\", toppedUp?.value, balance.currencyCode, themeGaugeTickColor())",
+                "BalanceLegend(\"充值\", toppedUp?.value, balance.currencyCode, colors.actionFill)",
             ),
         )
+        assertTrue(
+            "详情页赠金图例使用主题刻度色",
+            sourceText("CredentialDetailHero.kt").contains(
+                "BalanceLegend(\"赠金\", granted?.value, balance.currencyCode, themeGaugeTickColor())",
+            ),
+        )
+    }
+
+    @Test
+    fun `聚焦环只跟随自身指标且正常状态不显示正常`() {
+        val card = sourceText("CredentialUsageCard.kt")
+        assertTrue(
+            "简洁卡主环只取主指标自己的色调",
+            card.contains("tone = CompactUsageCardPresentation.tone(primary)"),
+        )
+        assertFalse("简洁卡主环不再使用卡片最差等级", card.contains("usageCardRingTone"))
+        val detail = sourceText("CredentialDetailHero.kt")
+        assertTrue(
+            "详情页主环只取主指标自己的色调",
+            detail.contains("tone = CompactUsageCardPresentation.tone(metric)"),
+        )
+        val skeleton = sourceText("UsageCardSkeleton.kt")
+        assertTrue(
+            "正常状态不再渲染状态文字",
+            skeleton.contains("health != UsageCardHealth.Normal"),
+        )
+        assertTrue(
+            "刷新图标靠右对齐",
+            skeleton.contains("contentAlignment = Alignment.TopEnd"),
+        )
+    }
+
+    @Test
+    fun `MiMo 消费构成条使用主题色`() {
+        val xiaomi = sourceText("FullSplitUsageContent.kt")
+            .substringAfter("private fun FullXiaomiUsage")
+            .substringBefore("private fun FullTokenLegend")
+        assertFalse("MiMo 消费条不再使用旧分类灰", xiaomi.contains("colors.cat1"))
+        assertTrue("MiMo 消费条使用主题 accent", xiaomi.contains("colors.actionFill"))
+        assertTrue("MiMo 消费条使用主题刻度色", xiaomi.contains("themeAccentTint"))
     }
 
     @Test
@@ -403,10 +456,10 @@ class CredentialUsageSurfaceStyleTest {
 
         val meter = sourceText("UsageSegmentMeter.kt")
         assertTrue(
-            "充值/现金构成段为主题刻度色",
-            meter.contains("index < primaryCells -> primaryColor"),
+            "充值/现金构成段为主题 accent",
+            meter.contains("index < primaryCells -> colors.actionFill"),
         )
-        assertTrue("赠送构成段为主题 accent", meter.contains("else -> colors.actionFill"))
+        assertTrue("赠送构成段为主题刻度色", meter.contains("else -> secondaryColor"))
     }
 
     private fun sourceText(name: String): String {

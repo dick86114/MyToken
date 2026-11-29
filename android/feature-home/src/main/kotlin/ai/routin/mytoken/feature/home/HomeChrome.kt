@@ -86,17 +86,32 @@ internal fun homeHealthLabel(tone: HomeHealthTone): String = when (tone) {
     HomeHealthTone.Critical -> "已超限"
 }
 
-/** 卡片健康：失败/不可用为 critical，warning 次之；待刷新与加载保持中性。 */
-internal fun homeHealthTone(card: CredentialCardUi): HomeHealthTone =
-    when (usageCardHealth(card)) {
+/**
+ * 卡片健康：失败/不可用为 critical，warning 次之；待刷新与加载默认保持中性。
+ * 例外：缓存已过期、但上次抓到的指标本身已告警/异常时，按指标等级计入告警，
+ * 避免报告把「过期 + 96%」的卡片显示成「用量正常」。
+ */
+internal fun homeHealthTone(card: CredentialCardUi): HomeHealthTone {
+    val health = usageCardHealth(card)
+    if (health == UsageCardHealth.Stale) {
+        val tones = card.snapshot?.metrics.orEmpty().mapNotNull(::metricHealthTone)
+        return when {
+            tones.any { it == UsageCardHealth.Critical } -> HomeHealthTone.Critical
+            tones.any { it == UsageCardHealth.Warning } -> HomeHealthTone.Warning
+            else -> HomeHealthTone.Normal
+        }
+    }
+    return when (health) {
         UsageCardHealth.Critical, UsageCardHealth.Failed -> HomeHealthTone.Critical
         UsageCardHealth.Warning -> HomeHealthTone.Warning
         UsageCardHealth.Normal,
-        UsageCardHealth.Stale,
         UsageCardHealth.Loading,
         UsageCardHealth.Disabled,
         -> HomeHealthTone.Normal
+
+        UsageCardHealth.Stale -> HomeHealthTone.Normal
     }
+}
 
 /** 固定头部：品牌 / 凭证入口 + 设置入口。 */
 @Composable

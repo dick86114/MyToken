@@ -738,8 +738,9 @@ class HomeScreenTest {
             .assertExists()
         composeRule.onNodeWithTag("credential_refresh_${warning.id}", useUnmergedTree = true)
             .assertExists()
-        // 完整卡仍保留状态文字，只去掉圆点。
+        // 完整卡仍保留状态文字，只去掉圆点；正常状态不再显示「正常」。
         composeRule.onNodeWithText("接近上限").assertExists()
+        composeRule.onNodeWithText("正常").assertDoesNotExist()
     }
 
     @Test
@@ -772,6 +773,36 @@ class HomeScreenTest {
             UsageCardHealth.Stale,
             usageCardRefreshTone(staleNormal, usageCardHealth(staleNormal)),
         )
+    }
+
+    @Test
+    fun 过期且上次告警的卡片计入报告并显示告警文案() {
+        val staleAlert = card(
+            credential("过期告警"),
+            metrics = listOf(progress(96.0, 100.0)),
+            isStale = true,
+        )
+        composeRule.setContent {
+            MyTokenTheme {
+                HomeScreen(
+                    state = HomeUiState(
+                        isLoading = false,
+                        cards = listOf(staleAlert),
+                        groups = emptyList(),
+                        credentialCount = 1,
+                    ),
+                    onRefreshAll = {},
+                    onRefreshCredential = {},
+                    onOpenCredential = {},
+                    onImportFromMac = {},
+                    onAddManually = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("report_tail").assertTextEquals("已达上限")
+        composeRule.onNodeWithTag("report_attention_count").assertTextEquals("1")
+        composeRule.onNodeWithTag("health_finding_${staleAlert.credential.id}").assertExists()
     }
 
     @Test
@@ -866,6 +897,10 @@ class HomeScreenTest {
                 "credential_refresh_icon_${credential.id}",
                 useUnmergedTree = true,
             ).getUnclippedBoundsInRoot()
+            val button = composeRule.onNodeWithTag(
+                "credential_refresh_${credential.id}",
+                useUnmergedTree = true,
+            ).getUnclippedBoundsInRoot()
             // Robolectric 的字体度量会把首行高度放大到整行高度，无法可靠比较中线；
             // 这里锁定布局契约：图标顶边只比别名顶边低 2dp，视觉中线对齐由截图验收。
             val offset = icon.top.value - name.top.value
@@ -873,7 +908,14 @@ class HomeScreenTest {
                 "刷新图标应与别名首行对齐（name.top=${name.top} icon.top=${icon.top}）",
                 abs(offset - 2f) <= 1f,
             )
+            assertTrue(
+                "刷新图标应贴齐 48dp 触控区右缘（icon.right=${icon.right} button.right=${button.right}）",
+                abs(icon.right.value - button.right.value) <= 1f,
+            )
         }
+        // 正常卡不再显示「正常」二字。
+        composeRule.onNodeWithTag("credential_status_${fullCredential.id}", useUnmergedTree = true)
+            .assertDoesNotExist()
     }
 
     @Test

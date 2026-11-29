@@ -281,7 +281,8 @@ private fun CompactRingWithWindows(
         ) {
             UsageArcGauge(
                 percent = progressPercent(primary),
-                tone = usageCardRingTone(health),
+                // 颜色只跟随主指标自己的窗口，避免同卡其他周期告警把低用量周期染红。
+                tone = CompactUsageCardPresentation.tone(primary),
                 diameter = 52.dp,
                 inactive = usageCardRingInactive(health),
             )

@@ -167,10 +167,13 @@ internal fun DetailHero(card: CredentialCardUi, nextRefreshAt: Instant? = null) 
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                MyTokenStatus(
-                    text = usageCardStatusText(health) ?: "正常",
-                    tone = usageCardStatusTone(health),
-                )
+                // 状态正常时不再显示「正常」标签，只保留异常/待刷新等有信息量的状态。
+                if (health != UsageCardHealth.Normal) {
+                    MyTokenStatus(
+                        text = usageCardStatusText(health),
+                        tone = usageCardStatusTone(health),
+                    )
+                }
             }
 
             when {
@@ -195,7 +198,8 @@ private fun QuotaHero(metric: UsageMetric, health: UsageCardHealth) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         UsageArcGauge(
             percent = percent,
-            tone = usageCardRingTone(health),
+            // 主指标环只取自己的健康等级，不被同卡其它周期牵连。
+            tone = CompactUsageCardPresentation.tone(metric),
             diameter = 88.dp,
             inactive = usageCardRingInactive(health),
         )
@@ -263,8 +267,8 @@ private fun BalanceHero(card: CredentialCardUi, balance: UsageMetric) {
             height = 9.dp,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            BalanceLegend("充值", toppedUp?.value, balance.currencyCode, themeGaugeTickColor())
-            BalanceLegend("赠金", granted?.value, balance.currencyCode, colors.actionFill)
+            BalanceLegend("充值", toppedUp?.value, balance.currencyCode, colors.actionFill)
+            BalanceLegend("赠金", granted?.value, balance.currencyCode, themeGaugeTickColor())
         }
     }
 }

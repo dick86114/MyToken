@@ -41,7 +41,7 @@ class HomeHealthReportTest {
         healthState = health,
     )
 
-    private fun card(vararg metrics: UsageMetric): CredentialCardUi {
+    private fun card(vararg metrics: UsageMetric, stale: Boolean = false): CredentialCardUi {
         val id = UUID.randomUUID()
         return CredentialCardUi(
             credential = Credential(
@@ -56,7 +56,7 @@ class HomeHealthReportTest {
                 fetchedAt = Instant.parse("2026-11-23T04:00:00Z"),
                 metrics = metrics.toList(),
             ),
-            isStale = false,
+            isStale = stale,
             error = null,
             freshness = Freshness(FreshnessLevel.JUST_NOW, "刚刚更新"),
         )
@@ -163,5 +163,45 @@ class HomeHealthReportTest {
 
         assertEquals("17%", finding.value)
         assertEquals("剩余", finding.valueLabel)
+    }
+
+    @Test
+    fun `stale card with last warning metric is reported as warning`() {
+        val stale = card(
+            progress("weekly", "周", 85.0, UsageMetricHealthState.Warning),
+            stale = true,
+        )
+
+        assertEquals(HomeHealthTone.Warning, homeHealthTone(stale))
+        val findings = homeReportFindings(listOf(stale))
+        assertEquals(1, findings.size)
+        assertEquals("85%", findings.single().value)
+        assertEquals("接近上限", homeReportTail(findings))
+    }
+
+    @Test
+    fun `stale card with last critical metric is reported as critical`() {
+        val stale = card(
+            progress("monthly", "月", 96.0, UsageMetricHealthState.Critical),
+            stale = true,
+        )
+
+        assertEquals(HomeHealthTone.Critical, homeHealthTone(stale))
+        val findings = homeReportFindings(listOf(stale))
+        assertEquals(1, findings.size)
+        assertEquals("96%", findings.single().value)
+        assertEquals("已达上限", homeReportTail(findings))
+    }
+
+    @Test
+    fun `stale card with healthy metrics stays out of the alert list`() {
+        val stale = card(
+            progress("weekly", "周", 20.0, UsageMetricHealthState.Normal),
+            stale = true,
+        )
+
+        assertEquals(HomeHealthTone.Normal, homeHealthTone(stale))
+        assertTrue(homeReportFindings(listOf(stale)).isEmpty())
+        assertEquals("用量正常", homeReportTail(emptyList()))
     }
 }

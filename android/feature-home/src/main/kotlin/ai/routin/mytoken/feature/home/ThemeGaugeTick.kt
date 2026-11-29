@@ -14,10 +14,15 @@ import androidx.compose.ui.graphics.compositeOver
  */
 @Composable
 @ReadOnlyComposable
-internal fun themeGaugeTickColor(): Color {
+internal fun themeGaugeTickColor(): Color = themeAccentTint(ThemeGaugeTick.alpha)
+
+/** 主题 accent 的任意透明度叠卡片底色；供需要多档主题色的构成条复用。 */
+@Composable
+@ReadOnlyComposable
+internal fun themeAccentTint(alpha: Float): Color {
     val colors = MyTokenThemeTokens.colors
     val palette = MyTokenThemeTokens.palette
-    return palette.accent.copy(alpha = ThemeGaugeTick.alpha).compositeOver(colors.surface)
+    return palette.accent.copy(alpha = alpha).compositeOver(colors.surface)
 }
 
 internal object ThemeGaugeTick {

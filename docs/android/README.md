@@ -102,23 +102,33 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
   叠卡片底色，琥珀主题下呈暗金），与卡片环形/十二格未点亮刻度同色；图标按底色
   明暗自动取黑/白，六套主题下都保持对比：
   [切换器选中色](screenshots/density-switch-color.png)。
-- 每张卡第一行右上角常驻刷新按钮，图标中线与左侧别名首行对齐（图标 15dp、顶部
-  仅 2dp 内边距，触控热区 48dp），不会落到副标题行；图标即状态色：异常红、告警
-  琥珀、其余常规；不再显示状态圆点。数据过期时仍按已有指标的最差等级着色：
+- 每张卡第一行右上角常驻刷新按钮，图标右对齐到卡片内容右缘（48dp 触控热区
+  内 TopEnd 对齐，图标 15dp、顶部仅 2dp 内边距），不会落到副标题行；图标即状态
+  色：异常红、告警琥珀、其余常规；不再显示状态圆点。状态正常时不再显示「正常」
+  二字，只有异常/告警/待刷新/刷新中/失败/停用才显示状态文字。数据过期时图标仍
+  按已有指标的最差等级着色：
   [刷新按钮位置](screenshots/refresh-button-first-row.png) ·
   [刷新按钮三态](screenshots/refresh-button-states.png)。
 - 低用量进度（环形仪表与十二格进度条）使用当前主题 accent，替代此前的黑/白墨色；
-  未点亮的刻度格也改用主题刻度色（accent 42% 叠卡片底色），不再是中性灰 track；
-  DeepSeek / MiMo 等余额卡的「余额构成」分段条同样改用主题色（充值/现金 = 主题
-  刻度色，赠金 = 主题 accent）：
+  未点亮的刻度格也改用主题刻度色（accent 42% 叠卡片底色），不再是中性灰 track。
+  环与进度条颜色只跟随自己的指标窗口：5h 用 5h 的用量、周用周、月用月，不会因为
+  同卡其他周期高就把低用量周期也染黄/红：
   [进度条主题色](screenshots/progress-accent-color.png) ·
   [刻度随主题](screenshots/gauge-ticks-theme.png) ·
-  [余额构成条](screenshots/balance-meter-theme.png)。
+  [环按自身指标着色](screenshots/per-metric-ring.png)。
+- DeepSeek / MiMo 等余额卡的「余额构成」分段条改用主题双色：充值/现金 = 主题
+  accent（`actionFill`），赠金 = 主题刻度色（accent 42% 叠卡片底色），金额图例
+  与分段同色：[余额构成条](screenshots/balance-meter-theme.png)。
+- MiMo 完整卡「近 31 天消费」构成条改为三档主题色：未命中缓存 accent 34%、
+  输出 `actionFill`、缓存 accent 64%（均叠卡片底色），图例与分段一致，不再是
+  黑白灰：[MiMo 消费构成](screenshots/mimo-consumption-theme.png)。
 - 手机报告最多列 3 条告警，其余折叠为「另有 N 个凭证需处理」；失效凭证一多时
   报告不再无限长高，「全部供应商」筛选与简洁/完整切换器始终留在首屏可点；点
   「查看全部」打开可滚动列表，所有告警凭证都能查看并点选定位：
   [失败较多时的报告](screenshots/report-findings-capped.png) ·
-  [全部告警列表](screenshots/report-findings-all.png)。
+  [全部告警列表](screenshots/report-findings-all.png)。缓存过期但上次指标已经
+  告警/异常的卡片也会计入报告（见下节），报告尾部显示「已达上限」等告警文案，
+  不再落到「用量正常」：[过期告警计入报告](screenshots/stale-alert-report.png)。
 - 定位呼吸：大小屏统一 3 次、脉冲之间不停顿，最大上浮 4dp / 放大 2%
   （手机 2dp / 1.2%），不再额外描边；点选卡片也不再出现选中边框。定位会先确保
   目标项真正进入可视区，再按列表真实 contentPadding 计算居中位移，360×640dp
@@ -145,23 +155,28 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
    1–99 且 low < high）；`UsageHealthNormalizer` 在拉取后和缓存恢复时只对
    UsedQuota / RemainingQuota 重新计算，Unavailable/Stale 保留，Balance/Status/Value
    保留 provider 结果。
-4. 报告只收录 `homeHealthTone != Normal` 的卡片；`homeHealthTone` 把 Stale、
-   Loading、Disabled 都映射为 Normal。报告尾部文案：无 finding →「用量正常」；
-   任一失败 →「需注意」；任一 Critical →「已达上限」；其余 →「接近上限」。
-   卡片自身文案：正常 / 接近上限 / 已达上限 / 待刷新 / 更新失败 / 刷新中 / 已停用。
+4. 报告只收录 `homeHealthTone != Normal` 的卡片。`homeHealthTone` 对 Stale 卡片
+   采用已确认口径：**数据过期但上次抓到的指标本身已告警/异常时，按指标等级计入
+   报告**（有 Critical →「已达上限」，只有 Warning →「接近上限」）；过期且指标
+   健康、以及 Loading、Disabled 仍映射为 Normal。报告尾部文案：无 finding →
+   「用量正常」；任一失败 →「需注意」；任一 Critical →「已达上限」；其余 →
+   「接近上限」。卡片自身文案：正常 / 接近上限 / 已达上限 / 待刷新 / 更新失败 /
+   刷新中 / 已停用；正常时不再渲染状态标签。
 
-为什么很多不健康的凭证仍显示「用量正常」：
+缓存过期（Stale）卡片的报告呈现：
 
-- 主因是**数据过期**：`isStale` 在指标评估之前短路，整卡变成 Stale，而报告又把
-  Stale 当作 Normal。截图里 Routin Pro 的周用量 96%（红条）仍显示「用量正常」，
-  就是缓存过期后这条路径造成的。
-- 刷新中、已停用同样被归为 Normal；停用凭证还会被首页过滤，不计入总数。
+- 主因曾是**数据过期**短路：`isStale` 在指标评估之前把整卡变成 Stale，而旧版
+  报告又把 Stale 一律当作 Normal，导致 Routin Pro 周用量 96%（红条）也显示
+  「用量正常」。现已改为在 `homeHealthTone` 内回看上次快照指标：过期 + 上次
+  告警/异常的卡片会出现在告警列表里，计数与尾部文案按告警呈现，卡片自身仍显示
+  「待刷新」和变淡的环/刻度，如实表达数据时效：
+  [过期告警计入报告](screenshots/stale-alert-report.png)。
+- 刷新中、已停用仍被归为 Normal；停用凭证还会被首页过滤，不计入总数。
 - 指标没有 limit（余额、Token 计数、请求数）或 healthState 为 Unknown 时无法算
   出已用百分比，直接忽略；余额类指标只保留 provider 的绝对余额阈值，不参与
   80/95 的百分比判定。
-- 本轮只补充了刷新按钮的着色（`usageCardRefreshTone` 会在 Stale 时回看指标最差
-  等级），报告与卡片文案的 Stale 短路尚未改动，是否把「过期 + 上次告警」计入报告
-  待产品确认。
+- 刷新按钮着色 `usageCardRefreshTone` 同样会在 Stale 时回看指标最差等级，与报告
+  口径保持一致。
 
 ## CI
 

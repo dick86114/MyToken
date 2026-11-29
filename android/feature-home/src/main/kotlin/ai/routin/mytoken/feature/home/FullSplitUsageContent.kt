@@ -599,13 +599,13 @@ private fun FullBalanceHero(
                         label = primaryLabel,
                         metric = group.toppedUp,
                         currencyCode = group.balance.currencyCode,
-                        color = themeGaugeTickColor(),
+                        color = colors.actionFill,
                     )
                     FullBalanceLegend(
                         label = secondaryLabel,
                         metric = group.granted,
                         currencyCode = group.balance.currencyCode,
-                        color = colors.actionFill,
+                        color = themeGaugeTickColor(),
                     )
                 }
             }
@@ -731,6 +731,10 @@ private fun FullXiaomiUsage(
     metrics: List<UsageMetric>,
 ) {
     val colors = MyTokenThemeTokens.colors
+    // 消费构成条跟随主题：输入/缓存用两档主题刻度色，输出用主题 accent。
+    val inputColor = themeAccentTint(0.34f)
+    val outputColor = colors.actionFill
+    val cacheColor = themeAccentTint(0.64f)
     val byId = remember(metrics) { metrics.associateBy(UsageMetric::id) }
     val consumption = byId["total-consumption"]
     val totalTokens = byId["total-tokens"]
@@ -793,9 +797,9 @@ private fun FullXiaomiUsage(
         }
         UsageMultiSegmentMeter(
             segments = listOf(
-                UsageMeterSegment(inputValue.toDouble(), colors.cat1),
-                UsageMeterSegment(outputValue.toDouble(), colors.cat2),
-                UsageMeterSegment(cacheValue.toDouble(), colors.cat3),
+                UsageMeterSegment(inputValue.toDouble(), inputColor),
+                UsageMeterSegment(outputValue.toDouble(), outputColor),
+                UsageMeterSegment(cacheValue.toDouble(), cacheColor),
             ),
             modifier = Modifier.padding(top = 6.dp),
             height = 11.dp,
@@ -807,9 +811,9 @@ private fun FullXiaomiUsage(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            FullTokenLegend("未命中 ${formatGrouped(inputTokens?.value)}", colors.cat1)
-            FullTokenLegend("输出 ${formatGrouped(outputTokens?.value)}", colors.cat2)
-            FullTokenLegend("缓存 ${formatGrouped(cacheTokens?.value)}", colors.cat3)
+            FullTokenLegend("未命中 ${formatGrouped(inputTokens?.value)}", inputColor)
+            FullTokenLegend("输出 ${formatGrouped(outputTokens?.value)}", outputColor)
+            FullTokenLegend("缓存 ${formatGrouped(cacheTokens?.value)}", cacheColor)
         }
     }
 }

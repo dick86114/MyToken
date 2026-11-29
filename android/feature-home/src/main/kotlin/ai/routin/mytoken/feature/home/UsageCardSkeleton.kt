@@ -113,12 +113,6 @@ internal fun usageCardStatusTone(health: UsageCardHealth): MyTokenStatusTone = w
         MyTokenStatusTone.Neutral
 }
 
-internal fun usageCardRingTone(health: UsageCardHealth): UsageMetricTone = when (health) {
-    UsageCardHealth.Warning -> UsageMetricTone.Warning
-    UsageCardHealth.Critical, UsageCardHealth.Failed -> UsageMetricTone.Critical
-    else -> UsageMetricTone.Normal
-}
-
 internal fun usageCardRingInactive(health: UsageCardHealth): Boolean =
     health == UsageCardHealth.Stale || health == UsageCardHealth.Failed || health == UsageCardHealth.Loading
 
@@ -251,8 +245,8 @@ internal fun UsageCardIdentity(
             } else {
                 Modifier
             }
-            // 状态圆点已去掉：完整卡保留状态文字，简洁卡只靠刷新按钮的颜色表达状态。
-            if (showStatus && !compact) {
+            // 状态圆点已去掉：完整卡保留异常状态文字，正常时不显示「正常」二字。
+            if (showStatus && !compact && health != UsageCardHealth.Normal) {
                 Text(
                     text = statusText,
                     modifier = statusModifier.testTag("credential_status_${card.credential.id}"),
@@ -278,7 +272,7 @@ internal fun UsageCardIdentity(
                         enabled = card.status != RefreshStatus.Loading && card.credential.isEnabled,
                         onClick = onRetry,
                     ),
-                contentAlignment = Alignment.TopCenter,
+                contentAlignment = Alignment.TopEnd,
             ) {
                 if (card.status == RefreshStatus.Loading) {
                     CircularProgressIndicator(
