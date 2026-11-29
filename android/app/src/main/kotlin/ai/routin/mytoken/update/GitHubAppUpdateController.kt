@@ -12,8 +12,14 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +43,8 @@ import org.json.JSONObject
 class GitHubAppUpdateController(
     private val context: Context,
     private val currentVersionName: String,
+    /** 本机 versionCode；0 表示未知，此时退回 versionName 比较。 */
+    private val currentVersionCode: Long = 0L,
     private val repository: String = "dick86114/MyToken",
     private val cacheStore: ai.routin.mytoken.feature.settings.ReleaseNotesCacheStore? = null,
     /** 返回当前镜像前缀；空值/空白表示 GitHub 直连。由 App 层接 DataStore。 */
@@ -45,6 +53,8 @@ class GitHubAppUpdateController(
     private val gitHubTokenProvider: suspend () -> String? = { null },
     private val network: suspend (String, Map<String, String>) -> UpdateResponse = ::request,
     private val probeStatus: (suspend (String) -> Int)? = null,
+    /** 测试注入：把 URL 内容写入目标文件；为空时使用真实 HTTP 下载。 */
+    private val downloadOverride: (suspend (String, File) -> Unit)? = null,
 ) : AppUpdateController {
 
     private val probe: suspend (String) -> Int
@@ -56,6 +66,8 @@ class GitHubAppUpdateController(
     private val _releaseHistoryState =
         MutableStateFlow<AppReleaseHistoryUiState>(AppReleaseHistoryUiState.Idle)
     private var downloadedUpdate: DownloadedUpdate? = null
+    /** 当前 Available 状态对应的完整发布信息（含清单 versionCode / sha256）。 */
+    private var availableRelease: AvailableRelease? = null
     private val launchCheckRequested = AtomicBoolean(false)
 
     override val state: StateFlow<AppUpdateUiState> = _state.asStateFlow()
@@ -67,11 +79,13 @@ class GitHubAppUpdateController(
             runCatching {
                 mutex.withLock {
                     _state.update { AppUpdateUiState.Checking }
+                    availableRelease = null
                     val mirror = mirrorBase()
                     val release = fetchLatestRelease(mirror)
-                    if (compareVersions(release.version, currentVersionName) <= 0) {
+                    if (!release.isNewerThan(currentVersionName, currentVersionCode)) {
                         AppUpdateUiState.UpToDate(currentVersionName)
                     } else {
+                        availableRelease = release
                         AppUpdateUiState.Available(
                             version = release.version,
                             releaseNotes = release.notes,
@@ -143,16 +157,17 @@ class GitHubAppUpdateController(
         ) {
             return
         }
+        val source = availableRelease
+            ?.takeIf { it.version == version && it.downloadUrl == downloadUrl }
+            ?: AvailableRelease(
+                version = version,
+                notes = currentState.releaseNotes,
+                downloadUrl = downloadUrl,
+            )
         scope.launch {
             runCatching {
                 mutex.withLock {
-                    downloadAndInstall(
-                        AvailableRelease(
-                            version = version,
-                            notes = currentState.releaseNotes,
-                            downloadUrl = downloadUrl,
-                        ),
-                    )
+                    downloadAndInstall(source)
                 }
             }.onFailure { error ->
                 _state.update { AppUpdateUiState.Error(error.userMessage()) }
@@ -204,42 +219,58 @@ class GitHubAppUpdateController(
 
         var connection: HttpURLConnection? = null
         try {
-            connection = openConnection(applyMirror(update.downloadUrl, mirror), headers = emptyMap())
-            if (connection.responseCode !in 200..299) {
-                throw IOException("更新包下载失败（HTTP ${connection.responseCode}）")
-            }
-            val total = connection.contentLengthLong
-            val input = connection.inputStream
-            val output = temporary.outputStream()
-            val buffer = ByteArray(64 * 1024)
-            var downloaded = 0L
-            var lastReported = -1L
+            val injector = downloadOverride
+            if (injector != null) {
+                injector(applyMirror(update.downloadUrl, mirror), temporary)
+            } else {
+                connection = openConnection(applyMirror(update.downloadUrl, mirror), headers = emptyMap())
+                if (connection.responseCode !in 200..299) {
+                    // 复用 UpdateHttpException，让下载阶段的 403/429 也显示限流提示。
+                    throw UpdateHttpException(
+                        connection.responseCode,
+                        "更新包下载失败（HTTP ${connection.responseCode}）",
+                    )
+                }
+                val total = connection.contentLengthLong
+                val input = connection.inputStream
+                val output = temporary.outputStream()
+                val buffer = ByteArray(64 * 1024)
+                var downloaded = 0L
+                var lastReported = -1L
 
-            input.use { source ->
-                output.use { destination ->
-                    while (true) {
-                        val count = source.read(buffer)
-                        if (count == -1) break
-                        destination.write(buffer, 0, count)
-                        downloaded += count
-                        if (total > 0) {
-                            val progress = (downloaded * 100 / total).toInt()
-                            if (progress.toLong() != lastReported) {
-                                lastReported = progress.toLong()
-                                _state.update {
-                                    AppUpdateUiState.Downloading(
-                                        version = update.version,
-                                        progress = progress / 100f,
-                                    )
+                input.use { source ->
+                    output.use { destination ->
+                        while (true) {
+                            val count = source.read(buffer)
+                            if (count == -1) break
+                            destination.write(buffer, 0, count)
+                            downloaded += count
+                            if (total > 0) {
+                                val progress = (downloaded * 100 / total).toInt()
+                                if (progress.toLong() != lastReported) {
+                                    lastReported = progress.toLong()
+                                    _state.update {
+                                        AppUpdateUiState.Downloading(
+                                            version = update.version,
+                                            progress = progress / 100f,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+
+                if (total > 0 && downloaded != total) {
+                    throw IOException("更新包下载不完整")
+                }
             }
 
-            if (total > 0 && downloaded != total) {
-                throw IOException("更新包下载不完整")
+            // 清单带 sha256 时先校验临时文件，未通过绝不进入安装器。
+            update.sha256?.let { expected ->
+                if (!sha256Hex(temporary).equals(expected, ignoreCase = true)) {
+                    throw IOException("安装包校验失败")
+                }
             }
             if (!temporary.renameTo(target)) {
                 temporary.copyTo(target, overwrite = true)
@@ -273,18 +304,89 @@ class GitHubAppUpdateController(
     private fun applyMirror(url: String, mirror: String?): String =
         if (mirror != null && url.startsWith("https://github.com/")) "$mirror/$url" else url
 
+    /**
+     * 更新检测顺序：Release 清单 latest.json → GitHub API → releases.atom。
+     * 前一级失败（404 / 网络 / 解析错误）时继续下一级；Atom 不含资产列表时
+     * 仍按命名约定探测 APK。无镜像时也直连 github.com 回退，避免 API 匿名
+     * 限流或代理拦截后完全检测不到更新。
+     */
     private suspend fun fetchLatestRelease(mirror: String?): AvailableRelease {
         val release: AvailableRelease = try {
-            fetchLatestReleaseFromApi()
-        } catch (error: IOException) {
-            // CDN 模式下 API 直连失败时，改走镜像的 Atom 源完成检测。
-            if (mirror != null) {
-                fetchLatestReleaseFromAtom(mirror)
-            } else {
-                throw error
+            fetchLatestReleaseFromManifest(mirror)
+        } catch (manifestError: IOException) {
+            try {
+                fetchLatestReleaseFromApi()
+            } catch (apiError: IOException) {
+                try {
+                    fetchLatestReleaseFromAtom(mirror)
+                } catch (atomError: IOException) {
+                    throw selectFetchError(manifestError, apiError, atomError)
+                }
             }
         }
         return release.copy(downloadUrl = applyMirror(release.downloadUrl, mirror))
+    }
+
+    /** 清单由发布流程随 Release 上传，固定从 latest Release 的资产地址读取。 */
+    private suspend fun fetchLatestReleaseFromManifest(mirror: String?): AvailableRelease {
+        val body = network(
+            applyMirror("https://github.com/$repository/releases/latest/download/latest.json", mirror),
+            mapOf("Accept" to "application/json"),
+        ).body
+        return parseLatestManifest(body)
+    }
+
+    private fun parseLatestManifest(body: String): AvailableRelease {
+        val json = try {
+            JSONObject(body)
+        } catch (error: org.json.JSONException) {
+            throw IOException("更新清单解析失败", error)
+        }
+        val versionName = json.optString("versionName").trim()
+        if (!VERSION_NAME_REGEX.matches(versionName)) {
+            throw IOException("更新清单版本号无效")
+        }
+        val versionCode = when (val raw = json.opt("versionCode")) {
+            is Int -> raw.toLong()
+            is Long -> raw
+            else -> null
+        }
+        if (versionCode == null || versionCode <= 0) {
+            throw IOException("更新清单 versionCode 无效")
+        }
+        // APK 只允许来自本仓库的 GitHub Release 资产，避免清单被篡改后指向任意主机。
+        val apkUrl = json.optString("apkUrl").trim()
+        if (!apkUrl.startsWith("https://github.com/$repository/releases/download/")) {
+            throw IOException("更新清单安装包地址无效")
+        }
+        val sha256 = if (json.isNull("sha256")) {
+            null
+        } else {
+            json.optString("sha256").trim().takeIf { it.isNotEmpty() }
+        }
+        if (sha256 != null && !SHA256_REGEX.matches(sha256)) {
+            throw IOException("更新清单校验值无效")
+        }
+        return AvailableRelease(
+            version = versionName,
+            notes = if (json.isNull("releaseNotes")) "" else json.optString("releaseNotes"),
+            downloadUrl = apkUrl,
+            versionCode = versionCode,
+            sha256 = sha256,
+        )
+    }
+
+    /** 清单有 versionCode 时以其为准；API/Atom 没有 versionCode，继续按版本名比较。 */
+    private fun AvailableRelease.isNewerThan(
+        localVersionName: String,
+        localVersionCode: Long,
+    ): Boolean {
+        val remoteCode = versionCode
+        return if (remoteCode != null && localVersionCode > 0) {
+            remoteCode > localVersionCode
+        } else {
+            compareVersions(version, localVersionName) > 0
+        }
     }
 
     private suspend fun fetchReleaseHistory(mirror: String?): List<AppReleaseHistoryItem> {
@@ -410,23 +512,31 @@ class GitHubAppUpdateController(
             "https://api.github.com/repos/$repository/releases?per_page=100",
             apiHeaders(),
         ).body
-        val releases = org.json.JSONArray(body)
-        // v5.5.1 起双端合并进同一条 vX Release（DMG + APK），
-        // 历史上的 android-vX 继续兼容，两种 tag 都参与版本比较。
-        val json = (0 until releases.length())
-            .asSequence()
-            .map { releases.getJSONObject(it) }
-            // GitHub 的预览版/草稿即使带正式 tag 和 APK，也不能推给正式用户。
-            .filter { !it.optBoolean("draft", false) && !it.optBoolean("prerelease", false) }
-            .filter { RELEASE_TAG_REGEX.matchEntire(it.optString("tag_name")) != null }
-            .filter { release -> release.hasApkAsset() }
-            .maxWithOrNull(Comparator { left, right ->
-                    compareVersions(
-                        left.optString("tag_name").removePrefix("android-").removePrefix("v"),
-                        right.optString("tag_name").removePrefix("android-").removePrefix("v"),
-                    )
-                })
-            ?: throw IOException("暂无 Android 发布版本")
+        // 代理可能返回 200 的 HTML/截断内容：解析失败按 IOException 处理，
+        // 让上层继续回退到 Atom，而不是直接以未知错误结束。
+        val json = try {
+            // v5.5.1 起双端合并进同一条 vX Release（DMG + APK），
+            // 历史上的 android-vX 继续兼容，两种 tag 都参与版本比较。
+            org.json.JSONArray(body)
+                .let { releases ->
+                    (0 until releases.length())
+                        .asSequence()
+                        .map { releases.getJSONObject(it) }
+                        // GitHub 的预览版/草稿即使带正式 tag 和 APK，也不能推给正式用户。
+                        .filter { !it.optBoolean("draft", false) && !it.optBoolean("prerelease", false) }
+                        .filter { RELEASE_TAG_REGEX.matchEntire(it.optString("tag_name")) != null }
+                        .filter { release -> release.hasApkAsset() }
+                        .maxWithOrNull(Comparator { left, right ->
+                                compareVersions(
+                                    left.optString("tag_name").removePrefix("android-").removePrefix("v"),
+                                    right.optString("tag_name").removePrefix("android-").removePrefix("v"),
+                                )
+                            })
+                }
+                ?: throw IOException("暂无 Android 发布版本")
+        } catch (error: org.json.JSONException) {
+            throw IOException("更新数据解析失败", error)
+        }
         val tag = json.optString("tag_name").removePrefix("android-")
         val version = tag.removePrefix("v").takeIf { it.isNotEmpty() }
             ?: throw IOException("发布版本号无效")
@@ -443,13 +553,16 @@ class GitHubAppUpdateController(
     /**
      * Atom 源不含资产列表，按命名约定探测下载地址（优先正式包，再回退 debug 包）。
      */
-    private suspend fun fetchLatestReleaseFromAtom(mirror: String): AvailableRelease {
+    private suspend fun fetchLatestReleaseFromAtom(mirror: String?): AvailableRelease {
         val body = network(
             applyMirror("https://github.com/$repository/releases.atom", mirror),
             mapOf("Accept" to "application/atom+xml"),
         ).body
-        val candidates = parseAndroidAtomReleases(body, includeMergedVTag = true)
-            .sortedByDescending { compareVersions(it.version, "0") }
+        val candidates = try {
+            parseAndroidAtomReleases(body, includeMergedVTag = true)
+        } catch (error: Exception) {
+            throw IOException("更新源解析失败", error)
+        }.sortedByDescending { compareVersions(it.version, "0") }
         for (candidate in candidates) {
             val downloadUrl = probeAtomDownloadUrl(candidate.version, mirror) ?: continue
             return AvailableRelease(
@@ -462,7 +575,7 @@ class GitHubAppUpdateController(
     }
 
     /** Atom 不含资产列表：按版本号在 v / android-v 两种 tag 下探测 APK 下载地址。 */
-    private suspend fun probeAtomDownloadUrl(version: String, mirror: String): String? {
+    private suspend fun probeAtomDownloadUrl(version: String, mirror: String?): String? {
         val names = listOf(
             "MyToken-$version-android.apk",
             "MyToken-$version-android-debug.apk",
@@ -663,6 +776,10 @@ class GitHubAppUpdateController(
         val version: String,
         val notes: String,
         val downloadUrl: String,
+        /** 仅 latest.json 提供；有值时优先按 versionCode 判断新旧。 */
+        val versionCode: Long? = null,
+        /** 仅 latest.json 提供；非空时下载完成后必须校验。 */
+        val sha256: String? = null,
     )
 
     private data class AndroidAtomRelease(
@@ -729,17 +846,61 @@ class GitHubAppUpdateController(
             return 0
         }
 
+        internal const val RATE_LIMIT_MESSAGE = "GitHub 接口受限流，可在设置填 Token 或镜像"
+        internal const val NETWORK_UNAVAILABLE_MESSAGE = "网络不可用，请检查网络连接后重试"
+        private const val TIMEOUT_MESSAGE = "网络连接超时，请稍后重试"
+
+        private val VERSION_NAME_REGEX = Regex("^[0-9]+(?:\\.[0-9]+)+$")
+        private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
+
         private suspend fun request(url: String, headers: Map<String, String>): UpdateResponse =
             withContext(Dispatchers.IO) {
                 val connection = openConnection(url, headers)
                 try {
                     val code = connection.responseCode
-                    if (code !in 200..299) throw IOException("GitHub 更新检查失败（HTTP $code）")
+                    if (code !in 200..299) throw UpdateHttpException(code)
                     UpdateResponse(connection.inputStream.bufferedReader().use { it.readText() })
                 } finally {
                     connection.disconnect()
                 }
             }
+
+        /** 多级回退都失败时，选出对用户最有诊断价值的错误。 */
+        private fun selectFetchError(
+            manifestError: IOException,
+            apiError: IOException,
+            atomError: IOException,
+        ): IOException {
+            val errors = listOf(manifestError, apiError, atomError)
+            return errors.firstOrNull { it.isNetworkUnavailable() }
+                ?: errors.firstOrNull { it.isRateLimited() }
+                ?: errors.firstOrNull { it is SocketTimeoutException }
+                ?: apiError
+        }
+
+        private fun Throwable.isRateLimited(): Boolean =
+            this is UpdateHttpException && statusCode in RATE_LIMIT_CODES
+
+        private fun Throwable.isNetworkUnavailable(): Boolean =
+            this is UnknownHostException ||
+                this is ConnectException ||
+                this is NoRouteToHostException ||
+                this is SocketException
+
+        private val RATE_LIMIT_CODES = setOf(403, 429)
+
+        internal fun sha256Hex(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
 
         private fun openConnection(url: String, headers: Map<String, String>): HttpURLConnection {
             val connection = URL(url).openConnection() as HttpURLConnection
@@ -751,11 +912,20 @@ class GitHubAppUpdateController(
             return connection
         }
 
-        private fun Throwable.userMessage(): String = when (this) {
-            is IOException -> message ?: "网络异常，请稍后重试"
+        private fun Throwable.userMessage(): String = when {
+            isNetworkUnavailable() -> NETWORK_UNAVAILABLE_MESSAGE
+            isRateLimited() -> RATE_LIMIT_MESSAGE
+            this is SocketTimeoutException -> TIMEOUT_MESSAGE
+            this is IOException -> message ?: "网络异常，请稍后重试"
             else -> "检查更新失败，请稍后重试"
         }
     }
 }
+
+/** HTTP 非 2xx 响应；保留状态码用于区分限流与普通失败。 */
+internal class UpdateHttpException(
+    val statusCode: Int,
+    message: String = "GitHub 更新检查失败（HTTP $statusCode）",
+) : IOException(message)
 
 data class UpdateResponse(val body: String)

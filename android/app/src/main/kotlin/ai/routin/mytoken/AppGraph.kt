@@ -115,15 +115,18 @@ class AppGraph(context: Context) {
     }
 
     val appUpdateController: GitHubAppUpdateController by lazy {
-        val versionName = runCatching {
+        val packageInfo = runCatching {
             appContext.packageManager
                 .getPackageInfo(appContext.packageName, 0)
-                .versionName
-        }.getOrNull() ?: "0.1.0"
+        }.getOrNull()
+        val versionName = packageInfo?.versionName ?: "0.1.0"
+        // latest.json 用 versionCode 判断新旧；取不到时传 0，控制器退回版本名比较。
+        val versionCode = packageInfo?.longVersionCode ?: 0L
 
         GitHubAppUpdateController(
             context = appContext,
             currentVersionName = versionName,
+            currentVersionCode = versionCode,
             cacheStore = ai.routin.mytoken.feature.settings.AppPreferencesReleaseNotesCacheStore(
                 AppPreferencesRepository(appContext)
             ),

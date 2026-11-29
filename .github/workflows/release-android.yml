@@ -180,6 +180,22 @@ jobs:
           ./android/gradlew -p android "${args[@]}" --stacktrace
           mkdir -p android/build/dist
           cp "${apk_source}" "android/build/dist/${apk_name}"
+          echo "apk_name=${apk_name}" >> "$GITHUB_ENV"
+      # 应用内更新优先读取 latest Release 的 latest.json；清单缺失时客户端会
+      # 自动回退 GitHub API / Atom，因此只有正式版需要生成并上传。
+      - name: 生成更新清单 latest.json
+        if: inputs.release_channel == 'stable'
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          notes_file="${RUNNER_TEMP}/android-release-notes.md"
+          printf '%s\n' "${RELEASE_NOTES}" > "${notes_file}"
+          scripts/generate-latest-json.sh \
+            --version "${RELEASE_VERSION}" \
+            --version-code "${RELEASE_VERSION_CODE}" \
+            --apk "android/build/dist/${apk_name}" \
+            --notes-file "${notes_file}" \
+            --output android/build/dist/latest.json
       - name: 留存 R8 mapping
         if: always()
         uses: actions/upload-artifact@v4
@@ -213,7 +229,9 @@ jobs:
           append_body: true
           generate_release_notes: false
           make_latest: true
-          files: android/build/dist/*.apk
+          files: |
+            android/build/dist/*.apk
+            android/build/dist/latest.json
 
       # 预览版使用独立 tag 与资产名，应用内更新只认正式 tag，因此不会推给正式用户。
       # tag 故意不含 v 前缀：即使旧版更新器的正则只做宽松匹配，也无法把它解析成正式版本号。

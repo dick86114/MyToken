@@ -217,6 +217,64 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
   选择 `stable` 发布正式版，可直接覆盖安装预览包（需使用同一签名）。
 - 日志：诊断输出只包含失败消息，不含凭证材料、密文或网页会话内容。
 
+## 应用内更新
+
+`GitHubAppUpdateController` 按以下顺序检测更新，任一级失败自动进入下一级：
+
+1. **Release 清单**：`https://github.com/dick86114/MyToken/releases/latest/download/latest.json`
+   （配置镜像时按现有规则改写为 `<镜像前缀>/https://github.com/...`）。字段：
+
+   | 字段 | 说明 |
+   | --- | --- |
+   | `versionName` | 版本名，如 `6.2.4` |
+   | `versionCode` | 整数，与 APK 的 versionCode 一致；有值时以它和本机 versionCode 比较新旧 |
+   | `apkUrl` | `https://github.com/dick86114/MyToken/releases/download/<tag>/<apk 文件名>` |
+   | `sha256` | APK 的 64 位小写十六进制 SHA-256；存在时下载后必须校验 |
+   | `releaseNotes` | 更新说明，直接展示 |
+   | `publishedAt` | ISO 8601 时间 |
+   | `mandatory` | 可选布尔值，预留给强制更新 |
+
+   清单的 `apkUrl` 必须指向本仓库 Release、`sha256` 必须是 64 位小写十六进制，
+   否则视为清单无效并回退。下载完成后校验不一致会提示「安装包校验失败」，
+   删除临时文件且不调起安装器。
+
+2. **GitHub API**：`api.github.com/repos/.../releases`，沿用 Token / 镜像设置。
+3. **Atom 兜底**：`releases.atom` 不含资产列表，仍按
+   `MyToken-<版本>-android.apk` 命名约定探测下载地址；没有配置镜像时也会
+   直连 `github.com` 回退，不再因 API 匿名限流而完全无法检测更新。
+
+错误文案：HTTP 403/429 显示「GitHub 接口受限流，可在设置填 Token 或镜像」；
+DNS/连接失败显示「网络不可用，请检查网络连接后重试」；超时与其他错误保留
+原有提示。Token 与镜像前缀设置不会被清空。若 `releases/latest` 指向的是
+仅 macOS 的发布（没有 `latest.json`），客户端会自动按 API → Atom 回退。
+
+### 发版时生成 latest.json
+
+`release-android.yml` 在 `release_channel=stable` 时自动调用
+`scripts/generate-latest-json.sh` 生成 `latest.json`，并作为资产上传到双端
+共用的 `vX` Release（即 `releases/latest` 指向的 Release）；预览版不生成。
+脚本依赖 `sha256sum`（或 macOS 的 `shasum`）与 `python3` 完成校验值计算和
+JSON 转义。
+
+手工补发或本地验证时可单独运行：
+
+```bash
+scripts/generate-latest-json.sh \
+  --version 6.2.4 \
+  --version-code 624 \
+  --apk android/build/dist/MyToken-6.2.4-android.apk \
+  --notes-file release-notes.md \
+  --output android/build/dist/latest.json
+
+# 已有 Release 时手动上传（覆盖同名资产）
+gh release upload v6.2.4 android/build/dist/latest.json --clobber
+```
+
+`apkUrl` 按 `--tag`（默认 `v<version>`）与 APK 文件名生成，`publishedAt`
+默认取生成时刻的 UTC 时间；需要固定时间时传 `--published-at`。上传后可用
+`curl -fsSL https://github.com/dick86114/MyToken/releases/latest/download/latest.json`
+确认清单可访问。
+
 ## 手工验收（待真机验证）
 
 以下项目需要在 Android 10+ 真机上与当前 macOS 客户端联调确认：
