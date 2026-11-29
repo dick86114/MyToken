@@ -123,18 +123,6 @@ enum CompactPopoverPalette {
         isDark(scheme) ? Color.white.opacity(0.92) : Color(red: 0.12, green: 0.15, blue: 0.20)
     }
 
-    static func chipSecondary(_ scheme: ColorScheme) -> Color {
-        isDark(scheme) ? darkMutedText : Color(red: 0.43, green: 0.47, blue: 0.53)
-    }
-
-    static func selectedSegmentFill(_ scheme: ColorScheme) -> Color {
-        isDark(scheme) ? darkElevated : .white
-    }
-
-    static func selectedSegmentStroke(_ scheme: ColorScheme) -> Color {
-        isDark(scheme) ? Color.white.opacity(0.12) : Color.black.opacity(0.06)
-    }
-
     static func tileFill(_ scheme: ColorScheme, tone: UsageMetricTone) -> Color {
         let base = surface(.metric, scheme)
         switch tone {
@@ -157,10 +145,6 @@ enum CompactPopoverPalette {
 
     static func badgeGreen(_ scheme: ColorScheme) -> Color {
         positive(scheme)
-    }
-
-    static func gaugeTrack(_ scheme: ColorScheme) -> Color {
-        Color.primary.opacity(isDark(scheme) ? 0.10 : 0.10)
     }
 
     static func actionStroke(_ scheme: ColorScheme) -> Color {
