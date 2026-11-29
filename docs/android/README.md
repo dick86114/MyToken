@@ -94,6 +94,13 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
   不再画硬边分割线：
   [收合中](screenshots/wide-collapse-mid.png) ·
   [收合后](screenshots/wide-collapse-after.png)。
+- 大屏整窗渐变与顶部行对齐：收合时不再在 wash 渐变上硬压一块「状态栏 + 报告行」
+  高度的实色块，而是把 washBg 的实色平台重新对齐到这一行的底边，其余色标均摊到
+  下方列表区域（`wideWashGradient`）。横屏窗口矮、报告行占比超过原始 11–12% 平台
+  时不会在行底出现跳色，整屏从顶部行到列表底部是一条连续渐变；报告自身遮罩切片
+  也复用同一条对齐后的渐变。竖屏沿用整页 wash，回归无断层：
+  [大屏修复前后](screenshots/wide-collapse-gradient.png) ·
+  [竖屏收合背景](screenshots/portrait-collapse-gradient.png)。
 - 大屏左轨底部不再保留凭证入口；卡片区末尾的「管理凭证」按钮补上原左轨的凭证
   图标：[管理凭证按钮](screenshots/manage-credentials-icon.png)。
 - Command Code 完整卡直接显示「购买剩余 / 赠送剩余」两行图例，不再显示

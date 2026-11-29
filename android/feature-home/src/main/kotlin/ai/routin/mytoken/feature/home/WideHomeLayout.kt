@@ -2,8 +2,11 @@ package ai.routin.mytoken.feature.home
 
 import ai.routin.mytoken.core.alerts.AlertThresholds
 import ai.routin.mytoken.core.ui.MyTokenBrandMark
+import ai.routin.mytoken.core.ui.MyTokenGradient
+import ai.routin.mytoken.core.ui.MyTokenGradientStop
 import ai.routin.mytoken.core.ui.MyTokenLayoutMode
 import ai.routin.mytoken.core.ui.MyTokenMotion
+import ai.routin.mytoken.core.ui.MyTokenThemePalette
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.core.ui.ProviderLogoPlate
@@ -196,6 +199,16 @@ internal fun WideHomeScreen(
     var pagerHasUserInput by remember { mutableStateOf(false) }
     var headerHeightPx by remember { mutableIntStateOf(0) }
     var windowHeightPx by remember { mutableIntStateOf(0) }
+    // 收合后顶部行（状态栏 + logo/报告条）与下方列表必须共用同一条纵向渐变：
+    // 把 washBg 的实色平台对齐到这一行的底边，再让剩余色标铺满下方整段高度。
+    val headerFraction = if (windowHeightPx > 0) {
+        with(density) { (systemBarTopDp + headerBarHeight).toPx() } / windowHeightPx
+    } else {
+        0f
+    }
+    val wideWash = remember(palette, headerFraction) {
+        wideWashGradient(palette, headerFraction)
+    }
     var collapsedPx by remember { mutableFloatStateOf(0f) }
     var highlightedCredentialId by remember { mutableStateOf<UUID?>(null) }
     var flashTick by remember { mutableIntStateOf(0) }
@@ -563,7 +576,8 @@ internal fun WideHomeScreen(
                         cached != null &&
                         gradientCache.size == target &&
                         gradientCache.headerPx == headerPx &&
-                        gradientCache.gradientBottomPx == gradientBottomPx
+                        gradientCache.gradientBottomPx == gradientBottomPx &&
+                        gradientCache.wash == wideWash
                     ) {
                         cached
                     } else {
@@ -574,18 +588,15 @@ internal fun WideHomeScreen(
                             canvas = Canvas(created),
                             size = Size(target.width.toFloat(), target.height.toFloat()),
                         ) {
-                            // washBg 本身从主题实色过渡到画布色；顶部 app bar 区域再压一层实色，
-                            // 保证状态栏与报告行收起后始终不透明。
-                            drawRect(brush = palette.washBrush)
-                            drawRect(
-                                color = palette.solid,
-                                size = Size(size.width, headerPx.coerceAtMost(size.height)),
-                            )
+                            // 整窗只画这一条渐变：实色平台已按 headerFraction 对齐到
+                            // 顶部行底边，下方直接连续过渡到画布色，不再另叠实色块。
+                            drawRect(brush = wideWash.toBrush())
                         }
                         gradientCache.bitmap = created
                         gradientCache.size = target
                         gradientCache.headerPx = headerPx
                         gradientCache.gradientBottomPx = gradientBottomPx
+                        gradientCache.wash = wideWash
                         created
                     }
                     drawImage(
@@ -733,7 +744,7 @@ internal fun WideHomeScreen(
                                                     ((topPx + size.height) / pageHeight)
                                                         .coerceIn(0f, 1f)
                                                 drawRect(
-                                                    brush = palette.washGradient.verticalSlice(
+                                                    brush = wideWash.verticalSlice(
                                                         startFraction = startFraction,
                                                         endFraction = endFraction,
                                                     ),
@@ -1488,10 +1499,45 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+/**
+ * 大屏整窗 wash：把 washBg 顶部的实色平台重新对齐到 [headerFraction]
+ * （状态栏 + 收合报告行的底边），其余色标均摊到下方列表区域。
+ *
+ * 原始 washBg 的实色平台只占整窗高度约 11–12%；横屏窗口矮，48dp 报告行
+ * 占比更大，若直接叠一块实色就会在行底出现「实色 → 已过渡色」的断层。
+ * 平台内的色标统一换成 [MyTokenThemePalette.solid]，与 app bar 完全同色，
+ * 保证从顶部行到列表底部是一条连续渐变。
+ */
+internal fun wideWashGradient(
+    palette: MyTokenThemePalette,
+    headerFraction: Float,
+): MyTokenGradient {
+    val gradient = palette.washGradient
+    val first = gradient.stops.firstOrNull() ?: return gradient
+    val plateauEnd = gradient.stops.firstOrNull { it.color != first.color }?.offset
+        ?: return gradient
+    val header = headerFraction.coerceIn(0f, 0.92f)
+    if (header <= 0f || plateauEnd <= 0f || plateauEnd >= 1f) return gradient
+    val rest = 1f - plateauEnd
+    val stops = gradient.stops.map { stop ->
+        val offset = if (stop.offset <= plateauEnd) {
+            header * (stop.offset / plateauEnd)
+        } else {
+            header + (stop.offset - plateauEnd) / rest * (1f - header)
+        }
+        MyTokenGradientStop(
+            offset = offset,
+            color = if (stop.offset <= plateauEnd) palette.solid else stop.color,
+        )
+    }
+    return MyTokenGradient(angleDegrees = gradient.angleDegrees, stops = stops)
+}
+
 /** 全窗渐变的位图缓存；只在窗口尺寸、头部高度或渐变终点变化时重建。 */
 private class WideGradientBitmapCache {
     var bitmap: ImageBitmap? = null
     var size: IntSize = IntSize.Zero
     var headerPx: Float = -1f
     var gradientBottomPx: Float = -1f
+    var wash: MyTokenGradient? = null
 }
