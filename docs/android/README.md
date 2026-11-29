@@ -58,6 +58,12 @@ cd android
 绘制，只取当前主题的装饰 token，低透明度、裁剪在票头内且始终位于文字下层；
 票头顶边不再绘制 rim 高光，避免出现细白线。
 
+新安装或尚未保存过外观偏好时，默认组合固定为**经典琥珀 + 精密票券蚀刻**：
+`MyTokenThemeFamily.default` 与 `MyTokenDecoration.default` 即这两个值，
+DataStore 空偏好也回退到同一组，分别由 `MyTokenThemePaletteTest`、
+`MyTokenDecorationTest` 与 `DataStoreDisplaySettingsStoreTest` 覆盖：
+[默认值截图](screenshots/theme-defaults.png)。
+
 宽屏首页上滑收合后，报告胶囊与右侧网格/列表开关同高（32dp）、同圆角
 （16dp）并垂直居中，开关停靠在顶部琥珀条内保持可用：
 [收合条对齐](screenshots/home-collapsed-bar.png)。手机竖屏沿用同一对齐规则，
@@ -79,8 +85,10 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
 ## 首页卡片与收合细节
 
 - 手机竖屏收合条：凭证胶囊与左侧品牌 Logo 留出 14dp 间距，右侧设置按钮收合后
-  只保留图标，不再画胶囊外框；收合胶囊与设置按钮同为 34dp 高、10dp 圆角：
-  [竖屏收合间距](screenshots/portrait-collapsed-gap.png)。
+  只保留图标，不再画胶囊外框；收合胶囊与设置按钮同为 34dp 高、10dp 圆角，
+  胶囊内文字左右各留 10dp 内边距，文字不再贴住边框：
+  [竖屏收合间距](screenshots/portrait-collapsed-gap.png) ·
+  [收合条内边距（调整前后）](screenshots/portrait-collapsed-padding.png)。
 - 大屏收合：报告整块带不透明底衬（画布色 + 同一条 washBg 切片）上滑，藏在顶部
   琥珀导航条和状态栏后面，减少两层交错；收合后卡片顶部用 12dp 渐隐过渡（同小屏），
   不再画硬边分割线：
@@ -90,14 +98,22 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
   图标：[管理凭证按钮](screenshots/manage-credentials-icon.png)。
 - Command Code 完整卡直接显示「购买剩余 / 赠送剩余」两行图例，不再显示
   「余额构成」小标题：[Command Code 完整卡](screenshots/command-code-full-card-clean.png)。
-- 简洁/完整切换器选中块改用报告健康表盘「无告警刻度条」的颜色
-  （gaugeTrack 叠票面实色，琥珀主题下呈橄榄金），图标按底色明暗自动取黑/白，
-  六套主题下都保持对比：[切换器选中色](screenshots/density-switch-color.png)。
-- 每张卡首行右上角常驻刷新按钮，图标即状态色：异常红、告警琥珀、其余常规；
-  不再显示状态圆点。数据过期时仍按已有指标的最差等级着色：
+- 简洁/完整切换器选中块改用主题刻度色（`themeGaugeTickColor()`：主题 accent 42%
+  叠卡片底色，琥珀主题下呈暗金），与卡片环形/十二格未点亮刻度同色；图标按底色
+  明暗自动取黑/白，六套主题下都保持对比：
+  [切换器选中色](screenshots/density-switch-color.png)。
+- 每张卡第一行右上角常驻刷新按钮，与标题同一行垂直对齐（图标 15dp，触控热区
+  48dp），图标即状态色：异常红、告警琥珀、其余常规；不再显示状态圆点。数据过期
+  时仍按已有指标的最差等级着色：
+  [刷新按钮位置](screenshots/refresh-button-first-row.png) ·
   [刷新按钮三态](screenshots/refresh-button-states.png)。
-- 低用量进度（环形仪表与十二格进度条）使用当前主题 accent，替代此前的黑/白墨色：
-  [进度条主题色](screenshots/progress-accent-color.png)。
+- 低用量进度（环形仪表与十二格进度条）使用当前主题 accent，替代此前的黑/白墨色；
+  未点亮的刻度格也改用主题刻度色（accent 42% 叠卡片底色），不再是中性灰 track：
+  [进度条主题色](screenshots/progress-accent-color.png) ·
+  [刻度随主题](screenshots/gauge-ticks-theme.png)。
+- 手机报告最多列 3 条告警，其余折叠为「另有 N 个凭证需处理」；失效凭证一多时
+  报告不再无限长高，「全部供应商」筛选与简洁/完整切换器始终留在首屏可点：
+  [失败较多时的报告](screenshots/report-findings-capped.png)。
 - 定位呼吸：大小屏统一 3 次、脉冲之间不停顿，最大上浮 4dp / 放大 2%
   （手机 2dp / 1.2%），不再额外描边；点选卡片也不再出现选中边框：
   [定位呼吸峰值与静态对比](screenshots/locate-breath.png)。

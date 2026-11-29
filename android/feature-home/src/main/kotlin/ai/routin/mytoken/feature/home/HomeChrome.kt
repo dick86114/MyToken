@@ -60,7 +60,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -222,6 +221,8 @@ internal fun HomeToolbar(
                 if (summaryVisible) {
                     Row(
                         modifier = Modifier
+                            // 收合胶囊内留出左右内边距，文字和告警 logo 不贴边框。
+                            .padding(start = 10.dp, end = 10.dp)
                             .graphicsLayer {
                                 val p = progress()
                                 val alpha = ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
@@ -780,9 +781,9 @@ internal fun DensityModeSwitch(
         }
         travel.toPx()
     }
-    // 选中块取报告健康仪表盘「无告警刻度条」的颜色：gaugeTrack 叠在票面实色上，
-    // 得到与报告圆环里正常刻度一致的橄榄绿，而不是票头的亮琥珀。
-    val selectedFill = palette.gaugeTrack.compositeOver(palette.solid)
+    // 选中块取当前主题的「刻度色」：与卡片仪表未点亮刻度同源，
+    // 刻度改主题色后切换器自动跟随，不再单独维护正绿/琥珀方案。
+    val selectedFill = themeGaugeTickColor()
     fun contrastRatio(a: Color, b: Color): Float {
         val la = a.luminance()
         val lb = b.luminance()

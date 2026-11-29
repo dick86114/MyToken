@@ -69,6 +69,12 @@ internal data class HomeReportFinding(
     val failed: Boolean,
 )
 
+/**
+ * 手机报告最多展示的告警行数。失败凭证很多时，报告不再无限长高，
+ * 避免把下方「全部供应商 / 简洁-完整切换器」顶出首屏。
+ */
+internal const val MaxVisibleReportFindings = 3
+
 /** 报告只列风险账户；筛选只影响下方卡片，不改变这里的口径。 */
 internal fun homeReportFindings(cards: List<CredentialCardUi>): List<HomeReportFinding> =
     cards.mapNotNull { card ->
@@ -248,15 +254,29 @@ internal fun HomeHealthReport(
         }
 
         if (!isNormal) {
+            val visibleFindings = findings.take(MaxVisibleReportFindings)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             ) {
-                findings.forEach { finding ->
+                visibleFindings.forEach { finding ->
                     ReportFindingRow(
                         finding = finding,
                         onClick = { onLocate(finding.credentialId) },
+                    )
+                }
+                val hiddenCount = findings.size - visibleFindings.size
+                if (hiddenCount > 0) {
+                    Text(
+                        text = "另有 $hiddenCount 个凭证需处理",
+                        modifier = Modifier
+                            .padding(vertical = 8.dp)
+                            .testTag("report_findings_more"),
+                        style = MyTokenType.caption,
+                        color = colors.reportMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

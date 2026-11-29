@@ -54,6 +54,7 @@ internal fun UsageArcGauge(
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val tickColor = themeGaugeTickColor()
     val accent = when {
         inactive -> colors.track
         tone == UsageMetricTone.Warning -> colors.warningFill
@@ -133,7 +134,7 @@ internal fun UsageArcGauge(
                     index * (ArcSweepAngle / SegmentCount) +
                     SegmentGapDegrees
                 drawArc(
-                    color = if (index < litSegments) accent else colors.track,
+                    color = if (index < litSegments) accent else tickColor,
                     startAngle = start,
                     sweepAngle = SegmentSweepAngle,
                     useCenter = false,

@@ -237,7 +237,7 @@ internal fun UsageCardIdentity(
 
         Row(
             modifier = Modifier.padding(top = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             val tone = usageCardStatusTone(health)
@@ -277,11 +277,13 @@ internal fun UsageCardIdentity(
                         enabled = card.status != RefreshStatus.Loading && card.credential.isEnabled,
                         onClick = onRetry,
                     ),
-                contentAlignment = Alignment.Center,
+                contentAlignment = Alignment.TopCenter,
             ) {
                 if (card.status == RefreshStatus.Loading) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(12.dp),
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .size(12.dp),
                         strokeWidth = 1.8.dp,
                     )
                 } else {
@@ -293,7 +295,9 @@ internal fun UsageCardIdentity(
                             UsageCardHealth.Critical, UsageCardHealth.Failed -> colors.criticalFill
                             else -> colors.muted
                         },
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .size(15.dp),
                     )
                 }
             }

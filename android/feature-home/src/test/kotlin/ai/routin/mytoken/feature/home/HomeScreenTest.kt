@@ -775,6 +775,85 @@ class HomeScreenTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h740dp")
+    fun 多条失败时报告只列三行且切换器仍在首屏可见() {
+        val failedCards = (1..5).map { index ->
+            card(
+                credential("失败$index"),
+                status = RefreshStatus.Failed,
+                metrics = listOf(balance(20.0)),
+                error = AppError.Authentication("凭证无效"),
+            )
+        }
+        composeRule.setContent {
+            MyTokenTheme {
+                HomeScreen(
+                    state = HomeUiState(
+                        isLoading = false,
+                        cards = failedCards,
+                        groups = emptyList(),
+                        credentialCount = failedCards.size,
+                    ),
+                    onRefreshAll = {},
+                    onRefreshCredential = {},
+                    onOpenCredential = {},
+                    onImportFromMac = {},
+                    onAddManually = {},
+                )
+            }
+        }
+
+        // 前三条告警行仍可定位，其余收进汇总行，报告不再无限长高。
+        failedCards.take(MaxVisibleReportFindings).forEach { failed ->
+            composeRule.onNodeWithTag("health_finding_${failed.credential.id}").assertExists()
+        }
+        composeRule.onNodeWithTag("health_finding_${failedCards[3].credential.id}")
+            .assertDoesNotExist()
+        composeRule.onNodeWithText("另有 2 个凭证需处理").assertExists()
+        // 关键：失败再多，简洁/完整切换器仍在首屏可见可点。
+        composeRule.onNodeWithTag("usage_density_toggle").assertIsDisplayed()
+    }
+
+    @Test
+    fun 刷新按钮与标题同处第一行右上角() {
+        val compactCredential = credential("简洁对齐")
+        val fullCredential = credential("完整对齐")
+        composeRule.setContent {
+            MyTokenTheme {
+                Column {
+                    CredentialUsageCard(
+                        card = card(compactCredential, metrics = listOf(progress(20.0, 100.0))),
+                        usageCardDensity = UsageCardDensity.COMPACT,
+                        onOpen = {},
+                        onRetry = {},
+                    )
+                    CredentialUsageCard(
+                        card = card(fullCredential, metrics = listOf(progress(20.0, 100.0))),
+                        usageCardDensity = UsageCardDensity.FULL,
+                        onOpen = {},
+                        onRetry = {},
+                    )
+                }
+            }
+        }
+
+        listOf(compactCredential, fullCredential).forEach { credential ->
+            val name = composeRule.onNodeWithTag(
+                "credential_name_${credential.id}",
+                useUnmergedTree = true,
+            ).getUnclippedBoundsInRoot()
+            val refresh = composeRule.onNodeWithTag(
+                "credential_refresh_${credential.id}",
+                useUnmergedTree = true,
+            ).getUnclippedBoundsInRoot()
+            assertTrue(
+                "刷新按钮应与标题同处第一行（name.top=${name.top} refresh.top=${refresh.top}）",
+                refresh.top.value <= name.top.value + 4f,
+            )
+        }
+    }
+
+    @Test
     fun filterMenuKeepsAllCountAfterFiltering() {
         val routinCard = card(credential("启用", ProviderId.Routin), metrics = listOf(balance(20.0)))
         val deepSeekCard = card(credential("备用", ProviderId.DeepSeek), metrics = listOf(balance(10.0)))

@@ -289,6 +289,27 @@ class CredentialUsageSurfaceStyleTest {
     }
 
     @Test
+    fun `仪表刻度与切换器选中色使用主题刻度色`() {
+        assertTrue(
+            "环形仪表未点亮刻度改用主题刻度色",
+            sourceText("UsageRing.kt").contains("else tickColor"),
+        )
+        assertTrue(
+            "分段仪表的未点亮格改用主题刻度色",
+            sourceText("UsageSegmentMeter.kt").contains("else tickColor"),
+        )
+        assertTrue(
+            "切换器选中块使用同一主题刻度色",
+            sourceText("HomeChrome.kt").contains("val selectedFill = themeGaugeTickColor()"),
+        )
+        assertTrue(
+            "刻度色由当前主题 accent 叠卡片 surface 得出",
+            sourceText("ThemeGaugeTick.kt")
+                .contains("palette.accent.copy(alpha = ThemeGaugeTick.alpha).compositeOver(colors.surface)"),
+        )
+    }
+
+    @Test
     fun `主页渐变延伸到状态栏形成沉浸式导航`() {
         val home = sourceText("HomeScreen.kt")
         val root = home

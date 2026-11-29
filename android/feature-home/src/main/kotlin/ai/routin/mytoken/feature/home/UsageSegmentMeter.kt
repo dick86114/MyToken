@@ -37,6 +37,7 @@ internal fun UsageSegmentMeter(
     height: Dp = 9.dp,
 ) {
     val colors = MyTokenThemeTokens.colors
+    val tickColor = themeGaugeTickColor()
     val litColor = when (tone) {
         UsageMetricTone.Warning -> colors.warningFill
         UsageMetricTone.Critical -> colors.criticalFill
@@ -75,7 +76,7 @@ internal fun UsageSegmentMeter(
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(1.dp))
-                    .background(if (index < litCells) litColor else colors.track),
+                    .background(if (index < litCells) litColor else tickColor),
             )
         }
     }
