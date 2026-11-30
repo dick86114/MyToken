@@ -22,20 +22,19 @@ export const ProviderMatrixSection: React.FC = () => {
   );
 
   return (
-    <section id="providers" className="w-full py-16 lg:py-24 bg-[#0a0e16]/80 relative">
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
+    <section id="providers" className="relative w-full bg-[#0a0e16]/80 py-14 lg:py-20">
+      <div className="mx-auto max-w-[1200px] px-4 sm:px-6">
         {/* Section Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-10 gap-6">
-          <div className="flex flex-col max-w-2xl">
-            <span className="font-mono text-xs text-[#38BDF8] uppercase tracking-widest mb-2 font-semibold">
-              Provider Matrix
+        <div className="mb-8 flex flex-col justify-between gap-5 md:flex-row md:items-end">
+          <div className="flex max-w-2xl flex-col">
+            <span className="mb-2 font-mono text-xs font-semibold uppercase tracking-widest text-[#38BDF8]">
+              Providers
             </span>
-            <h2 className="font-headline-section text-[#F8FAFC] tracking-tight">
-              八家供应商，一套用量语义
+            <h2 className="font-headline-section tracking-tight text-[#F8FAFC]">
+              8 家供应商，一套用量语义
             </h2>
-            <p className="font-body-large text-[#c1c6d7] mt-3">
-              为每家供应商实现独立解析规则，再把套餐周期、额度窗口、余额与状态统一成同一套展示模型。
-              菜单栏、弹窗、桌面小组件与 Android 端共享同一份事实。
+            <p className="mt-2 font-body-base text-[#c1c6d7]">
+              套餐周期、额度、余额与状态统一展示，桌面与 Android 共用同一套指标。
             </p>
           </div>
 
@@ -44,7 +43,7 @@ export const ProviderMatrixSection: React.FC = () => {
             <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
-              placeholder="搜索指标或供应商..."
+              placeholder="搜索供应商或指标"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#181c24] border border-white/10 text-xs sm:text-sm text-white placeholder-[#64748B] focus:outline-none focus:border-[#38bdf8]"
@@ -52,16 +51,16 @@ export const ProviderMatrixSection: React.FC = () => {
           </div>
         </div>
 
-        {/* Capability Matrix Table */}
-        <div className="w-full overflow-x-auto rounded-2xl border border-white/[0.08] shadow-2xl bg-[#181c24]/90 backdrop-blur-md">
-          <table className="w-full text-left min-w-[800px] border-collapse">
+        {/* Capability Matrix Table（桌面） */}
+        <div className="hidden w-full overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#181c24]/90 shadow-2xl backdrop-blur-md md:block">
+          <table className="w-full min-w-[800px] border-collapse text-left">
             <thead>
               <tr className="bg-[#262a33]/90 text-[#94A3B8] font-mono text-xs tracking-wider uppercase border-b border-white/[0.08]">
-                <th className="py-4 px-6">供应商 (Provider)</th>
-                <th className="py-4 px-6">凭证类型 (Credential)</th>
-                <th className="py-4 px-6">监控维度 (Metrics Tracked)</th>
-                <th className="py-4 px-6">专属能力与亮点 (Exclusive Features)</th>
-                <th className="py-4 px-4 text-center">详情</th>
+                <th className="px-5 py-3">供应商</th>
+                <th className="px-5 py-3">凭证</th>
+                <th className="px-5 py-3">指标</th>
+                <th className="px-5 py-3">亮点</th>
+                <th className="px-4 py-3 text-center">详情</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06] text-sm text-[#dfe2ee]">
@@ -77,7 +76,7 @@ export const ProviderMatrixSection: React.FC = () => {
                       }`}
                     >
                       {/* Provider Col */}
-                      <td className="py-4 px-6">
+                      <td className="px-5 py-3.5">
                         <div className="flex items-center gap-2.5">
                           <span
                             className="px-2 py-0.5 rounded font-mono text-xs font-bold"
@@ -88,26 +87,26 @@ export const ProviderMatrixSection: React.FC = () => {
                           >
                             {row.code}
                           </span>
-                          <span className="font-semibold text-[#F8FAFC] text-base">
+                          <span className="text-sm font-semibold text-[#F8FAFC]">
                             {row.provider}
                           </span>
                         </div>
                       </td>
 
                       {/* Credential Type Col */}
-                      <td className="py-4 px-6 font-mono text-xs text-[#94A3B8]">
+                      <td className="px-5 py-3.5 font-mono text-xs text-[#94A3B8]">
                         <span className="px-2 py-1 rounded bg-[#0a0e16] border border-white/5 inline-block">
                           {row.credential}
                         </span>
                       </td>
 
                       {/* Metrics Tracked Col */}
-                      <td className="py-4 px-6 text-[#c1c6d7]">
+                      <td className="px-5 py-3.5 text-[#c1c6d7]">
                         <div className="flex flex-wrap gap-1.5 max-w-xs">
                           {row.metrics.map((m, idx) => (
                             <span
                               key={idx}
-                              className="text-xs bg-white/[0.04] px-2 py-0.5 rounded text-[#dfe2ee]"
+                              className="rounded bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-[#dfe2ee]"
                             >
                               {m}
                             </span>
@@ -116,7 +115,7 @@ export const ProviderMatrixSection: React.FC = () => {
                       </td>
 
                       {/* Exclusive Features Col */}
-                      <td className="py-4 px-6">
+                      <td className="px-5 py-3.5">
                         <div className="flex flex-col gap-1 max-w-sm">
                           {row.exclusiveFeatures.map((feat, idx) => (
                             <div key={idx} className="flex items-start gap-1.5 text-xs text-[#c1c6d7]">
@@ -143,7 +142,7 @@ export const ProviderMatrixSection: React.FC = () => {
                       </td>
 
                       {/* Toggle Expander */}
-                      <td className="py-4 px-4 text-center">
+                      <td className="px-4 py-3.5 text-center">
                         <button
                           className="p-1.5 rounded-lg hover:bg-white/10 text-[#94A3B8] transition-colors"
                           title="查看 API 端点与直连范例"
@@ -160,7 +159,7 @@ export const ProviderMatrixSection: React.FC = () => {
                     {/* Expanded Detail Panel */}
                     {isExpanded && (
                       <tr className="bg-[#10141e] border-b border-white/[0.06]">
-                        <td colSpan={5} className="py-4 px-6">
+                        <td colSpan={5} className="px-5 py-3.5">
                           <div className="p-4 rounded-xl bg-[#0a0e16] border border-white/5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
                             <div className="flex flex-col gap-1">
                               <div className="flex items-center gap-2">
@@ -198,6 +197,82 @@ export const ProviderMatrixSection: React.FC = () => {
               })}
             </tbody>
           </table>
+        </div>
+
+        {/* 供应商卡片（手机） */}
+        <div className="mt-3 space-y-3 md:hidden">
+          {filteredData.map((row) => {
+            const isExpanded = expandedRow === row.code;
+            return (
+              <div
+                key={row.code}
+                className="rounded-2xl border border-white/[0.08] bg-[#181c24]/90 p-4 shadow-md"
+              >
+                <button
+                  onClick={() => setExpandedRow(isExpanded ? null : row.code)}
+                  className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className="rounded px-2 py-0.5 font-mono text-[11px] font-bold"
+                      style={{ backgroundColor: `${row.color}18`, color: row.color }}
+                    >
+                      {row.code}
+                    </span>
+                    <span className="text-sm font-semibold text-[#F8FAFC]">{row.provider}</span>
+                  </div>
+                  {isExpanded ? (
+                    <ChevronUp className="h-4 w-4 text-[#abc7ff]" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-[#94A3B8]" />
+                  )}
+                </button>
+
+                <div className="mt-2.5 grid grid-cols-2 gap-3 text-[11px]">
+                  <div>
+                    <div className="text-[#64748B]">凭证</div>
+                    <div className="mt-0.5 font-mono text-[#dfe2ee]">{row.credential}</div>
+                  </div>
+                  <div>
+                    <div className="text-[#64748B]">指标</div>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {row.metrics.map((metric) => (
+                        <span key={metric} className="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-[#dfe2ee]">
+                          {metric}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {row.exclusiveFeatures.map((feature) => (
+                    <span key={feature} className="rounded bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-[#c1c6d7]">
+                      {feature}
+                    </span>
+                  ))}
+                </div>
+
+                {isExpanded && (
+                  <div className="mt-3 rounded-xl border border-white/5 bg-[#0a0e16] p-3">
+                    <div className="text-[10px] text-[#64748B]">凭证示例</div>
+                    <div className="mt-1 break-all font-mono text-[10px] text-[#94A3B8]">
+                      {row.credentialFormat}
+                    </div>
+                    <a
+                      href={row.officialDocUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 inline-flex items-center gap-1 text-[11px] text-[#7bd0ff]"
+                    >
+                      <span>官方控制台</span>
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     </section>

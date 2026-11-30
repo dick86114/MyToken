@@ -1,5 +1,4 @@
 import React from 'react';
-import { ProviderItem } from '../types';
 import { MenuBarSimulator } from './MenuBarSimulator';
 import {
   Download,
@@ -12,19 +11,17 @@ import {
 import { useLatestDownloads } from '../hooks/useLatestDownloads';
 
 interface HeroSectionProps {
-  providers: ProviderItem[];
   onOpenSettings: () => void;
   onTriggerNotification: (title: string, body: string) => void;
 }
 
 export const HeroSection: React.FC<HeroSectionProps> = ({
-  providers,
   onOpenSettings,
   onTriggerNotification,
 }) => {
   const downloads = useLatestDownloads();
   return (
-    <section className="relative w-full overflow-hidden py-12 lg:py-20 flex flex-col items-center">
+    <section className="relative flex w-full flex-col items-center overflow-hidden py-10 lg:py-14">
       {/* Background ambient lighting */}
       <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(0,128,255,0.12),rgba(15,19,28,0))] z-0" />
 
@@ -32,7 +29,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         {/* Top Tagline Badge */}
         <div
           id="hero-top-badge"
-          className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#262a33]/90 text-[#7bd0ff] font-mono text-xs mb-6 border border-white/10 shadow-sm"
+          className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#262a33]/90 px-3 py-1 font-mono text-xs text-[#7bd0ff] shadow-sm"
         >
           <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" />
           <span>macOS 14+ 与 Android 10+ · 本地运行，无云端中转</span>
@@ -41,7 +38,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         {/* Main Headline */}
         <h1
           id="hero-headline"
-          className="font-headline-hero text-[#F8FAFC] tracking-tight max-w-4xl mx-auto mb-4"
+          className="mx-auto mb-3 max-w-4xl font-headline-hero tracking-tight text-[#F8FAFC]"
         >
           在菜单栏看清每个{' '}
           <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#abc7ff] via-[#7bd0ff] to-[#c0c1ff]">
@@ -50,12 +47,14 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         </h1>
 
         {/* Subheadline */}
-        <p className="font-body-large text-[#c1c6d7] max-w-3xl mx-auto mb-8 leading-relaxed">
-          MyToken 是本地运行的 macOS 菜单栏用量监控工具，并提供 Android 伴侣应用。一次配置 Routin、DeepSeek、智谱 GLM、火山方舟、New API、Command Code、小米 MiMo 或 OpenCode 凭证，即可分别查看套餐周期、5 小时/周/月额度、Token 资源包、余额、调用次数与重置时间。主题系统提供 7 套配色 × 明暗、聚焦环/进度环、线条/刻度进度条与 5 种弹窗材质，液态玻璃会取样桌面壁纸；桌面小组件、更新检测和局域网扫码迁移也一并内置。
+        <p className="mx-auto mb-7 max-w-2xl font-body-large leading-relaxed text-[#c1c6d7]">
+          本地运行的 macOS 菜单栏 + Android 用量监控。
+          <br className="hidden sm:block" />
+          8 家供应商、7 套配色与 5 种弹窗材质，一次看清额度、余额与重置时间。
         </p>
 
         {/* Primary & Secondary CTAs */}
-        <div className="flex flex-wrap items-center justify-center gap-4 mb-10">
+        <div className="mb-8 flex flex-wrap items-center justify-center gap-4">
           <a
             id="hero-download-btn"
             href={downloads.macos.url}
@@ -81,28 +80,25 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         </div>
 
         {/* Trust Badges */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 w-full max-w-3xl mb-12">
-          <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-[#181c24]/90 border border-white/5 shadow-sm whitespace-nowrap">
-            <CloudOff className="w-4 h-4 text-[#10B981] shrink-0" />
-            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">无自有云端账号</span>
-          </div>
-          <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-[#181c24]/90 border border-white/5 shadow-sm whitespace-nowrap">
-            <LayoutGrid className="w-4 h-4 text-[#38BDF8] shrink-0" />
-            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">7 套配色 × 明暗</span>
-          </div>
-          <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-[#181c24]/90 border border-white/5 shadow-sm whitespace-nowrap">
-            <Layers className="w-4 h-4 text-[#7bd0ff] shrink-0" />
-            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">5 种弹窗材质</span>
-          </div>
-          <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-[#181c24]/90 border border-white/5 shadow-sm whitespace-nowrap">
-            <History className="w-4 h-4 text-[#c0c1ff] shrink-0" />
-            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">桌面小组件与更新检测</span>
-          </div>
+        <div className="mb-10 grid w-full max-w-3xl grid-cols-2 gap-3 md:grid-cols-4">
+          {[
+            { icon: CloudOff, label: '本地运行', color: '#10B981' },
+            { icon: LayoutGrid, label: '8 家供应商', color: '#38BDF8' },
+            { icon: Layers, label: '7 套配色 × 明暗', color: '#7bd0ff' },
+            { icon: History, label: '5 种弹窗材质', color: '#c0c1ff' },
+          ].map(({ icon: Icon, label, color }) => (
+            <div
+              key={label}
+              className="flex items-center justify-center gap-2 rounded-xl border border-white/5 bg-[#181c24]/90 p-2.5 shadow-sm"
+            >
+              <Icon className="h-4 w-4 shrink-0" style={{ color }} />
+              <span className="whitespace-nowrap font-mono text-xs text-[#dfe2ee]">{label}</span>
+            </div>
+          ))}
         </div>
 
         {/* Interactive macOS Menu Bar & Popover Simulator */}
         <MenuBarSimulator
-          providers={providers}
           onOpenSettings={onOpenSettings}
           onTriggerNotification={onTriggerNotification}
         />

@@ -1,983 +1,677 @@
 import React, { useState, useEffect } from 'react';
 import { useLatestDownloads } from '../hooks/useLatestDownloads';
-import { ProviderItem } from '../types';
 import {
   RotateCw,
   Clock,
   Settings,
   Power,
-  Share,
   ChevronDown,
-  LayoutGrid,
+  ChevronUp,
+  ExternalLink,
+  Filter,
+  LayoutList,
+  Check,
 } from 'lucide-react';
 
 interface MenuBarSimulatorProps {
-  providers: ProviderItem[];
   onOpenSettings: () => void;
   onTriggerNotification: (title: string, body: string) => void;
 }
 
-interface RealAccountCard {
-  id: string;
-  avatarChar: string;
-  name: string;
-  plan: string;
-  providerCode: 'GLM' | 'ROU' | 'DS' | 'VOL' | 'NEW' | 'CMD' | 'MIMO' | 'OC';
-  overallStatus: string;
-  overallStatusColor: string;
-  startDate?: string;
-  endDate?: string;
-  cardTheme: {
-    border: string;
-    bg: string;
-    glow: string;
-  };
-  metricsType: 'dual_progress' | 'triple_progress' | 'balance_grid' | 'stat_grid' | 'xiaomi_grid';
-  // Dual / Triple progress metrics
-  metric1?: {
-    title: string;
-    percent: string;
-    barPercent: number;
-    barColor: string;
-    usedText: string;
-    remainText: string;
-    resetTime: string;
-    countdownText: string;
-    countdownHighlight?: boolean;
-  };
-  metric2?: {
-    title: string;
-    percent: string;
-    barPercent: number;
-    barColor: string;
-    usedText: string;
-    remainText: string;
-    resetTime: string;
-    countdownText: string;
-    countdownHighlight?: boolean;
-  };
-  metric3?: {
-    title: string;
-    percent: string;
-    barPercent: number;
-    barColor: string;
-    usedText: string;
-    remainText: string;
-    resetTime: string;
-    countdownText: string;
-  };
-  callsText?: string;
-  // DeepSeek Balance metrics
-  balanceData?: {
-    balance: string;
-    grantBalance: string;
-    rechargeBalance: string;
-    accountStatus: string;
-  };
-  // New API Grid metrics
-  newApiData?: {
-    remain: string;
-    total: string;
-    used: string;
-    todayCost: string;
-    weekCost: string;
-    monthCost: string;
-    req60s: string;
-    token60s: string;
-    totalReq: string;
-  };
-  // 小米 MiMo API 按量指标
-  xiaomiData?: {
-    accountBalance: string;
-    totalConsumption: string;
-    cashBalance: string;
-    giftBalance: string;
-    historyTokens: string;
-    outputTokens: string;
-    cacheHitTokens: string;
-    cacheMissTokens: string;
-  };
+type AccountCode = 'ROU' | 'GLM' | 'DS' | 'OC';
+type Tone = 'normal' | 'warning' | 'critical';
+
+interface DemoMetric {
+  label: string;
+  percent: number;
+  used?: string;
+  remaining?: string;
+  reset: string;
+  remainingTime?: string;
 }
 
+interface DemoAccount {
+  id: string;
+  code: AccountCode;
+  name: string;
+  provider: string;
+  plan: string;
+  logo: string;
+  metrics?: DemoMetric[];
+  columns?: 2 | 3;
+  collapsible?: boolean;
+  balance?: {
+    amount: string;
+    topUp: string;
+    gift: string;
+    status: string;
+    models: number;
+  };
+  note?: string;
+}
 
-const REAL_ACCOUNTS: RealAccountCard[] = [
+const ACCOUNTS: DemoAccount[] = [
   {
-    id: 'mimo-1',
-    avatarChar: 'I',
-    name: '示例账户 I',
-    plan: 'API 按量',
-    providerCode: 'MIMO',
-    overallStatus: '¥58.78',
-    overallStatusColor: '#00856f',
-    startDate: '—',
-    endDate: '—',
-    cardTheme: {
-      border: 'border-[#16463d]/70',
-      bg: 'bg-[#10221f]/85',
-      glow: 'shadow-[0_0_20px_rgba(0,133,111,0.10)]',
-    },
-    metricsType: 'xiaomi_grid',
-    xiaomiData: {
-      accountBalance: '¥58.78',
-      totalConsumption: '¥1.25',
-      cashBalance: '¥58.78',
-      giftBalance: '¥0.00',
-      historyTokens: '3,323,413',
-      outputTokens: '28,658',
-      cacheHitTokens: '2,695,553',
-      cacheMissTokens: '599,202',
-    },
-  },
-  {
-    id: 'glm-zhao',
-    avatarChar: 'B',
-    name: '示例账户 B',
-    plan: 'Coding Plan',
-    providerCode: 'GLM',
-    overallStatus: '75%',
-    overallStatusColor: '#f59e0b',
-    startDate: '—',
-    endDate: '—',
-    cardTheme: {
-      border: 'border-[#32452e]/60',
-      bg: 'bg-[#152018]/85',
-      glow: 'shadow-[0_0_20px_rgba(245,158,11,0.06)]',
-    },
-    metricsType: 'dual_progress',
-    metric1: {
-      title: '5 小时用量',
-      percent: '75%',
-      barPercent: 75,
-      barColor: '#f59e0b',
-      usedText: '已用 75 / 100',
-      remainText: '剩余 25',
-      resetTime: '重置 21:28',
-      countdownText: '剩余 42分钟',
-      countdownHighlight: true,
-    },
-    metric2: {
-      title: '每周用量',
-      percent: '35%',
-      barPercent: 35,
-      barColor: '#22c55e',
-      usedText: '已用 35 / 100',
-      remainText: '剩余 65',
-      resetTime: '重置 09-09 16:29',
-      countdownText: '剩余 5天 19小时 43分钟',
-    },
-    callsText: '474 次',
-  },
-  {
-    id: 'cmd-1',
-    avatarChar: 'F',
-    name: '示例账户 F',
-    plan: 'GOAT',
-    providerCode: 'CMD',
-    overallStatus: '$42.80',
-    overallStatusColor: '#22d3ee',
-    startDate: '2026-09-01 00:00',
-    endDate: '2026-10-01 00:00',
-    cardTheme: {
-      border: 'border-[#1b333c]/60',
-      bg: 'bg-[#0f1f26]/85',
-      glow: 'shadow-[0_0_20px_rgba(34,211,238,0.05)]',
-    },
-    metricsType: 'balance_grid',
-    balanceData: {
-      balance: '$42.80',
-      grantBalance: '$0.00',
-      rechargeBalance: '$5.20',
-      accountStatus: '47,280 次',
-    },
-  },
-  {
-    id: 'vol-sun',
-    avatarChar: 'H',
-    name: '示例账户 H',
-    plan: 'medium Plan',
-    providerCode: 'VOL',
-    overallStatus: '0%',
-    overallStatusColor: '#22c55e',
-    startDate: '—',
-    endDate: '—',
-    cardTheme: {
-      border: 'border-[#433022]/60',
-      bg: 'bg-[#1e1713]/85',
-      glow: 'shadow-[0_0_20px_rgba(251,146,60,0.05)]',
-    },
-    metricsType: 'triple_progress',
-    metric1: {
-      title: '近 5 小时用量',
-      percent: '1%',
-      barPercent: 1,
-      barColor: '#22c55e',
-      usedText: '已用 69.0414 / 10000',
-      remainText: '剩余 9930.9586',
-      resetTime: '重置 22:28',
-      countdownText: '剩余 1小时 42分钟',
-    },
-    metric2: {
-      title: '近一周用量',
-      percent: '13%',
-      barPercent: 13,
-      barColor: '#22c55e',
-      usedText: '已用 4410.9671 / 35000',
-      remainText: '剩余 30589.0329',
-      resetTime: '重置 09-07 00:00',
-      countdownText: '剩余 3天 3小时 14分钟',
-    },
-    metric3: {
-      title: '近一月用量',
-      percent: '42%',
-      barPercent: 42,
-      barColor: '#22c55e',
-      usedText: '已用 42381.0638 / 100000',
-      remainText: '剩余 57618.9362',
-      resetTime: '重置 09-19 23:59',
-      countdownText: '剩余 16天 3小时 14分钟',
-    },
-  },
-  {
-    id: 'rou-li',
-    avatarChar: 'A',
+    id: 'rou-a',
+    code: 'ROU',
     name: '示例账户 A',
-    plan: '成长版',
-    providerCode: 'ROU',
-    overallStatus: '0%',
-    overallStatusColor: '#38bdf8',
-    startDate: '2026-08-23 02:03',
-    endDate: '2026-09-23 07:59',
-    cardTheme: {
-      border: 'border-[#1e3848]/60',
-      bg: 'bg-[#101b24]/85',
-      glow: 'shadow-[0_0_20px_rgba(56,189,248,0.05)]',
-    },
-    metricsType: 'dual_progress',
-    metric1: {
-      title: '5 小时',
-      percent: '0%',
-      barPercent: 0,
-      barColor: '#38bdf8',
-      usedText: '$0.00 / $60.00',
-      remainText: '剩余 $60.00',
-      resetTime: '重置 09-04 01:45',
-      countdownText: '剩余 4小时 59分钟',
-    },
-    metric2: {
-      title: '周',
-      percent: '100%',
-      barPercent: 100,
-      barColor: '#ef4444',
-      usedText: '$401.09 / $400.00',
-      remainText: '剩余 $-1.09',
-      resetTime: '重置 09-06 02:03',
-      countdownText: '剩余 2天 5小时 17分钟',
-      countdownHighlight: true,
-    },
+    provider: 'Routin',
+    plan: 'Pro（演示）',
+    logo: '/providers/routin.png',
+    columns: 2,
+    metrics: [
+      {
+        label: '5 小时',
+        percent: 32,
+        used: '32 / 100',
+        remaining: '68',
+        reset: '重置 03:54',
+        remainingTime: '剩余 2 小时 21 分钟',
+      },
+      {
+        label: '周',
+        percent: 61,
+        used: '61 / 100',
+        remaining: '39',
+        reset: '重置 12-04 03:42',
+        remainingTime: '剩余 3 天 2 小时 9 分钟',
+      },
+    ],
   },
   {
-    id: 'ds-zhou',
-    avatarChar: 'C',
+    id: 'glm-b',
+    code: 'GLM',
+    name: '示例账户 B',
+    provider: 'GLM',
+    plan: 'Coding Plan（演示）',
+    logo: '/providers/glm.png',
+    columns: 2,
+    collapsible: true,
+    metrics: [
+      {
+        label: '5 小时用量',
+        percent: 46,
+        reset: '重置 03:54',
+        remainingTime: '剩余 2 小时 21 分钟',
+      },
+      {
+        label: '本周用量',
+        percent: 28,
+        reset: '重置 12-04 03:42',
+        remainingTime: '剩余 3 天 2 小时 9 分钟',
+      },
+      {
+        label: 'MCP 调用量',
+        percent: 21,
+        reset: '重置 12-04 03:42',
+        remainingTime: '剩余 3 天 2 小时 9 分钟',
+      },
+    ],
+  },
+  {
+    id: 'ds-c',
+    code: 'DS',
     name: '示例账户 C',
-    plan: 'API 余额',
-    providerCode: 'DS',
-    overallStatus: '余额 33.19 CNY',
-    overallStatusColor: '#10b981',
-    startDate: '—',
-    endDate: '—',
-    cardTheme: {
-      border: 'border-[#1b333c]/60',
-      bg: 'bg-[#0f1f26]/85',
-      glow: 'shadow-[0_0_20px_rgba(168,85,247,0.05)]',
-    },
-    metricsType: 'balance_grid',
-    balanceData: {
-      balance: '33.19 CNY',
-      grantBalance: '0 CNY',
-      rechargeBalance: '33.19 CNY',
-      accountStatus: '可用',
+    provider: 'DeepSeek',
+    plan: 'API 余额（演示）· CNY',
+    logo: '/providers/deepseek.png',
+    balance: {
+      amount: '¥36.80',
+      topUp: '¥30.00',
+      gift: '¥6.80',
+      status: '可用',
+      models: 2,
     },
   },
   {
-    id: 'new-wu',
-    avatarChar: 'G',
-    name: '示例账户 G',
-    plan: 'New API · default',
-    providerCode: 'NEW',
-    overallStatus: '余额 0 额度',
-    overallStatusColor: '#ef4444',
-    startDate: '—',
-    endDate: '—',
-    cardTheme: {
-      border: 'border-[#38263e]/60',
-      bg: 'bg-[#1b1220]/85',
-      glow: 'shadow-[0_0_20px_rgba(168,85,247,0.05)]',
-    },
-    metricsType: 'stat_grid',
-    newApiData: {
-      remain: '0 额度',
-      total: '0 额度',
-      used: '0 额度',
-      todayCost: '0 额度',
-      weekCost: '0 额度',
-      monthCost: '0 额度',
-      req60s: '0 次',
-      token60s: '0',
-      totalReq: '0 次',
-    },
-  },
-  {
-    id: 'rou-zheng',
-    avatarChar: 'D',
+    id: 'oc-d',
+    code: 'OC',
     name: '示例账户 D',
-    plan: '成长版',
-    providerCode: 'ROU',
-    overallStatus: '0%',
-    overallStatusColor: '#38bdf8',
-    startDate: '2026-08-27 09:07',
-    endDate: '2026-09-28 07:59',
-    cardTheme: {
-      border: 'border-[#1e3848]/60',
-      bg: 'bg-[#101b24]/85',
-      glow: 'shadow-[0_0_20px_rgba(56,189,248,0.05)]',
-    },
-    metricsType: 'dual_progress',
-    metric1: {
-      title: '5 小时',
-      percent: '6%',
-      barPercent: 6,
-      barColor: '#22c55e',
-      usedText: '$3.52 / $60.00',
-      remainText: '剩余 $56.48',
-      resetTime: '重置 09-04 00:52',
-      countdownText: '剩余 4小时 6分钟',
-    },
-    metric2: {
-      title: '周',
-      percent: '20%',
-      barPercent: 20,
-      barColor: '#22c55e',
-      usedText: '$80.86 / $400.00',
-      remainText: '剩余 $319.14',
-      resetTime: '重置 09-10 09:07',
-      countdownText: '剩余 6天 12小时 21分钟',
-    },
-  },
-  {
-    id: 'rou-wang',
-    avatarChar: 'E',
-    name: '示例账户 E',
-    plan: '成长版',
-    providerCode: 'ROU',
-    overallStatus: '15%',
-    overallStatusColor: '#38bdf8',
-    startDate: '2026-08-22 10:19',
-    endDate: '2026-09-23 07:59',
-    cardTheme: {
-      border: 'border-[#1e3848]/60',
-      bg: 'bg-[#101b24]/85',
-      glow: 'shadow-[0_0_20px_rgba(56,189,248,0.05)]',
-    },
-    metricsType: 'dual_progress',
-    metric1: {
-      title: '5 小时',
-      percent: '15%',
-      barPercent: 15,
-      barColor: '#22c55e',
-      usedText: '$9.15 / $60.00',
-      remainText: '剩余 $50.85',
-      resetTime: '重置 09-04 01:15',
-      countdownText: '剩余 4小时 29分钟',
-    },
-    metric2: {
-      title: '周',
-      percent: '87%',
-      barPercent: 87,
-      barColor: '#ef4444',
-      usedText: '$349.16 / $400.00',
-      remainText: '剩余 $50.84',
-      resetTime: '重置 09-05 10:19',
-      countdownText: '剩余 1天 13小时 33分钟',
-      countdownHighlight: true,
-    },
+    provider: 'OpenCode',
+    plan: 'Go（演示）· 自动续费',
+    logo: '/providers/opencode.png',
+    columns: 3,
+    metrics: [
+      { label: '5 小时', percent: 18, used: '18 / 100', remaining: '82', reset: '重置 03:54' },
+      { label: '周', percent: 47, used: '47 / 100', remaining: '53', reset: '重置 12-04 03:42' },
+      { label: '月', percent: 63, used: '63 / 100', remaining: '37', reset: '重置 12-23 06:30' },
+    ],
+    note: '续费 12/23 · 当前未取消',
   },
 ];
 
-/** 与 macOS 端一致的简洁卡片语义：>=80% 告急，>=50% 预警。 */
-const parsePct = (value?: string): number => {
-  const parsed = parseFloat((value || '').replace('%', ''));
-  return Number.isFinite(parsed) ? parsed : 0;
-};
-
-type Tone = 'normal' | 'warning' | 'critical';
 const toneOf = (percent: number): Tone =>
-  percent >= 80 ? 'critical' : percent >= 50 ? 'warning' : 'normal';
+  percent >= 95 ? 'critical' : percent >= 80 ? 'warning' : 'normal';
 
-const ProviderName: Record<string, string> = {
-  GLM: 'GLM',
-  ROU: 'Routin',
-  DS: 'DeepSeek',
-  VOL: '火山方舟',
-  NEW: 'New API',
-  CMD: 'Command Code',
-  MIMO: '小米 MiMo',
-  OC: 'OpenCode',
+const toneColor = (tone: Tone): string =>
+  tone === 'critical' ? '#d9534f' : tone === 'warning' ? '#d99a2b' : '#2f6fed';
+
+const glassStyle: React.CSSProperties = {
+  backgroundImage: [
+    'repeating-linear-gradient(115deg, rgba(255,255,255,0.58) 0 9px, rgba(255,255,255,0) 9px 58px)',
+    'radial-gradient(ellipse at 12% 8%, rgba(150,200,255,0.95), transparent 46%)',
+    'linear-gradient(125deg, #ffd6e5 0%, #ffe9a6 34%, #c9f4dc 68%, #c6e5ff 100%)',
+  ].join(','),
 };
 
-const ProviderAccent: Record<string, string> = {
-  GLM: '#10b981',
-  ROU: '#3b82f6',
-  DS: '#6366f1',
-  VOL: '#f97316',
-  NEW: '#a855f7',
-  CMD: '#22d3ee',
-  MIMO: '#ec4899',
-  OC: '#cce833',
+const nowTime = () => {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 };
 
-const metricTones = (card: RealAccountCard): Tone[] => {
-  if (card.metricsType === 'dual_progress')
-    return [parsePct(card.metric1?.percent), parsePct(card.metric2?.percent)].map(toneOf);
-  if (card.metricsType === 'triple_progress')
-    return [
-      parsePct(card.metric1?.percent),
-      parsePct(card.metric2?.percent),
-      parsePct(card.metric3?.percent),
-    ].map(toneOf);
-  return [];
-};
-
-const nearlyExhausted = (card: RealAccountCard) =>
-  metricTones(card).some((tone) => tone === 'critical');
-
-const tileSurface = (tone: Tone): string =>
-  tone === 'critical'
-    ? 'bg-[#ef4444]/[0.12] border border-[#ef4444]/40'
-    : tone === 'warning'
-      ? 'bg-[#f59e0b]/[0.12] border border-[#f59e0b]/40'
-      : '';
-
-const Ring: React.FC<{
-  percent: number;
-  size: number;
-  color: string;
-  numberSize: number;
-  percentSize: number;
-}> = ({ percent, size, color, numberSize, percentSize }) => {
-  const stroke = size * 0.1;
-  const radius = (size - stroke) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const clamped = Math.min(Math.max(percent, 0), 100);
-
+const SegmentBar: React.FC<{ percent: number; tone: Tone }> = ({ percent, tone }) => {
+  const lit = Math.round((Math.min(Math.max(percent, 0), 100) / 100) * 12);
   return (
-    <div className="relative flex-shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90">
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          stroke="rgba(255,255,255,0.08)"
-          strokeWidth={stroke}
-          fill="none"
+    <div className="flex h-[5px] gap-[2px]" aria-hidden="true">
+      {Array.from({ length: 12 }).map((_, index) => (
+        <span
+          key={index}
+          className="flex-1 rounded-[1px]"
+          style={{ backgroundColor: index < lit ? toneColor(tone) : '#dbe6f7' }}
         />
-        {clamped > 0 && (
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            stroke={color}
-            strokeWidth={stroke}
-            fill="none"
-            strokeLinecap="round"
-            strokeDasharray={circumference}
-            strokeDashoffset={circumference * (1 - clamped / 100)}
+      ))}
+    </div>
+  );
+};
+
+const FocusRing: React.FC<{ percent: number; tone: Tone; size?: number }> = ({
+  percent,
+  tone,
+  size = 36,
+}) => {
+  const lit = Math.round((Math.min(Math.max(percent, 0), 100) / 100) * 12);
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }} aria-hidden="true">
+      <svg viewBox="0 0 40 40" width={size} height={size}>
+        {Array.from({ length: 12 }).map((_, index) => (
+          <rect
+            key={index}
+            x="19.1"
+            y="3.4"
+            width="1.8"
+            height="6.4"
+            rx="0.9"
+            fill={index < lit ? toneColor(tone) : '#dbe6f7'}
+            transform={`rotate(${index * 30} 20 20)`}
           />
-        )}
+        ))}
       </svg>
       <div className="absolute inset-0 flex items-baseline justify-center">
-        <span
-          className="font-mono font-bold text-white leading-none"
-          style={{ fontSize: numberSize }}
-        >
-          {Math.round(clamped)}
+        <span className="font-mono text-[10px] font-bold text-[#111827]">
+          {Math.round(percent)}
         </span>
-        <span
-          className="font-mono font-semibold text-white/70 leading-none"
-          style={{ fontSize: percentSize }}
-        >
-          %
-        </span>
+        <span className="font-mono text-[7px] font-semibold text-[#6b7280]">%</span>
       </div>
     </div>
   );
 };
 
-const CircleButton: React.FC<{
+const IconButton: React.FC<{
   title: string;
-  onClick?: () => void;
-  disabled?: boolean;
+  active?: boolean;
+  onClick: () => void;
   children: React.ReactNode;
-}> = ({ title, onClick, disabled, children }) => (
+}> = ({ title, active = false, onClick, children }) => (
   <button
+    type="button"
     title={title}
     onClick={onClick}
-    disabled={disabled}
-    className="w-[28px] h-[28px] rounded-full bg-white/[0.06] border border-white/[0.12] flex items-center justify-center text-[#94a3b8] hover:text-white hover:bg-white/[0.10] transition-colors cursor-pointer disabled:opacity-40"
+    className={`flex h-7 w-7 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+      active
+        ? 'border-black/20 bg-[#111827] text-white'
+        : 'border-black/5 bg-white/60 text-[#4b5563] hover:bg-white hover:text-[#111827]'
+    }`}
   >
     {children}
   </button>
 );
 
+const CardActions: React.FC<{
+  name: string;
+  onOpen: () => void;
+  onRefresh: () => void;
+  refreshing: boolean;
+}> = ({ name, onOpen, onRefresh, refreshing }) => (
+  <div className="flex items-center gap-1">
+    <button
+      type="button"
+      title={`刷新 ${name}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onRefresh();
+      }}
+      disabled={refreshing}
+      className="flex h-6 w-6 items-center justify-center rounded-full border border-black/5 bg-white/60 text-[#6b7280] transition-colors hover:bg-white hover:text-[#111827] disabled:opacity-40 cursor-pointer"
+    >
+      <RotateCw className={`h-3 w-3 ${refreshing ? 'animate-spin text-[#2f6fed]' : ''}`} />
+    </button>
+    <button
+      type="button"
+      title={`打开 ${name} 控制台`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen();
+      }}
+      className="flex h-6 w-6 items-center justify-center rounded-full border border-black/5 bg-white/60 text-[#6b7280] transition-colors hover:bg-white hover:text-[#111827] cursor-pointer"
+    >
+      <ExternalLink className="h-3 w-3" />
+    </button>
+  </div>
+);
+
+const AccountCard: React.FC<{
+  account: DemoAccount;
+  density: 'full' | 'compact';
+  selected: boolean;
+  refreshing: boolean;
+  onSelect: () => void;
+  onOpen: () => void;
+  onRefresh: () => void;
+}> = ({ account, density, selected, refreshing, onSelect, onOpen, onRefresh }) => {
+  const [expanded, setExpanded] = useState(true);
+  const metrics = account.metrics ?? [];
+  const columns = account.columns ?? 2;
+
+  return (
+    <div
+      onClick={onSelect}
+      className={`rounded-[14px] border bg-white/90 p-3 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-sm transition-all cursor-pointer ${
+        selected ? 'border-[#2f6fed]/45 ring-1 ring-[#2f6fed]/20' : 'border-black/[0.06] hover:border-black/10'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="h-7 w-7 shrink-0 overflow-hidden rounded-[9px] border border-black/[0.06] bg-white">
+            <img src={account.logo} alt="" className="h-full w-full object-contain" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-[12px] font-semibold leading-none text-[#111827]">
+                {account.name}
+              </span>
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#22a06b]" />
+            </div>
+            <div className="mt-0.5 truncate text-[9.5px] font-medium text-[#6b7280]">
+              {account.provider} · {account.plan}
+            </div>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {account.collapsible && (
+            <button
+              type="button"
+              title={expanded ? '收起用量' : '展开用量'}
+              onClick={(event) => {
+                event.stopPropagation();
+                setExpanded(!expanded);
+              }}
+              className="flex h-6 w-6 items-center justify-center rounded-full text-[#9ca3af] transition-colors hover:bg-white hover:text-[#111827] cursor-pointer"
+            >
+              {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+          )}
+          <CardActions
+            name={account.name}
+            onOpen={onOpen}
+            onRefresh={onRefresh}
+            refreshing={refreshing}
+          />
+        </div>
+      </div>
+
+      {account.balance && (
+        <div className="mt-2.5">
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { label: '余额', value: account.balance.amount },
+              { label: '充值', value: account.balance.topUp },
+              { label: '赠金', value: account.balance.gift },
+            ].map((item) => (
+              <div key={item.label}>
+                <div className="text-[9px] font-medium text-[#6b7280]">{item.label}</div>
+                <div className="mt-0.5 font-mono text-[15px] font-bold leading-none text-[#2563eb]">
+                  {item.value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-2 text-[9px] font-medium text-[#6b7280]">账户</div>
+          <div className="mt-1 grid grid-cols-2 gap-2 border-t border-black/[0.06] pt-1.5">
+            <div>
+              <div className="text-[9px] text-[#6b7280]">账户状态</div>
+              <div className="mt-0.5 flex items-center gap-1 text-[9.5px] font-semibold text-[#1f8f61]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#22a06b]" />
+                {account.balance.status}
+              </div>
+            </div>
+            <div>
+              <div className="text-[9px] text-[#6b7280]">可用模型</div>
+              <div className="mt-0.5 text-[9.5px] font-semibold text-[#111827]">
+                {account.balance.models} 个
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!account.balance && metrics.length > 0 && expanded && density === 'full' && (
+        <div className={`mt-2.5 grid gap-x-3 gap-y-2.5 ${columns === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+          {metrics.map((metric, index) => {
+            const tone = toneOf(metric.percent);
+            const spans = columns === 2 && index === 2;
+            return (
+              <div key={metric.label} className={spans ? 'col-span-2' : ''}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="truncate text-[9.5px] font-medium text-[#6b7280]">
+                    {metric.label}
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-[#111827]">
+                    {metric.percent}%
+                  </span>
+                </div>
+                <div className="mt-1">
+                  <SegmentBar percent={metric.percent} tone={tone} />
+                </div>
+                <div className="mt-1 space-y-0.5 text-[8.5px] leading-[1.35] text-[#6b7280]">
+                  {metric.used && <div>已用 {metric.used}</div>}
+                  {metric.remaining && <div>剩余 {metric.remaining}</div>}
+                  <div>{metric.reset}</div>
+                  {metric.remainingTime && <div>{metric.remainingTime}</div>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {!account.balance && metrics.length > 0 && expanded && density === 'compact' && (
+        <div className={`mt-2.5 grid gap-2 ${columns === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+          {metrics.map((metric, index) => {
+            const tone = toneOf(metric.percent);
+            const spans = columns === 2 && index === 2;
+            return (
+              <div
+                key={metric.label}
+                className={`flex items-center gap-2 ${spans ? 'col-span-2' : ''}`}
+              >
+                <FocusRing percent={metric.percent} tone={tone} />
+                <div className="min-w-0">
+                  <div className="truncate text-[9.5px] font-medium text-[#374151]">
+                    {metric.label}
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-[8.5px] text-[#9ca3af]">
+                    {metric.reset}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {account.note && expanded && (
+        <div className="mt-1.5 font-mono text-[8.5px] text-[#9ca3af]">{account.note}</div>
+      )}
+    </div>
+  );
+};
+
 export const MenuBarSimulator: React.FC<MenuBarSimulatorProps> = ({
-  providers,
   onOpenSettings,
   onTriggerNotification,
 }) => {
   const { macos } = useLatestDownloads();
   const [activeFilter, setActiveFilter] = useState<string>('ALL');
+  const [filterOpen, setFilterOpen] = useState(false);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
+  const [density, setDensity] = useState<'full' | 'compact'>('full');
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [lastRefreshedTime, setLastRefreshedTime] = useState('刚刚');
-  const [currentTime, setCurrentTime] = useState('20:45');
+  const [currentTime, setCurrentTime] = useState(nowTime);
   const [powerActive, setPowerActive] = useState(true);
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      const now = new Date();
-      setCurrentTime(
-        `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-      );
-    }, 15000);
+    const interval = setInterval(() => setCurrentTime(nowTime()), 15000);
     return () => clearInterval(interval);
   }, []);
 
   const handleRefresh = () => {
     if (isRefreshing) return;
     setIsRefreshing(true);
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
     setTimeout(() => {
-      setLastRefreshedTime(
-        `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(
-          now.getHours()
-        )}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
-      );
       setIsRefreshing(false);
-      onTriggerNotification('用量已刷新', '所有已启用凭证的用量快照已更新。');
-    }, 900);
+      setCurrentTime(nowTime());
+      onTriggerNotification('用量已刷新', '4 个演示账户的用量快照已更新。');
+    }, 800);
   };
 
-  const filteredCards = REAL_ACCOUNTS.filter(
-    (card) => activeFilter === 'ALL' || card.providerCode === activeFilter
+  const displayVersion = macos.version === '最新版' ? 'v6.3.2' : macos.version;
+  const filteredAccounts = ACCOUNTS.filter(
+    (account) => activeFilter === 'ALL' || account.code === activeFilter
   );
 
-  return (
-    <div className="w-full max-w-4xl relative flex flex-col items-center">
-      {/* Ambient radial glow behind the whole simulator */}
-      <div className="absolute inset-0 bg-[#007aff]/10 blur-3xl -z-10 rounded-full pointer-events-none" />
+  const filterOptions: Array<{ label: string; code: string }> = [
+    { label: '全部账户', code: 'ALL' },
+    { label: 'Routin', code: 'ROU' },
+    { label: 'GLM', code: 'GLM' },
+    { label: 'DeepSeek', code: 'DS' },
+    { label: 'OpenCode', code: 'OC' },
+  ];
+  const activeFilterLabel =
+    filterOptions.find((option) => option.code === activeFilter)?.label ?? '全部账户';
 
-      {/* 1. macOS Menu Bar */}
+  return (
+    <div className="relative flex w-full max-w-4xl flex-col items-center">
+      <div className="pointer-events-none absolute inset-0 -z-10 rounded-full bg-[#438fff]/10 blur-3xl" />
+
+      {/* macOS 菜单栏：统一模板色的多指标 */}
       <div
         id="macos-menubar"
-        className="w-full h-10 rounded-t-2xl bg-[#090b10]/95 backdrop-blur-2xl flex items-center justify-between px-3 sm:px-5 border-t border-x border-white/[0.1] shadow-2xl select-none text-xs"
+        className="flex h-10 w-full select-none items-center justify-between rounded-t-2xl border-x border-t border-white/[0.1] bg-[#090b10]/95 px-3 text-xs shadow-2xl backdrop-blur-2xl sm:px-5"
       >
-        <div className="flex items-center gap-3 sm:gap-4 text-[#8f96a3]">
-          <span className="text-white text-sm font-semibold"></span>
-          <span className="font-semibold text-white tracking-tight">MyToken</span>
-          <span className="hover:text-white cursor-default hidden sm:inline transition-colors">文件</span>
+        <div className="flex items-center gap-3 text-[#8f96a3] sm:gap-4">
+          <span className="font-semibold tracking-tight text-white">MyToken</span>
+          <span className="hidden cursor-default transition-colors hover:text-white sm:inline">文件</span>
           <span
             onClick={onOpenSettings}
-            className="hover:text-white cursor-pointer hidden sm:inline transition-colors"
+            className="hidden cursor-pointer transition-colors hover:text-white sm:inline"
           >
             偏好设置
           </span>
-          <span className="hover:text-white cursor-default hidden md:inline transition-colors">窗口</span>
-          <span className="hover:text-white cursor-default hidden md:inline transition-colors">帮助</span>
+          <span className="hidden cursor-default transition-colors hover:text-white md:inline">窗口</span>
+          <span className="hidden cursor-default transition-colors hover:text-white md:inline">帮助</span>
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
           <div
             id="menubar-status-items"
-            title="MyToken 菜单栏指标"
-            className="flex items-center gap-1.5 cursor-pointer"
-            onClick={() => setActiveFilter('ALL')}
+            title="MyToken 菜单栏指标（模板色）"
+            className="flex cursor-pointer items-center gap-2"
+            onClick={() => {
+              setActiveFilter('ALL');
+              setFilterOpen(false);
+            }}
           >
             {[
-              { code: 'GLM', percent: 75, color: '#f59e0b' },
-              { code: 'CMD', percent: 61, color: '#22d3ee' },
-              { code: 'VOL', percent: 16, color: '#22c55e' },
-              { code: 'ROU', percent: 0, color: '#8c9ba5' },
-              { code: 'DS', percent: 40, color: '#22c55e' },
-              { code: 'MIMO', percent: 55, color: '#00856f' },
+              { code: 'ROU', percent: 32, text: null },
+              { code: 'GLM', percent: 46, text: null },
+              { code: 'DS', percent: null, text: '¥36.8' },
+              { code: 'OC', percent: 47, text: null },
             ].map((item) => (
               <div key={item.code} className="flex items-center gap-1">
-                <div className="flex flex-col text-[7px] font-mono font-extrabold text-white leading-[7px] tracking-tighter text-center">
+                <div className="flex flex-col text-center font-mono text-[6.5px] font-extrabold leading-[7px] tracking-tighter text-white/70">
                   {item.code.split('').map((character) => (
                     <span key={character}>{character}</span>
                   ))}
                 </div>
-                <div className="w-[4px] h-4 rounded-full bg-[#333338] relative overflow-hidden flex flex-col justify-end">
-                  <div
-                    className="w-full rounded-full"
-                    style={{ height: `${item.percent}%`, backgroundColor: item.color }}
-                  />
-                </div>
+                {item.text ? (
+                  <span className="font-mono text-[9px] font-semibold text-white/85">{item.text}</span>
+                ) : (
+                  <div className="relative flex h-4 w-[4px] flex-col justify-end overflow-hidden rounded-full bg-white/15">
+                    <div
+                      className="w-full rounded-full bg-white/75"
+                      style={{ height: `${item.percent}%` }}
+                    />
+                  </div>
+                )}
               </div>
             ))}
           </div>
 
-          <div className="hidden sm:flex items-center gap-2 text-[#94a3b8]">
-            <Clock className="w-3.5 h-3.5" />
-            <span className="font-mono text-white text-xs ml-1">{currentTime}</span>
+          <div className="hidden items-center gap-2 text-[#94a3b8] sm:flex">
+            <Clock className="h-3.5 w-3.5" />
+            <span className="ml-1 font-mono text-xs text-white">{currentTime}</span>
           </div>
         </div>
       </div>
 
-      {/* Popover Triangle Anchor Notch */}
-      <div className="w-0 h-0 border-l-[9px] border-l-transparent border-r-[9px] border-r-transparent border-b-[9px] border-b-[#1c2024]/95 self-end mr-12 sm:mr-32 -mt-[1px] z-20" />
-
-      {/* 2. Popover Window（新版简洁卡片） */}
+      {/* 液态玻璃弹窗主体 */}
       <div
         id="macos-popover-window"
-        className="w-full max-w-[490px] bg-[#0a0d14]/95 backdrop-blur-3xl rounded-[22px] border border-white/[0.10] shadow-[0_25px_65px_rgba(0,0,0,0.85)] p-3.5 sm:p-4 text-left flex flex-col gap-3 z-10 -mt-1"
+        className="relative -mt-1 w-full max-w-[500px] overflow-hidden rounded-[22px] border border-white/45 shadow-[0_28px_70px_rgba(0,0,0,0.55)]"
       >
-        {/* Brand Toolbar */}
-        <div className="flex items-center justify-between pb-0.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="relative w-8 h-8 rounded-[10px] overflow-hidden border border-white/15 shadow-[0_4px_14px_rgba(0,0,0,0.45)] shrink-0">
-              <img
-                src="/app-icon.png"
-                alt="MyToken Official Icon"
-                className="w-full h-full object-cover"
-              />
+        <div className="absolute -inset-6" style={glassStyle} />
+        <div className="absolute inset-0 bg-white/10 backdrop-blur-[1.5px]" />
+        <div className="absolute inset-0 rounded-[22px] ring-1 ring-inset ring-white/45" />
+
+        <div className="relative flex flex-col gap-2 p-3 text-left">
+          {/* 当前弹窗头部：品牌栏 + 账户摘要，无「账户用量」标题 */}
+          <div className="flex items-center justify-between">
+            <div className="flex min-w-0 items-center gap-2">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/60 bg-white/35 shadow-sm backdrop-blur-sm">
+                <img src="/providers/brand-popover-dark.png" alt="MyToken" className="h-5 w-5 object-contain" />
+              </div>
+              <span className="whitespace-nowrap text-[13px] font-semibold text-[#111827]">MyToken</span>
+              <span className="whitespace-nowrap rounded-full border border-black/5 bg-white/55 px-2 py-0.5 font-mono text-[9.5px] text-[#374151]">
+                {displayVersion}
+              </span>
             </div>
-            <span className="text-[13px] font-semibold text-white whitespace-nowrap">MyToken</span>
-            <span className="px-2 py-0.5 rounded-full bg-white/[0.07] border border-white/[0.12] font-mono text-[10px] text-[#cbd5e1] whitespace-nowrap">
-              {macos.version}
-            </span>
-            <span className="hidden sm:inline px-2 py-0.5 rounded-full bg-[#438fff]/15 border border-[#438fff]/30 font-mono text-[10px] text-[#abc7ff] whitespace-nowrap">
-              液态玻璃
-            </span>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <IconButton
+                title={density === 'full' ? '切换到紧凑密度' : '切换到完整密度'}
+                active={density === 'compact'}
+                onClick={() => setDensity(density === 'full' ? 'compact' : 'full')}
+              >
+                <LayoutList className="h-3.5 w-3.5" />
+              </IconButton>
+              <IconButton
+                title="筛选账户"
+                active={filterOpen || activeFilter !== 'ALL'}
+                onClick={() => setFilterOpen(!filterOpen)}
+              >
+                <Filter className="h-3.5 w-3.5" />
+              </IconButton>
+              <IconButton title="打开设置" onClick={onOpenSettings}>
+                <Settings className="h-3.5 w-3.5" />
+              </IconButton>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              title="切换信息密度"
-              className="w-[28px] h-[28px] rounded-full bg-white/[0.05] border border-white/[0.14] flex items-center justify-center text-[#cbd5e1] hover:bg-white/[0.10] transition-colors cursor-pointer"
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={onOpenSettings}
-              title="打开设置"
-              className="w-[28px] h-[28px] rounded-full bg-white/[0.05] border border-white/[0.14] flex items-center justify-center text-[#cbd5e1] hover:bg-white/[0.10] transition-colors cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={handleRefresh}
-              disabled={isRefreshing}
-              title="刷新全部 Key"
-              className="w-[28px] h-[28px] rounded-full bg-white/[0.05] border border-white/[0.14] flex items-center justify-center text-[#cbd5e1] hover:bg-white/[0.10] transition-colors cursor-pointer disabled:opacity-40"
-            >
-              <RotateCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-[#38bdf8]' : ''}`} />
-            </button>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-[#6b7280]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#22a06b]" />
+              <span className="text-[#374151]">{ACCOUNTS.length} 个账户</span>
+              <span>· {currentTime} 同步</span>
+            </div>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setFilterOpen(!filterOpen)}
+                className="flex items-center gap-1 rounded-[8px] border border-black/5 bg-white/55 px-2 py-1 text-[10px] font-medium text-[#374151] transition-colors hover:bg-white cursor-pointer"
+              >
+                <Filter className="h-3 w-3 text-[#6b7280]" />
+                {activeFilter === 'ALL' ? '全部' : activeFilterLabel}
+                <ChevronDown className="h-3 w-3 text-[#6b7280]" />
+              </button>
+
+              {filterOpen && (
+                <div className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-black/10 bg-white/95 p-1 shadow-[0_12px_30px_rgba(15,23,42,0.18)] backdrop-blur-md">
+                  {filterOptions.map((option) => (
+                    <button
+                      key={option.code}
+                      type="button"
+                      onClick={() => {
+                        setActiveFilter(option.code);
+                        setFilterOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[10px] transition-colors cursor-pointer ${
+                        activeFilter === option.code
+                          ? 'bg-[#2f6fed]/10 font-semibold text-[#1d4ed8]'
+                          : 'text-[#4b5563] hover:bg-black/[0.04]'
+                      }`}
+                    >
+                      {option.label}
+                      {activeFilter === option.code && <Check className="h-3 w-3" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
 
-        {/* Account Summary & Filter */}
-        <div className="flex items-center justify-between pt-0.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#94a3b8]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
-            <span className="text-[#cbd5e1]">{REAL_ACCOUNTS.length} 个账户</span>
-            <span>· 刚刚同步</span>
+          <div className="custom-scroll flex max-h-[520px] flex-col gap-2 overflow-y-auto pr-0.5">
+            {filteredAccounts.map((account) => (
+              <AccountCard
+                key={account.id}
+                account={account}
+                density={density}
+                selected={selectedAccountId === account.id}
+                refreshing={isRefreshing}
+                onSelect={() =>
+                  setSelectedAccountId(selectedAccountId === account.id ? null : account.id)
+                }
+                onOpen={() =>
+                  onTriggerNotification(
+                    `${account.name} 控制台`,
+                    '演示环境：实际应用会打开对应供应商的用量或账单页面。'
+                  )
+                }
+                onRefresh={handleRefresh}
+              />
+            ))}
+            {filteredAccounts.length === 0 && (
+              <div className="rounded-[12px] border border-black/5 bg-white/60 px-3 py-6 text-center text-[11px] text-[#6b7280]">
+                演示中暂无该供应商账户
+              </div>
+            )}
           </div>
-          <button
-            onClick={() => setActiveFilter('ALL')}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-[9px] bg-white/[0.08] border border-white/[0.14] text-[11px] font-medium text-white/90 hover:bg-white/[0.12] transition-colors cursor-pointer"
-          >
-            <ChevronDown className="w-3 h-3 text-white/50" />
-            全部
-          </button>
-        </div>
 
-        {/* Filter Pills */}
-        <div className="flex items-center gap-1 overflow-x-auto text-[11px] font-medium">
-          {[
-            { label: '全部', code: 'ALL' },
-            { label: 'GLM', code: 'GLM' },
-            { label: '火山', code: 'VOL' },
-            { label: 'Routin', code: 'ROU' },
-            { label: 'DeepSeek', code: 'DS' },
-            { label: 'New API', code: 'NEW' },
-            { label: 'Command Code', code: 'CMD' },
-            { label: '小米 MiMo', code: 'MIMO' },
-            { label: 'OpenCode', code: 'OC' },
-          ].map((tab) => (
-            <button
-              key={tab.code}
-              onClick={() => setActiveFilter(tab.code)}
-              className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                activeFilter === tab.code
-                  ? 'bg-white/10 text-white font-semibold border border-white/20'
-                  : 'text-[#8c9ba5] hover:text-white hover:bg-white/[0.05] border border-transparent'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+          <div className="flex items-center justify-between px-1 pb-0.5 pt-0.5">
+            <div className="flex items-center gap-1.5 font-mono text-[10px] text-[#6b7280]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#22a06b]" />
+              今天 {currentTime} 已同步
+            </div>
 
-        {/* Cards */}
-        <div className="flex flex-col gap-3.5 max-h-[460px] overflow-y-auto pr-1 select-none custom-scroll">
-          {filteredCards.map((card) => {
-            const isSelected = selectedAccountId === card.id;
-            const tones = metricTones(card);
-            const isBalanceCard = card.metricsType === 'balance_grid' || card.metricsType === 'xiaomi_grid';
-            const nearly = nearlyExhausted(card);
-            const criticalMetric = [card.metric1, card.metric2, card.metric3].find(
-              (metric) => metric && toneOf(parsePct(metric.percent)) === 'critical'
-            );
-            const accent = ProviderAccent[card.providerCode] || '#10b981';
-
-            return (
-              <div
-                key={card.id}
-                onClick={() => setSelectedAccountId(isSelected ? null : card.id)}
-                className={`relative overflow-hidden p-[14px] rounded-[16px] border transition-all duration-200 cursor-pointer bg-[#121722]/90 ${
-                  isSelected ? 'border-white/25' : 'border-white/10 hover:border-white/20'
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={isRefreshing}
+                title="刷新全部"
+                className="flex h-7 w-7 items-center justify-center rounded-full text-[#4b5563] transition-colors hover:bg-white/60 cursor-pointer disabled:opacity-40"
+              >
+                <RotateCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin text-[#2f6fed]' : ''}`} />
+              </button>
+              <span className="h-4 w-px bg-black/10" />
+              <button
+                type="button"
+                onClick={() => {
+                  setPowerActive(!powerActive);
+                  onTriggerNotification(
+                    powerActive ? 'MyToken 监控已暂停' : 'MyToken 监控已唤醒',
+                    powerActive ? '菜单栏与后台静默轮询已挂起。' : '正在恢复菜单栏指标与本机凭证连接。'
+                  );
+                }}
+                title={powerActive ? '暂停监控' : '唤醒监控'}
+                className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-white/60 cursor-pointer ${
+                  powerActive ? 'text-[#4b5563]' : 'text-[#d9534f]'
                 }`}
               >
-                {nearly && (
-                  <div className="absolute -top-10 -right-10 w-28 h-28 bg-[#ef4444]/15 rounded-full blur-2xl pointer-events-none" />
-                )}
-                {isBalanceCard && (
-                  <svg
-                    className="absolute bottom-0 left-0 w-full h-10 text-[#10b981]/10 pointer-events-none"
-                    viewBox="0 0 100 40"
-                    preserveAspectRatio="none"
-                    fill="currentColor"
-                  >
-                    <path d="M0,35 Q25,12 55,26 T100,10 L100,40 L0,40 Z" />
-                  </svg>
-                )}
-
-                {/* Card Header */}
-                <div className="relative z-10 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div
-                      className="w-[30px] h-[30px] rounded-[12px] flex items-center justify-center text-[12px] font-bold"
-                      style={{
-                        color: accent,
-                        backgroundColor: `${accent}26`,
-                        border: `1px solid ${accent}4D`,
-                      }}
-                    >
-                      {card.avatarChar}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[13.5px] font-semibold text-white leading-none">
-                          {card.name}
-                        </span>
-                        {nearly && (
-                          <span className="text-[10px] font-medium text-[#ef4444] bg-[#ef4444]/10 border border-[#ef4444]/25 rounded px-1.5 leading-4">
-                            {criticalMetric?.countdownText ?? criticalMetric?.resetTime}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10.5px] font-medium text-[#94a3b8] mt-[3px]">
-                        {card.plan
-                          ? `${ProviderName[card.providerCode] || card.providerCode} · ${card.plan}`
-                          : ProviderName[card.providerCode] || card.providerCode}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <CircleButton
-                      title={`分享 ${card.name}`}
-                      onClick={() => setSelectedAccountId(card.id)}
-                    >
-                      <Share className="w-3.5 h-3.5" />
-                    </CircleButton>
-                    <CircleButton title={`刷新 ${card.name}`} onClick={handleRefresh}>
-                      <RotateCw
-                        className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-                      />
-                    </CircleButton>
-                  </div>
-                </div>
-
-                {/* Metrics Body */}
-                <div className="relative z-10 mt-2.5">
-                  {isBalanceCard && (
-                    <div className="flex items-center justify-between py-1">
-                      <div className="w-2" />
-                      <div className="flex flex-col items-center">
-                        <span className="text-[10px] font-medium text-[#94a3b8]">
-                          {card.metricsType === 'xiaomi_grid' ? '账户余额' : '余额'}
-                        </span>
-                        <span
-                          className="text-[20px] font-bold leading-tight"
-                          style={{ color: '#10F49C' }}
-                        >
-                          {card.metricsType === 'xiaomi_grid'
-                            ? card.xiaomiData?.accountBalance
-                            : card.balanceData?.balance}
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-mono font-medium text-[#34d399] bg-[#10b981]/10 border border-[#10b981]/25 rounded-full px-2 py-0.5">
-                        充足
-                      </span>
-                    </div>
-                  )}
-
-                  {card.metricsType === 'dual_progress' && card.metric1 && card.metric2 && (
-                    <div className="flex gap-2.5">
-                      {[card.metric1, card.metric2].map((metric) => {
-                        const percent = parsePct(metric.percent);
-                        const tone = toneOf(percent);
-                        return (
-                          <div
-                            key={metric.title}
-                            className={`flex-1 rounded-[12px] p-2.5 flex items-center gap-3 ${tileSurface(tone)}`}
-                          >
-                            <Ring
-                              percent={percent}
-                              size={44}
-                              color={metric.barColor}
-                              numberSize={13.5}
-                              percentSize={9.5}
-                            />
-                            <div className="min-w-0">
-                              <div className="text-[11px] font-medium text-white/80 leading-tight">
-                                {metric.title}
-                              </div>
-                              <div className="text-[10px] font-mono text-[#94a3b8] mt-1 truncate">
-                                {metric.resetTime}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {card.metricsType === 'triple_progress' &&
-                    card.metric1 &&
-                    card.metric2 &&
-                    card.metric3 && (
-                      <div className="flex gap-2">
-                        {[card.metric1, card.metric2, card.metric3].map((metric) => {
-                          const percent = parsePct(metric.percent);
-                          const tone = toneOf(percent);
-                          const toneColor =
-                            tone === 'critical'
-                              ? '#ef4444'
-                              : tone === 'warning'
-                                ? '#f59e0b'
-                                : null;
-                          const subtitle =
-                            metric.countdownText ?? metric.resetTime;
-                          return (
-                            <div
-                              key={metric.title}
-                              className={`flex-1 rounded-[12px] p-2 flex flex-col items-center text-center gap-1.5 ${tileSurface(tone)}`}
-                            >
-                              <Ring
-                                percent={percent}
-                                size={40}
-                                color={tone === 'normal' ? '#22c55e' : toneColor!}
-                                numberSize={11.5}
-                                percentSize={8}
-                              />
-                              <div
-                                className={`text-[10px] font-medium leading-tight ${
-                                  toneColor ? '' : 'text-white/80'
-                                }`}
-                                style={toneColor ? { color: toneColor } : undefined}
-                              >
-                                {metric.title}
-                              </div>
-                              <div
-                                className={`text-[9px] font-mono truncate w-full ${
-                                  toneColor ? '' : 'text-[#94a3b8]'
-                                }`}
-                                style={toneColor ? { color: toneColor, opacity: 0.85 } : undefined}
-                              >
-                                {subtitle}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                  {card.metricsType === 'stat_grid' && card.newApiData && (
-                    <div className="grid grid-cols-2 gap-2">
-                      {[
-                        { label: '剩余额度', value: card.newApiData.remain, color: '#ef4444' },
-                        { label: '总额度', value: card.newApiData.total, color: undefined },
-                        { label: '已用额度', value: card.newApiData.used, color: undefined },
-                        { label: '今日消费', value: card.newApiData.todayCost, color: undefined },
-                      ].map((cell) => (
-                        <div key={cell.label} className="rounded-[12px] p-2.5">
-                          <div className="text-[10px] font-medium text-[#94a3b8]">
-                            {cell.label}
-                          </div>
-                          <div
-                            className="text-[12px] font-semibold text-white mt-0.5"
-                            style={cell.color ? { color: cell.color } : undefined}
-                          >
-                            {cell.value}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Floating Bottom Bar */}
-        <div className="relative z-10 mx-auto w-full max-w-[420px] -mb-5 rounded-full bg-[#121722]/95 border border-white/[0.14] shadow-[0_12px_32px_rgba(0,0,0,0.45)] px-3 py-2 flex items-center justify-between">
-          <button
-            onClick={handleRefresh}
-            disabled={isRefreshing}
-            title="刷新全部 Key"
-            className="w-[28px] h-[28px] rounded-full bg-white/[0.05] border border-white/[0.14] flex items-center justify-center text-[#cbd5e1] hover:bg-white/[0.10] transition-colors cursor-pointer disabled:opacity-40"
-          >
-            <RotateCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-          </button>
-
-          <span className="text-[11px] font-mono text-[#94a3b8] absolute left-1/2 -translate-x-1/2">
-            最后刷新 {lastRefreshedTime}
-          </span>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={onOpenSettings}
-              title="偏好设置与密钥管理"
-              className="w-[28px] h-[28px] rounded-full bg-white/[0.05] border border-white/[0.14] flex items-center justify-center text-[#cbd5e1] hover:bg-white/[0.10] transition-colors cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => {
-                setPowerActive(!powerActive);
-                onTriggerNotification(
-                  powerActive ? 'MyToken 监控已暂停' : 'MyToken 监控已唤醒',
-                  powerActive ? '菜单栏与后台静默轮询已挂起。' : '正在恢复菜单栏指标与本机凭证连接。'
-                );
-              }}
-              title={powerActive ? '退出 MyToken' : '唤醒监控'}
-              className="w-[28px] h-[28px] rounded-full bg-white/[0.05] border border-white/[0.14] flex items-center justify-center text-[#cbd5e1] hover:text-[#ef4444] hover:bg-white/[0.10] transition-colors cursor-pointer"
-            >
-              <Power className="w-3.5 h-3.5" />
-            </button>
+                <Power className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       </div>

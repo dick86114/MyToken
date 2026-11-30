@@ -1,6 +1,6 @@
 {
   "name": "MyToken",
-  "description": "本地运行的 macOS 菜单栏 + Android 大模型用量与额度监控工具。7 套配色 × 明暗、5 种弹窗材质、桌面小组件与更新检测，支持 Routin、DeepSeek、智谱 GLM、火山方舟、New API、Command Code、小米 MiMo、OpenCode 八家供应商。",
+  "description": "本地运行的 macOS 菜单栏 + Android 用量监控。8 家供应商、7 套配色、5 种材质，凭证不出本机。",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

@@ -79,16 +79,15 @@ export const ShowcaseSection: React.FC = () => {
   return (
     <section id="showcase" className="w-full py-16 lg:py-24 relative">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
-        <div className="flex flex-col mb-10 max-w-2xl">
+        <div className="mb-8 flex max-w-2xl flex-col">
           <span className="font-mono text-xs text-[#c0c1ff] uppercase tracking-widest mb-2 font-semibold">
             Interface Preview
           </span>
-          <h2 className="font-headline-section text-[#F8FAFC] tracking-tight">
+          <h2 className="font-headline-section tracking-tight text-[#F8FAFC]">
             同一套用量，七种配色与五种材质
           </h2>
-          <p className="font-body-large text-[#c1c6d7] mt-3">
-            截图来自当前版本的界面渲染，使用演示账户与模拟数据。液态玻璃会读取桌面壁纸，
-            在不同壁纸下呈现不同的折射与颜色。
+          <p className="mt-2 font-body-base text-[#c1c6d7]">
+            当前版本界面，演示账户与模拟数据；液态玻璃会取样桌面壁纸。
           </p>
         </div>
 

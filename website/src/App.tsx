@@ -44,7 +44,6 @@ export function App() {
       <main className="flex-1 pt-16 flex flex-col">
         {/* Section 1: Hero & macOS Menu Bar Simulator */}
         <HeroSection
-          providers={providers}
           onOpenSettings={() => setSettingsModalOpen(true)}
           onTriggerNotification={triggerNotification}
         />

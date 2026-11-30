@@ -9,7 +9,7 @@ export const FinalCtaSection: React.FC<FinalCtaSectionProps> = () => {
   const downloads = useLatestDownloads();
 
   return (
-    <section className="w-full py-16 lg:py-24 relative">
+    <section className="relative w-full py-14 lg:py-20">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
         <div className="relative overflow-hidden rounded-3xl bg-[#181c24]/90 border border-white/[0.08] p-8 sm:p-14 lg:p-16 shadow-[0_20px_50px_rgba(0,0,0,0.6)] flex flex-col items-center text-center">
           {/* Ambient subtle glow inside card */}
@@ -24,12 +24,11 @@ export const FinalCtaSection: React.FC<FinalCtaSectionProps> = () => {
             />
           </div>
 
-          <h2 className="font-headline-section text-[#F8FAFC] tracking-tight max-w-2xl mb-3">
-            告别逐个登录控制台，在菜单栏掌控所有大模型资产
+          <h2 className="mb-3 max-w-2xl font-headline-section tracking-tight text-[#F8FAFC]">
+            在菜单栏看清每个 AI 账户
           </h2>
-          <p className="font-body-large text-[#c1c6d7] max-w-xl mb-8 leading-relaxed">
-            7 套配色 × 明暗、5 种弹窗材质、桌面小组件与更新检测，本地优先、无自有云端中转。
-            选择 macOS 或 Android 版本立即开始。
+          <p className="mb-7 max-w-xl font-body-base leading-relaxed text-[#c1c6d7]">
+            本地运行，macOS 与 Android 双端。7 套配色、5 种材质，凭证不出本机。
           </p>
 
           {/* CTA Buttons */}
@@ -61,9 +60,9 @@ export const FinalCtaSection: React.FC<FinalCtaSectionProps> = () => {
 
           {/* Platform tags */}
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3 text-[#94A3B8] font-mono text-xs">
-            <span>支持 macOS 14.0+ 与 Android 10+</span>
+            <span>macOS 14+ / Android 10+</span>
             <span>•</span>
-            <span>Apple Silicon / Intel macOS 安装包</span>
+            <span>8 家供应商</span>
             <span>•</span>
             <span className="text-[#10B981]">凭证本机保存</span>
           </div>

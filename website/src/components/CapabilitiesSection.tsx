@@ -39,19 +39,16 @@ export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({
   const [activeMaterial, setActiveMaterial] = useState('液态玻璃');
 
   return (
-    <section id="features" className="w-full py-16 lg:py-24 relative">
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
+    <section id="features" className="relative w-full py-14 lg:py-20">
+      <div className="mx-auto max-w-[1200px] px-4 sm:px-6">
         {/* Section Header */}
-        <div className="flex flex-col mb-12 max-w-2xl">
-          <span className="font-mono text-xs text-[#abc7ff] uppercase tracking-widest mb-2 font-semibold">
-            Native Capabilities
+        <div className="mb-9 flex max-w-2xl flex-col">
+          <span className="mb-2 font-mono text-xs font-semibold uppercase tracking-widest text-[#abc7ff]">
+            Capabilities
           </span>
-          <h2 className="font-headline-section text-[#F8FAFC] tracking-tight">
-            为日常用量管理而生的核心能力
-          </h2>
-          <p className="font-body-large text-[#c1c6d7] mt-3">
-            不引入云端账号，也不伪造百分比。菜单栏、弹窗、主题、小组件与 Android 伴侣共享同一套
-            指标语义，余额、额度和状态分别按供应商能力展示。
+          <h2 className="font-headline-section tracking-tight text-[#F8FAFC]">核心能力</h2>
+          <p className="mt-2 font-body-base text-[#c1c6d7]">
+            菜单栏、主题、小组件与 Android 伴侣，共用一套用量语义。
           </p>
         </div>
 
@@ -60,19 +57,17 @@ export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({
           {/* Card 1: 菜单栏与用量语义 */}
           <div
             id="feature-card-1"
-            className="p-6 sm:p-8 rounded-2xl bg-[#181c24]/90 hover:bg-[#1c2028] transition-all duration-300 border border-white/[0.06] shadow-md flex flex-col justify-between group"
+            className="flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-[#181c24]/90 p-5 shadow-md transition-all duration-300 hover:bg-[#1c2028] sm:p-6 group"
           >
             <div>
-              <div className="w-12 h-12 rounded-xl bg-[#38BDF8]/10 text-[#38BDF8] flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+              <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#38BDF8]/10 text-[#38BDF8] transition-transform group-hover:scale-110">
                 <Monitor className="w-6 h-6" />
               </div>
-              <h3 className="font-title-card text-[#F8FAFC] mb-2">
+              <h3 className="mb-1.5 font-title-card text-[#F8FAFC]">
                 菜单栏与多凭证
               </h3>
-              <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                最多同时显示 5 个凭证，短码配竖向进度条或百分比。进度、余额、状态三类语义分开处理，
-                余额接口不会被伪造出百分比；告警区间自动切换一次数字，其余时间保持模板色，
-                深浅菜单栏都清晰。
+              <p className="mb-4 font-body-base leading-relaxed text-[#c1c6d7]">
+                最多 5 个凭证同屏，进度、余额、状态分开显示；告警时自动切一次数字。
               </p>
             </div>
 
@@ -105,19 +100,17 @@ export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({
           {/* Card 2: 主题系统与弹窗材质 */}
           <div
             id="feature-card-2"
-            className="p-6 sm:p-8 rounded-2xl bg-[#181c24]/90 hover:bg-[#1c2028] transition-all duration-300 border border-white/[0.06] shadow-md flex flex-col justify-between group"
+            className="flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-[#181c24]/90 p-5 shadow-md transition-all duration-300 hover:bg-[#1c2028] sm:p-6 group"
           >
             <div>
-              <div className="w-12 h-12 rounded-xl bg-[#438fff]/20 text-[#abc7ff] flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+              <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#438fff]/20 text-[#abc7ff] transition-transform group-hover:scale-110">
                 <Palette className="w-6 h-6" />
               </div>
-              <h3 className="font-title-card text-[#F8FAFC] mb-2">
+              <h3 className="mb-1.5 font-title-card text-[#F8FAFC]">
                 主题系统与弹窗材质
               </h3>
-              <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                7 套配色 × 明暗、聚焦环 / 进度环、线条 / 刻度进度条独立切换。
-                弹窗底面提供纯色、棉纸、拉丝铝、液态玻璃与纸张褶皱 5 种材质；
-                液态玻璃会读取桌面壁纸，随壁纸颜色和轮廓改变折射效果。
+              <p className="mb-4 font-body-base leading-relaxed text-[#c1c6d7]">
+                7 套配色 × 明暗，5 种弹窗材质；液态玻璃取样桌面壁纸。
               </p>
             </div>
 
@@ -160,19 +153,17 @@ export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({
           {/* Card 3: 刷新、提醒与更新检测 */}
           <div
             id="feature-card-3"
-            className="p-6 sm:p-8 rounded-2xl bg-[#181c24]/90 hover:bg-[#1c2028] transition-all duration-300 border border-white/[0.06] shadow-md flex flex-col justify-between group"
+            className="flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-[#181c24]/90 p-5 shadow-md transition-all duration-300 hover:bg-[#1c2028] sm:p-6 group"
           >
             <div>
-              <div className="w-12 h-12 rounded-xl bg-[#7bd0ff]/10 text-[#7bd0ff] flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+              <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#7bd0ff]/10 text-[#7bd0ff] transition-transform group-hover:scale-110">
                 <RotateCw className="w-6 h-6" />
               </div>
-              <h3 className="font-title-card text-[#F8FAFC] mb-2">
+              <h3 className="mb-1.5 font-title-card text-[#F8FAFC]">
                 刷新、提醒与更新检测
               </h3>
-              <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                1 / 5 / 15 / 30 分钟静默刷新；全局 80% / 95% 告警线与按指标自定义阈值，
-                同一刷新周期内不重复打扰。Android 应用内更新优先读取 latest.json 并校验 SHA-256，
-                缺失时回退 GitHub API 与 releases.atom；macOS 更新支持直连或 CDN 加速源。
+              <p className="mb-4 font-body-base leading-relaxed text-[#c1c6d7]">
+                1 / 5 / 15 / 30 分钟刷新，80% / 95% 告警；Android 更新校验 SHA-256。
               </p>
             </div>
 
@@ -228,19 +219,17 @@ export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({
           {/* Card 4: 桌面小组件与 Android 伴侣 */}
           <div
             id="feature-card-4"
-            className="p-6 sm:p-8 rounded-2xl bg-[#181c24]/90 hover:bg-[#1c2028] transition-all duration-300 border border-white/[0.06] shadow-md flex flex-col justify-between group"
+            className="flex flex-col justify-between rounded-2xl border border-white/[0.06] bg-[#181c24]/90 p-5 shadow-md transition-all duration-300 hover:bg-[#1c2028] sm:p-6 group"
           >
             <div>
-              <div className="w-12 h-12 rounded-xl bg-[#10B981]/10 text-[#10B981] flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+              <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-[#10B981]/10 text-[#10B981] transition-transform group-hover:scale-110">
                 <Smartphone className="w-6 h-6" />
               </div>
-              <h3 className="font-title-card text-[#F8FAFC] mb-2">
+              <h3 className="mb-1.5 font-title-card text-[#F8FAFC]">
                 桌面小组件与 Android 伴侣
               </h3>
-              <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                macOS 提供单凭证与总览两种桌面小组件，可选指标与显示样式。
-                Android 端支持多主题、大屏三栏、原版 / 琥珀 / 瓷白三套图标、WorkManager
-                后台刷新与用量提醒；从 Mac 扫码即可通过局域网端到端加密迁移凭证。
+              <p className="mb-4 font-body-base leading-relaxed text-[#c1c6d7]">
+                macOS 单凭证 / 总览小组件；Android 多主题、三栏布局与扫码迁移。
               </p>
             </div>
 

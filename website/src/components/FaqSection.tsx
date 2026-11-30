@@ -13,18 +13,16 @@ export const FaqSection: React.FC = () => {
   };
 
   return (
-    <section id="faq" className="w-full py-16 lg:py-24 relative">
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
+    <section id="faq" className="relative w-full py-14 lg:py-20">
+      <div className="mx-auto max-w-[1200px] px-4 sm:px-6">
         {/* Section Header */}
-        <div className="flex flex-col mb-12 max-w-2xl">
-          <span className="font-mono text-xs text-[#7bd0ff] uppercase tracking-widest mb-2 font-semibold">
-            Questions &amp; Answers
+        <div className="mb-8 flex max-w-2xl flex-col">
+          <span className="mb-2 font-mono text-xs font-semibold uppercase tracking-widest text-[#7bd0ff]">
+            FAQ
           </span>
-          <h2 className="font-headline-section text-[#F8FAFC] tracking-tight">
-            常见问题解答
-          </h2>
-          <p className="font-body-large text-[#c1c6d7] mt-3">
-            有关架构安全、多 Key 机制与用量计算的真实解答。
+          <h2 className="font-headline-section tracking-tight text-[#F8FAFC]">常见问题</h2>
+          <p className="mt-2 font-body-base text-[#c1c6d7]">
+            本地运行、主题与 Android 的简短解答。
           </p>
         </div>
 
