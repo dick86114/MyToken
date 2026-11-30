@@ -430,8 +430,6 @@ private extension UsagePopoverView {
             .frame(maxWidth: 180, alignment: .trailing)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 2)
-        .padding(.bottom, 8)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             "账户用量，共 \(filteredPopoverKeyIDs.count) 个账户"
