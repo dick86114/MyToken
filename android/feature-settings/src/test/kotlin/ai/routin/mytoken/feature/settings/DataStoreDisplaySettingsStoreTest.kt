@@ -26,6 +26,7 @@ class DataStoreDisplaySettingsStoreTest {
         assertEquals(UsageCardDensity.COMPACT, store.settings.first().usageCardDensity)
         assertEquals(MyTokenThemeFamily.AMBER, store.settings.first().themeFamily)
         assertEquals(MyTokenDecoration.GUILLOCHE, store.settings.first().decoration)
+        assertEquals(AppIconVariant.ORIGINAL, store.settings.first().appIcon)
 
         // 升级用户：已有其他显示设置但从未写过密度键，维持完整。
         store.setThemeMode(AppThemeMode.DARK)
@@ -48,6 +49,14 @@ class DataStoreDisplaySettingsStoreTest {
         assertEquals(
             MyTokenDecoration.AURORA,
             DataStoreDisplaySettingsStore(context).settings.first().decoration,
+        )
+
+        // 应用图标同样持久化；重建 store 仍能读回黄黑变体。
+        store.setAppIcon(AppIconVariant.YELLOW)
+        assertEquals(AppIconVariant.YELLOW, store.settings.first().appIcon)
+        assertEquals(
+            AppIconVariant.YELLOW,
+            DataStoreDisplaySettingsStore(context).settings.first().appIcon,
         )
     }
 }

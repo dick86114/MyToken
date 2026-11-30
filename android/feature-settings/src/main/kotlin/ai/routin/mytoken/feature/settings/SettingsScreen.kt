@@ -148,6 +148,7 @@ fun SettingsScreen(
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     onThemeFamilyChange: (MyTokenThemeFamily) -> Unit = {},
     onDecorationChange: (MyTokenDecoration) -> Unit = {},
+    onAppIconChange: (AppIconVariant) -> Unit = {},
     onOpenTransfer: () -> Unit,
     onCredentialFailureAlertsChange: (Boolean) -> Unit = {},
     onNotificationsEnabledChange: (Boolean) -> Unit = {},
@@ -301,6 +302,7 @@ fun SettingsScreen(
                 onThemeModeChange = onThemeModeChange,
                 onThemeFamilyChange = onThemeFamilyChange,
                 onDecorationChange = onDecorationChange,
+                onAppIconChange = onAppIconChange,
             )
         } else {
         LazyVerticalGrid(

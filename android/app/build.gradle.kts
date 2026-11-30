@@ -4,6 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// 交付/验收用的精简 debug 包：-PslimDebug 打开 debug R8 收缩，
+// -PtargetAbi=arm64-v8a 只保留真机 ABI；不传参数时保持原有 debug 行为。
+val slimDebug = providers.gradleProperty("slimDebug").orNull?.toBoolean() == true
+val targetAbi = providers.gradleProperty("targetAbi").orNull
+
 android {
     namespace = "ai.routin.mytoken"
     compileSdk = 34
@@ -18,7 +23,11 @@ android {
         // 只保留真机使用的 ARM 架构；x86/x86_64 仅模拟器需要，不再进入安装包。
         // 注意：Apple Silicon 模拟器是 arm64，不受影响；Intel Mac 的 x86 模拟器需临时移除该过滤。
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += if (slimDebug && targetAbi != null) {
+                listOf(targetAbi)
+            } else {
+                listOf("arm64-v8a", "armeabi-v7a")
+            }
         }
     }
 
@@ -30,6 +39,14 @@ android {
             resValue("string", "app_name", "MyToken Debug")
             resValue("string", "widget_credential_label", "MyToken 凭证（Debug）")
             resValue("string", "widget_overview_label", "MyToken 总览（Debug）")
+            if (slimDebug) {
+                // 交付包同样走 R8 收缩；规则与 release 保持一致。
+                isMinifyEnabled = true
+                isShrinkResources = true
+                proguardFiles(
+                    getDefaultProguardFile("proguard-android-optimize.txt"),
+                )
+            }
         }
         release {
             // R8 已开启：发布前需在真机回归添加/刷新凭证、分享、扫码导入、Widget 与通知。

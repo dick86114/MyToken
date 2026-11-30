@@ -42,13 +42,16 @@ class SettingsViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun viewModel() = SettingsViewModel(
+    private fun viewModel(
+        appIconChanger: AppIconChanger = AppIconChanger { },
+    ) = SettingsViewModel(
         refreshStore,
         displayStore,
         notificationStore,
         updateStore,
         gitHubTokenStore,
         updateController,
+        appIconChanger,
     )
 
     @Test
@@ -109,6 +112,19 @@ class SettingsViewModelTest {
         assertFalse(display.showResetTime)
         assertEquals(ai.routin.mytoken.core.ui.MyTokenThemeFamily.IRIS, display.themeFamily)
         assertEquals(ai.routin.mytoken.core.ui.MyTokenDecoration.CONTOUR, display.decoration)
+    }
+
+    @Test
+    fun appIconSelectionPersistsAndAppliesAlias() = runTest(dispatcher) {
+        val applied = mutableListOf<AppIconVariant>()
+        val vm = viewModel(AppIconChanger { applied += it })
+        advanceUntilIdle()
+
+        vm.setAppIcon(AppIconVariant.YELLOW)
+        advanceUntilIdle()
+
+        assertEquals(AppIconVariant.YELLOW, displayStore.state.value.appIcon)
+        assertEquals(listOf(AppIconVariant.YELLOW), applied)
     }
 
     @Test

@@ -201,6 +201,7 @@ fun MyTokenApp(
             updateStore = graph.updateSettingsStore,
             gitHubTokenStore = graph.gitHubTokenStore,
             updateController = graph.appUpdateController,
+            appIconChanger = graph.launcherIconController,
         )
     }
 
@@ -341,6 +342,7 @@ fun MyTokenApp(
                         onThemeModeChange = settingsViewModel::setThemeMode,
                         onThemeFamilyChange = settingsViewModel::setThemeFamily,
                         onDecorationChange = settingsViewModel::setDecoration,
+                        onAppIconChange = settingsViewModel::setAppIcon,
                         onOpenTransfer = { navigate(AppScreen.Transfer) },
                         onCredentialFailureAlertsChange = settingsViewModel::setCredentialFailureAlertsEnabled,
                         onNotificationsEnabledChange = settingsViewModel::setNotificationsEnabled,

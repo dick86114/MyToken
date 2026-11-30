@@ -10,6 +10,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** 应用级依赖图；自动刷新已移除，仅清理旧版本遗留的周期任务。 */
@@ -49,6 +50,14 @@ class MyTokenApplication : Application() {
         )
         appScope.launch {
             runCatching { RefreshScheduling.apply(this@MyTokenApplication, null) }
+        }
+        // 应用图标自愈：启动时以持久化设置为准，纠正可能不一致的 alias 状态。
+        appScope.launch {
+            runCatching {
+                graph.launcherIconController.sync(
+                    graph.displaySettingsStore.settings.first()
+                )
+            }
         }
         // 提醒阈值同时也是首页健康度阈值：设置变化后更新实时阈值源，并立即
         // 用现有快照重算状态（不触发网络刷新）。首页与组件会随 states 自动重绘。

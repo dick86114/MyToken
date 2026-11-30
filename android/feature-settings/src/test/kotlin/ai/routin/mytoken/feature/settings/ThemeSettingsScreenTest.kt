@@ -13,6 +13,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import org.junit.Assert.assertEquals
@@ -58,6 +59,10 @@ class ThemeSettingsScreenTest {
                         display = display.copy(decoration = it)
                         onDisplayChange(display)
                     },
+                    onAppIconChange = {
+                        display = display.copy(appIcon = it)
+                        onDisplayChange(display)
+                    },
                 )
             }
         }
@@ -92,6 +97,40 @@ class ThemeSettingsScreenTest {
                 useUnmergedTree = true,
             ).assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun rendersBothAppIconVariantsWithRefreshNote() {
+        setContent()
+
+        composeRule.onNodeWithTag("theme_settings_list")
+            .performScrollToNode(hasTestTag("theme_settings_app_icon"))
+        composeRule.onNodeWithTag("theme_settings_app_icon").assertIsDisplayed()
+        AppIconVariant.entries.forEach { variant ->
+            composeRule.onNodeWithTag("app_icon_option_${variant.storageValue}")
+                .assertIsDisplayed()
+            composeRule.onNodeWithTag(
+                "app_icon_preview_${variant.storageValue}",
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
+        }
+        composeRule.onNodeWithText("切换后桌面图标可能短暂消失或延迟刷新，属系统行为。")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun selectingAppIconUpdatesStateImmediately() {
+        var latest = DisplaySettings()
+        setContent(onDisplayChange = { latest = it })
+
+        composeRule.onNodeWithTag("theme_settings_list")
+            .performScrollToNode(hasTestTag("app_icon_option_yellow"))
+        composeRule.onNodeWithTag("app_icon_option_original").assertIsSelected()
+        composeRule.onNodeWithTag("app_icon_option_yellow").performClick().assertIsSelected()
+        assertEquals(AppIconVariant.YELLOW, latest.appIcon)
+
+        composeRule.onNodeWithTag("app_icon_option_original").performClick().assertIsSelected()
+        assertEquals(AppIconVariant.ORIGINAL, latest.appIcon)
     }
 
     @Test

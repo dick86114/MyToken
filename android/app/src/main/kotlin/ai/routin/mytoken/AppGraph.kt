@@ -69,6 +69,10 @@ class AppGraph(context: Context) {
         DataStoreDisplaySettingsStore(appContext)
     }
 
+    val launcherIconController: LauncherIconController by lazy {
+        LauncherIconController(appContext)
+    }
+
     val refreshSettingsStore: AppPreferencesRefreshSettingsStore by lazy {
         AppPreferencesRefreshSettingsStore(AppPreferencesRepository(appContext))
     }

@@ -31,6 +31,9 @@ class FakeDisplaySettingsStore(initial: DisplaySettings = DisplaySettings()) : D
     override suspend fun setDecoration(decoration: MyTokenDecoration) =
         state.update { it.copy(decoration = decoration) }
 
+    override suspend fun setAppIcon(variant: AppIconVariant) =
+        state.update { it.copy(appIcon = variant) }
+
     override suspend fun setUsageCardDensity(density: UsageCardDensity) =
         state.update { it.copy(usageCardDensity = density) }
 

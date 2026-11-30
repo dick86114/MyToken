@@ -34,6 +34,8 @@ class SettingsViewModel(
     private val updateStore: UpdateSettingsStore,
     private val gitHubTokenStore: GitHubTokenStore,
     private val updateController: AppUpdateController,
+    /** 由 app 模块注入；单测默认 no-op，避免设置项逻辑依赖 PackageManager。 */
+    private val appIconChanger: AppIconChanger = AppIconChanger { },
 ) : ViewModel() {
 
     private val gitHubToken = MutableStateFlow(GitHubTokenUiState())
@@ -89,6 +91,12 @@ class SettingsViewModel(
 
     fun setDecoration(decoration: ai.routin.mytoken.core.ui.MyTokenDecoration) =
         launch { displayStore.setDecoration(decoration) }
+
+    /** 先落盘再切换 alias；alias 应用失败时下次启动自愈会按设置纠正。 */
+    fun setAppIcon(variant: AppIconVariant) = launch {
+        displayStore.setAppIcon(variant)
+        appIconChanger.apply(variant)
+    }
 
     fun setUsageCardDensity(density: ai.routin.mytoken.domain.model.UsageCardDensity) =
         launch { displayStore.setUsageCardDensity(density) }

@@ -44,8 +44,8 @@ cd android
 ## 主题与报告装饰
 
 设置 → 外观 → 主题设置是设置抽屉/右侧面板内的下级页，带返回入口和系统返回
-处理，返回后回到设置主列表：外观（浅色/深色/跟随系统）、主题配色、报告装饰。
-所有选择即时生效并持久化到本地 DataStore。
+处理，返回后回到设置主列表：外观（浅色/深色/跟随系统）、主题配色、报告装饰、
+应用图标。所有选择即时生效并持久化到本地 DataStore。
 
 主题配色提供 6 套方案：经典琥珀（默认）、曜石钛灰、峡湾雾蓝、松烟青瓷、
 燕麦暖砂、暮雾丁香。列表一行三列，只保留色卡圆圈与主题名称。主题跟随
@@ -81,6 +81,40 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
 - 5 种装饰 × 浅/深色报告效果：[装饰矩阵](screenshots/decoration-matrix.png)
 - 宽屏（左轨 + 报告 + 收合条）：[主题矩阵](screenshots/theme-matrix.png)
 - 手机竖屏（报告 + 收合胶囊）：[手机主题矩阵](screenshots/theme-matrix-phone.png)
+
+## 应用图标
+
+主题设置 → 应用图标提供两套桌面图标，分组内附一行说明：切换后桌面图标可能
+短暂消失或延迟刷新，属系统行为。
+
+- **原版**（默认）：黄黑系列之前的深蓝底双色标志，资源名以
+  `ic_launcher_original` 开头。
+- **黄黑**：当前的黄底黑色标志，沿用原有 `ic_launcher` 资源。
+
+两套都包含完整的自适应图标资源（background / foreground / monochrome /
+round，含 Android 13 单色层），分别放在相同的密度目录下，用不同资源名互不
+覆盖。桌面入口由两个 activity-alias 提供（`LauncherOriginal` 与
+`LauncherYellow`），`MainActivity` 不再直接挂 LAUNCHER filter。选择写入
+DataStore 的 `appIcon` 键，并通过 `PackageManager` 启用选中 alias、禁用另一个；
+应用启动时 `LauncherIconController.sync()` 以持久化设置为准自愈。alias 的类名
+按 manifest 名（namespace）展开，`ComponentName` 的 package 使用运行时
+applicationId，因此 release 与 `.debug` 两条构建都能切换。
+
+- 应用图标分组：[原版选中](screenshots/app-icon-theme-original.png) ·
+  [黄黑选中](screenshots/app-icon-theme-yellow.png)
+- 桌面效果：[原版](screenshots/app-icon-original-launcher.png) ·
+  [黄黑](screenshots/app-icon-yellow-launcher.png)
+
+> 系统「应用信息」页读取的是 `<application>` 级图标（固定为原版），只有桌面/
+> 启动器图标随设置切换。
+
+验收用的精简 debug 包（arm64-only + debug R8 收缩，≤50 MB）：
+
+```bash
+cd android
+./gradlew :app:assembleDebug -PslimDebug=true -PtargetAbi=arm64-v8a
+# 输出 android/app/build/outputs/apk/debug/app-debug.apk，包名 ai.routin.mytoken.debug
+```
 
 ## 首页卡片与收合细节
 

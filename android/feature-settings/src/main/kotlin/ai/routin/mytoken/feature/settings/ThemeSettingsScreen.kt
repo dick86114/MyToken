@@ -13,6 +13,7 @@ import ai.routin.mytoken.core.ui.MyTokenThemeTokens
 import ai.routin.mytoken.core.ui.MyTokenThemes
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.core.ui.isMyTokenDarkTheme
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,9 +58,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * 设置抽屉/面板内的「主题设置」下级页：外观模式、六套主题配色和五种报告装饰。
- * 它不单独占满窗口，切换内容后仍在原设置面板内，返回即回到设置主列表。
- * 选中即写入 DataStore 并由 MainActivity 重新提供 CompositionLocal。
+ * 设置抽屉/面板内的「主题设置」下级页：外观模式、六套主题配色、五种报告装饰
+ * 和两套应用图标。它不单独占满窗口，切换内容后仍在原设置面板内，返回即回到
+ * 设置主列表。选中即写入 DataStore 并由 MainActivity 重新提供 CompositionLocal。
  */
 @Composable
 internal fun ThemeSettingsPane(
@@ -69,6 +71,7 @@ internal fun ThemeSettingsPane(
     onThemeModeChange: (AppThemeMode) -> Unit,
     onThemeFamilyChange: (MyTokenThemeFamily) -> Unit,
     onDecorationChange: (MyTokenDecoration) -> Unit,
+    onAppIconChange: (AppIconVariant) -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -132,6 +135,24 @@ internal fun ThemeSettingsPane(
                 )
             }
         }
+        item(key = "appIcon") {
+            MyTokenSection(
+                title = "应用图标",
+                modifier = Modifier.testTag("theme_settings_app_icon"),
+                contentPadding = MyTokenSpacing.cardCompact,
+                contentSpacing = MyTokenSpacing.sm,
+            ) {
+                AppIconSelector(
+                    selected = display.appIcon,
+                    onSelect = onAppIconChange,
+                )
+                Text(
+                    text = "切换后桌面图标可能短暂消失或延迟刷新，属系统行为。",
+                    style = MyTokenType.caption,
+                    color = MyTokenThemeTokens.colors.muted,
+                )
+            }
+        }
         }
     }
 }
@@ -178,7 +199,7 @@ private fun ThemeSettingsHeader(
                 color = colors.ink,
             )
             Text(
-                text = "外观、配色与报告票头装饰",
+                text = "外观、配色、图标与报告票头装饰",
                 style = MyTokenType.caption,
                 color = colors.muted,
             )
@@ -540,4 +561,83 @@ private fun DecorationTile(
             textAlign = TextAlign.Center,
         )
     }
+}
+
+/** 两套桌面图标：缩略图 + 名称，一行两列。 */
+@Composable
+private fun AppIconSelector(
+    selected: AppIconVariant,
+    onSelect: (AppIconVariant) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        AppIconVariant.entries.forEach { variant ->
+            AppIconTile(
+                variant = variant,
+                selected = variant == selected,
+                onSelect = { onSelect(variant) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppIconTile(
+    variant: AppIconVariant,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MyTokenThemeTokens.colors
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(colors.subtle)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) colors.actionFill else colors.line,
+                shape = shape,
+            )
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            )
+            .semantics {
+                stateDescription = if (selected) "已选" else "未选"
+            }
+            .testTag("app_icon_option_${variant.storageValue}")
+            .padding(vertical = 10.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Image(
+            painter = painterResource(id = variant.previewRes()),
+            contentDescription = null,
+            modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .testTag("app_icon_preview_${variant.storageValue}"),
+        )
+        Text(
+            text = variant.displayName,
+            modifier = Modifier.padding(top = 7.dp),
+            style = MyTokenType.caption,
+            fontWeight = if (selected) FontWeight(650) else FontWeight(550),
+            color = if (selected) colors.ink else colors.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+private fun AppIconVariant.previewRes(): Int = when (this) {
+    AppIconVariant.ORIGINAL -> R.drawable.app_icon_original_preview
+    AppIconVariant.YELLOW -> R.drawable.app_icon_yellow_preview
 }

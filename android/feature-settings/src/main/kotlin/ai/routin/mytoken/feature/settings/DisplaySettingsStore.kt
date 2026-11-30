@@ -22,6 +22,8 @@ data class DisplaySettings(
     val themeFamily: MyTokenThemeFamily = MyTokenThemeFamily.default,
     /** 凭证报告票头装饰；默认精密票券蚀刻。 */
     val decoration: MyTokenDecoration = MyTokenDecoration.default,
+    /** 桌面应用图标；默认恢复到黄黑系列之前的原版图标。 */
+    val appIcon: AppIconVariant = AppIconVariant.default,
     val usageCardDensity: UsageCardDensity = UsageCardDensity.COMPACT,
     val showDisabledCredentials: Boolean = true,
     val defaultExpandGroups: Boolean = true,
@@ -35,6 +37,7 @@ interface DisplaySettingsStore {
     suspend fun setThemeMode(mode: AppThemeMode)
     suspend fun setThemeFamily(family: MyTokenThemeFamily)
     suspend fun setDecoration(decoration: MyTokenDecoration)
+    suspend fun setAppIcon(variant: AppIconVariant)
     suspend fun setUsageCardDensity(density: UsageCardDensity)
     suspend fun setShowDisabledCredentials(enabled: Boolean)
     suspend fun setDefaultExpandGroups(enabled: Boolean)
@@ -56,6 +59,7 @@ class DataStoreDisplaySettingsStore(private val context: Context) : DisplaySetti
             } ?: AppThemeMode.SYSTEM,
             themeFamily = MyTokenThemeFamily.fromStorage(prefs[THEME_FAMILY]),
             decoration = MyTokenDecoration.fromStorage(prefs[REPORT_DECORATION]),
+            appIcon = AppIconVariant.fromStorage(prefs[APP_ICON]),
             usageCardDensity = prefs[USAGE_CARD_DENSITY]?.let { stored ->
                 UsageCardDensity.entries.firstOrNull { it.name == stored }
             } ?: if (prefs.asMap().isEmpty()) UsageCardDensity.COMPACT else UsageCardDensity.FULL,
@@ -75,6 +79,9 @@ class DataStoreDisplaySettingsStore(private val context: Context) : DisplaySetti
 
     override suspend fun setDecoration(decoration: MyTokenDecoration) =
         edit { it[REPORT_DECORATION] = decoration.storageValue }
+
+    override suspend fun setAppIcon(variant: AppIconVariant) =
+        edit { it[APP_ICON] = variant.storageValue }
 
     override suspend fun setUsageCardDensity(density: UsageCardDensity) =
         edit { it[USAGE_CARD_DENSITY] = density.name }
@@ -102,6 +109,7 @@ class DataStoreDisplaySettingsStore(private val context: Context) : DisplaySetti
         val THEME_MODE = stringPreferencesKey("themeMode")
         val THEME_FAMILY = stringPreferencesKey("themeFamily")
         val REPORT_DECORATION = stringPreferencesKey("reportDecoration")
+        val APP_ICON = stringPreferencesKey("appIcon")
         val USAGE_CARD_DENSITY = stringPreferencesKey("usageCardDensity")
         val SHOW_DISABLED = booleanPreferencesKey("showDisabledCredentials")
         val DEFAULT_EXPAND = booleanPreferencesKey("defaultExpandGroups")
