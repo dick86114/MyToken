@@ -464,12 +464,25 @@ final class ProjectBootstrapTests: XCTestCase {
         let row = try sourceText(at: "RoutinUsage/Views/UsageRowView.swift")
 
         XCTAssertTrue(popover.contains("usageListHeader"))
-        XCTAssertTrue(popover.contains("账户用量"))
+        XCTAssertTrue(popover.contains("个账户"))
         XCTAssertFalse(popover.contains("当前账户"))
         XCTAssertFalse(popover.contains("isSelectedRoutin"))
         XCTAssertFalse(row.contains("store.selectedKeyID"))
         XCTAssertFalse(row.contains("store.selectKey"))
         XCTAssertFalse(row.contains("当前账户"))
+    }
+
+    func test弹窗与实时预览不再显示账户用量大标题() throws {
+        let popover = try sourceText(at: "RoutinUsage/Views/UsagePopoverView.swift")
+        let preview = try sourceText(at: "RoutinUsage/Views/Settings/ThemeLivePreview.swift")
+
+        // 视觉大标题已移除，头部直接从 Logo 行接到统计行与筛选按钮。
+        XCTAssertFalse(popover.contains("Text(\"账户用量\")"))
+        XCTAssertFalse(preview.contains("Text(\"账户用量\")"))
+        // 屏幕阅读器仍能读到头部摘要。
+        XCTAssertTrue(popover.contains("账户用量，共"))
+        XCTAssertTrue(popover.contains("个账户"))
+        XCTAssertTrue(preview.contains("3 个账户 · 20:04 同步"))
     }
 
     func test设置使用状态栏控制器直管的可缩放窗口() throws {
@@ -597,7 +610,7 @@ final class ProjectBootstrapTests: XCTestCase {
 
         XCTAssertTrue(popover.contains("ScrollView(.vertical, showsIndicators: false)"))
         XCTAssertTrue(popover.contains("ThinVerticalScrollIndicator"))
-        XCTAssertTrue(popover.contains("账户用量"))
+        XCTAssertTrue(popover.contains("个账户"))
         XCTAssertTrue(popover.contains("ProviderFilterMenu("))
         XCTAssertTrue(popover.contains("providerCounts"))
         XCTAssertTrue(popover.contains("ProviderFilterMenuModel.options"))
@@ -1078,6 +1091,8 @@ final class ProjectBootstrapTests: XCTestCase {
             resource = ("MenuBarStyle.swift", "txt")
         case "RoutinUsage/Views/UsagePopoverView.swift":
             resource = ("UsagePopoverView.swift", "txt")
+        case "RoutinUsage/Views/Settings/ThemeLivePreview.swift":
+            resource = ("ThemeLivePreview.swift", "txt")
         case "RoutinUsage/Views/LiquidGlassSurface.swift":
             resource = ("LiquidGlassSurface.swift", "txt")
         case "RoutinUsage/Views/PopoverTheme.swift":

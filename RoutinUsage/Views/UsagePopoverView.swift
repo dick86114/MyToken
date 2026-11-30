@@ -396,37 +396,30 @@ private extension UsagePopoverView {
     }
 
     var usageListHeader: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("账户用量")
-                    .font(.system(size: 23, weight: .bold))
-                    .tracking(-0.02)
-                    .foregroundStyle(band.ink)
-
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(accountStatusColor)
-                        .frame(width: 5, height: 5)
-                        .overlay {
-                            Circle()
-                                .stroke(accountStatusColor.opacity(0.16), lineWidth: 2)
-                        }
-
-                    Text("\(filteredPopoverKeyIDs.count) 个账户")
-                        .monospacedDigit()
-
-                    if accountAttentionCount > 0 {
-                        Text("· \(accountAttentionCount) 个需注意")
-                            .monospacedDigit()
-                            .foregroundStyle(band.sub)
+        HStack(alignment: .center, spacing: 10) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(accountStatusColor)
+                    .frame(width: 5, height: 5)
+                    .overlay {
+                        Circle()
+                            .stroke(accountStatusColor.opacity(0.16), lineWidth: 2)
                     }
 
-                    Text("· \(shortSyncDescription)")
+                Text("\(filteredPopoverKeyIDs.count) 个账户")
+                    .monospacedDigit()
+
+                if accountAttentionCount > 0 {
+                    Text("· \(accountAttentionCount) 个需注意")
                         .monospacedDigit()
+                        .foregroundStyle(band.sub)
                 }
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(band.sub)
+
+                Text("· \(shortSyncDescription)")
+                    .monospacedDigit()
             }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(band.sub)
 
             Spacer(minLength: 8)
 
@@ -437,7 +430,7 @@ private extension UsagePopoverView {
             .frame(maxWidth: 180, alignment: .trailing)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 4)
+        .padding(.top, 2)
         .padding(.bottom, 8)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(

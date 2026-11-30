@@ -157,11 +157,6 @@ struct ThemePopoverPreview: View {
                 previewPill(systemImage: "gearshape")
             }
 
-            Text("账户用量")
-                .font(.system(size: 15, weight: .bold))
-                .tracking(-0.2)
-                .foregroundStyle(band.ink)
-
             HStack(spacing: 4) {
                 Circle()
                     .fill(CompactPopoverPalette.positive(colorScheme))
