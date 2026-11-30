@@ -7,46 +7,64 @@
 另有一款 Android 伴侣应用，可通过局域网扫码把 Mac 上的配置加密迁移到手机。
 
 <p align="center">
-  <img src="docs/screenshots/popover-light.png" width="440" alt="MyToken 用量弹窗">
+  <img src="docs/screenshots/popover-light.png" width="420" alt="MyToken 用量弹窗浅色液态玻璃">
+  <img src="docs/screenshots/popover-dark.png" width="420" alt="MyToken 用量弹窗深色液态玻璃">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/settings-credentials.png" width="900" alt="MyToken 凭证管理">
+  <sub>macOS 6.3.2 实际界面；截图使用演示账户与模拟数据，液态玻璃会取样桌面壁纸。</sub>
 </p>
 
 <p align="center">
-  <sub>界面截图使用应用真实视图渲染，数据为演示用模拟数据。</sub>
+  <img src="docs/screenshots/theme-settings-light.png" width="900" alt="MyToken 主题设置页：7 套配色一行、5 种材质一行与实时预览">
+</p>
+
+<p align="center">
+  <sub>主题设置：7 套配色一行、5 种材质一行，右侧实时预览随选项即时更新。</sub>
 </p>
 
 ## 特性
 
-**菜单栏常驻**
+### 菜单栏常驻
 - 最多同时显示 5 个凭证，每个显示供应商短码与竖向进度条，或百分比。
+- 菜单栏指标统一使用模板色；当用量从正常跨入告警区间时，自动切换一次数字样式，之后保持用户选择的样式。
 - 进度、余额、状态三类语义分开处理，只有余额接口的供应商不会被伪造出百分比。
-- 按用量阈值自定义颜色规则，深浅色菜单栏都清晰。
-- 左键打开用量弹窗，右键打开应用菜单。
+- 左键打开用量弹窗，右键打开应用菜单：设置、检查更新、导出诊断日志、提交问题、退出。
 
-**用量弹窗**
-- 简洁 / 完整两种信息密度，一键切换。
+### 用量弹窗
+- 简洁 / 完整两种信息密度，一键切换；供应商筛选与账户状态摘要固定在顶部。
 - 供应商 Logo、环形用量图（2 项横排、3 项竖排）、余额大金额与充足 / 偏低 / 不足徽章。
 - 占用较高时直接显示剩余时间，刷新中卡片边框播放流星动效。
 - 刷新失败在头像右上角标红，点开看原因并单独重试，其余凭证不受影响。
-- 深浅色主题自适应，使用 macOS 液态玻璃风格。
+- 深浅色主题自适应；弹窗底面可选纯色、棉纸、拉丝铝、液态玻璃、纸张褶皱五种材质。
 
-**多凭证与多供应商**
+### 主题系统
+- 7 套配色 × 浅色 / 深色：默认、经典琥珀、曜石钛灰、峡湾雾蓝、松烟青瓷、燕麦暖砂、暮雾丁香。
+- 环样式可选 12 段聚焦环或连续进度环；用量进度条可选连续线条或 12 格刻度。
+- 液态玻璃按桌面壁纸取样，叠加轻模糊、主题染色与圆角折射；换壁纸后自动更新底图。
+- 设置页右侧提供实时预览；主题、环样式、进度条与材质写入本地偏好并纳入配置备份。
+
+### 多凭证与多供应商
 - 按供应商分组管理多个独立凭证，逐个启用、停用、编辑、连接测试、复制和排序。
 - 支持 Bearer Token、独立 API Key、AccessKey ID / SecretAccessKey 三种凭证形态。
 - 凭证字段按供应商动态生成，包含区域、自建接口地址、用户 ID 等。
 
-**自动化**
-- 自动刷新间隔 1 / 5 / 15 / 30 分钟可选。
+### 自动化与提醒
+- 自动刷新间隔 1 / 5 / 15 / 30 分钟可选；登录时自动启动。
 - 按指标维度设置提醒阈值，全局默认告警线 80% 与 95%，同一刷新周期内不重复打扰。
-- 登录时自动启动。
-- 从 GitHub Release 检查更新，支持直连或 CDN 加速源，下载后自动安装并重启。
 - 桌面小组件：单凭证组件与总览组件，可选指标与显示样式。
+- macOS 从 GitHub Release 检查更新，支持直连或 CDN 加速源，下载后自动安装并重启。
+- Android 应用内更新优先读取 latest.json 并校验 SHA-256，清单缺失时回退 GitHub API 与 releases.atom。
 
-**迁移与诊断**
-- 一键把凭证迁移到 Android：局域网直连、端到端加密、单次会话、用完即毁。
+### Android 伴侣
+- 首页用量卡片、凭证列表与编辑器、卡片详情、设置和单凭证桌面小组件。
+- 列表 / 网格两种密度，6 套主题配色、5 种报告票头装饰，浅色 / 深色 / 跟随系统外观。
+- 大屏自动切换三栏布局；应用图标可选原版、琥珀、瓷白三套。
+- WorkManager 调度后台刷新，用量提醒与凭证失效提醒在本地评估。
+- 从 Mac 扫码迁移凭证：局域网直连、端到端加密、单次会话、用完即毁；也可手动添加。
+
+### 迁移与诊断
+- 一键把凭证迁移到 Android：二维码不含明文凭证，导入前展示供应商与凭证摘要。
 - 日志统一脱敏，可导出诊断日志，或生成预填的 GitHub Issue 草稿。
 
 ## 支持的供应商
@@ -68,9 +86,9 @@
 
 ### macOS
 
-1. 从 [Releases](https://github.com/dick86114/MyToken/releases) 下载 `MyToken.dmg` 或对应架构的安装包。
+1. 从 [Releases](https://github.com/dick86114/MyToken/releases) 下载 `MyToken.dmg` 或带版本与架构后缀的安装包。
 2. 打开 DMG，把 `MyToken` 拖入「应用程序」。
-3. 启动后在设置里添加凭证。
+3. 启动后在设置里添加凭证，再到「主题」调整配色、环样式、进度条与弹窗材质。
 
 要求 macOS 14.0 或更高版本。首次运行未签名版本时，macOS 可能拦截，
 请到「系统设置 → 隐私与安全性」选择「仍要打开」。
@@ -82,27 +100,30 @@ Android 客户端要求 **Android 10（API 29）及以上**。
 1. 从 [Releases](https://github.com/dick86114/MyToken/releases) 下载 `MyToken-<版本>-android.apk`。
    想尝鲜可以装 `-android-preview.<n>.apk` 预览版（不参与应用内更新）。
 2. 安装后打开应用，在 Mac 端「设置 → 迁移到 Android」生成二维码，用手机扫码接收凭证。
-3. 也可以跳过迁移，在凭证抽屉里手动添加单个供应商。
+3. 也可以跳过迁移，在凭证抽屉里手动添加单个供应商；再到主题设置选择配色、报告装饰与应用图标。
 
 <p align="center">
-  <img src="docs/android/screenshots/home-grid-light.png" width="300" alt="Android 首页网格视图">
-  <img src="docs/android/screenshots/home-list-light.png" width="300" alt="Android 首页列表视图">
-  <img src="docs/android/screenshots/home-grid-dark.png" width="300" alt="Android 首页深色模式">
+  <img src="docs/screenshots/android-home-light.png" width="300" alt="Android 首页浅色主题">
+  <img src="docs/screenshots/android-home-dark.png" width="300" alt="Android 首页深色主题">
 </p>
 <p align="center">
-  <sub>截图由 6.1.0 Debug 版实际渲染，数据为演示用模拟数据。</sub>
+  <img src="docs/screenshots/android-theme-light.png" width="300" alt="Android 主题设置页">
+  <img src="docs/screenshots/android-icons-light.png" width="300" alt="Android 应用图标：原版、琥珀、瓷白">
+</p>
+<p align="center">
+  <sub>Android 截图使用演示凭证与模拟数据；首页为当前列表布局，主题与图标为 6.3.2 模拟器截图。</sub>
 </p>
 
 Android 端覆盖首页用量面板、凭证列表与编辑器、卡片详情、设置和单凭证桌面小组件，
-支持列表 / 网格两种密度、深浅色主题和 8 家供应商。图文操作说明见
-[`docs/android/使用手册.md`](docs/android/使用手册.md)，
+支持 6 套主题配色、5 种报告装饰、列表 / 网格密度、深浅色主题与 8 家供应商。
+图文操作说明见 [`docs/android/使用手册.md`](docs/android/使用手册.md)，
 构建与模块结构见 [`docs/android/README.md`](docs/android/README.md)。
 
 ## 使用
 
 - **左键**点击菜单栏图标：打开用量弹窗。
 - **右键**点击菜单栏图标：设置、检查更新、导出诊断日志、提交问题、退出 MyToken。
-- 弹窗右上角齿轮：打开独立设置窗口，包含凭证管理、菜单栏管理、通用、帮助与更新四个分栏。
+- 弹窗右上角齿轮：打开独立设置窗口，包含凭证管理、菜单栏管理、主题、通用、帮助与更新五个分栏。
 
 凭证配置和密钥只保存在当前用户的本地存储中，不进入应用包，也不会提交到仓库。
 
