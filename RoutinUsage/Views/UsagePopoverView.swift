@@ -53,7 +53,7 @@ struct UsagePopoverView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 0) {
                     usageList
-                        .padding(.top, 2)
+                        .padding(.top, PopoverLayout.contentInset)
                         .padding(.bottom, 10)
 
                     footerStatuses
@@ -95,12 +95,13 @@ struct UsagePopoverView: View {
     }
 
     /// 票头：品牌栏 + 标题/筛选，共用一条主题 wash 与装饰。
+    /// 装饰被裁切在票头自身高度内，不会改变票头高度或把首张卡片向下推。
     private var headerBand: some View {
         VStack(spacing: 0) {
             toolbar
                 .padding(.horizontal, 15)
-                .padding(.top, 13)
-                .padding(.bottom, 8)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
 
             usageListHeader
         }
@@ -109,6 +110,7 @@ struct UsagePopoverView: View {
                 decoration: settings.headerDecoration,
                 palette: bandPalette
             )
+            .clipped()
         }
     }
 
@@ -119,6 +121,13 @@ struct UsagePopoverView: View {
     private var band: PopoverBandStyle {
         PopoverBandStyle(palette: bandPalette)
     }
+}
+
+/// 弹窗布局常量。
+private enum PopoverLayout {
+    /// 卡片到窗口边缘的统一内边距：左右与顶部取同一数值，
+    /// 让「卡片 ↔ 装饰区」的缝隙与「卡片 ↔ 窗口边」的缝隙保持一致。
+    static let contentInset: CGFloat = 14
 }
 
 private extension UsagePopoverView {
@@ -320,7 +329,7 @@ private extension UsagePopoverView {
             densityListContent
             .id(settings.usageCardDensity)
             .transaction { $0.animation = nil }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, PopoverLayout.contentInset)
         }
     }
 
@@ -431,8 +440,8 @@ private extension UsagePopoverView {
             .frame(maxWidth: 180, alignment: .trailing)
         }
         .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             "账户用量，共 \(filteredPopoverKeyIDs.count) 个账户"

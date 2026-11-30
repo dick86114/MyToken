@@ -28,6 +28,27 @@ final class UsagePopoverLayoutTests: XCTestCase {
         XCTAssertTrue(controller.contains("min(max(idealSize.height, 1), maximumHeight)"))
     }
 
+    func test卡片与窗口边缘共用同一内边距且装饰裁切在票头内() throws {
+        let popover = try TestSourceReader.read([
+            "RoutinUsage", "Views", "UsagePopoverView.swift"
+        ])
+
+        XCTAssertTrue(popover.contains("private enum PopoverLayout"))
+        XCTAssertTrue(popover.contains("static let contentInset: CGFloat = 14"))
+        XCTAssertTrue(popover.contains(".padding(.top, PopoverLayout.contentInset)"))
+        XCTAssertTrue(popover.contains(".padding(.horizontal, PopoverLayout.contentInset)"))
+        XCTAssertFalse(popover.contains(".padding(.horizontal, 12)"))
+
+        let headerStart = try XCTUnwrap(popover.range(of: "private var headerBand"))
+        let paletteStart = try XCTUnwrap(popover.range(of: "private var bandPalette"))
+        let header = String(popover[headerStart.lowerBound..<paletteStart.lowerBound])
+        XCTAssertTrue(header.contains("HeaderDecorationView("))
+        XCTAssertTrue(header.contains(".clipped()"))
+        // 票头内边距收紧，装饰不得把票头撑高；背景不参与布局，高度只由内容决定。
+        XCTAssertFalse(header.contains(".frame(height:"))
+        XCTAssertFalse(header.contains(".frame(minHeight:"))
+    }
+
     func test弹窗顶栏设置左侧有简洁完整分段() throws {
         let source = try String(
             contentsOf: URL(fileURLWithPath: #filePath)
