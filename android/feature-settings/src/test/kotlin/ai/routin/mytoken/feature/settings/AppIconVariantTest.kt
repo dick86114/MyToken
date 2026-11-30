@@ -21,6 +21,8 @@ class AppIconVariantTest {
         assertEquals(AppIconVariant.ORIGINAL, AppIconVariant.fromStorage("not-a-variant"))
         assertEquals(AppIconVariant.ORIGINAL, AppIconVariant.fromStorage("original"))
         assertEquals(AppIconVariant.YELLOW, AppIconVariant.fromStorage("yellow"))
+        // 新增第三套不影响旧设置值：original/yellow 的含义保持不变。
+        assertEquals(AppIconVariant.WHITE, AppIconVariant.fromStorage("white"))
     }
 
     @Test
@@ -49,6 +51,13 @@ class AppIconVariantTest {
         assertEquals(
             ComponentName("ai.routin.mytoken.debug", "ai.routin.mytoken.LauncherYellow"),
             AppIconVariant.YELLOW.componentName(
+                applicationPackage = "ai.routin.mytoken.debug",
+                componentNamespace = "ai.routin.mytoken",
+            ),
+        )
+        assertEquals(
+            ComponentName("ai.routin.mytoken.debug", "ai.routin.mytoken.LauncherWhite"),
+            AppIconVariant.WHITE.componentName(
                 applicationPackage = "ai.routin.mytoken.debug",
                 componentNamespace = "ai.routin.mytoken",
             ),

@@ -58,5 +58,13 @@ class DataStoreDisplaySettingsStoreTest {
             AppIconVariant.YELLOW,
             DataStoreDisplaySettingsStore(context).settings.first().appIcon,
         )
+
+        // 新增的白底黄黑变体也走同一条持久化路径，重建 store 仍能读回。
+        store.setAppIcon(AppIconVariant.WHITE)
+        assertEquals(AppIconVariant.WHITE, store.settings.first().appIcon)
+        assertEquals(
+            AppIconVariant.WHITE,
+            DataStoreDisplaySettingsStore(context).settings.first().appIcon,
+        )
     }
 }

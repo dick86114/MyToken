@@ -38,6 +38,13 @@ class LauncherIconControllerTest {
 
         assertEquals(true, fake.states[component(AppIconVariant.ORIGINAL)])
         assertEquals(false, fake.states[component(AppIconVariant.YELLOW)])
+        assertEquals(false, fake.states[component(AppIconVariant.WHITE)])
+
+        controller.apply(AppIconVariant.WHITE)
+
+        assertEquals(true, fake.states[component(AppIconVariant.WHITE)])
+        assertEquals(false, fake.states[component(AppIconVariant.ORIGINAL)])
+        assertEquals(false, fake.states[component(AppIconVariant.YELLOW)])
     }
 
     @Test
@@ -50,6 +57,7 @@ class LauncherIconControllerTest {
             setOf(
                 ComponentName("ai.routin.mytoken.debug", "ai.routin.mytoken.LauncherOriginal"),
                 ComponentName("ai.routin.mytoken.debug", "ai.routin.mytoken.LauncherYellow"),
+                ComponentName("ai.routin.mytoken.debug", "ai.routin.mytoken.LauncherWhite"),
             ),
             fake.states.keys,
         )
@@ -63,23 +71,25 @@ class LauncherIconControllerTest {
 
     @Test
     fun syncRepairsInconsistentAliasStateFromPersistedSetting() {
-        // 旧版本残留/数据损坏：两个 alias 同时启用。
+        // 旧版本残留/数据损坏：三个 alias 同时启用。
         fake.states[component(AppIconVariant.ORIGINAL)] = true
         fake.states[component(AppIconVariant.YELLOW)] = true
+        fake.states[component(AppIconVariant.WHITE)] = true
+
+        controller.sync(DisplaySettings(appIcon = AppIconVariant.WHITE))
+
+        assertEquals(false, fake.states[component(AppIconVariant.ORIGINAL)])
+        assertEquals(false, fake.states[component(AppIconVariant.YELLOW)])
+        assertEquals(true, fake.states[component(AppIconVariant.WHITE)])
+
+        // 三个都禁用时同样能按设置恢复。
+        AppIconVariant.entries.forEach { fake.states[component(it)] = false }
 
         controller.sync(DisplaySettings(appIcon = AppIconVariant.YELLOW))
 
         assertEquals(false, fake.states[component(AppIconVariant.ORIGINAL)])
         assertEquals(true, fake.states[component(AppIconVariant.YELLOW)])
-
-        // 两个都禁用时同样能按设置恢复。
-        fake.states[component(AppIconVariant.ORIGINAL)] = false
-        fake.states[component(AppIconVariant.YELLOW)] = false
-
-        controller.sync(DisplaySettings(appIcon = AppIconVariant.ORIGINAL))
-
-        assertEquals(true, fake.states[component(AppIconVariant.ORIGINAL)])
-        assertEquals(false, fake.states[component(AppIconVariant.YELLOW)])
+        assertEquals(false, fake.states[component(AppIconVariant.WHITE)])
     }
 
     @Test
@@ -90,6 +100,7 @@ class LauncherIconControllerTest {
 
         assertEquals(true, fake.states[component(AppIconVariant.ORIGINAL)])
         assertEquals(false, fake.states[component(AppIconVariant.YELLOW)])
+        assertEquals(false, fake.states[component(AppIconVariant.WHITE)])
     }
 
     @Test

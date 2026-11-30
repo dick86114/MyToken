@@ -24,7 +24,7 @@ class LauncherAliasManifestTest {
     private val componentPackage = MainActivity::class.java.packageName
 
     @Test
-    fun debugBuildRegistersBothAliasesUnderManifestPackage() {
+    fun debugBuildRegistersAllAliasesUnderManifestPackage() {
         val flags = PackageManager.GET_ACTIVITIES or PackageManager.GET_DISABLED_COMPONENTS
         val activities = packageManager
             .getPackageInfo(context.packageName, flags)

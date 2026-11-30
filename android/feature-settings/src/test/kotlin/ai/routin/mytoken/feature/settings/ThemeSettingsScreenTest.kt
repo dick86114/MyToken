@@ -100,7 +100,7 @@ class ThemeSettingsScreenTest {
     }
 
     @Test
-    fun rendersBothAppIconVariantsWithRefreshNote() {
+    fun rendersAllAppIconVariantsWithRefreshNote() {
         setContent()
 
         composeRule.onNodeWithTag("theme_settings_list")
@@ -129,8 +129,29 @@ class ThemeSettingsScreenTest {
         composeRule.onNodeWithTag("app_icon_option_yellow").performClick().assertIsSelected()
         assertEquals(AppIconVariant.YELLOW, latest.appIcon)
 
+        composeRule.onNodeWithTag("app_icon_option_white").performClick().assertIsSelected()
+        assertEquals(AppIconVariant.WHITE, latest.appIcon)
+
         composeRule.onNodeWithTag("app_icon_option_original").performClick().assertIsSelected()
         assertEquals(AppIconVariant.ORIGINAL, latest.appIcon)
+    }
+
+    @Test
+    fun appIconVariantsUseThreeColumns() {
+        setContent()
+
+        composeRule.onNodeWithTag("theme_settings_list")
+            .performScrollToNode(hasTestTag("theme_settings_app_icon"))
+        val original = composeRule.onNodeWithTag("app_icon_option_original")
+            .getUnclippedBoundsInRoot()
+        val yellow = composeRule.onNodeWithTag("app_icon_option_yellow")
+            .getUnclippedBoundsInRoot()
+        val white = composeRule.onNodeWithTag("app_icon_option_white")
+            .getUnclippedBoundsInRoot()
+
+        assertEquals("三套图标应在同一行", original.top.value, yellow.top.value, 1f)
+        assertEquals("三套图标应在同一行", original.top.value, white.top.value, 1f)
+        assertTrue("白底黄黑应排在最右侧", white.left > yellow.left)
     }
 
     @Test

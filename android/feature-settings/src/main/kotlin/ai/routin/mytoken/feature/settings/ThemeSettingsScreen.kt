@@ -59,7 +59,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 设置抽屉/面板内的「主题设置」下级页：外观模式、六套主题配色、五种报告装饰
- * 和两套应用图标。它不单独占满窗口，切换内容后仍在原设置面板内，返回即回到
+ * 和三套应用图标。它不单独占满窗口，切换内容后仍在原设置面板内，返回即回到
  * 设置主列表。选中即写入 DataStore 并由 MainActivity 重新提供 CompositionLocal。
  */
 @Composable
@@ -563,7 +563,7 @@ private fun DecorationTile(
     }
 }
 
-/** 两套桌面图标：缩略图 + 名称，一行两列。 */
+/** 三套桌面图标：缩略图 + 名称，一行三列。 */
 @Composable
 private fun AppIconSelector(
     selected: AppIconVariant,
@@ -640,4 +640,5 @@ private fun AppIconTile(
 private fun AppIconVariant.previewRes(): Int = when (this) {
     AppIconVariant.ORIGINAL -> R.drawable.app_icon_original_preview
     AppIconVariant.YELLOW -> R.drawable.app_icon_yellow_preview
+    AppIconVariant.WHITE -> R.drawable.app_icon_white_preview
 }

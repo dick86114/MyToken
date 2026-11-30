@@ -9,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
 
-/** 锁定两套启动图标资源与桌面 alias 配置，避免自适应图标退回旧色块版本。 */
+/** 锁定三套启动图标资源与桌面 alias 配置，避免自适应图标退回旧色块版本。 */
 class AppIconResourcesTest {
     private val mainRoot = File(System.getProperty("user.dir") ?: error("缺少 user.dir"))
         .resolve("src/main")
@@ -21,7 +21,7 @@ class AppIconResourcesTest {
         return file
     }
 
-    /** 资源前缀 → 自适应图标 XML；原版与黄黑互不覆盖。 */
+    /** 资源前缀 → 自适应图标 XML；原版、黄黑与白底黄黑互不覆盖。 */
     private val adaptiveIcons = mapOf(
         "ic_launcher" to listOf(
             "mipmap-anydpi-v26/ic_launcher.xml",
@@ -31,10 +31,14 @@ class AppIconResourcesTest {
             "mipmap-anydpi-v26/ic_launcher_original.xml",
             "mipmap-anydpi-v26/ic_launcher_original_round.xml",
         ),
+        "ic_launcher_white" to listOf(
+            "mipmap-anydpi-v26/ic_launcher_white.xml",
+            "mipmap-anydpi-v26/ic_launcher_white_round.xml",
+        ),
     )
 
     @Test
-    fun `两套自适应图标都包含背景前景与单色层`() {
+    fun `三套自适应图标都包含背景前景与单色层`() {
         adaptiveIcons.forEach { (prefix, xmlPaths) ->
             xmlPaths.forEach { path ->
                 val xml = res(path).readText()
@@ -47,7 +51,7 @@ class AppIconResourcesTest {
     }
 
     @Test
-    fun `两套图标在各密度都包含完整素材`() {
+    fun `三套图标在各密度都包含完整素材`() {
         listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi").forEach { density ->
             adaptiveIcons.keys.forEach { prefix ->
                 listOf(
@@ -65,7 +69,7 @@ class AppIconResourcesTest {
     }
 
     @Test
-    fun `manifest 由两个图标别名提供桌面入口且默认原版`() {
+    fun `manifest 由三个图标别名提供桌面入口且默认原版`() {
         val manifest = DocumentBuilderFactory.newInstance()
             .newDocumentBuilder()
             .parse(mainRoot.resolve("AndroidManifest.xml"))
@@ -88,7 +92,7 @@ class AppIconResourcesTest {
         val aliasNodes = manifest.getElementsByTagName("activity-alias")
         val aliases = (0 until aliasNodes.length)
             .map { aliasNodes.item(it) as Element }
-        assertEquals("应恰好有两个图标别名", 2, aliases.size)
+        assertEquals("应恰好有三个图标别名", 3, aliases.size)
         AppIconVariant.entries.forEach { variant ->
             val alias = aliases.firstOrNull {
                 it.getAttribute("android:name") == ".${variant.aliasSimpleName}"
@@ -113,6 +117,11 @@ class AppIconResourcesTest {
         }
         assertEquals("@mipmap/ic_launcher", yellow.getAttribute("android:icon"))
         assertEquals("@mipmap/ic_launcher_round", yellow.getAttribute("android:roundIcon"))
+        val white = aliases.first {
+            it.getAttribute("android:name") == ".${AppIconVariant.WHITE.aliasSimpleName}"
+        }
+        assertEquals("@mipmap/ic_launcher_white", white.getAttribute("android:icon"))
+        assertEquals("@mipmap/ic_launcher_white_round", white.getAttribute("android:roundIcon"))
     }
 
     private fun hasLauncherAction(element: Element): Boolean {

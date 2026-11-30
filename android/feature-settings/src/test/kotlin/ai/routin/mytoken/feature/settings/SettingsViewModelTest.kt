@@ -128,6 +128,19 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun whiteAppIconSelectionPersistsAndAppliesAlias() = runTest(dispatcher) {
+        val applied = mutableListOf<AppIconVariant>()
+        val vm = viewModel(AppIconChanger { applied += it })
+        advanceUntilIdle()
+
+        vm.setAppIcon(AppIconVariant.WHITE)
+        advanceUntilIdle()
+
+        assertEquals(AppIconVariant.WHITE, displayStore.state.value.appIcon)
+        assertEquals(listOf(AppIconVariant.WHITE), applied)
+    }
+
+    @Test
     fun initialStateLoadsNotificationDefaults() = runTest(dispatcher) {
         val vm = viewModel()
         advanceUntilIdle()

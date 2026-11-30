@@ -84,26 +84,34 @@ label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portr
 
 ## 应用图标
 
-主题设置 → 应用图标提供两套桌面图标，分组内附一行说明：切换后桌面图标可能
+主题设置 → 应用图标提供三套桌面图标，分组内附一行说明：切换后桌面图标可能
 短暂消失或延迟刷新，属系统行为。
 
 - **原版**（默认）：黄黑系列之前的深蓝底双色标志，资源名以
   `ic_launcher_original` 开头。
-- **黄黑**：当前的黄底黑色标志，沿用原有 `ic_launcher` 资源。
+- **黄黑**：黄底黑色标志，沿用原有 `ic_launcher` 资源。
+- **白底黄黑**：白底、黄色 M 与黑色 T / 圆环标志，资源名以
+  `ic_launcher_white` 开头。
 
-两套都包含完整的自适应图标资源（background / foreground / monochrome /
+三套都包含完整的自适应图标资源（background / foreground / monochrome /
 round，含 Android 13 单色层），分别放在相同的密度目录下，用不同资源名互不
-覆盖。桌面入口由两个 activity-alias 提供（`LauncherOriginal` 与
-`LauncherYellow`），`MainActivity` 不再直接挂 LAUNCHER filter。选择写入
-DataStore 的 `appIcon` 键，并通过 `PackageManager` 启用选中 alias、禁用另一个；
-应用启动时 `LauncherIconController.sync()` 以持久化设置为准自愈。alias 的类名
-按 manifest 名（namespace）展开，`ComponentName` 的 package 使用运行时
-applicationId，因此 release 与 `.debug` 两条构建都能切换。
+覆盖。桌面入口由三个 activity-alias 提供（`LauncherOriginal`、
+`LauncherYellow` 与 `LauncherWhite`），`MainActivity` 不再直接挂 LAUNCHER
+filter。选择写入 DataStore 的 `appIcon` 键，并通过 `PackageManager` 启用选中
+alias、禁用其余两个；应用启动时 `LauncherIconController.sync()` 以持久化设置
+为准自愈。alias 的类名按 manifest 名（namespace）展开，`ComponentName` 的
+package 使用运行时 applicationId，因此 release 与 `.debug` 两条构建都能切换。
+
+旧设置值 `original` / `yellow` 的含义保持不变，新增的 `white` 只在用户主动
+选择后写入；默认仍是原版。`drawable-nodpi/playstore_icon_512.png` 同步替换为
+白底黄黑套系。
 
 - 应用图标分组：[原版选中](screenshots/app-icon-theme-original.png) ·
-  [黄黑选中](screenshots/app-icon-theme-yellow.png)
+  [黄黑选中](screenshots/app-icon-theme-yellow.png) ·
+  [白底黄黑选中](screenshots/app-icon-theme-white.png)
 - 桌面效果：[原版](screenshots/app-icon-original-launcher.png) ·
-  [黄黑](screenshots/app-icon-yellow-launcher.png)
+  [黄黑](screenshots/app-icon-yellow-launcher.png) ·
+  [白底黄黑](screenshots/app-icon-white-launcher.png)
 
 > 系统「应用信息」页读取的是 `<application>` 级图标（固定为原版），只有桌面/
 > 启动器图标随设置切换。

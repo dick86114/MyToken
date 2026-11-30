@@ -22,7 +22,7 @@
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules">
 
-        <!-- MainActivity 不再直接挂 LAUNCHER 入口：桌面图标由下面两个
+        <!-- MainActivity 不再直接挂 LAUNCHER 入口：桌面图标由下面三个
              activity-alias 提供，主题设置里的「应用图标」只切换 alias 的
              启用状态。组件名使用相对包名，debug 的 applicationId 后缀不会
              影响解析。默认启用「原版」，与 DisplaySettings 的默认值一致。 -->
@@ -52,6 +52,20 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherWhite"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_white"
+            android:roundIcon="@mipmap/ic_launcher_white_round"
             android:label="@string/app_name"
             android:targetActivity=".MainActivity">
             <intent-filter>
