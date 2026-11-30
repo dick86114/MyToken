@@ -101,33 +101,73 @@ enum AppProgressStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// 票头装饰。纯色不绘制任何额外元素。
-enum AppDecoration: String, Codable, CaseIterable, Identifiable, Sendable {    case none
-    case guilloche
-    case aurora
-    case facet
-    case contour
+/// 弹窗底面材质。材质覆盖整个弹窗，内容卡片保持不透明；纯色不绘制任何纹理。
+enum AppDecoration: String, Codable, CaseIterable, Identifiable, Sendable {
+    case none
+    case paper
+    case metal
+    case glass
+    case crease
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
         case .none: return "纯色"
-        case .guilloche: return "票券"
-        case .aurora: return "极光"
-        case .facet: return "几何切面"
-        case .contour: return "脉动波纹"
+        case .paper: return "棉纸"
+        case .metal: return "拉丝铝"
+        case .glass: return "液态玻璃"
+        case .crease: return "纸张褶皱"
         }
     }
 
     var caption: String {
         switch self {
-        case .none: return "只保留主题渐变"
-        case .guilloche: return "竖向齿孔与同心弧"
-        case .aurora: return "右上柔光与顶部高光"
-        case .facet: return "切面多边形与线框"
-        case .contour: return "底部波纹与坐标点"
+        case .none: return "不添加纹理，只保留主题渐变"
+        case .paper: return "短纤维散在整个底面，带一点纸浆压纹"
+        case .metal: return "细密横向发丝纹贯穿弹窗两侧和卡片间隙"
+        case .glass: return "透出桌面壁纸的颜色和轮廓，圆角处轻微折光"
+        case .crease: return "舒展的折痕，一侧受光，一侧落下柔影"
         }
+    }
+
+    /// 是否需要离屏生成静态纹理。
+    var usesTexture: Bool {
+        switch self {
+        case .paper, .metal, .crease: return true
+        case .none, .glass: return false
+        }
+    }
+
+    /// 旧版四种票头装饰的原始值；升级或导入备份时统一迁移到棉纸。
+    static let legacyRawValues: Set<String> = [
+        "guilloche",
+        "aurora",
+        "facet",
+        "contour"
+    ]
+
+    /// 兼容旧持久化值：新材质原样返回，旧装饰映射到棉纸，未知值返回 nil。
+    init?(migrating rawValue: String) {
+        if let material = AppDecoration(rawValue: rawValue) {
+            self = material
+        } else if Self.legacyRawValues.contains(rawValue) {
+            self = .paper
+        } else {
+            return nil
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        guard let material = AppDecoration(migrating: rawValue) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "未知的弹窗材质：\(rawValue)"
+            )
+        }
+        self = material
     }
 }
 
@@ -246,23 +286,6 @@ struct AppThemePalette: Equatable, Sendable {
         let luminance = 0.2126 * accent.red + 0.7152 * accent.green + 0.0722 * accent.blue
         guard luminance > 0.55 else { return accent }
         return accent.composited(over: ThemeColor(0x101318), opacity: 0.55)
-    }
-
-    /// 票头装饰专用：在原始 token 上适度提高对比度，保证实际弹窗与小缩略图都看得清。
-    var decorationStroke: ThemeColor {
-        decStroke.withAlpha(min(0.50, max(0.22, decStroke.alpha * 1.6)))
-    }
-
-    var decorationFill: ThemeColor {
-        decFill.withAlpha(min(0.65, max(0.28, decFill.alpha * 1.3)))
-    }
-
-    var decorationGlowA: ThemeColor {
-        glowA.withAlpha(min(0.95, max(0.32, glowA.alpha * 1.6 + 0.14)))
-    }
-
-    var decorationGlowB: ThemeColor {
-        glowB.withAlpha(min(0.70, max(0.26, glowB.alpha * 1.7 + 0.10)))
     }
 
     /// 进度环轨道：浅色主题若票头是亮字（如曜石），设计稿会把轨道压暗以保证可见。

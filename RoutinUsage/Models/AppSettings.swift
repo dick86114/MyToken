@@ -383,11 +383,15 @@ final class AppSettings {
         ringStyle = defaults.string(forKey: Keys.ringStyle)
             .flatMap(AppRingStyle.init(rawValue:)) ?? .focus
 
-        if let storedDecoration = defaults.string(forKey: Keys.headerDecoration)
-            .flatMap(AppDecoration.init(rawValue:)) {
+        let storedDecorationRaw = defaults.string(forKey: Keys.headerDecoration)
+        if let storedDecoration = storedDecorationRaw.flatMap(AppDecoration.init(migrating:)) {
             headerDecoration = storedDecoration
+            // 旧版票头装饰已移除：读到时立刻改写为棉纸，避免下次启动再次迁移。
+            if storedDecoration.rawValue != storedDecorationRaw {
+                defaults.set(storedDecoration.rawValue, forKey: Keys.headerDecoration)
+            }
         } else {
-            let initialDecoration: AppDecoration = hasLegacySettings ? .guilloche : .none
+            let initialDecoration: AppDecoration = hasLegacySettings ? .paper : .none
             headerDecoration = initialDecoration
             if defaults.object(forKey: Keys.headerDecoration) == nil {
                 defaults.set(initialDecoration.rawValue, forKey: Keys.headerDecoration)

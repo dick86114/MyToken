@@ -89,14 +89,17 @@ struct UsagePopoverView: View {
         .environment(\.appProgressStyle, settings.progressStyle)
         // 窗口偶尔高于内容时固定顶部对齐，避免内容悬浮居中。
         .frame(maxHeight: maxPopoverHeight, alignment: .top)
-        .themePopoverBackground(settings.appTheme)
+        .themePopoverBackground(
+            settings.appTheme,
+            material: settings.headerDecoration
+        )
         .overlay {
             updateReleaseOverlay
         }
     }
 
-    /// 票头：品牌栏 + 标题/筛选，共用一条主题 wash 与装饰。
-    /// 装饰被裁切在票头自身高度内，不会改变票头高度或把首张卡片向下推。
+    /// 票头：品牌栏 + 标题/筛选。背景材质由整个弹窗的底面统一绘制，
+    /// 卡片保持不透明并盖在材质之上。
     private var headerBand: some View {
         VStack(spacing: 0) {
             toolbar
@@ -105,13 +108,6 @@ struct UsagePopoverView: View {
                 .padding(.bottom, 6)
 
             usageListHeader
-        }
-        .background(alignment: .top) {
-            HeaderDecorationView(
-                decoration: settings.headerDecoration,
-                palette: bandPalette
-            )
-            .clipped()
         }
     }
 

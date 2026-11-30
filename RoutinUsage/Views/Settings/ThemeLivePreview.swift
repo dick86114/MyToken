@@ -76,7 +76,7 @@ struct ThemePreviewPanel: View {
     }
 }
 
-/// 轻量弹窗仿真：复用真实主题 token、票头装饰与聚焦环，不依赖真实用量数据。
+/// 轻量弹窗仿真：复用真实主题 token、背景材质与聚焦环，不依赖真实用量数据。
 struct ThemePopoverPreview: View {
     var settings: AppSettings
     let palette: AppThemePalette
@@ -98,8 +98,15 @@ struct ThemePopoverPreview: View {
         }
         .background {
             ZStack {
-                Rectangle().fill(.regularMaterial)
-                palette.wash.verticalGradient.opacity(0.82)
+                if settings.headerDecoration != .glass {
+                    Rectangle().fill(.regularMaterial)
+                }
+                PopoverMaterialFill(
+                    material: settings.headerDecoration,
+                    family: settings.appTheme,
+                    palette: palette
+                )
+                .opacity(settings.headerDecoration == .glass ? 1 : 0.82)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -184,12 +191,6 @@ struct ThemePopoverPreview: View {
         .padding(.horizontal, 9)
         .padding(.top, 8)
         .padding(.bottom, 7)
-        .background(alignment: .top) {
-            HeaderDecorationView(
-                decoration: settings.headerDecoration,
-                palette: palette
-            )
-        }
     }
 
     private func previewPill(systemImage: String) -> some View {

@@ -567,7 +567,8 @@ final class ProjectBootstrapTests: XCTestCase {
         let theme = try sourceText(at: "RoutinUsage/Views/PopoverTheme.swift")
 
         XCTAssertTrue(settings.contains(".liquidGlassWindowBackground()"))
-        XCTAssertTrue(popover.contains(".themePopoverBackground(settings.appTheme)"))
+        XCTAssertTrue(popover.contains(".themePopoverBackground("))
+        XCTAssertTrue(popover.contains("material: settings.headerDecoration"))
         XCTAssertTrue(theme.contains(".regularMaterial"))
         XCTAssertTrue(theme.contains(".opacity(0.8)"))
     }
@@ -606,7 +607,8 @@ final class ProjectBootstrapTests: XCTestCase {
         XCTAssertTrue(popover.contains("UpdateReleasePopup"))
         XCTAssertTrue(popover.contains("var bottomBar: some View"))
         XCTAssertFalse(popover.contains(".liquidGlassButton()"))
-        XCTAssertTrue(popover.contains(".themePopoverBackground(settings.appTheme)"))
+        XCTAssertTrue(popover.contains(".themePopoverBackground("))
+        XCTAssertTrue(popover.contains("material: settings.headerDecoration"))
         XCTAssertFalse(popover.contains(".liquidGlassSurface(cornerRadius:"))
         XCTAssertFalse(popover.contains(".liquidGlassControlSurface()"))
         XCTAssertFalse(popover.contains(".liquidGlassProgressSurface()"))

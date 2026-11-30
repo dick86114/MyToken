@@ -40,7 +40,7 @@ final class AppThemeTests: XCTestCase {
         )
     }
 
-    func test旧用户缺少主题新键时保持线条与票券旧外观() throws {
+    func test旧用户缺少主题新键时保持线条与棉纸旧外观() throws {
         let context = try makeContext()
         defer { context.cleanUp() }
         // 旧版本写过的偏好键：视为升级用户。
@@ -48,11 +48,11 @@ final class AppThemeTests: XCTestCase {
 
         let settings = AppSettings(defaults: context.defaults)
 
-        XCTAssertEqual(settings.headerDecoration, .guilloche)
+        XCTAssertEqual(settings.headerDecoration, .paper)
         XCTAssertEqual(settings.progressStyle, .line)
         XCTAssertEqual(
             context.defaults.string(forKey: "headerDecoration"),
-            AppDecoration.guilloche.rawValue
+            AppDecoration.paper.rawValue
         )
         XCTAssertEqual(
             context.defaults.string(forKey: "progressStyle"),
@@ -67,7 +67,7 @@ final class AppThemeTests: XCTestCase {
 
         let settings = AppSettings(defaults: context.defaults)
 
-        XCTAssertEqual(settings.headerDecoration, .guilloche)
+        XCTAssertEqual(settings.headerDecoration, .paper)
         XCTAssertEqual(settings.progressStyle, .line)
     }
 
@@ -75,13 +75,42 @@ final class AppThemeTests: XCTestCase {
         let context = try makeContext()
         defer { context.cleanUp() }
         context.defaults.set(5, forKey: "refreshMinutes")
-        context.defaults.set(AppDecoration.aurora.rawValue, forKey: "headerDecoration")
+        context.defaults.set(AppDecoration.metal.rawValue, forKey: "headerDecoration")
         context.defaults.set(AppProgressStyle.segment.rawValue, forKey: "progressStyle")
 
         let settings = AppSettings(defaults: context.defaults)
 
-        XCTAssertEqual(settings.headerDecoration, .aurora)
+        XCTAssertEqual(settings.headerDecoration, .metal)
         XCTAssertEqual(settings.progressStyle, .segment)
+    }
+
+    func test旧版四种装饰持久化值统一迁移为棉纸并写回() throws {
+        for legacyValue in ["guilloche", "aurora", "facet", "contour"] {
+            let context = try makeContext()
+            defer { context.cleanUp() }
+            context.defaults.set(legacyValue, forKey: "headerDecoration")
+
+            let settings = AppSettings(defaults: context.defaults)
+
+            XCTAssertEqual(settings.headerDecoration, .paper, "\(legacyValue)")
+            XCTAssertEqual(
+                context.defaults.string(forKey: "headerDecoration"),
+                AppDecoration.paper.rawValue,
+                "\(legacyValue) 应写回棉纸"
+            )
+        }
+    }
+
+    func test五种材质都可持久化并重新载入() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let settings = AppSettings(defaults: context.defaults)
+
+        for material in AppDecoration.allCases {
+            settings.headerDecoration = material
+            let reloaded = AppSettings(defaults: context.defaults)
+            XCTAssertEqual(reloaded.headerDecoration, material)
+        }
     }
 
     func test新安装默认值在之后写入旧版偏好时仍保持() throws {
@@ -106,13 +135,13 @@ final class AppThemeTests: XCTestCase {
 
         settings.appTheme = .iris
         settings.ringStyle = .progress
-        settings.headerDecoration = .aurora
+        settings.headerDecoration = .metal
         settings.progressStyle = .segment
 
         let reloaded = AppSettings(defaults: context.defaults)
         XCTAssertEqual(reloaded.appTheme, .iris)
         XCTAssertEqual(reloaded.ringStyle, .progress)
-        XCTAssertEqual(reloaded.headerDecoration, .aurora)
+        XCTAssertEqual(reloaded.headerDecoration, .metal)
         XCTAssertEqual(reloaded.progressStyle, .segment)
         XCTAssertEqual(
             context.defaults.string(forKey: "progressStyle"),
@@ -128,7 +157,7 @@ final class AppThemeTests: XCTestCase {
         )
         XCTAssertEqual(
             context.defaults.string(forKey: "headerDecoration"),
-            AppDecoration.aurora.rawValue
+            AppDecoration.metal.rawValue
         )
     }
 
@@ -154,7 +183,7 @@ final class AppThemeTests: XCTestCase {
         let settings = AppSettings(defaults: context.defaults)
         settings.appTheme = .fjord
         settings.ringStyle = .progress
-        settings.headerDecoration = .facet
+        settings.headerDecoration = .glass
         settings.progressStyle = .segment
 
         let restored = AppSettings(defaults: context.defaults)
@@ -162,7 +191,7 @@ final class AppThemeTests: XCTestCase {
 
         XCTAssertEqual(restored.appTheme, .fjord)
         XCTAssertEqual(restored.ringStyle, .progress)
-        XCTAssertEqual(restored.headerDecoration, .facet)
+        XCTAssertEqual(restored.headerDecoration, .glass)
         XCTAssertEqual(restored.progressStyle, .segment)
     }
 
@@ -172,7 +201,7 @@ final class AppThemeTests: XCTestCase {
         let settings = AppSettings(defaults: context.defaults)
         settings.appTheme = .sand
         settings.ringStyle = .progress
-        settings.headerDecoration = .contour
+        settings.headerDecoration = .crease
         settings.progressStyle = .segment
 
         let data = try JSONEncoder().encode(settings.backupSettings)
@@ -190,14 +219,58 @@ final class AppThemeTests: XCTestCase {
         )
         XCTAssertEqual(legacy.appTheme, .standard)
         XCTAssertEqual(legacy.ringStyle, .focus)
-        XCTAssertEqual(legacy.headerDecoration, .guilloche)
+        XCTAssertEqual(legacy.headerDecoration, .paper)
         XCTAssertEqual(legacy.progressStyle, .line)
 
         settings.applyBackup(legacy)
         XCTAssertEqual(settings.appTheme, .standard)
         XCTAssertEqual(settings.ringStyle, .focus)
-        XCTAssertEqual(settings.headerDecoration, .guilloche)
+        XCTAssertEqual(settings.headerDecoration, .paper)
         XCTAssertEqual(settings.progressStyle, .line)
+    }
+
+    func test旧备份中的四种旧装饰导入后统一变为棉纸并保存() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let settings = AppSettings(defaults: context.defaults)
+
+        for legacyValue in ["guilloche", "aurora", "facet", "contour"] {
+            let data = try JSONEncoder().encode(settings.backupSettings)
+            var object = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: data) as? [String: Any]
+            )
+            object["headerDecoration"] = legacyValue
+
+            let backup = try JSONDecoder().decode(
+                ConfigurationBackupSettings.self,
+                from: JSONSerialization.data(withJSONObject: object)
+            )
+            XCTAssertEqual(backup.headerDecoration, .paper, "\(legacyValue)")
+
+            settings.applyBackup(backup)
+            XCTAssertEqual(settings.headerDecoration, .paper, "\(legacyValue)")
+            XCTAssertEqual(
+                context.defaults.string(forKey: "headerDecoration"),
+                AppDecoration.paper.rawValue,
+                "\(legacyValue) 导入后应写回棉纸"
+            )
+        }
+    }
+
+    func test新备份保留五选一材质() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let settings = AppSettings(defaults: context.defaults)
+
+        for material in AppDecoration.allCases {
+            settings.headerDecoration = material
+            let data = try JSONEncoder().encode(settings.backupSettings)
+            let decoded = try JSONDecoder().decode(
+                ConfigurationBackupSettings.self,
+                from: data
+            )
+            XCTAssertEqual(decoded.headerDecoration, material)
+        }
     }
 
     func test聚焦环点亮段数按十二段四舍五入() {
@@ -297,35 +370,7 @@ final class AppThemeTests: XCTestCase {
         XCTAssertEqual(fjordLight.selectionAccent(dark: false), fjordLight.accent)
     }
 
-    func test票头装饰对比度高于原始主题token() {
-        for family in AppThemeFamily.allCases {
-            for dark in [false, true] {
-                let palette = family.palette(dark: dark)
-                XCTAssertGreaterThan(
-                    palette.decorationStroke.alpha,
-                    palette.decStroke.alpha,
-                    "\(family) dark=\(dark)"
-                )
-                XCTAssertGreaterThanOrEqual(
-                    palette.decorationFill.alpha,
-                    palette.decFill.alpha,
-                    "\(family) dark=\(dark)"
-                )
-                XCTAssertGreaterThan(
-                    palette.decorationGlowA.alpha,
-                    palette.glowA.alpha,
-                    "\(family) dark=\(dark)"
-                )
-                XCTAssertGreaterThan(
-                    palette.decorationGlowB.alpha,
-                    palette.glowB.alpha,
-                    "\(family) dark=\(dark)"
-                )
-            }
-        }
-    }
-
-    func test主题与装饰名称完整() {
+    func test主题与材质名称完整() {
         XCTAssertEqual(
             AppThemeFamily.allCases.map(\.displayName),
             ["默认", "经典琥珀", "曜石钛灰", "峡湾雾蓝", "松烟青瓷", "燕麦暖砂", "暮雾丁香"]
@@ -340,7 +385,17 @@ final class AppThemeTests: XCTestCase {
         )
         XCTAssertEqual(
             AppDecoration.allCases.map(\.displayName),
-            ["纯色", "票券", "极光", "几何切面", "脉动波纹"]
+            ["纯色", "棉纸", "拉丝铝", "液态玻璃", "纸张褶皱"]
         )
+        XCTAssertEqual(
+            AppDecoration.allCases.map(\.rawValue),
+            ["none", "paper", "metal", "glass", "crease"]
+        )
+        XCTAssertEqual(AppDecoration.none.caption, "不添加纹理，只保留主题渐变")
+        XCTAssertFalse(AppDecoration.none.usesTexture)
+        XCTAssertFalse(AppDecoration.glass.usesTexture)
+        XCTAssertTrue(AppDecoration.paper.usesTexture)
+        XCTAssertTrue(AppDecoration.metal.usesTexture)
+        XCTAssertTrue(AppDecoration.crease.usesTexture)
     }
 }

@@ -17,14 +17,14 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(source.contains("\"主题配色\""))
         XCTAssertTrue(source.contains("\"环样式\""))
         XCTAssertTrue(source.contains("\"进度条样式\""))
-        XCTAssertTrue(source.contains("\"票头装饰\""))
+        XCTAssertTrue(source.contains("\"材质\""))
         XCTAssertTrue(source.contains("AppAppearanceSegmentedControl"))
         XCTAssertTrue(source.contains("SettingsSegmentedControl("))
         XCTAssertTrue(source.contains("AppRingStyle.allCases"))
         XCTAssertTrue(source.contains("AppProgressStyle.allCases"))
         XCTAssertTrue(source.contains("selection: $settings.progressStyle"))
         XCTAssertTrue(source.contains("ThemeFamilySwatchGrid("))
-        XCTAssertTrue(source.contains("ThemeDecorationThumbnail("))
+        XCTAssertTrue(source.contains("ThemeMaterialThumbnail("))
         XCTAssertTrue(source.contains("AppThemeFamily.allCases"))
         XCTAssertTrue(source.contains("AppDecoration.allCases"))
         XCTAssertTrue(source.contains("accessibilityAddTraits"))
@@ -43,7 +43,7 @@ final class ThemeSettingsViewTests: XCTestCase {
         ])
         let gridStart = try XCTUnwrap(source.range(of: "private struct ThemeFamilySwatchGrid"))
         let swatchStart = try XCTUnwrap(source.range(of: "private struct ThemeFamilySwatch:"))
-        let decorationStart = try XCTUnwrap(source.range(of: "private struct ThemeDecorationThumbnail"))
+        let decorationStart = try XCTUnwrap(source.range(of: "private struct ThemeMaterialThumbnail"))
         let grid = source[gridStart.lowerBound..<swatchStart.lowerBound]
         let swatch = source[swatchStart.lowerBound..<decorationStart.lowerBound]
 
@@ -57,23 +57,24 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertFalse(swatch.contains("padding(.vertical, 10)"))
     }
 
-    func test装饰使用横向缩略图条() throws {
+    func test材质使用两列缩略图网格且用同一渲染器实时绘制() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "ThemeSettingsView.swift"
         ])
         let section = try XCTUnwrap(source.range(of: "private var decorationSection"))
-        let body = String(source[section.lowerBound...].prefix(1200))
+        let body = String(source[section.lowerBound...].prefix(1400))
 
-        XCTAssertTrue(body.contains("HStack(spacing: 6)"))
+        XCTAssertTrue(body.contains("LazyVGrid("))
+        XCTAssertTrue(body.contains("GridItem(.flexible(), spacing: 8)"))
         XCTAssertTrue(body.contains("ForEach(AppDecoration.allCases)"))
-        XCTAssertTrue(body.contains("ThemeDecorationThumbnail("))
-        XCTAssertTrue(body.contains(".frame(maxWidth: .infinity)"))
-        XCTAssertTrue(source.contains("HeaderDecorationView(decoration: decoration, palette: palette)"))
-        XCTAssertTrue(source.contains(".frame(height: 46)"))
-        XCTAssertFalse(source.contains("LazyVGrid(columns: decorationColumns"))
+        XCTAssertTrue(body.contains("ThemeMaterialThumbnail("))
+        XCTAssertTrue(source.contains("PopoverMaterialFill("))
+        XCTAssertTrue(source.contains(".frame(height: 58)"))
+        XCTAssertFalse(source.contains("HeaderDecorationView("))
+        XCTAssertFalse(source.contains("ThemeDecorationThumbnail("))
     }
 
-    func test实时预览面板随外观配色环和装饰更新() throws {
+    func test实时预览面板随外观配色环和材质更新() throws {
         let preview = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "ThemeLivePreview.swift"
         ])
@@ -87,27 +88,45 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(preview.contains("settings.progressStyle"))
         XCTAssertTrue(preview.contains("UsageMetricProgressBar(percent: 61"))
         XCTAssertTrue(preview.contains(".environment(\\.appProgressStyle, settings.progressStyle)"))
-        XCTAssertTrue(preview.contains("HeaderDecorationView("))
+        XCTAssertTrue(preview.contains("PopoverMaterialFill("))
         XCTAssertTrue(preview.contains("FocusRingGauge("))
-        XCTAssertTrue(preview.contains("palette.wash.verticalGradient"))
         XCTAssertTrue(preview.contains("palette.ringNormal"))
         XCTAssertTrue(preview.contains("previewMetric(title:"))
     }
 
-    func test票头装饰按固定基准绘制且描边不缩放() throws {
-        let source = try TestSourceReader.read([
-            "RoutinUsage", "Views", "PopoverTheme.swift"
+    func test材质渲染器复刻设计稿的种子网格与折痕参数() throws {
+        let renderer = try TestSourceReader.read([
+            "RoutinUsage", "Views", "PopoverMaterialRenderer.swift"
         ])
 
-        XCTAssertTrue(source.contains("originX = size.width - 432 * scale"))
-        XCTAssertTrue(source.contains("originY = size.height - 140 * scale"))
-        XCTAssertTrue(source.contains("lineWidth: 1.4"))
-        XCTAssertTrue(source.contains("decorationStroke"))
-        XCTAssertTrue(source.contains("decorationFill"))
-        XCTAssertTrue(source.contains("decorationGlowA"))
-        XCTAssertFalse(source.contains("preserveAspectRatio"))
-        XCTAssertFalse(source.contains("scaleBy("))
-        XCTAssertFalse(source.contains("context.scale"))
+        XCTAssertTrue(renderer.contains("static let seed: UInt32 = 9173"))
+        XCTAssertTrue(renderer.contains("1_664_525"))
+        XCTAssertTrue(renderer.contains("1_013_904_223"))
+        XCTAssertTrue(renderer.contains("cellX: 28, cellY: 24"))
+        XCTAssertTrue(renderer.contains("cellX: 3.6, cellY: 3.1"))
+        XCTAssertTrue(renderer.contains("cellX: 1.15, cellY: 1.15"))
+        XCTAssertTrue(renderer.contains("cellX: 145, cellY: 0.96"))
+        XCTAssertTrue(renderer.contains("for _ in 0..<1000"))
+        XCTAssertTrue(renderer.contains("0.2126"))
+        XCTAssertTrue(renderer.contains("luma > 210 ? 0.72 : 1.04"))
+        XCTAssertTrue(renderer.contains("luma < 45 ? 0.75 : 1.13"))
+        XCTAssertTrue(renderer.contains("min(max(scale, 1), 2)"))
+    }
+
+    func test材质背景缓存并异步生成且玻璃使用系统模糊() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "PopoverMaterialBackground.swift"
+        ])
+
+        XCTAssertTrue(source.contains("final class PopoverMaterialImageCache"))
+        XCTAssertTrue(source.contains("private var images: [PopoverMaterialImageKey: NSImage]"))
+        XCTAssertTrue(source.contains("pixelWidth"))
+        XCTAssertTrue(source.contains("pixelHeight"))
+        XCTAssertTrue(source.contains("Task.detached(priority: .userInitiated)"))
+        XCTAssertTrue(source.contains("NSVisualEffectView()"))
+        XCTAssertTrue(source.contains("view.blendingMode = .behindWindow"))
+        XCTAssertTrue(source.contains("accessibilityReduceTransparency"))
+        XCTAssertTrue(source.contains("PopoverGlassStyle.tint("))
     }
 
     func test主题选择立即写入独立全局偏好() throws {
@@ -132,8 +151,8 @@ final class ThemeSettingsViewTests: XCTestCase {
         ])
 
         XCTAssertTrue(popover.contains("headerBand"))
-        XCTAssertTrue(popover.contains("HeaderDecorationView("))
-        XCTAssertTrue(popover.contains(".themePopoverBackground(settings.appTheme)"))
+        XCTAssertTrue(popover.contains("material: settings.headerDecoration"))
+        XCTAssertTrue(popover.contains(".themePopoverBackground("))
         XCTAssertTrue(popover.contains(".environment(\\.appThemeFamily, settings.appTheme)"))
         XCTAssertTrue(popover.contains(".environment(\\.appRingStyle, settings.ringStyle)"))
         XCTAssertTrue(popover.contains(".environment(\\.appDecoration, settings.headerDecoration)"))

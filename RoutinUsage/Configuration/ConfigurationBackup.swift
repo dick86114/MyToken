@@ -101,7 +101,7 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         headerDecoration = try container.decodeIfPresent(
             AppDecoration.self,
             forKey: .headerDecoration
-        ) ?? .guilloche
+        ) ?? .paper
         progressStyle = try container.decodeIfPresent(
             AppProgressStyle.self,
             forKey: .progressStyle

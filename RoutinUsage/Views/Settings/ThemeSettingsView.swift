@@ -16,7 +16,7 @@ struct ThemeSettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsPageHeader(
                 title: "主题",
-                subtitle: "外观、配色、环样式、进度条与票头装饰"
+                subtitle: "外观、配色、环样式、进度条与弹窗材质"
             )
             .padding(.horizontal, SettingsDesign.pageHorizontalPadding)
             .padding(.top, SettingsDesign.pageTopPadding)
@@ -108,21 +108,29 @@ struct ThemeSettingsView: View {
         }
     }
 
-    private var decorationSection: some View {        SettingsGroup(
-            title: "票头装饰",
-            subtitle: "装饰只绘制在票头区域，内容卡片保持干净。"
+    private var decorationSection: some View {
+        SettingsGroup(
+            title: "材质",
+            subtitle: "材质覆盖整个弹窗底面，内容卡片保持不透明。"
         ) {
-            HStack(spacing: 6) {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 8),
+                    GridItem(.flexible(), spacing: 8)
+                ],
+                alignment: .leading,
+                spacing: 10
+            ) {
                 ForEach(AppDecoration.allCases) { decoration in
-                    ThemeDecorationThumbnail(
+                    ThemeMaterialThumbnail(
                         decoration: decoration,
+                        family: settings.appTheme,
                         isSelected: settings.headerDecoration == decoration,
                         palette: settings.appTheme.palette(dark: colorScheme == .dark),
                         colorScheme: colorScheme
                     ) {
                         settings.headerDecoration = decoration
                     }
-                    .frame(maxWidth: .infinity)
                 }
             }
             .padding(.vertical, 10)
@@ -218,10 +226,11 @@ private struct ThemeFamilySwatch: View {
     }
 }
 
-// MARK: - 装饰
+// MARK: - 材质
 
-private struct ThemeDecorationThumbnail: View {
+private struct ThemeMaterialThumbnail: View {
     let decoration: AppDecoration
+    let family: AppThemeFamily
     let isSelected: Bool
     let palette: AppThemePalette
     let colorScheme: ColorScheme
@@ -244,26 +253,19 @@ private struct ThemeDecorationThumbnail: View {
         } label: {
             VStack(spacing: 5) {
                 ZStack(alignment: .top) {
-                    palette.wash.verticalGradient
-
-                    HeaderDecorationView(decoration: decoration, palette: palette)
-
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(accent)
-                            .frame(width: 4, height: 4)
-                        Text("MyToken")
-                            .font(.system(size: 7, weight: .bold))
-                            .foregroundStyle(palette.ink.color)
-                        Spacer(minLength: 0)
-                        Capsule()
-                            .fill(palette.pill.color)
-                            .frame(width: 16, height: 5)
+                    if decoration == .glass {
+                        glassBackdrop
                     }
-                    .padding(.horizontal, 5)
-                    .padding(.top, 5)
+
+                    PopoverMaterialFill(
+                        material: decoration,
+                        family: family,
+                        palette: palette
+                    )
+
+                    miniPopover(accent: accent)
                 }
-                .frame(height: 46)
+                .frame(height: 58)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -289,5 +291,56 @@ private struct ThemeDecorationThumbnail: View {
         .accessibilityLabel(decoration.displayName)
         .accessibilityValue(decoration.caption)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    /// 缩略图里没有真实桌面，给玻璃一张中性蓝色底板示意壁纸透出。
+    private var glassBackdrop: some View {
+        LinearGradient(
+            colors: colorScheme == .dark
+                ? [
+                    Color(red: 0.10, green: 0.18, blue: 0.30),
+                    Color(red: 0.30, green: 0.42, blue: 0.55)
+                ]
+                : [
+                    Color(red: 0.25, green: 0.48, blue: 0.76),
+                    Color(red: 0.72, green: 0.84, blue: 0.94)
+                ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    private func miniPopover(accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(accent)
+                    .frame(width: 4, height: 4)
+                Text("MyToken")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(palette.ink.color)
+                Spacer(minLength: 0)
+                Capsule()
+                    .fill(palette.pill.color)
+                    .frame(width: 16, height: 5)
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 6)
+
+            Spacer(minLength: 0)
+
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(CompactPopoverPalette.surface(.card, colorScheme))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(
+                            CompactPopoverPalette.cardStroke(colorScheme),
+                            lineWidth: 0.8
+                        )
+                }
+                .frame(height: 20)
+                .padding(.horizontal, 5)
+                .padding(.bottom, 5)
+        }
     }
 }
