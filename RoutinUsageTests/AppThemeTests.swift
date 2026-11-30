@@ -19,7 +19,7 @@ final class AppThemeTests: XCTestCase {
         return Context(suiteName: suiteName, defaults: defaults)
     }
 
-    func test全新设置使用默认主题聚焦环和票券装饰() throws {
+    func test全新设置使用默认配色聚焦环刻度条与纯色装饰() throws {
         let context = try makeContext()
         defer { context.cleanUp() }
 
@@ -27,9 +27,76 @@ final class AppThemeTests: XCTestCase {
 
         XCTAssertEqual(settings.appTheme, .standard)
         XCTAssertEqual(settings.ringStyle, .focus)
+        XCTAssertEqual(settings.headerDecoration, .none)
+        XCTAssertEqual(settings.progressStyle, .segment)
+        XCTAssertEqual(settings.appearance, .system)
+        XCTAssertEqual(
+            context.defaults.string(forKey: "headerDecoration"),
+            AppDecoration.none.rawValue
+        )
+        XCTAssertEqual(
+            context.defaults.string(forKey: "progressStyle"),
+            AppProgressStyle.segment.rawValue
+        )
+    }
+
+    func test旧用户缺少主题新键时保持线条与票券旧外观() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        // 旧版本写过的偏好键：视为升级用户。
+        context.defaults.set(5, forKey: "refreshMinutes")
+
+        let settings = AppSettings(defaults: context.defaults)
+
         XCTAssertEqual(settings.headerDecoration, .guilloche)
         XCTAssertEqual(settings.progressStyle, .line)
-        XCTAssertEqual(settings.appearance, .system)
+        XCTAssertEqual(
+            context.defaults.string(forKey: "headerDecoration"),
+            AppDecoration.guilloche.rawValue
+        )
+        XCTAssertEqual(
+            context.defaults.string(forKey: "progressStyle"),
+            AppProgressStyle.line.rawValue
+        )
+    }
+
+    func test仅有卡片密度键的旧用户也按升级处理() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        context.defaults.set(UsageCardDensity.compact.rawValue, forKey: "usageCardDensity")
+
+        let settings = AppSettings(defaults: context.defaults)
+
+        XCTAssertEqual(settings.headerDecoration, .guilloche)
+        XCTAssertEqual(settings.progressStyle, .line)
+    }
+
+    func test已有用户保存的主题选择不被新默认值覆盖() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        context.defaults.set(5, forKey: "refreshMinutes")
+        context.defaults.set(AppDecoration.aurora.rawValue, forKey: "headerDecoration")
+        context.defaults.set(AppProgressStyle.segment.rawValue, forKey: "progressStyle")
+
+        let settings = AppSettings(defaults: context.defaults)
+
+        XCTAssertEqual(settings.headerDecoration, .aurora)
+        XCTAssertEqual(settings.progressStyle, .segment)
+    }
+
+    func test新安装默认值在之后写入旧版偏好时仍保持() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let settings = AppSettings(defaults: context.defaults)
+        XCTAssertEqual(settings.headerDecoration, .none)
+        XCTAssertEqual(settings.progressStyle, .segment)
+
+        // 用户随后添加凭证或排序，旧版偏好键出现；已持久化的新默认值不应回退。
+        context.defaults.set(5, forKey: "refreshMinutes")
+        let reloaded = AppSettings(defaults: context.defaults)
+
+        XCTAssertEqual(reloaded.headerDecoration, .none)
+        XCTAssertEqual(reloaded.progressStyle, .segment)
     }
 
     func test主题环样式和装饰可持久化并重新载入() throws {
@@ -77,8 +144,8 @@ final class AppThemeTests: XCTestCase {
 
         XCTAssertEqual(settings.appTheme, .standard)
         XCTAssertEqual(settings.ringStyle, .focus)
-        XCTAssertEqual(settings.headerDecoration, .guilloche)
-        XCTAssertEqual(settings.progressStyle, .line)
+        XCTAssertEqual(settings.headerDecoration, .none)
+        XCTAssertEqual(settings.progressStyle, .segment)
     }
 
     func test主题设置可备份往返() throws {

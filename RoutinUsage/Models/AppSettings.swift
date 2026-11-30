@@ -294,6 +294,15 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
+        // 旧版本已经写入过偏好键即为升级用户；空域视为全新安装。
+        // 主题新默认值只作用于全新安装，升级用户缺省时保持旧外观。
+        let hasLegacySettings = defaults.object(forKey: Keys.refreshMinutes) != nil
+            || defaults.object(forKey: Keys.usageCardDensity) != nil
+            || defaults.object(forKey: Self.displayOrderKey) != nil
+            || defaults.object(forKey: Keys.selectedCredentialIDs) != nil
+            || defaults.object(forKey: Keys.availableCredentialIDs) != nil
+            || defaults.object(forKey: Self.credentialUsagePreferencesKey) != nil
+
         let storedRefreshMinutes = defaults.object(forKey: Keys.refreshMinutes) as? Int
         if let storedRefreshMinutes,
            Self.refreshMinutesRange.contains(storedRefreshMinutes) {
@@ -361,11 +370,6 @@ final class AppSettings {
             .flatMap({ UsageCardDensity(rawValue: $0) }) {
             usageCardDensity = storedDensity
         } else {
-            let hasLegacySettings = defaults.object(forKey: Keys.refreshMinutes) != nil
-                || defaults.object(forKey: Self.displayOrderKey) != nil
-                || defaults.object(forKey: Keys.selectedCredentialIDs) != nil
-                || defaults.object(forKey: Keys.availableCredentialIDs) != nil
-                || defaults.object(forKey: Self.credentialUsagePreferencesKey) != nil
             let initialDensity: UsageCardDensity = hasLegacySettings ? .full : .compact
             defaults.set(initialDensity.rawValue, forKey: Keys.usageCardDensity)
             usageCardDensity = initialDensity
@@ -378,10 +382,28 @@ final class AppSettings {
             .flatMap(AppThemeFamily.init(rawValue:)) ?? .standard
         ringStyle = defaults.string(forKey: Keys.ringStyle)
             .flatMap(AppRingStyle.init(rawValue:)) ?? .focus
-        headerDecoration = defaults.string(forKey: Keys.headerDecoration)
-            .flatMap(AppDecoration.init(rawValue:)) ?? .guilloche
-        progressStyle = defaults.string(forKey: Keys.progressStyle)
-            .flatMap(AppProgressStyle.init(rawValue:)) ?? .line
+
+        if let storedDecoration = defaults.string(forKey: Keys.headerDecoration)
+            .flatMap(AppDecoration.init(rawValue:)) {
+            headerDecoration = storedDecoration
+        } else {
+            let initialDecoration: AppDecoration = hasLegacySettings ? .guilloche : .none
+            headerDecoration = initialDecoration
+            if defaults.object(forKey: Keys.headerDecoration) == nil {
+                defaults.set(initialDecoration.rawValue, forKey: Keys.headerDecoration)
+            }
+        }
+
+        if let storedProgress = defaults.string(forKey: Keys.progressStyle)
+            .flatMap(AppProgressStyle.init(rawValue:)) {
+            progressStyle = storedProgress
+        } else {
+            let initialProgress: AppProgressStyle = hasLegacySettings ? .line : .segment
+            progressStyle = initialProgress
+            if defaults.object(forKey: Keys.progressStyle) == nil {
+                defaults.set(initialProgress.rawValue, forKey: Keys.progressStyle)
+            }
+        }
 
         syncUpdateMirrorBase()
     }
