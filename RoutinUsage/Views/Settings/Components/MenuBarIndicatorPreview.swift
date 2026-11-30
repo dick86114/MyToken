@@ -6,14 +6,12 @@ struct MenuBarIndicatorPreview: View, Equatable {
     let descriptor: ProviderDescriptor
     let metric: NormalizedUsageMetric?
     let style: MenuBarIndicatorStyle
-    let colorRules: MenuBarColorRules
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.state == rhs.state
             && lhs.descriptor == rhs.descriptor
             && lhs.metric == rhs.metric
             && lhs.style == rhs.style
-            && lhs.colorRules == rhs.colorRules
     }
 
     var body: some View {
@@ -23,10 +21,7 @@ struct MenuBarIndicatorPreview: View, Equatable {
             metric: metric,
             style: style
         )
-        let image = MenuBarMultiUsageIcon.image(
-            indicators: [indicator],
-            colorRules: colorRules
-        )
+        let image = MenuBarMultiUsageIcon.image(indicators: [indicator])
 
         Image(nsImage: image)
             .interpolation(.high)

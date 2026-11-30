@@ -189,7 +189,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private func observeEnvironment() {
         withObservationTracking {
             _ = environment.settings.menuBarStyle
-            _ = environment.settings.menuBarColorRules
             _ = environment.settings.refreshMinutes
             _ = environment.settings.notificationsEnabled
             _ = environment.settings.displayOrder
@@ -257,10 +256,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 beginIndicatorStyleTransition(on: button)
             }
             button.title = ""
-            button.image = MenuBarMultiUsageIcon.image(
-                indicators: selectedIndicators,
-                colorRules: environment.settings.menuBarColorRules
-            )
+            button.image = MenuBarMultiUsageIcon.image(indicators: selectedIndicators)
             button.imagePosition = .imageOnly
             button.imageScaling = .scaleProportionallyDown
             let hoverSummary = MenuBarIndicatorModel.hoverSummary(for: selectedIndicators)

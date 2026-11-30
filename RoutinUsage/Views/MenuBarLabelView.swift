@@ -1,7 +1,8 @@
 import AppKit
 import CoreText
 
-private func resolvedMenuBarForegroundColor(for appearance: NSAppearance) -> NSColor {
+/// 菜单栏图标统一使用的系统模板色：深色菜单栏为白，浅色菜单栏为黑。
+func resolvedMenuBarForegroundColor(for appearance: NSAppearance) -> NSColor {
     appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         ? .white
         : .black
@@ -214,10 +215,7 @@ enum MenuBarMultiUsageIcon {
             + gap * CGFloat(max(0, displayedCount - 1))
     }
 
-    static func image(
-        indicators: [MenuBarIndicatorModel],
-        colorRules: MenuBarColorRules = .standard
-    ) -> NSImage {
+    static func image(indicators: [MenuBarIndicatorModel]) -> NSImage {
         let displayedIndicators = Array(indicators.prefix(maximumCount))
         let imageSize = NSSize(
             width: imageWidth(for: displayedIndicators),
@@ -234,7 +232,6 @@ enum MenuBarMultiUsageIcon {
                 let width = unitWidth(for: indicator)
                 draw(
                     indicator: indicator,
-                    colorRules: colorRules,
                     foregroundColor: foregroundColor,
                     in: NSRect(
                         x: cursor,
@@ -250,7 +247,8 @@ enum MenuBarMultiUsageIcon {
             }
             return true
         }
-        // 模板图会丢弃风险色；保留颜色，同时让黑白前景随绘制外观变化。
+        // 不交给模板染色：macOS 15 上延迟绘制更稳定，且同一状态项能按每块屏幕的
+        // 菜单栏外观分别解析黑白前景。所有元素都只使用该前景色，保持单色。
         image.isTemplate = false
         return image
     }
@@ -305,7 +303,6 @@ enum MenuBarMultiUsageIcon {
 
     private static func draw(
         indicator: MenuBarIndicatorModel,
-        colorRules: MenuBarColorRules,
         foregroundColor: NSColor,
         in rect: NSRect
     ) {
@@ -315,11 +312,6 @@ enum MenuBarMultiUsageIcon {
                 drawStackedValue(
                     indicator: indicator,
                     valueText: stackedPercentText(percent),
-                    valueColor: stackedValueColor(
-                        for: indicator,
-                        foregroundColor: foregroundColor,
-                        rules: colorRules
-                    ),
                     foregroundColor: foregroundColor,
                     in: rect
                 )
@@ -328,7 +320,6 @@ enum MenuBarMultiUsageIcon {
                 drawStackedValue(
                     indicator: indicator,
                     valueText: indicator.balanceCurrencyText ?? text,
-                    valueColor: foregroundColor,
                     foregroundColor: foregroundColor,
                     in: rect
                 )
@@ -348,8 +339,6 @@ enum MenuBarMultiUsageIcon {
         case let .progress(percent):
             drawProgress(
                 percent: percent,
-                indicator: indicator,
-                colorRules: colorRules,
                 foregroundColor: foregroundColor,
                 in: rect
             )
@@ -397,7 +386,6 @@ enum MenuBarMultiUsageIcon {
     private static func drawStackedValue(
         indicator: MenuBarIndicatorModel,
         valueText: String,
-        valueColor: NSColor,
         foregroundColor: NSColor,
         in rect: NSRect
     ) {
@@ -424,29 +412,10 @@ enum MenuBarMultiUsageIcon {
             text: valueText,
             font: valueFont,
             tracking: stackedTracking,
-            color: valueColor,
+            color: foregroundColor,
             baselineY: valueBaseline,
             in: rect
         )
-    }
-
-    /// 上下样式的百分比沿用进度条的风险色；正常区间仍保持菜单栏前景色。
-    static func stackedValueColor(
-        for indicator: MenuBarIndicatorModel,
-        foregroundColor: NSColor,
-        rules: MenuBarColorRules
-    ) -> NSColor {
-        guard let percent = indicator.percent else {
-            return foregroundColor
-        }
-        switch MenuBarUsageRisk.level(for: percent, rules: rules) {
-        case .normal:
-            return foregroundColor
-        case .warning:
-            return rules.color(for: .warning)
-        case .critical:
-            return rules.color(for: .critical)
-        }
     }
 
     static func stackedPercentText(_ percent: Double) -> String {
@@ -488,28 +457,6 @@ enum MenuBarMultiUsageIcon {
         )
         CTLineDraw(line, context)
         context.restoreGState()
-    }
-
-    private static func progressColor(
-        for indicator: MenuBarIndicatorModel,
-        rules: MenuBarColorRules
-    ) -> NSColor {
-        if let percent = indicator.percent {
-            return rules.color(for: MenuBarUsageRisk.level(for: percent, rules: rules))
-        }
-
-        switch indicator.healthState {
-        case .normal:
-            return rules.color(for: .normal)
-        case .warning:
-            return rules.color(for: .warning)
-        case .critical, .unavailable:
-            return rules.color(for: .critical)
-        case .stale:
-            return rules.color(for: .warning)
-        case .unknown:
-            return rules.color(for: .normal)
-        }
     }
 }
 
@@ -636,8 +583,6 @@ extension MenuBarMultiUsageIcon {
     }
     private static func drawProgress(
         percent: Double,
-        indicator: MenuBarIndicatorModel,
-        colorRules: MenuBarColorRules,
         foregroundColor: NSColor,
         in rect: NSRect
     ) {
@@ -660,7 +605,7 @@ extension MenuBarMultiUsageIcon {
         let fillHeight = innerRect.height
             * CGFloat(min(max(percent, 0), 100)) / 100
         if fillHeight > 0 {
-            progressColor(for: indicator, rules: colorRules).setFill()
+            foregroundColor.setFill()
             let fillRect = NSRect(
                 x: innerRect.minX,
                 y: innerRect.minY,
@@ -714,25 +659,6 @@ extension MenuBarMultiUsageIcon {
             .font: font,
             .foregroundColor: color
         ]
-    }
-
-    static func highContrastTextColor(for fill: NSColor) -> NSColor {
-        guard let srgb = fill.usingColorSpace(.sRGB) else {
-            return .white
-        }
-
-        func linearized(_ component: CGFloat) -> CGFloat {
-            component <= 0.04045
-                ? component / 12.92
-                : pow((component + 0.055) / 1.055, 2.4)
-        }
-
-        let luminance = 0.2126 * linearized(srgb.redComponent)
-            + 0.7152 * linearized(srgb.greenComponent)
-            + 0.0722 * linearized(srgb.blueComponent)
-        let contrastWithBlack = (luminance + 0.05) / 0.05
-        let contrastWithWhite = 1.05 / (luminance + 0.05)
-        return contrastWithBlack >= contrastWithWhite ? .black : .white
     }
 
 }

@@ -14,11 +14,11 @@ final class StatusBarBalanceAppearanceTests: XCTestCase {
             content: .balance("99")
         )
         let darkBitmap = try renderedBitmap(
-            MenuBarMultiUsageIcon.image(indicators: [indicator], colorRules: rules),
+            MenuBarMultiUsageIcon.image(indicators: [indicator]),
             appearance: try XCTUnwrap(NSAppearance(named: .darkAqua))
         )
         let lightBitmap = try renderedBitmap(
-            MenuBarMultiUsageIcon.image(indicators: [indicator], colorRules: rules),
+            MenuBarMultiUsageIcon.image(indicators: [indicator]),
             appearance: try XCTUnwrap(NSAppearance(named: .aqua))
         )
         let circleCenter = circleCenterInBitmap(darkBitmap)
@@ -76,11 +76,9 @@ final class StatusBarBalanceAppearanceTests: XCTestCase {
         let balanceStart = try XCTUnwrap(
             source.range(of: "private static func drawBalance(")
         )
-        let balanceEnd = try XCTUnwrap(
-            source.range(of: "static func highContrastTextColor")
-        )
+        let balanceEnd = source.endIndex
         let progress = source[progressStart.lowerBound..<balanceStart.lowerBound]
-        let balance = source[balanceStart.lowerBound..<balanceEnd.lowerBound]
+        let balance = source[balanceStart.lowerBound..<balanceEnd]
 
         XCTAssertTrue(progress.contains("foregroundColor.setStroke()"))
         XCTAssertTrue(balance.contains("foregroundColor.setStroke()"))

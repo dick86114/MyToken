@@ -126,7 +126,7 @@ struct MenuBarManagementView: View {
                 usageCardPreview
                 colorRulesSection
 
-                Text("同步用于菜单栏与用量卡片")
+                Text("颜色与阈值仅用于用量卡片和弹窗进度，菜单栏统一随系统模板色")
                     .font(SettingsTypography.caption)
                     .foregroundStyle(.tertiary)
             }
@@ -229,8 +229,7 @@ struct MenuBarManagementView: View {
                             state: state,
                             descriptor: descriptor,
                             metric: menuBarMetric(for: state),
-                            style: menuBarStyle(for: state),
-                            colorRules: environment.settings.menuBarColorRules
+                            style: menuBarStyle(for: state)
                         )
                         .equatable()
                     }
@@ -344,8 +343,7 @@ struct MenuBarManagementView: View {
                     state: state,
                     descriptor: descriptor,
                     metric: menuBarMetric(for: state),
-                    style: menuBarStyle(for: state),
-                    colorRules: environment.settings.menuBarColorRules
+                    style: menuBarStyle(for: state)
                 )
                 .equatable()
                 .frame(width: 44, height: 26)

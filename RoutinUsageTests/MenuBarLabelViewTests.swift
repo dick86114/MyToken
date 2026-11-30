@@ -62,63 +62,140 @@ final class MenuBarLabelViewTests: XCTestCase {
         XCTAssertFalse(MenuBarMultiUsageIcon.image(indicators: []).isTemplate)
     }
 
-    func test上下样式的百分比在提醒区间沿用告警颜色() {
-        let rules = MenuBarColorRules.standard
-        let foreground = NSColor.black
-        let normal = MenuBarIndicatorModel(
-            shortCode: "GLM",
-            percent: 50,
-            healthState: .normal,
-            accessibilityLabel: ""
+    func test菜单栏前景色随菜单栏明暗映射黑白模板色() throws {
+        XCTAssertEqual(
+            resolvedMenuBarForegroundColor(
+                for: try XCTUnwrap(NSAppearance(named: .darkAqua))
+            ).usingColorSpace(.sRGB),
+            NSColor.white.usingColorSpace(.sRGB)
         )
-        let warning = MenuBarIndicatorModel(
-            shortCode: "GLM",
-            percent: 85,
-            healthState: .warning,
-            accessibilityLabel: ""
+        XCTAssertEqual(
+            resolvedMenuBarForegroundColor(
+                for: try XCTUnwrap(NSAppearance(named: .aqua))
+            ).usingColorSpace(.sRGB),
+            NSColor.black.usingColorSpace(.sRGB)
         )
-        let critical = MenuBarIndicatorModel(
+    }
+
+    func test上下样式的告警百分比仍使用模板前景色() throws {
+        let indicator = MenuBarIndicatorModel(
             shortCode: "GLM",
             percent: 96,
             healthState: .critical,
-            accessibilityLabel: ""
-        )
-        let balance = MenuBarIndicatorModel(
-            shortCode: "DS",
-            percent: nil,
-            healthState: .warning,
             accessibilityLabel: "",
-            content: .balance("10")
+            style: .stacked
+        )
+        let image = MenuBarMultiUsageIcon.image(indicators: [indicator])
+        let darkBitmap = try renderedBitmap(
+            image,
+            appearance: try XCTUnwrap(NSAppearance(named: .darkAqua))
+        )
+        let lightBitmap = try renderedBitmap(
+            image,
+            appearance: try XCTUnwrap(NSAppearance(named: .aqua))
         )
 
         XCTAssertTrue(
-            MenuBarMultiUsageIcon.stackedValueColor(
-                for: normal,
-                foregroundColor: foreground,
-                rules: rules
-            ).isEqual(foreground)
+            try hasOpaquePixel(in: darkBitmap) { color in
+                color.redComponent > 0.8
+                    && color.greenComponent > 0.8
+                    && color.blueComponent > 0.8
+            }
         )
         XCTAssertTrue(
-            MenuBarMultiUsageIcon.stackedValueColor(
-                for: warning,
-                foregroundColor: foreground,
-                rules: rules
-            ).isEqual(rules.warningColor.nsColor)
+            try hasOpaquePixel(in: lightBitmap) { color in
+                color.redComponent < 0.2
+                    && color.greenComponent < 0.2
+                    && color.blueComponent < 0.2
+            }
         )
-        XCTAssertTrue(
-            MenuBarMultiUsageIcon.stackedValueColor(
-                for: critical,
-                foregroundColor: foreground,
-                rules: rules
-            ).isEqual(rules.criticalColor.nsColor)
-        )
-        XCTAssertTrue(
-            MenuBarMultiUsageIcon.stackedValueColor(
-                for: balance,
-                foregroundColor: foreground,
-                rules: rules
-            ).isEqual(foreground)
-        )
+        for bitmap in [darkBitmap, lightBitmap] {
+            for x in 0..<bitmap.pixelsWide {
+                for y in 0..<bitmap.pixelsHigh {
+                    guard
+                        let color = bitmap.colorAt(x: x, y: y)?
+                            .usingColorSpace(.sRGB),
+                        color.alphaComponent > 0.05
+                    else { continue }
+                    XCTAssertEqual(
+                        color.redComponent,
+                        color.greenComponent,
+                        accuracy: 0.02
+                    )
+                    XCTAssertEqual(
+                        color.greenComponent,
+                        color.blueComponent,
+                        accuracy: 0.02
+                    )
+                }
+            }
+        }
+    }
+
+    private func renderedBitmap(
+        _ image: NSImage,
+        appearance: NSAppearance
+    ) throws -> NSBitmapImageRep {
+        var result: NSBitmapImageRep?
+        var renderError: Error?
+        appearance.performAsCurrentDrawingAppearance {
+            do {
+                let pixelScale = 2
+                let bitmap = try XCTUnwrap(
+                    NSBitmapImageRep(
+                        bitmapDataPlanes: nil,
+                        pixelsWide: Int(image.size.width) * pixelScale,
+                        pixelsHigh: Int(image.size.height) * pixelScale,
+                        bitsPerSample: 8,
+                        samplesPerPixel: 4,
+                        hasAlpha: true,
+                        isPlanar: false,
+                        colorSpaceName: .calibratedRGB,
+                        bytesPerRow: 0,
+                        bitsPerPixel: 0
+                    )
+                )
+                bitmap.size = image.size
+                let context = try XCTUnwrap(
+                    NSGraphicsContext(bitmapImageRep: bitmap)
+                )
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                image.draw(
+                    in: NSRect(origin: .zero, size: image.size),
+                    from: NSRect(origin: .zero, size: image.size),
+                    operation: .sourceOver,
+                    fraction: 1
+                )
+                NSGraphicsContext.restoreGraphicsState()
+                result = bitmap
+            } catch {
+                renderError = error
+            }
+        }
+        if let renderError {
+            throw renderError
+        }
+        return try XCTUnwrap(result)
+    }
+
+    private func hasOpaquePixel(
+        in bitmap: NSBitmapImageRep,
+        matching predicate: (NSColor) -> Bool
+    ) throws -> Bool {
+        for x in 0..<bitmap.pixelsWide {
+            for y in 0..<bitmap.pixelsHigh {
+                guard
+                    let color = bitmap.colorAt(x: x, y: y)?
+                        .usingColorSpace(.sRGB),
+                    color.alphaComponent > 0.8
+                else { continue }
+                if predicate(color) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     func test状态和无数据指标使用独立内容类型() throws {
