@@ -385,6 +385,10 @@ enum PopoverMaterialRenderer {
 enum PopoverGlassStyle {
     /// 圆角折光的基础圆角（点）。
     static let cornerRadius: CGFloat = 17
+    /// 折射带宽度（点）。
+    static let edgeWidth: CGFloat = 19
+    /// 折射位移相对圆角的比例。
+    static let refractionScale: Double = 0.9
 
     static func tint(offsetFromTop: Double, height: Double, dark: Bool) -> Double {
         let headerVeil = exp(-pow(offsetFromTop / 76, 2))
@@ -393,6 +397,11 @@ enum PopoverGlassStyle {
             0.83,
             0.35 + 0.33 * headerVeil + 0.36 * footerVeil + (dark ? 0.08 : 0)
         )
+    }
+
+    /// 距离场 rim 处的折射位移（设备像素）。
+    static func refractionOffset(rim: Double, scale: CGFloat) -> Double {
+        refractionScale * Double(cornerRadius) * Double(scale) * pow(rim, 2.12)
     }
 
     /// 系统「降低透明度」时玻璃退回近乎纯色的 wash。

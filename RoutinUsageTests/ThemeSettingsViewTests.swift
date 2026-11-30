@@ -113,9 +113,15 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(renderer.contains("min(max(scale, 1), 2)"))
     }
 
-    func test材质背景缓存并异步生成且玻璃使用系统模糊() throws {
+    func test材质背景缓存并异步生成且玻璃读取桌面壁纸() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "PopoverMaterialBackground.swift"
+        ])
+        let glassRenderer = try TestSourceReader.read([
+            "RoutinUsage", "Views", "PopoverGlassWallpaperRenderer.swift"
+        ])
+        let probe = try TestSourceReader.read([
+            "RoutinUsage", "Views", "PopoverGlassDesktopProbe.swift"
         ])
 
         XCTAssertTrue(source.contains("final class PopoverMaterialImageCache"))
@@ -125,8 +131,25 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(source.contains("Task.detached(priority: .userInitiated)"))
         XCTAssertTrue(source.contains("NSVisualEffectView()"))
         XCTAssertTrue(source.contains("view.blendingMode = .behindWindow"))
+        XCTAssertTrue(source.contains("view.material = .selection"))
         XCTAssertTrue(source.contains("accessibilityReduceTransparency"))
         XCTAssertTrue(source.contains("PopoverGlassStyle.tint("))
+        XCTAssertTrue(source.contains("PopoverGlassWindowProbe"))
+        XCTAssertTrue(source.contains("desktopImageURL(for: screen)"))
+        XCTAssertTrue(source.contains("PopoverGlassDesktopProbe.isDesktopVisible"))
+        XCTAssertTrue(source.contains("PopoverGlassEdgeOverlay"))
+
+        XCTAssertTrue(glassRenderer.contains("final class PopoverGlassImageCache"))
+        XCTAssertFalse(glassRenderer.contains("desktopImageURL"))
+        XCTAssertTrue(glassRenderer.contains("CIGaussianBlur"))
+        XCTAssertTrue(glassRenderer.contains("wallpaperCropRect"))
+        XCTAssertTrue(glassRenderer.contains("PopoverGlassStyle.refractionOffset"))
+        XCTAssertTrue(glassRenderer.contains("min(max(scale, 1), 2)"))
+        XCTAssertTrue(glassRenderer.contains("DispatchQueue.concurrentPerform"))
+
+        XCTAssertTrue(probe.contains("CGWindowListCopyWindowInfo"))
+        XCTAssertTrue(probe.contains("excludeDesktopElements"))
+        XCTAssertTrue(probe.contains("layer == 0"))
     }
 
     func test主题选择立即写入独立全局偏好() throws {

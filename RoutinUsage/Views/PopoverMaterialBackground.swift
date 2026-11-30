@@ -71,6 +71,7 @@ struct PopoverMaterialFill: View {
         case .glass:
             PopoverGlassSurface(
                 palette: palette,
+                family: family,
                 dark: colorScheme == .dark,
                 backdrop: reduceTransparency ? .none : glassBackdrop,
                 reduceTransparency: reduceTransparency
@@ -144,34 +145,120 @@ private struct PopoverMaterialTextureView: View {
 
 private struct PopoverGlassSurface: View {
     let palette: AppThemePalette
+    let family: AppThemeFamily
     let dark: Bool
     let backdrop: PopoverGlassBackdrop
     let reduceTransparency: Bool
 
+    @Environment(\.displayScale) private var displayScale
+    @State private var context: PopoverGlassScreenContext?
+    @State private var rendered: RenderedGlass?
+
+    private struct RenderedGlass {
+        let key: PopoverGlassWallpaperKey
+        let image: NSImage
+    }
+
     var body: some View {
         GeometryReader { geometry in
-            let height = max(1, geometry.size.height)
+            let size = geometry.size
             if reduceTransparency {
-                // 降低透明度：去掉 blur，用近乎不透明的 wash 保证可读性。
+                // 降低透明度：去掉壁纸与 blur，用近乎不透明的 wash 保证可读性。
                 palette.wash.verticalGradient
                     .opacity(PopoverGlassStyle.reduceTransparencyOpacity)
+            } else if backdrop == .system {
+                wallpaperGlass(size: size)
             } else {
-                ZStack {
-                    if backdrop == .system {
-                        PopoverVisualEffectBackground()
-                    }
-                    PopoverGlassWash(palette: palette, dark: dark, height: height)
-                    PopoverGlassRim(dark: dark)
+                simulatedGlass(size: size)
+            }
+        }
+    }
+
+    /// 设置页缩略图/实时预览：透出调用方底板，用同一套 tint 与折光。
+    private func simulatedGlass(size: CGSize) -> some View {
+        ZStack {
+            PopoverGlassWash(palette: palette, dark: dark, height: max(1, size.height))
+            PopoverGlassRim(dark: dark)
+            PopoverGlassEdgeOverlay(dark: dark)
+        }
+    }
+
+    /// 弹窗：取当前桌面壁纸在弹窗位置的画面，按设计稿做轻模糊、染色与圆角折射。
+    @ViewBuilder
+    private func wallpaperGlass(size: CGSize) -> some View {
+        let scale = min(max(context?.backingScale ?? displayScale, 1), 2)
+        let key = context.map {
+            PopoverGlassWallpaperKey(
+                context: $0,
+                pointSize: size,
+                scale: scale,
+                family: family,
+                dark: dark
+            )
+        }
+        let cached = key.flatMap { PopoverGlassImageCache.shared.image(for: $0) }
+        let image = cached ?? (rendered?.key == key ? rendered?.image : nil)
+
+        ZStack {
+            if image == nil {
+                // 壁纸未就绪、读不到或背后不是桌面时的通透兜底。
+                PopoverFallbackGlassMaterial(palette: palette, dark: dark)
+            }
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: size.width, height: size.height)
+            }
+            PopoverGlassEdgeOverlay(dark: dark)
+        }
+        .background {
+            PopoverGlassWindowProbe { newContext in
+                if newContext != context {
+                    context = newContext
                 }
+            }
+        }
+        .task(id: key) {
+            guard let key, let context, context.wallpaperURL != nil else { return }
+            guard cached == nil else { return }
+            rendered = nil
+            guard PopoverGlassDesktopProbe.isDesktopVisible(
+                behind: context.contentFrame
+            ) else {
+                return
+            }
+            let generated = await Task.detached(priority: .userInitiated) {
+                PopoverGlassWallpaperRenderer.makeImage(for: key, palette: palette)
+            }.value
+            guard let generated, !Task.isCancelled else { return }
+            let image = NSImage(cgImage: generated, size: size)
+            PopoverGlassImageCache.shared.store(image, for: key)
+            rendered = RenderedGlass(key: key, image: image)
+        }
+    }
+}
+
+/// 系统材质兜底：比 underWindowBackground 更通透的一档，再叠同样的 tint 与折光。
+private struct PopoverFallbackGlassMaterial: View {
+    let palette: AppThemePalette
+    let dark: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                PopoverTransparentVisualEffectBackground()
+                PopoverGlassWash(palette: palette, dark: dark, height: max(1, geometry.size.height))
+                PopoverGlassRim(dark: dark)
             }
         }
     }
 }
 
-private struct PopoverVisualEffectBackground: NSViewRepresentable {
+private struct PopoverTransparentVisualEffectBackground: NSViewRepresentable {
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = .underWindowBackground
+        view.material = .selection
         view.blendingMode = .behindWindow
         view.state = .active
         view.isEmphasized = false
@@ -179,6 +266,165 @@ private struct PopoverVisualEffectBackground: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+}
+
+/// 读取弹窗窗口的屏幕位置、缩放与壁纸 URL；窗口移动/换屏/换壁纸时重新上报。
+private struct PopoverGlassWindowProbe: NSViewRepresentable {
+    let onChange: (PopoverGlassScreenContext?) -> Void
+
+    func makeNSView(context: Context) -> PopoverGlassProbeView {
+        let view = PopoverGlassProbeView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ nsView: PopoverGlassProbeView, context: Context) {
+        nsView.onChange = onChange
+        nsView.scheduleRefresh(after: 0)
+    }
+
+    static func dismantleNSView(_ nsView: PopoverGlassProbeView, coordinator: ()) {
+        nsView.stop()
+    }
+}
+
+private final class PopoverGlassProbeView: NSView {
+    var onChange: ((PopoverGlassScreenContext?) -> Void)?
+    private var observers: [NSObjectProtocol] = []
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        installObservers()
+        // 弹窗在内容创建后才移动到最终位置，补几次读取即可，不做逐帧轮询。
+        scheduleRefresh(after: 0)
+        scheduleRefresh(after: 0.12)
+        scheduleRefresh(after: 0.35)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        scheduleRefresh(after: 0)
+    }
+
+    func scheduleRefresh(after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.refresh()
+        }
+    }
+
+    func stop() {
+        removeObservers()
+        onChange = nil
+    }
+
+    private func installObservers() {
+        removeObservers()
+        guard let window else { return }
+        let center = NotificationCenter.default
+        for name in [
+            NSWindow.didMoveNotification,
+            NSWindow.didResizeNotification,
+            NSWindow.didChangeScreenNotification
+        ] {
+            observers.append(
+                center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    self?.scheduleRefresh(after: 0)
+                }
+            )
+        }
+        observers.append(
+            center.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.scheduleRefresh(after: 0.1)
+            }
+        )
+    }
+
+    private func removeObservers() {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        observers.removeAll()
+    }
+
+    private func refresh() {
+        guard let window,
+              let screen = window.screen,
+              let content = window.contentView
+        else {
+            onChange?(nil)
+            return
+        }
+
+        let contentFrame = window.convertToScreen(
+            content.convert(content.bounds, to: nil)
+        )
+        let wallpaperURL = NSWorkspace.shared.desktopImageURL(for: screen)
+        var modified: TimeInterval = 0
+        if let wallpaperURL,
+           let values = try? wallpaperURL.resourceValues(
+               forKeys: [.contentModificationDateKey]
+           ),
+           let date = values.contentModificationDate {
+            modified = date.timeIntervalSince1970
+        }
+
+        onChange?(
+            PopoverGlassScreenContext(
+                screenFrame: screen.frame,
+                contentFrame: contentFrame,
+                backingScale: window.backingScaleFactor,
+                wallpaperURL: wallpaperURL,
+                wallpaperModified: modified
+            )
+        )
+    }
+}
+
+/// 设计稿 `.glass-surface::after` 的 1px 内描边与顶部内高光、底部内暗边。
+private struct PopoverGlassEdgeOverlay: View {
+    let dark: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            let radius = min(
+                PopoverVisualPolicy.cornerRadius(for: .outer),
+                min(geometry.size.width, geometry.size.height) / 2
+            )
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+            ZStack {
+                shape.strokeBorder(
+                    Color.white.opacity(dark ? 0.30 : 0.27),
+                    lineWidth: 1
+                )
+
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(Color.white.opacity(dark ? 0.33 : 0.50))
+                        .frame(height: 1)
+
+                    Spacer(minLength: 0)
+
+                    Rectangle()
+                        .fill(
+                            dark
+                                ? ThemeColor(0x13253E).color.opacity(0.40)
+                                : ThemeColor(0x283E56).color.opacity(0.14)
+                        )
+                        .frame(height: 1)
+                }
+            }
+            .clipShape(shape)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 /// 按设计稿 tint 公式逐行混合 wash：顶部/底部由 veil 抬高不透明度，中部更透。
