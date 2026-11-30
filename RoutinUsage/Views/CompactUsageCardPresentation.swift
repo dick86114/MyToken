@@ -137,6 +137,15 @@ enum CompactUsageCardPresentation {
             return subtitle(for: metric, now: now, timeZone: timeZone)
         }
 
+        // 百分比配额（limit 为 100）本身就是一段会重置的用量窗口，
+        // 和双窗口卡片一样用倒计时，不能把百分点当成剩余数量再写「到期」。
+        if isPercentageQuota(metric) {
+            guard metric.windowEnd != nil else {
+                return "重置时间未知"
+            }
+            return subtitle(for: metric, now: now, timeZone: timeZone)
+        }
+
         let remainingText = compactRemainingText(for: metric)
         guard let remainingText else {
             return subtitle(for: metric, now: now, timeZone: timeZone)
@@ -155,6 +164,17 @@ enum CompactUsageCardPresentation {
             ? "今天"
             : "MM/dd"
         return "剩余 \(remainingText) · \(formatter.string(from: windowEnd)) 到期"
+    }
+
+    /// 百分比型配额：limit 为 100 且已用量落在 0...100，remaining 实际是百分点。
+    /// 与 Android `formatRemaining` 使用同一判定，保证两端文案一致。
+    private static func isPercentageQuota(_ metric: NormalizedUsageMetric) -> Bool {
+        guard let limit = metric.limit, limit == 100,
+              let used = metric.used, used >= 0, used <= 100
+        else {
+            return false
+        }
+        return true
     }
 
     private static func compactRemainingText(for metric: NormalizedUsageMetric) -> String? {

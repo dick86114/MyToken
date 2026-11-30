@@ -258,4 +258,117 @@ final class GLMUsageProviderTests: XCTestCase {
         XCTAssertEqual(weekly.windowEnd, Date(timeIntervalSince1970: 1_894_060_800))
         XCTAssertEqual(snapshot.metrics.map(\.id), ["five-hour", "weekly", "model-calls"])
     }
+
+    func testV1单窗口配额在简洁卡片展示重置倒计时() async throws {
+        let now = Self.date("2026-11-30 12:00:00")
+        let resetAt = Self.date("2026-11-30 16:45:00")
+        let resetMilliseconds = Int64(resetAt.timeIntervalSince1970 * 1_000)
+        let snapshot = try await Self.makeSnapshot(
+            quota: #"{"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":71,"nextResetTime":\#(resetMilliseconds)}]}}"#,
+            now: now
+        )
+
+        let metrics = UsageCardDensityPolicy.orderedMetrics(
+            providerID: .glm,
+            metadata: [:],
+            metrics: snapshot.normalizedMetrics
+        )
+        let fiveHour = try XCTUnwrap(metrics.first)
+
+        XCTAssertEqual(metrics.map(\.id), ["five-hour"])
+        XCTAssertEqual(CompactUsageCardPresentation.arrangement(for: metrics), .horizontalGauges)
+        XCTAssertEqual(fiveHour.presentation, .progress)
+        XCTAssertEqual(fiveHour.unit, .token)
+        XCTAssertEqual(fiveHour.limit, 100)
+        XCTAssertEqual(fiveHour.used, 71)
+        XCTAssertEqual(fiveHour.remaining, 29)
+        XCTAssertEqual(fiveHour.windowEnd, resetAt)
+        XCTAssertEqual(
+            CompactUsageCardPresentation.singleMetricSubtitle(
+                for: fiveHour,
+                now: now,
+                timeZone: Self.zone
+            ),
+            "4 小时 45 分后重置"
+        )
+    }
+
+    func testV1配额缺少重置时间时提示重置时间未知() async throws {
+        let now = Self.date("2026-11-30 12:00:00")
+        let snapshot = try await Self.makeSnapshot(
+            quota: #"{"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":71}]}}"#,
+            now: now
+        )
+        let fiveHour = try XCTUnwrap(snapshot.normalizedMetrics.first { $0.id == "five-hour" })
+
+        XCTAssertNil(fiveHour.windowEnd)
+        XCTAssertEqual(
+            CompactUsageCardPresentation.singleMetricSubtitle(
+                for: fiveHour,
+                now: now,
+                timeZone: Self.zone
+            ),
+            "重置时间未知"
+        )
+    }
+
+    func testV2双窗口简洁卡片保持倒计时文案() async throws {
+        let now = Self.date("2026-11-30 12:00:00")
+        let fiveHourReset = Int64(Self.date("2026-11-30 16:45:00").timeIntervalSince1970 * 1_000)
+        let weeklyReset = Int64(Self.date("2026-12-06 12:00:00").timeIntervalSince1970 * 1_000)
+        let snapshot = try await Self.makeSnapshot(
+            quota: #"""
+            {"data":{"limits":[
+                {"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":71,"nextResetTime":\#(fiveHourReset)},
+                {"type":"TOKENS_LIMIT","unit":6,"number":1,"percentage":1,"nextResetTime":\#(weeklyReset)}
+            ]}}
+            """#,
+            now: now
+        )
+
+        let metrics = UsageCardDensityPolicy.orderedMetrics(
+            providerID: .glm,
+            metadata: [:],
+            metrics: snapshot.normalizedMetrics
+        )
+
+        XCTAssertEqual(metrics.map(\.id), ["five-hour", "weekly"])
+        XCTAssertEqual(CompactUsageCardPresentation.arrangement(for: metrics), .verticalGauges)
+        XCTAssertEqual(
+            CompactUsageCardPresentation.subtitle(for: metrics[0], now: now, timeZone: Self.zone),
+            "4 小时 45 分后重置"
+        )
+        XCTAssertEqual(
+            CompactUsageCardPresentation.subtitle(for: metrics[1], now: now, timeZone: Self.zone),
+            "6 天后重置"
+        )
+    }
+
+    private static let zone = TimeZone(secondsFromGMT: 8 * 3_600)!
+
+    private static func makeSnapshot(quota: String, now: Date) async throws -> UsageSnapshot {
+        let stub = URLProtocolStub.makeSession { request in
+            let path = request.url?.path ?? ""
+            let body = path.contains("quota/limit") ? quota : #"{"data":{}}"#
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: try XCTUnwrap(request.url),
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            return (response, Data(body.utf8))
+        }
+        let provider = GLMUsageProvider(session: stub.session, baseURL: URL(string: "https://glm.test")!)
+        let credential = ProviderCredential(providerID: .glm, kind: .apiKey, secret: "glm-token")
+        let fetched = try await provider.fetchUsage(credential, now: now)
+        return try XCTUnwrap(fetched)
+    }
+
+    private static func date(_ text: String) -> Date {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = zone
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return formatter.date(from: text)!
+    }
 }
