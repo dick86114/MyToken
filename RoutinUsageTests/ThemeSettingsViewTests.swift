@@ -1,4 +1,5 @@
 import XCTest
+@testable import RoutinUsage
 
 final class ThemeSettingsViewTests: XCTestCase {
     func test主题页使用mac设置页分组行布局() throws {
@@ -37,7 +38,7 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertFalse(source.contains("decorationColumns"))
     }
 
-    func test配色使用紧凑四列色圈网格() throws {
+    func test配色使用单行七列色圈网格() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "ThemeSettingsView.swift"
         ])
@@ -47,29 +48,40 @@ final class ThemeSettingsViewTests: XCTestCase {
         let grid = source[gridStart.lowerBound..<swatchStart.lowerBound]
         let swatch = source[swatchStart.lowerBound..<decorationStart.lowerBound]
 
-        XCTAssertTrue(grid.contains("count: 4"))
+        // 七套配色同处一行：列数跟随枚举，列宽等分铺满。
+        XCTAssertTrue(grid.contains("count: AppThemeFamily.allCases.count"))
         XCTAssertTrue(grid.contains("LazyVGrid(columns: columns"))
+        XCTAssertTrue(grid.contains(".frame(maxWidth: .infinity)"))
+        XCTAssertFalse(grid.contains("count: 4"))
         XCTAssertTrue(swatch.contains("Circle()"))
         XCTAssertTrue(swatch.contains(".stroke(selectionColor, lineWidth: 2)"))
         XCTAssertTrue(swatch.contains("selectionAccent(dark: dark)"))
         XCTAssertTrue(swatch.contains("frame(width: 28, height: 28)"))
+        XCTAssertTrue(swatch.contains("size: 11"))
         XCTAssertTrue(swatch.contains("isSelected ? .semibold : .medium"))
         XCTAssertFalse(swatch.contains("padding(.vertical, 10)"))
     }
 
-    func test材质使用两列缩略图网格且用同一渲染器实时绘制() throws {
+    func test材质使用单行五列缩略图且用同一渲染器实时绘制() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "ThemeSettingsView.swift"
         ])
-        let section = try XCTUnwrap(source.range(of: "private var decorationSection"))
-        let body = String(source[section.lowerBound...].prefix(1400))
+        let sectionStart = try XCTUnwrap(source.range(of: "private var decorationSection"))
+        let sectionEnd = try XCTUnwrap(
+            source.range(of: "// MARK: - 配色", range: sectionStart.upperBound..<source.endIndex)
+        )
+        let section = source[sectionStart.lowerBound..<sectionEnd.lowerBound]
 
-        XCTAssertTrue(body.contains("LazyVGrid("))
-        XCTAssertTrue(body.contains("GridItem(.flexible(), spacing: 8)"))
-        XCTAssertTrue(body.contains("ForEach(AppDecoration.allCases)"))
-        XCTAssertTrue(body.contains("ThemeMaterialThumbnail("))
+        XCTAssertEqual(AppDecoration.allCases.count, 5)
+        XCTAssertTrue(section.contains("HStack(spacing: 8)"))
+        XCTAssertTrue(section.contains("ForEach(AppDecoration.allCases)"))
+        XCTAssertTrue(section.contains("ThemeMaterialThumbnail("))
+        XCTAssertTrue(section.contains(".frame(maxWidth: .infinity)"))
+        XCTAssertFalse(section.contains("LazyVGrid("))
+        XCTAssertFalse(section.contains("GridItem(.flexible()"))
         XCTAssertTrue(source.contains("PopoverMaterialFill("))
-        XCTAssertTrue(source.contains(".frame(height: 58)"))
+        XCTAssertTrue(source.contains(".frame(height: 40)"))
+        XCTAssertTrue(source.contains("size: 11"))
         XCTAssertFalse(source.contains("HeaderDecorationView("))
         XCTAssertFalse(source.contains("ThemeDecorationThumbnail("))
     }

@@ -70,7 +70,7 @@ struct ThemeSettingsView: View {
                 selection: $settings.appTheme,
                 dark: colorScheme == .dark
             )
-            .padding(.vertical, 8)
+            .padding(.vertical, 4)
         }
     }
 
@@ -113,14 +113,7 @@ struct ThemeSettingsView: View {
             title: "材质",
             subtitle: "材质覆盖整个弹窗底面，内容卡片保持不透明。"
         ) {
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 8),
-                    GridItem(.flexible(), spacing: 8)
-                ],
-                alignment: .leading,
-                spacing: 10
-            ) {
+            HStack(spacing: 8) {
                 ForEach(AppDecoration.allCases) { decoration in
                     ThemeMaterialThumbnail(
                         decoration: decoration,
@@ -131,9 +124,10 @@ struct ThemeSettingsView: View {
                     ) {
                         settings.headerDecoration = decoration
                     }
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
         }
     }
 }
@@ -146,9 +140,10 @@ private struct ThemeFamilySwatchGrid: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// 七套配色同处一行：列宽等分，窄宽度时一起收缩而不换行。
     private let columns = Array(
-        repeating: GridItem(.flexible(), spacing: 8),
-        count: 4
+        repeating: GridItem(.flexible(), spacing: 6),
+        count: AppThemeFamily.allCases.count
     )
 
     var body: some View {
@@ -169,6 +164,7 @@ private struct ThemeFamilySwatchGrid: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity)
         .padding(.vertical, 4)
     }
 }
@@ -209,12 +205,12 @@ private struct ThemeFamilySwatch: View {
 
                 Text(family.displayName)
                     .font(.system(
-                        size: 10.5,
+                        size: 11,
                         weight: isSelected ? .semibold : .medium
                     ))
                     .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.9)
             }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
@@ -265,7 +261,7 @@ private struct ThemeMaterialThumbnail: View {
 
                     miniPopover(accent: accent)
                 }
-                .frame(height: 58)
+                .frame(height: 40)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -277,13 +273,14 @@ private struct ThemeMaterialThumbnail: View {
 
                 Text(decoration.displayName)
                     .font(.system(
-                        size: 10.5,
+                        size: 11,
                         weight: isSelected ? .semibold : .medium
                     ))
                     .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.9)
             }
+            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(SettingsPressFeedbackButtonStyle(pressedScale: 0.97))
@@ -312,35 +309,35 @@ private struct ThemeMaterialThumbnail: View {
 
     private func miniPopover(accent: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 3) {
+            HStack(spacing: 2.5) {
                 Circle()
                     .fill(accent)
-                    .frame(width: 4, height: 4)
+                    .frame(width: 3.5, height: 3.5)
                 Text("MyToken")
                     .font(.system(size: 7, weight: .bold))
                     .foregroundStyle(palette.ink.color)
                 Spacer(minLength: 0)
                 Capsule()
                     .fill(palette.pill.color)
-                    .frame(width: 16, height: 5)
+                    .frame(width: 12, height: 4)
             }
-            .padding(.horizontal, 6)
-            .padding(.top, 6)
+            .padding(.horizontal, 4)
+            .padding(.top, 4)
 
             Spacer(minLength: 0)
 
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                 .fill(CompactPopoverPalette.surface(.card, colorScheme))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
                         .strokeBorder(
                             CompactPopoverPalette.cardStroke(colorScheme),
                             lineWidth: 0.8
                         )
                 }
-                .frame(height: 20)
-                .padding(.horizontal, 5)
-                .padding(.bottom, 5)
+                .frame(height: 14)
+                .padding(.horizontal, 4)
+                .padding(.bottom, 4)
         }
     }
 }

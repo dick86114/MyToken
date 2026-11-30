@@ -12,8 +12,8 @@
 
 - 设置侧栏新增「主题」独立页，按 macOS 设置页组织：
   - 左侧为可滚动的分组行设置项，右侧为固定「实时预览」面板。
-  - 外观使用设置行 + 分段控件；配色使用紧凑的 4+3 色圈网格（色圈 + 名称 + 选中描边）。
-  - 环样式使用原生分段控件；进度条样式使用「线条 / 刻度」分段控件；票头装饰使用一行五个横向缩略图条；浅色高亮主题的选中描边会自动压暗以保证白底可辨认。
+  - 外观使用设置行 + 分段控件；配色使用单行七个色圈（色圈 + 名称 + 选中描边），材质使用单行五个缩略图条（缩略图高 40pt，名称在下方）。
+  - 环样式使用原生分段控件；进度条样式使用「线条 / 刻度」分段控件；浅色高亮主题的选中描边会自动压暗以保证白底可辨认。
   - 字号、间距、控件高度复用 `SettingsDesign` / `SettingsTypography` / `SettingsGroup` / `SettingsRow`。
 - 从「通用」页移除原「外观与显示」整组（含外观方案与卡片显示），其余设置未改动。
 - 实时预览：小型弹窗仿真（品牌票头 + 两张卡片 + 环 + 进度条 + 底栏），随外观、配色、环样式、进度条样式与装饰即时更新，无需打开真实弹窗。
@@ -40,7 +40,7 @@
 - `RoutinUsage/Views/FocusRingGauge.swift`：12 段聚焦环绘制。
 - `RoutinUsage/Views/SegmentProgressBar.swift`（新增）：12 格刻度进度条、点亮规则与最小高度。
 - `RoutinUsage/Views/UsageMetricPresentation.swift`：`UsageMetricProgressBar` 按 `appProgressStyle` 切换线条 / 刻度，线条分支保持原样。
-- `RoutinUsage/Views/Settings/ThemeSettingsView.swift`：macOS 分组行布局、紧凑色圈网格、环样式与进度条样式分段控件、装饰缩略图条。
+- `RoutinUsage/Views/Settings/ThemeSettingsView.swift`：macOS 分组行布局、单行七色圈网格、环样式与进度条样式分段控件、单行五材质缩略图条。
 - `RoutinUsage/Views/Settings/ThemeLivePreview.swift`（新增）：右侧实时预览面板与轻量弹窗仿真，含进度条样式预览。
 - `RoutinUsage/Models/AppSettings.swift`、`RoutinUsage/Configuration/ConfigurationBackup.swift`：主题偏好持久化与备份兼容。
 - `RoutinUsage/Views/UsagePopoverView.swift`：固定票头 + 装饰、主题背景、主题化票头文字与控件；`PopoverLayout.contentInset` 统一卡片内边距，装饰背景裁切在票头内。
@@ -55,6 +55,7 @@
 目录：`docs/mac/screenshots/`
 
 - 主题设置页：`settings-theme.png`（浅色 / 默认配色 / 聚焦环 / 票券 / 刻度）、`settings-theme-dark.png`（深色 / 默认配色 / 聚焦环 / 票券 / 线条），均含新增「进度条样式」分组与实时预览
+- 单行布局：`theme-one-row-light.png`、`theme-one-row-dark.png`（1120×920 窗口；7 个配色与 5 个材质各占一行，液态玻璃缩略图透出壁纸）
 - 2 种进度条样式 × 深浅色：`progress-line-light.png`、`progress-line-dark.png`、`progress-segment-light.png`、`progress-segment-dark.png`
 - 进度条样式对比：`progress-style-comparison.png`（完整模式首卡片的线条 / 刻度 × 深浅色特写）
 - 实时预览：`theme-preview-light.png`、`theme-preview-dark.png`
