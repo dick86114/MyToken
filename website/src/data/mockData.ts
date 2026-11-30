@@ -182,8 +182,8 @@ export const MATRIX_DATA: MatrixRow[] = [
       '订阅周期与 Token 资源包识别',
       '允许模型列表展示',
     ],
-    officialDocUrl: 'https://routin.cc',
-    sampleEndpoint: 'https://api.routin.cc/v1/user/quota',
+    officialDocUrl: 'https://routin.ai/dashboard',
+    sampleEndpoint: 'https://api.routin.ai/v1/user/quota',
   },
   {
     provider: 'DeepSeek',
@@ -212,15 +212,16 @@ export const MATRIX_DATA: MatrixRow[] = [
     credential: 'API Key',
     credentialFormat: 'xxxxxxxxxxxxxxxx.xxxxxxxxxxxxxxxx',
     metrics: [
-      '5小时用量',
+      '5 小时用量',
       '每周用量',
-      '调用次数统计',
-      'Token 吞吐明细',
+      '模型调用量',
+      'MCP 调用量',
     ],
     exclusiveFeatures: [
       'Coding Plan 专项周期追踪',
       '精准窗口重置倒计时',
-      'GLM-4 / CodeGeex 专属资源包换算',
+      '模型调用与 MCP 调用分开统计',
+      '按指标自定义提醒阈值',
     ],
     officialDocUrl: 'https://open.bigmodel.cn',
     sampleEndpoint: 'https://open.bigmodel.cn/api/paas/v4/users/usage',
@@ -238,9 +239,9 @@ export const MATRIX_DATA: MatrixRow[] = [
       '重置时间',
     ],
     exclusiveFeatures: [
-      '自动换算近5小时与近一周周期用量',
-      '多 Region 智能容灾',
-      '支持 Doubao 与第三方大模型接入点自动匹配',
+      '自动换算 5 小时、周、月周期用量',
+      'AccessKey ID / SecretAccessKey 与可选区域',
+      'Personal Agent Plan / Coding Plan 分别解析',
     ],
     officialDocUrl: 'https://console.volcengine.com/ark',
     sampleEndpoint: 'https://ark.cn-beijing.volces.com/api/v3/quota/summary',
@@ -341,19 +342,31 @@ export const FAQS: FaqItem[] = [
     id: 'faq-2',
     question: '同一个供应商添加多个 Key 会合并计算额度吗？',
     answer:
-      '绝不会。每个凭据拥有完全独立的配置卡片、独立查询任务与独立缓存沙盒。您可以在菜单栏或弹窗中分别查看工作号与个人号的额度，杜绝数据混淆。',
+      '不会。每个凭据拥有独立的配置卡片、查询任务与用量缓存，可以分别启用、停用、排序、连接测试和设置提醒规则。菜单栏最多同时显示 5 个凭证，弹窗可按供应商筛选。',
   },
   {
     id: 'faq-3',
     question: '为什么 DeepSeek 等接口不显示百分比进度条？',
     answer:
-      '因为 DeepSeek 采用按量计费的现金余额模型（无固定配额上限）。MyToken 遵循诚实透明的设计哲学，直接展示总余额、赠金与充值金明细，绝不通过捏造虚假的 100% 上限来绘制欺骗性进度条。',
+      '因为 DeepSeek 采用按量计费的现金余额模型，没有固定配额上限。MyToken 直接展示余额、充值余额与赠金余额，不会为了画进度条而捏造一个虚假的 100% 上限。',
   },
   {
-    id: 'faq-4',
-    question: 'Command Code 需要哪些信息？',
+    id: 'faq-theme',
+    question: '主题、配色的弹窗材质可以自定义吗？',
     answer:
-      '只需要 Bearer API Key。应用会读取账号所属组织、套餐状态与周期、月度额度、购买/赠送剩余、5 小时/周限额和累计请求。',
+      'macOS 提供 7 套配色 × 浅色/深色、聚焦环/进度环、线条/刻度进度条，以及纯色、棉纸、拉丝铝、液态玻璃、纸张褶皱 5 种弹窗材质。液态玻璃会取样桌面壁纸并做轻模糊、染色与圆角折射。所有选择即时生效并保存在本机。',
+  },
+  {
+    id: 'faq-update',
+    question: '桌面小组件和更新检测是怎么工作的？',
+    answer:
+      'macOS 提供单凭证与总览两种小组件，可选择指标和显示样式；更新检测读取 GitHub Release，支持直连或 CDN 加速源，下载后自动安装重启。Android 应用内更新优先读取 latest.json 并校验 SHA-256，清单缺失时回退 GitHub API 与 releases.atom。',
+  },
+  {
+    id: 'faq-android',
+    question: 'Android 端有哪些主题和图标？',
+    answer:
+      'Android 提供 6 套主题配色、5 种报告票头装饰与浅色/深色/跟随系统外观，大屏下首页为三栏布局。应用图标可选原版、琥珀、瓷白三套。后台刷新由 WorkManager 调度，用量提醒与凭证失效提醒在本地评估。',
   },
   {
     id: 'faq-4-mimo',
@@ -371,12 +384,12 @@ export const FAQS: FaqItem[] = [
     id: 'faq-5',
     question: '卸载应用后会自动清除我的 API Key 吗？如何彻底清理？',
     answer:
-      '卸载应用不会自动清除本地凭证。若要彻底清理，请先在设置中删除不再使用的凭证，再卸载应用；删除操作会同步清理对应密钥和用量缓存。',
+      '卸载应用不会自动删除本地配置。若要彻底清理，请先在设置中删除不再使用的凭证，再卸载应用；删除凭证会同步清理对应密钥与用量缓存。',
   },
   {
     id: 'faq-6',
     question: 'Android 端如何获得 Mac 上的凭证？',
     answer:
-      '在 macOS 端发起一次性“迁移到 Android”会话，Android 扫码后通过局域网完成端到端加密传输。二维码不包含 API Key，导入前会展示供应商与凭证摘要，确认后才写入 Android 本地安全存储。',
+      '在 macOS 端发起一次性“迁移到 Android”会话，Android 扫码后通过局域网完成端到端加密传输。二维码不包含明文凭证，导入前会展示供应商与凭证摘要，确认后才写入 Android 本地安全存储。',
   },
 ];

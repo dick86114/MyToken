@@ -30,7 +30,8 @@ export const InstallSection: React.FC<InstallSectionProps> = ({
             macOS 与 Android 安装使用
           </h2>
           <p className="font-body-large text-[#c1c6d7] mt-3">
-            macOS 三步完成菜单栏常驻；Android 下载 APK 后即可手动添加凭证，或从 Mac 扫码加密迁移。
+            macOS 14.0 或更高版本，三步完成菜单栏常驻；Android 10（API 29）或更高版本，
+            下载 APK 后可手动添加凭证，或从 Mac 扫码加密迁移。
           </p>
         </div>
 
@@ -50,7 +51,7 @@ export const InstallSection: React.FC<InstallSectionProps> = ({
               </div>
               <h3 className="font-title-card text-[#F8FAFC] mb-2">下载 DMG 安装包</h3>
               <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                下载按钮会自动读取 GitHub 最新 macOS Release，并按设备架构选择安装镜像。
+                下载按钮自动读取 GitHub 最新 macOS Release，并优先选择与你设备架构匹配的 DMG。
               </p>
             </div>
             <div className="p-3 rounded-xl bg-[#0a0e16] text-[#94A3B8] font-mono text-xs flex items-center justify-between border border-white/5">
@@ -94,9 +95,10 @@ export const InstallSection: React.FC<InstallSectionProps> = ({
                 </span>
                 <Sliders className="w-5 h-5 text-[#64748B]" />
               </div>
-              <h3 className="font-title-card text-[#F8FAFC] mb-2">配置凭据即刻使用</h3>
+              <h3 className="font-title-card text-[#F8FAFC] mb-2">添加凭证并调整主题</h3>
               <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                点击顶部菜单栏图标打开设置，选择对应供应商填写 API Key 或访问密钥，并点击“验证并保存”，实时指标立即点亮。
+                左键点击菜单栏图标打开用量弹窗，右上角齿轮进入设置。添加供应商凭证后可连接测试，
+                再到「主题」选择配色、环样式、进度条与弹窗材质。
               </p>
             </div>
             <div className="p-3 rounded-xl bg-[#0a0e16] text-[#94A3B8] font-mono text-xs flex items-center justify-between border border-white/5">
@@ -113,7 +115,14 @@ export const InstallSection: React.FC<InstallSectionProps> = ({
           <div className="flex flex-col gap-1.5 grow">
             <h4 className="font-semibold text-lg text-[#F8FAFC]">Android 10+ 伴侣应用</h4>
             <p className="text-sm text-[#c1c6d7] leading-relaxed">
-              支持首页用量卡片、凭证详情、桌面小组件、主题切换和用量提醒。也可以从 macOS 端发起一次性二维码迁移，凭证通过局域网端到端加密传输，Android 本地再使用 Keystore 加密保存。
+              下载稳定版 <span className="font-mono text-[#dfe2ee]">MyToken-&lt;版本&gt;-android.apk</span>，
+              或安装不参与应用内更新的 <span className="font-mono text-[#dfe2ee]">-android-preview.&lt;n&gt;.apk</span> 预览版。
+              首页支持列表 / 网格密度、6 套主题配色与 5 种报告装饰，大屏自动切换三栏布局；
+              应用图标可选原版、琥珀、瓷白。后台刷新由 WorkManager 调度，用量提醒与凭证失效提醒在本地评估。
+            </p>
+            <p className="text-xs text-[#94A3B8] leading-relaxed">
+              首次使用可从 Mac「设置 → 迁移到 Android」生成二维码，手机扫码后通过局域网端到端加密接收凭证；
+              也可以跳过迁移，在凭证抽屉里手动添加。
             </p>
           </div>
           <a
@@ -140,13 +149,13 @@ export const InstallSection: React.FC<InstallSectionProps> = ({
               macOS 首次运行拦截提示（Gatekeeper 引导）
             </h4>
             <p className="text-sm text-[#c1c6d7] leading-relaxed">
-              若因未购买昂贵的苹果官方开发者证书导致系统提示“无法验证开发者”或“已被阻止”，请前往：
-              <br className="hidden sm:inline" />
+              当前构建未使用 Apple Developer ID 签名，首次打开时 macOS 可能提示“无法验证开发者”或“已被阻止”。
+              请前往
               <span className="text-[#abc7ff] font-medium">
-                系统设置 → 隐私与安全性 → 安全性区域
+                「系统设置 → 隐私与安全性 → 安全性」
               </span>
-              ，找到拦截记录并点击{' '}
-              <span className="font-semibold text-[#F8FAFC]">「仍要打开」</span> 即可永久正常运行。
+              区域，找到 MyToken 的拦截记录并点击{' '}
+              <span className="font-semibold text-[#F8FAFC]">「仍要打开」</span>，之后即可正常打开。
             </p>
           </div>
           <button

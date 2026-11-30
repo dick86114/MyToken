@@ -24,7 +24,7 @@ export const SecuritySection: React.FC = () => {
 
     setTimeout(() => {
       setTestingHandshake(false);
-      setHandshakeResult('Direct TLS 1.3 Handshake completed in 38ms (0 Proxy Hops, 100% Client-Side)');
+      setHandshakeResult('本地检查完成：请求只发往已配置的供应商接口，无云端中转（模拟）');
     }, 800);
   };
 
@@ -40,7 +40,8 @@ export const SecuritySection: React.FC = () => {
             安全、隐私与本地直连架构
           </h2>
           <p className="font-body-large text-[#c1c6d7] mt-3">
-            没有自有云端账号，也没有任何中间收集服务器。凭证和用量数据只保存在本机；macOS 使用当前用户本地存储，Android 使用 Keystore 保护凭证密文。
+            没有自有云端账号，也没有中间收集服务器。凭证和用量数据只保存在本机：macOS 使用当前用户本地存储，
+            Android 使用 Keystore 保护凭证密文。迁移凭证时只通过局域网传输密文，二维码不含明文。
           </p>
         </div>
 
@@ -102,7 +103,7 @@ export const SecuritySection: React.FC = () => {
                 Direct Provider Endpoints
               </span>
               <span className="mt-2 px-2 py-0.5 rounded-full bg-[#38BDF8]/15 text-[#38BDF8] font-mono text-[10px]">
-                Routin / DeepSeek / GLM / 火山 / New API / CMD / 小米 MiMo / OpenCode
+                Routin / DeepSeek / 智谱 GLM / 火山方舟 / New API / Command Code / 小米 MiMo / OpenCode
               </span>
             </div>
           </div>
@@ -114,9 +115,9 @@ export const SecuritySection: React.FC = () => {
               <div className="w-9 h-9 rounded-lg bg-[#10B981]/15 text-[#10B981] flex items-center justify-center mb-1">
                 <Key className="w-5 h-5" />
               </div>
-              <h4 className="font-semibold text-base text-[#F8FAFC]">本地密态存储</h4>
+              <h4 className="font-semibold text-base text-[#F8FAFC]">本地凭据存储</h4>
               <p className="text-xs sm:text-sm text-[#c1c6d7] leading-relaxed">
-                macOS 凭证保存在当前用户本地应用存储；Android 使用 Keystore 加密并排除系统云备份。
+                macOS 凭证保存在当前用户本地存储；Android 使用 Keystore 加密并排除系统云备份。
               </p>
             </div>
 
@@ -125,9 +126,10 @@ export const SecuritySection: React.FC = () => {
               <div className="w-9 h-9 rounded-lg bg-[#7bd0ff]/15 text-[#7bd0ff] flex items-center justify-center mb-1">
                 <KeyRound className="w-5 h-5" />
               </div>
-              <h4 className="font-semibold text-base text-[#F8FAFC]">零账号侵入</h4>
+              <h4 className="font-semibold text-base text-[#F8FAFC]">局域网加密迁移</h4>
               <p className="text-xs sm:text-sm text-[#c1c6d7] leading-relaxed">
-                绝不收集登录密码、双重验证码或账户邮箱原文。
+                Mac 生成一次性迁移会话，手机扫码后经局域网传输密文；二维码不含明文凭证，
+                会话用完即毁。
               </p>
             </div>
 
@@ -149,7 +151,8 @@ export const SecuritySection: React.FC = () => {
               </div>
               <h4 className="font-semibold text-base text-[#F8FAFC]">按凭证清理</h4>
               <p className="text-xs sm:text-sm text-[#c1c6d7] leading-relaxed">
-                删除凭证会同步清理对应本地密钥和用量缓存；卸载前建议先删除不再使用的凭证。
+                删除凭证会同步清理对应本地密钥和用量缓存；卸载应用不会自动删除配置，
+                建议先在设置中删除不再使用的凭证。
               </p>
             </div>
           </div>

@@ -15,7 +15,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSettings }) => {
     const handleScroll = () => {
       setScrolled(window.scrollY > 20);
 
-      const sections = ['features', 'providers', 'privacy', 'install', 'faq'];
+      const sections = ['features', 'showcase', 'providers', 'privacy', 'install', 'faq'];
       const scrollPosition = window.scrollY + 120;
 
       for (const sectionId of sections) {
@@ -38,6 +38,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenSettings }) => {
 
   const navItems = [
     { id: 'features', label: '核心功能' },
+    { id: 'showcase', label: '界面预览' },
     { id: 'providers', label: '供应商矩阵' },
     { id: 'privacy', label: '安全与隐私' },
     { id: 'install', label: '安装使用' },

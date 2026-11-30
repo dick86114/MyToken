@@ -6,7 +6,7 @@ import {
   Smartphone,
   CloudOff,
   LayoutGrid,
-  Lock,
+  Layers,
   History,
 } from 'lucide-react';
 import { useLatestDownloads } from '../hooks/useLatestDownloads';
@@ -35,7 +35,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#262a33]/90 text-[#7bd0ff] font-mono text-xs mb-6 border border-white/10 shadow-sm"
         >
           <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse" />
-          <span>macOS 14+ 与 Android 10+ 双端体验 · 本地运行无云端中转</span>
+          <span>macOS 14+ 与 Android 10+ · 本地运行，无云端中转</span>
         </div>
 
         {/* Main Headline */}
@@ -51,7 +51,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
         {/* Subheadline */}
         <p className="font-body-large text-[#c1c6d7] max-w-3xl mx-auto mb-8 leading-relaxed">
-          MyToken 是本地运行的 macOS 菜单栏用量监控工具，并提供 Android 伴侣应用。一次配置 Routin、DeepSeek、GLM、火山方舟、New API、Command Code、小米 MiMo 或 OpenCode 凭证，即可分别查看套餐周期、5 小时/周限额、月度额度、Token 资源包、余额、购买/赠送剩余、调用次数、重置时间和账户状态。
+          MyToken 是本地运行的 macOS 菜单栏用量监控工具，并提供 Android 伴侣应用。一次配置 Routin、DeepSeek、智谱 GLM、火山方舟、New API、Command Code、小米 MiMo 或 OpenCode 凭证，即可分别查看套餐周期、5 小时/周/月额度、Token 资源包、余额、调用次数与重置时间。主题系统提供 7 套配色 × 明暗、聚焦环/进度环、线条/刻度进度条与 5 种弹窗材质，液态玻璃会取样桌面壁纸；桌面小组件、更新检测和局域网扫码迁移也一并内置。
         </p>
 
         {/* Primary & Secondary CTAs */}
@@ -88,15 +88,15 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </div>
           <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-[#181c24]/90 border border-white/5 shadow-sm whitespace-nowrap">
             <LayoutGrid className="w-4 h-4 text-[#38BDF8] shrink-0" />
-            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">多个独立菜单栏指标</span>
+            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">7 套配色 × 明暗</span>
           </div>
           <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-[#181c24]/90 border border-white/5 shadow-sm whitespace-nowrap">
-            <Lock className="w-4 h-4 text-[#7bd0ff] shrink-0" />
-            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">凭据仅保留在本机</span>
+            <Layers className="w-4 h-4 text-[#7bd0ff] shrink-0" />
+            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">5 种弹窗材质</span>
           </div>
           <div className="flex items-center justify-center gap-2 p-3 rounded-xl bg-[#181c24]/90 border border-white/5 shadow-sm whitespace-nowrap">
             <History className="w-4 h-4 text-[#c0c1ff] shrink-0" />
-            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">实时/定时智能快照</span>
+            <span className="font-mono text-xs sm:text-sm text-[#dfe2ee] whitespace-nowrap">桌面小组件与更新检测</span>
           </div>
         </div>
 

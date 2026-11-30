@@ -79,7 +79,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       const updated = [...providers, newItem];
       onUpdateProviders(updated);
-      onTriggerNotification('已成功添加并加密保存凭证', `${newKeyName} 已加入菜单栏实时轮询。`);
+      onTriggerNotification('已成功添加凭证', `${newKeyName} 已加入菜单栏定时刷新。`);
 
       setTimeout(() => {
         setAddingKey(false);
@@ -161,7 +161,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <>
               <div className="flex items-center justify-between">
                 <span className="text-xs text-[#94A3B8]">
-                  以下凭证加密保存在本机，由应用直接发起查询：
+                  以下凭证只保存在本机，由应用直接向供应商发起查询：
                 </span>
                 {!addingKey && (
                   <button
@@ -256,7 +256,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ) : (
                         <>
                           <Lock className="w-3.5 h-3.5" />
-                          <span>加密保存并上屏</span>
+                          <span>验证并保存</span>
                         </>
                       )}
                     </button>
@@ -290,7 +290,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                     <div className="flex items-center gap-2">
                       <span className="px-2 py-0.5 rounded bg-[#0a0e16] text-[#10B981] font-mono text-[10px] hidden sm:inline">
-                        本机加密
+                        本机存储
                       </span>
                       <button
                         onClick={() => handleDelete(p.id, p.name)}
@@ -315,30 +315,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex items-center justify-between">
                   <span>全局静默刷新间隔</span>
                   <select className="px-3 py-1 rounded bg-[#0a0e16] border border-white/10 text-xs text-white">
+                    <option>1 分钟</option>
                     <option>5 分钟</option>
                     <option selected>15 分钟 (推荐)</option>
                     <option>30 分钟</option>
-                    <option>仅手动刷新</option>
                   </select>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span>电脑唤醒时自动刷新快照</span>
+                  <span>登录时自动启动并刷新</span>
                   <input type="checkbox" defaultChecked className="accent-[#438fff]" />
                 </div>
               </div>
 
               <div className="p-4 rounded-xl bg-[#1c2028] border border-white/5 space-y-3">
                 <span className="font-semibold text-[#F8FAFC] block">
-                  macOS 原生通知与预警
+                  用量提醒与更新检测
                 </span>
                 <div className="flex items-center justify-between">
-                  <span>额度达到 80% 触发预警</span>
+                  <span>默认 80% / 95% 告警线</span>
                   <input type="checkbox" defaultChecked className="accent-[#438fff]" />
                 </div>
                 <div className="flex items-center justify-between">
-                  <span>DeepSeek 余额低于 ¥5.00 时通知</span>
+                  <span>按指标自定义提醒阈值</span>
                   <input type="checkbox" defaultChecked className="accent-[#438fff]" />
                 </div>
+                <div className="flex items-center justify-between">
+                  <span>自动检查 GitHub Release 更新</span>
+                  <input type="checkbox" defaultChecked className="accent-[#438fff]" />
+                </div>
+                <p className="text-[11px] text-[#64748B]">
+                  Android 应用内更新优先读取 latest.json 并校验 SHA-256，缺失时回退 GitHub API 与 releases.atom；
+                  macOS 更新支持直连或 CDN 加速源。
+                </p>
               </div>
 
               {/* Danger Zone */}

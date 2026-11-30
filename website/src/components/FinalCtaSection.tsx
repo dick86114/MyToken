@@ -20,7 +20,7 @@ export const FinalCtaSection: React.FC<FinalCtaSectionProps> = () => {
             <img
               alt="MyToken Icon"
               className="w-full h-full object-contain rounded-2xl shadow-2xl transition-transform hover:scale-105"
-              src="/app-banner.png"
+              src="/app-icon.png"
             />
           </div>
 
@@ -28,7 +28,8 @@ export const FinalCtaSection: React.FC<FinalCtaSectionProps> = () => {
             告别逐个登录控制台，在菜单栏掌控所有大模型资产
           </h2>
           <p className="font-body-large text-[#c1c6d7] max-w-xl mb-8 leading-relaxed">
-            专为重度 AI 开发者打造，本地优先、无自有云端中转。选择 macOS 或 Android 版本立即开始。
+            7 套配色 × 明暗、5 种弹窗材质、桌面小组件与更新检测，本地优先、无自有云端中转。
+            选择 macOS 或 Android 版本立即开始。
           </p>
 
           {/* CTA Buttons */}

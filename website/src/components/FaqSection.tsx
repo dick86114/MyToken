@@ -3,15 +3,10 @@ import { FAQS } from '../data/mockData';
 import { HelpCircle, ChevronDown, ChevronUp } from 'lucide-react';
 
 export const FaqSection: React.FC = () => {
-  // All opened by default as shown in the screenshot, but allow collapsible toggling
-  const [openMap, setOpenMap] = useState<Record<string, boolean>>({
-    'faq-1': true,
-    'faq-2': true,
-    'faq-3': true,
-    'faq-4': true,
-    'faq-4-mimo': true,
-    'faq-5': true,
-  });
+  // 默认展开全部问题，仍可逐项折叠。
+  const [openMap, setOpenMap] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(FAQS.map((faq) => [faq.id, true]))
+  );
 
   const toggleFaq = (id: string) => {
     setOpenMap((prev) => ({ ...prev, [id]: !prev[id] }));

@@ -1,23 +1,42 @@
 import React, { useState } from 'react';
 import {
   Monitor,
-  KeyRound,
+  Palette,
   RotateCw,
   BellRing,
   AlertTriangle,
   CheckCircle2,
-  Lock,
+  Smartphone,
+  LayoutDashboard,
 } from 'lucide-react';
 
 interface CapabilitiesSectionProps {
   onTriggerNotification: (title: string, body: string) => void;
 }
 
+const THEME_COLORS = [
+  { name: '默认', color: '#2f6fed' },
+  { name: '经典琥珀', color: '#d9a441' },
+  { name: '曜石钛灰', color: '#20242c' },
+  { name: '峡湾雾蓝', color: '#4d7aa8' },
+  { name: '松烟青瓷', color: '#4f8a78' },
+  { name: '燕麦暖砂', color: '#b6926b' },
+  { name: '暮雾丁香', color: '#8574b8' },
+];
+
+const MATERIALS = [
+  { name: '纯色', caption: '只保留主题渐变，不添加纹理。' },
+  { name: '棉纸', caption: '短纤维散在底面，带一点纸浆压纹。' },
+  { name: '拉丝铝', caption: '细密横向发丝纹贯穿弹窗与卡片间隙。' },
+  { name: '液态玻璃', caption: '透出桌面壁纸的颜色与轮廓，圆角处轻微折光。' },
+  { name: '纸张褶皱', caption: '舒展折痕，一侧受光，一侧落下柔影。' },
+];
+
 export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({
   onTriggerNotification,
 }) => {
   const [activeInterval, setActiveInterval] = useState('15 min 定时');
-  const [selectedKey, setSelectedKey] = useState<'prod' | 'test'>('prod');
+  const [activeMaterial, setActiveMaterial] = useState('液态玻璃');
 
   return (
     <section id="features" className="w-full py-16 lg:py-24 relative">
@@ -28,16 +47,17 @@ export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({
             Native Capabilities
           </span>
           <h2 className="font-headline-section text-[#F8FAFC] tracking-tight">
-            为严肃工程而生的核心能力
+            为日常用量管理而生的核心能力
           </h2>
           <p className="font-body-large text-[#c1c6d7] mt-3">
-            摒弃虚浮假数据与复杂云同步，将轻巧、即时、透明的 macOS 原生用量掌控感带给每一位开发者。
+            不引入云端账号，也不伪造百分比。菜单栏、弹窗、主题、小组件与 Android 伴侣共享同一套
+            指标语义，余额、额度和状态分别按供应商能力展示。
           </p>
         </div>
 
         {/* 4 Bento Grid Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* Card 1: 多个独立菜单栏指标 */}
+          {/* Card 1: 菜单栏与用量语义 */}
           <div
             id="feature-card-1"
             className="p-6 sm:p-8 rounded-2xl bg-[#181c24]/90 hover:bg-[#1c2028] transition-all duration-300 border border-white/[0.06] shadow-md flex flex-col justify-between group"
@@ -47,91 +67,97 @@ export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({
                 <Monitor className="w-6 h-6" />
               </div>
               <h3 className="font-title-card text-[#F8FAFC] mb-2">
-                多个独立菜单栏指标
+                菜单栏与多凭证
               </h3>
               <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                内置短码短标识：<span className="text-[#38BDF8] font-mono font-medium">ROU</span>、
-                <span className="text-[#60A5FA] font-mono font-medium">DS</span>、
-                <span className="text-[#A78BFA] font-mono font-medium">GLM</span>、
-                <span className="text-[#FB923C] font-mono font-medium">VOL</span>、
-                <span className="text-[#34D399] font-mono font-medium">NEW</span>、<span className="text-[#22D3EE] font-mono font-medium">CMD</span>、<span className="text-[#00856F] font-mono font-medium">MIMO</span>、
-                <span className="text-[#CCE833] font-mono font-medium">OC</span>。进度条真实映射各供应商的有上限额度，余额健康状态精确显示，绝不伪造百分比。
+                最多同时显示 5 个凭证，短码配竖向进度条或百分比。进度、余额、状态三类语义分开处理，
+                余额接口不会被伪造出百分比；告警区间自动切换一次数字，其余时间保持模板色，
+                深浅菜单栏都清晰。
               </p>
             </div>
 
             {/* Micro Visual Asset */}
-            <div className="p-3 rounded-xl bg-[#0a0e16] border border-white/5 flex items-center justify-around gap-2 flex-wrap">
-              <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#38BDF8] font-semibold border border-white/5">
-                ROU 42%
-              </span>
-              <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#10B981] font-semibold border border-white/5">
-                DS ¥12.3
-              </span>
-              <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#A78BFA] font-semibold border border-white/5">
-                GLM 35%
-              </span>
-              <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#FB923C] font-semibold border border-white/5">
-                VOL 18%
-              </span>
-              <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#34D399] font-semibold border border-white/5">
-                NEW $86.2
-              </span>
-              <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#22D3EE] font-semibold border border-white/5">
-                CMD $42.8
-              </span>
-              <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#00856F] font-semibold border border-white/5">
-                MIMO ¥58.78
-              </span>
+            <div className="p-3 rounded-xl bg-[#0a0e16] border border-white/5 flex flex-col gap-2">
+              <div className="flex items-center justify-around gap-2 flex-wrap">
+                <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#38BDF8] font-semibold border border-white/5">
+                  ROU 42%
+                </span>
+                <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#10B981] font-semibold border border-white/5">
+                  DS ¥12.3
+                </span>
+                <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#A78BFA] font-semibold border border-white/5">
+                  GLM 35%
+                </span>
+                <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#F59E0B] font-semibold border border-[#F59E0B]/25">
+                  CMD 82%
+                </span>
+                <span className="px-2.5 py-1 rounded bg-[#1c2028] font-mono text-xs text-[#FB923C] font-semibold border border-white/5">
+                  VOL 18%
+                </span>
+              </div>
+              <div className="flex items-center justify-between font-mono text-[10px] text-[#64748B]">
+                <span>告警区间自动切数字一次</span>
+                <span className="text-[#94A3B8]">模板色保持统一</span>
+              </div>
             </div>
           </div>
 
-          {/* Card 2: 多供应商与凭证隔离 */}
+          {/* Card 2: 主题系统与弹窗材质 */}
           <div
             id="feature-card-2"
             className="p-6 sm:p-8 rounded-2xl bg-[#181c24]/90 hover:bg-[#1c2028] transition-all duration-300 border border-white/[0.06] shadow-md flex flex-col justify-between group"
           >
             <div>
               <div className="w-12 h-12 rounded-xl bg-[#438fff]/20 text-[#abc7ff] flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-                <KeyRound className="w-6 h-6" />
+                <Palette className="w-6 h-6" />
               </div>
               <h3 className="font-title-card text-[#F8FAFC] mb-2">
-                多供应商与凭证隔离
+                主题系统与弹窗材质
               </h3>
               <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                支持在同一供应商下添加多套独立 Key（例如主账户、测试 Key、临时协作密钥），按供应商分类清晰管理，数据互不合并覆盖，本机维护独立加密缓存沙盒。
+                7 套配色 × 明暗、聚焦环 / 进度环、线条 / 刻度进度条独立切换。
+                弹窗底面提供纯色、棉纸、拉丝铝、液态玻璃与纸张褶皱 5 种材质；
+                液态玻璃会读取桌面壁纸，随壁纸颜色和轮廓改变折射效果。
               </p>
             </div>
 
             {/* Micro Visual Asset */}
-            <div className="p-3 rounded-xl bg-[#0a0e16] border border-white/5 flex flex-col gap-2">
-              <div
-                onClick={() => setSelectedKey('prod')}
-                className={`flex items-center justify-between font-mono text-xs p-1.5 rounded cursor-pointer transition-colors ${
-                  selectedKey === 'prod' ? 'bg-[#1c2028] border border-white/10' : ''
-                }`}
-              >
-                <span className="text-[#94A3B8]">Prod Key:</span>
-                <span className="text-[#F8FAFC]">sk-prod-9a*** (可用)</span>
-                <span className="text-[#10B981] flex items-center gap-1 font-medium">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" /> 独立
-                </span>
+            <div className="p-3 rounded-xl bg-[#0a0e16] border border-white/5 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between gap-1">
+                {THEME_COLORS.map((theme) => (
+                  <div key={theme.name} className="flex flex-col items-center gap-1">
+                    <span
+                      className="w-5 h-5 rounded-full border border-white/20"
+                      style={{ backgroundColor: theme.color }}
+                    />
+                    <span className="font-mono text-[9px] text-[#64748B] hidden sm:block">
+                      {theme.name.slice(0, 2)}
+                    </span>
+                  </div>
+                ))}
               </div>
-              <div
-                onClick={() => setSelectedKey('test')}
-                className={`flex items-center justify-between font-mono text-xs p-1.5 rounded cursor-pointer transition-colors ${
-                  selectedKey === 'test' ? 'bg-[#1c2028] border border-white/10' : ''
-                }`}
-              >
-                <span className="text-[#94A3B8]">Test Key:</span>
-                <span className="text-[#F8FAFC]">sk-test-4b*** (隔离)</span>
-                <span className="text-[#10B981] flex items-center gap-1 font-medium">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" /> 独立
-                </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {MATERIALS.map((material) => (
+                  <button
+                    key={material.name}
+                    onClick={() => setActiveMaterial(material.name)}
+                    className={`px-2 py-0.5 rounded font-mono text-[10px] transition-colors cursor-pointer border ${
+                      activeMaterial === material.name
+                        ? 'bg-[#438fff]/20 text-[#abc7ff] border-[#438fff]/35'
+                        : 'bg-[#1c2028] text-[#64748B] border-white/5 hover:text-white'
+                    }`}
+                  >
+                    {material.name}
+                  </button>
+                ))}
               </div>
+              <p className="font-body-small text-[#94A3B8] min-h-[18px]">
+                {MATERIALS.find((item) => item.name === activeMaterial)?.caption}
+              </p>
             </div>
           </div>
 
-          {/* Card 3: 智能刷新与缓存健康 */}
+          {/* Card 3: 刷新、提醒与更新检测 */}
           <div
             id="feature-card-3"
             className="p-6 sm:p-8 rounded-2xl bg-[#181c24]/90 hover:bg-[#1c2028] transition-all duration-300 border border-white/[0.06] shadow-md flex flex-col justify-between group"
@@ -141,77 +167,103 @@ export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({
                 <RotateCw className="w-6 h-6" />
               </div>
               <h3 className="font-title-card text-[#F8FAFC] mb-2">
-                智能刷新与缓存健康
+                刷新、提醒与更新检测
               </h3>
               <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                灵活设定 1/5/15/30 分钟全局静默刷新。当遇到网络抖动、被限流或供应商短暂不可用时，界面清晰标记“缓存已过期”或最近一次成功快照，绝无假数据骚扰。
+                1 / 5 / 15 / 30 分钟静默刷新；全局 80% / 95% 告警线与按指标自定义阈值，
+                同一刷新周期内不重复打扰。Android 应用内更新优先读取 latest.json 并校验 SHA-256，
+                缺失时回退 GitHub API 与 releases.atom；macOS 更新支持直连或 CDN 加速源。
               </p>
             </div>
 
             {/* Micro Visual Asset */}
-            <div className="p-3 rounded-xl bg-[#0a0e16] border border-white/5 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
-                <span className="font-mono text-xs text-[#94A3B8]">
-                  快照健康度: <span className="text-[#F8FAFC]">100% 真实返回</span>
-                </span>
+            <div className="p-3 rounded-xl bg-[#0a0e16] border border-white/5 flex flex-col gap-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
+                  <span className="font-mono text-xs text-[#94A3B8]">
+                    刷新间隔: <span className="text-[#F8FAFC]">{activeInterval}</span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {['1m', '5m', '15m', '30m'].map((it) => (
+                    <button
+                      key={it}
+                      onClick={() => setActiveInterval(`${it} 定时`)}
+                      className={`px-2 py-0.5 rounded font-mono text-[11px] transition-colors cursor-pointer ${
+                        activeInterval.startsWith(it)
+                          ? 'bg-[#7bd0ff]/20 text-[#7bd0ff] font-semibold border border-[#7bd0ff]/30'
+                          : 'text-[#64748B] hover:text-white'
+                      }`}
+                    >
+                      {it}
+                    </button>
+                  ))}
+                </div>
               </div>
-
-              {/* Toggleable interval pill */}
-              <div className="flex items-center gap-1">
-                {['1m', '5m', '15m', '30m'].map((it) => (
-                  <button
-                    key={it}
-                    onClick={() => setActiveInterval(`${it} 定时`)}
-                    className={`px-2 py-0.5 rounded font-mono text-[11px] transition-colors cursor-pointer ${
-                      activeInterval.startsWith(it)
-                        ? 'bg-[#7bd0ff]/20 text-[#7bd0ff] font-semibold border border-[#7bd0ff]/30'
-                        : 'text-[#64748B] hover:text-white'
-                    }`}
-                  >
-                    {it}
-                  </button>
-                ))}
+              <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#64748B]">
+                <span>latest.json</span>
+                <span>→ GitHub API</span>
+                <span>→ releases.atom</span>
+                <span className="text-[#10B981]">SHA-256 ✓</span>
+                <span className="sr-only">Android 更新检测链路</span>
               </div>
+              <button
+                onClick={() =>
+                  onTriggerNotification(
+                    'GLM Coding 5 小时用量已达到 82%',
+                    '系统通知 · 同一刷新周期内不会重复提醒，敏感 Key 已自动隐匿。'
+                  )
+                }
+                title="点击测试触发系统通知"
+                className="p-2 rounded-lg bg-[#0a0e16] border border-white/5 flex items-center gap-2 cursor-pointer hover:border-[#F59E0B]/40 transition-colors text-left"
+              >
+                <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0" />
+                <span className="text-[11px] text-[#F8FAFC]">用量跨入告警区间 · 点击模拟通知</span>
+                <BellRing className="w-3.5 h-3.5 text-[#F59E0B] ml-auto" />
+              </button>
             </div>
           </div>
 
-          {/* Card 4: 原生通知与用量预警 */}
+          {/* Card 4: 桌面小组件与 Android 伴侣 */}
           <div
             id="feature-card-4"
             className="p-6 sm:p-8 rounded-2xl bg-[#181c24]/90 hover:bg-[#1c2028] transition-all duration-300 border border-white/[0.06] shadow-md flex flex-col justify-between group"
           >
             <div>
-              <div className="w-12 h-12 rounded-xl bg-[#F59E0B]/10 text-[#F59E0B] flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
-                <BellRing className="w-6 h-6" />
+              <div className="w-12 h-12 rounded-xl bg-[#10B981]/10 text-[#10B981] flex items-center justify-center mb-6 group-hover:scale-110 transition-transform">
+                <Smartphone className="w-6 h-6" />
               </div>
               <h3 className="font-title-card text-[#F8FAFC] mb-2">
-                原生通知与用量预警
+                桌面小组件与 Android 伴侣
               </h3>
               <p className="font-body-base text-[#c1c6d7] mb-6 leading-relaxed">
-                额度消耗达到 80%、95% 或低于自定义余额阈值时，自动触发 macOS 系统级通知横幅与原生声音提醒。发出的系统通知内容绝不包含任何敏感密钥材料。
+                macOS 提供单凭证与总览两种桌面小组件，可选指标与显示样式。
+                Android 端支持多主题、大屏三栏、原版 / 琥珀 / 瓷白三套图标、WorkManager
+                后台刷新与用量提醒；从 Mac 扫码即可通过局域网端到端加密迁移凭证。
               </p>
             </div>
 
             {/* Micro Visual Asset */}
-            <div
-              onClick={() =>
-                onTriggerNotification(
-                  'DeepSeek 余额已低于预警阈值 ¥5.00',
-                  '系统通知 · 敏感 Key 已自动隐匿，请尽快充值以免 API 阻断。'
-                )
-              }
-              title="点击测试触发系统通知"
-              className="p-3 rounded-xl bg-[#0a0e16] border border-white/5 flex items-center gap-3 cursor-pointer hover:border-[#F59E0B]/40 transition-colors"
-            >
-              <AlertTriangle className="w-5 h-5 text-[#F59E0B] shrink-0" />
-              <div className="flex flex-col">
-                <span className="text-xs font-medium text-[#F8FAFC]">
-                  DeepSeek 余额已低于预警阈值 ¥5.00
-                </span>
-                <span className="font-mono text-[11px] text-[#64748B]">
-                  系统通知 · 敏感 Key 已自动隐匿 (点击模拟)
-                </span>
+            <div className="p-3 rounded-xl bg-[#0a0e16] border border-white/5 grid grid-cols-3 gap-2">
+              <div className="rounded-lg bg-[#1c2028] border border-white/5 p-2">
+                <LayoutDashboard className="w-4 h-4 text-[#7bd0ff] mb-1.5" />
+                <div className="font-mono text-[10px] text-[#94A3B8]">桌面小组件</div>
+                <div className="font-mono text-[11px] text-[#F8FAFC] mt-0.5">单凭证 / 总览</div>
+              </div>
+              <div className="rounded-lg bg-[#1c2028] border border-white/5 p-2">
+                <Smartphone className="w-4 h-4 text-[#10B981] mb-1.5" />
+                <div className="font-mono text-[10px] text-[#94A3B8]">Android 主题</div>
+                <div className="font-mono text-[11px] text-[#F8FAFC] mt-0.5">6 套配色</div>
+              </div>
+              <div className="rounded-lg bg-[#1c2028] border border-white/5 p-2">
+                <div className="flex items-center gap-1 mb-1.5">
+                  <span className="w-3.5 h-3.5 rounded-[4px] bg-[#25324a] border border-[#4f8dff]/50" />
+                  <span className="w-3.5 h-3.5 rounded-[4px] bg-[#e6b84f]" />
+                  <span className="w-3.5 h-3.5 rounded-[4px] bg-white border border-black/20" />
+                </div>
+                <div className="font-mono text-[10px] text-[#94A3B8]">应用图标</div>
+                <div className="font-mono text-[11px] text-[#F8FAFC] mt-0.5">原版 / 琥珀 / 瓷白</div>
               </div>
             </div>
           </div>

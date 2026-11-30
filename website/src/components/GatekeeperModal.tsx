@@ -73,7 +73,7 @@ export const GatekeeperModal: React.FC<GatekeeperModalProps> = ({ isOpen, onClos
                 </div>
               </li>
               <li>
-                点击 <span className="font-semibold text-[#10B981]">「仍要打开」</span>，在二次确认弹窗中输入开机密码或触控 ID 即可永久正常运行。
+                点击 <span className="font-semibold text-[#10B981]">「仍要打开」</span>，在二次确认弹窗中输入开机密码或触控 ID，之后即可正常打开。
               </li>
             </ol>
           </div>

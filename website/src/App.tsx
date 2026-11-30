@@ -3,6 +3,7 @@ import { INITIAL_PROVIDERS } from './data/mockData';
 import { ProviderItem } from './types';
 import { Header } from './components/Header';
 import { HeroSection } from './components/HeroSection';
+import { ShowcaseSection } from './components/ShowcaseSection';
 import { CapabilitiesSection } from './components/CapabilitiesSection';
 import { ProviderMatrixSection } from './components/ProviderMatrixSection';
 import { SecuritySection } from './components/SecuritySection';
@@ -48,24 +49,27 @@ export function App() {
           onTriggerNotification={triggerNotification}
         />
 
-        {/* Section 2: 核心能力 (Native Capabilities) */}
+        {/* Section 2: 界面预览 (Latest Screenshots) */}
+        <ShowcaseSection />
+
+        {/* Section 3: 核心能力 (Native Capabilities) */}
         <CapabilitiesSection onTriggerNotification={triggerNotification} />
 
-        {/* Section 3: 供应商矩阵 (Provider Matrix) */}
+        {/* Section 4: 供应商矩阵 (Provider Matrix) */}
         <ProviderMatrixSection />
 
-        {/* Section 4: 安全与隐私 (Local First Architecture) */}
+        {/* Section 5: 安全与隐私 (Local First Architecture) */}
         <SecuritySection />
 
-        {/* Section 5: 安装使用 (Installation & Gatekeeper) */}
+        {/* Section 6: 安装使用 (Installation & Gatekeeper) */}
         <InstallSection
           onOpenGatekeeperModal={() => setGatekeeperModalOpen(true)}
         />
 
-        {/* Section 6: 常见问题 (FAQ) */}
+        {/* Section 7: 常见问题 (FAQ) */}
         <FaqSection />
 
-        {/* Section 7: Final Download CTA */}
+        {/* Section 8: Final Download CTA */}
         <FinalCtaSection />
       </main>
 

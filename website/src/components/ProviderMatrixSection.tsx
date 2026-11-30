@@ -7,14 +7,11 @@ import {
   ChevronDown,
   ChevronUp,
   Terminal,
-  Check,
-  Radio,
 } from 'lucide-react';
 
 export const ProviderMatrixSection: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
-  const [copiedEndpoint, setCopiedEndpoint] = useState<string | null>(null);
 
   const filteredData = MATRIX_DATA.filter(
     (item) =>
@@ -23,13 +20,6 @@ export const ProviderMatrixSection: React.FC = () => {
       item.metrics.some((m) => m.toLowerCase().includes(searchTerm.toLowerCase())) ||
       item.exclusiveFeatures.some((f) => f.toLowerCase().includes(searchTerm.toLowerCase()))
   );
-
-  const handleCopy = (endpoint: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    navigator.clipboard.writeText(endpoint);
-    setCopiedEndpoint(endpoint);
-    setTimeout(() => setCopiedEndpoint(null), 2000);
-  };
 
   return (
     <section id="providers" className="w-full py-16 lg:py-24 bg-[#0a0e16]/80 relative">
@@ -41,10 +31,11 @@ export const ProviderMatrixSection: React.FC = () => {
               Provider Matrix
             </span>
             <h2 className="font-headline-section text-[#F8FAFC] tracking-tight">
-              内置八大供应商矩阵与深度适配
+              八家供应商，一套用量语义
             </h2>
             <p className="font-body-large text-[#c1c6d7] mt-3">
-              针对主流 AI 基础模型服务与中转协议定制解析规则，同时展示套餐周期、剩余额度和账户状态。
+              为每家供应商实现独立解析规则，再把套餐周期、额度窗口、余额与状态统一成同一套展示模型。
+              菜单栏、弹窗、桌面小组件与 Android 端共享同一份事实。
             </p>
           </div>
 
@@ -175,34 +166,24 @@ export const ProviderMatrixSection: React.FC = () => {
                               <div className="flex items-center gap-2">
                                 <Terminal className="w-4 h-4 text-[#38BDF8]" />
                                 <span className="font-mono text-xs text-[#F8FAFC] font-semibold">
-                                  官方直连校验端点（不经过任何代理中转）:
+                                  凭证填写示例（字段由供应商动态生成）:
                                 </span>
                               </div>
                               <div className="font-mono text-xs text-[#94A3B8] break-all bg-[#1c2028] px-3 py-1.5 rounded-lg border border-white/5">
-                                GET {row.sampleEndpoint}
+                                {row.credentialFormat}
                               </div>
+                              <span className="text-[11px] text-[#64748B]">
+                                支持 Bearer Token、独立 API Key、AccessKey ID / SecretAccessKey 三种形态；
+                                请求只发往你配置的供应商接口。
+                              </span>
                             </div>
 
                             <div className="flex items-center gap-3 shrink-0">
-                              <button
-                                onClick={(e) => handleCopy(row.sampleEndpoint, e)}
-                                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#262a33] hover:bg-[#353942] text-xs font-mono text-[#dfe2ee] transition-colors border border-white/5 cursor-pointer"
-                              >
-                                {copiedEndpoint === row.sampleEndpoint ? (
-                                  <>
-                                    <Check className="w-3.5 h-3.5 text-[#10B981]" />
-                                    <span className="text-[#10B981]">已复制 URL</span>
-                                  </>
-                                ) : (
-                                  <span>复制端点</span>
-                                )}
-                              </button>
-
                               <a
                                 href={row.officialDocUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="flex items-center gap-1 text-xs text-[#7bd0ff] hover:underline"
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#262a33] hover:bg-[#353942] text-xs text-[#7bd0ff] transition-colors border border-white/5"
                               >
                                 <span>官方控制台</span>
                                 <ExternalLink className="w-3 h-3" />
