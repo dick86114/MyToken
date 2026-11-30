@@ -18,8 +18,8 @@ enum class AppIconVariant(
     val aliasSimpleName: String,
 ) {
     ORIGINAL("original", "原版", "LauncherOriginal"),
-    YELLOW("yellow", "黄黑", "LauncherYellow"),
-    WHITE("white", "白底黄黑", "LauncherWhite"),
+    YELLOW("yellow", "琥珀", "LauncherYellow"),
+    WHITE("white", "瓷白", "LauncherWhite"),
     ;
 
     fun componentName(

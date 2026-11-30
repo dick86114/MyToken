@@ -21,7 +21,7 @@ class AppIconResourcesTest {
         return file
     }
 
-    /** 资源前缀 → 自适应图标 XML；原版、黄黑与白底黄黑互不覆盖。 */
+    /** 资源前缀 → 自适应图标 XML；原版、琥珀与瓷白互不覆盖。 */
     private val adaptiveIcons = mapOf(
         "ic_launcher" to listOf(
             "mipmap-anydpi-v26/ic_launcher.xml",

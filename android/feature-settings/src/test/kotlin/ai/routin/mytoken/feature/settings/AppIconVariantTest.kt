@@ -26,6 +26,22 @@ class AppIconVariantTest {
     }
 
     @Test
+    fun `显示名称使用定名文案且内部标识保持不变`() {
+        assertEquals("原版", AppIconVariant.ORIGINAL.displayName)
+        assertEquals("琥珀", AppIconVariant.YELLOW.displayName)
+        assertEquals("瓷白", AppIconVariant.WHITE.displayName)
+        // 改名只影响 UI：持久化取值与 alias 名继续沿用旧标识，避免破坏已保存设置。
+        assertEquals(
+            listOf("original", "yellow", "white"),
+            AppIconVariant.entries.map { it.storageValue },
+        )
+        assertEquals(
+            listOf("LauncherOriginal", "LauncherYellow", "LauncherWhite"),
+            AppIconVariant.entries.map { it.aliasSimpleName },
+        )
+    }
+
+    @Test
     fun `每个变体只启用自己的 alias`() {
         AppIconVariant.entries.forEach { selected ->
             val states = AppIconVariant.enabledAliases(selected)

@@ -114,6 +114,10 @@ class ThemeSettingsScreenTest {
                 useUnmergedTree = true,
             ).assertIsDisplayed()
         }
+        // 预览标注与设置项名称使用主人定名的文案。
+        listOf("原版", "琥珀", "瓷白").forEach { label ->
+            composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+        }
         composeRule.onNodeWithText("切换后桌面图标可能短暂消失或延迟刷新，属系统行为。")
             .assertIsDisplayed()
     }
@@ -151,7 +155,7 @@ class ThemeSettingsScreenTest {
 
         assertEquals("三套图标应在同一行", original.top.value, yellow.top.value, 1f)
         assertEquals("三套图标应在同一行", original.top.value, white.top.value, 1f)
-        assertTrue("白底黄黑应排在最右侧", white.left > yellow.left)
+        assertTrue("瓷白应排在最右侧", white.left > yellow.left)
     }
 
     @Test
