@@ -86,6 +86,7 @@ struct UsagePopoverView: View {
         .environment(\.appThemeFamily, settings.appTheme)
         .environment(\.appRingStyle, settings.ringStyle)
         .environment(\.appDecoration, settings.headerDecoration)
+        .environment(\.appProgressStyle, settings.progressStyle)
         // 窗口偶尔高于内容时固定顶部对齐，避免内容悬浮居中。
         .frame(maxHeight: maxPopoverHeight, alignment: .top)
         .themePopoverBackground(settings.appTheme)

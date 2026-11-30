@@ -16,7 +16,7 @@ struct ThemeSettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsPageHeader(
                 title: "主题",
-                subtitle: "外观、配色、环样式与票头装饰"
+                subtitle: "外观、配色、环样式、进度条与票头装饰"
             )
             .padding(.horizontal, SettingsDesign.pageHorizontalPadding)
             .padding(.top, SettingsDesign.pageTopPadding)
@@ -27,6 +27,7 @@ struct ThemeSettingsView: View {
                         appearanceSection
                         familySection
                         ringSection
+                        progressSection
                         decorationSection
                     }
                     .padding(.bottom, SettingsDesign.pageBottomPadding)
@@ -90,8 +91,24 @@ struct ThemeSettingsView: View {
         }
     }
 
-    private var decorationSection: some View {
-        SettingsGroup(
+    private var progressSection: some View {
+        SettingsGroup(title: "进度条样式") {
+            SettingsRow(
+                systemImage: "chart.bar.fill",
+                title: "用量进度条",
+                detail: "线条为连续进度；刻度为 12 格仪表，按占比点亮。"
+            ) {
+                SettingsSegmentedControl(
+                    options: AppProgressStyle.allCases,
+                    selection: $settings.progressStyle,
+                    title: \.displayName,
+                    accessibilityLabel: "进度条样式"
+                )
+            }
+        }
+    }
+
+    private var decorationSection: some View {        SettingsGroup(
             title: "票头装饰",
             subtitle: "装饰只绘制在票头区域，内容卡片保持干净。"
         ) {

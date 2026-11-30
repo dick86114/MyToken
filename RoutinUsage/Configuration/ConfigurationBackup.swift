@@ -9,6 +9,7 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
     var appTheme: AppThemeFamily
     var ringStyle: AppRingStyle
     var headerDecoration: AppDecoration
+    var progressStyle: AppProgressStyle
     var menuBarStyle: MenuBarStyle
     var notificationsEnabled: Bool
     var thresholds: AlertThresholds
@@ -27,6 +28,7 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         case appTheme
         case ringStyle
         case headerDecoration
+        case progressStyle
         case menuBarStyle
         case notificationsEnabled
         case thresholds
@@ -46,6 +48,7 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         appTheme: AppThemeFamily,
         ringStyle: AppRingStyle,
         headerDecoration: AppDecoration,
+        progressStyle: AppProgressStyle,
         menuBarStyle: MenuBarStyle,
         notificationsEnabled: Bool,
         thresholds: AlertThresholds,
@@ -63,6 +66,7 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         self.appTheme = appTheme
         self.ringStyle = ringStyle
         self.headerDecoration = headerDecoration
+        self.progressStyle = progressStyle
         self.menuBarStyle = menuBarStyle
         self.notificationsEnabled = notificationsEnabled
         self.thresholds = thresholds
@@ -98,6 +102,10 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
             AppDecoration.self,
             forKey: .headerDecoration
         ) ?? .guilloche
+        progressStyle = try container.decodeIfPresent(
+            AppProgressStyle.self,
+            forKey: .progressStyle
+        ) ?? .line
         menuBarStyle = try container.decode(MenuBarStyle.self, forKey: .menuBarStyle)
         notificationsEnabled = try container.decode(Bool.self, forKey: .notificationsEnabled)
         thresholds = try container.decode(AlertThresholds.self, forKey: .thresholds)

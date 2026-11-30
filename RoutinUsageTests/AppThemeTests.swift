@@ -28,6 +28,7 @@ final class AppThemeTests: XCTestCase {
         XCTAssertEqual(settings.appTheme, .standard)
         XCTAssertEqual(settings.ringStyle, .focus)
         XCTAssertEqual(settings.headerDecoration, .guilloche)
+        XCTAssertEqual(settings.progressStyle, .line)
         XCTAssertEqual(settings.appearance, .system)
     }
 
@@ -39,11 +40,17 @@ final class AppThemeTests: XCTestCase {
         settings.appTheme = .iris
         settings.ringStyle = .progress
         settings.headerDecoration = .aurora
+        settings.progressStyle = .segment
 
         let reloaded = AppSettings(defaults: context.defaults)
         XCTAssertEqual(reloaded.appTheme, .iris)
         XCTAssertEqual(reloaded.ringStyle, .progress)
         XCTAssertEqual(reloaded.headerDecoration, .aurora)
+        XCTAssertEqual(reloaded.progressStyle, .segment)
+        XCTAssertEqual(
+            context.defaults.string(forKey: "progressStyle"),
+            AppProgressStyle.segment.rawValue
+        )
         XCTAssertEqual(
             context.defaults.string(forKey: "themeFamily"),
             AppThemeFamily.iris.rawValue
@@ -64,12 +71,14 @@ final class AppThemeTests: XCTestCase {
         context.defaults.set("neon", forKey: "themeFamily")
         context.defaults.set("wave", forKey: "ringStyle")
         context.defaults.set("stripes", forKey: "headerDecoration")
+        context.defaults.set("blocks", forKey: "progressStyle")
 
         let settings = AppSettings(defaults: context.defaults)
 
         XCTAssertEqual(settings.appTheme, .standard)
         XCTAssertEqual(settings.ringStyle, .focus)
         XCTAssertEqual(settings.headerDecoration, .guilloche)
+        XCTAssertEqual(settings.progressStyle, .line)
     }
 
     func test主题设置可备份往返() throws {
@@ -79,6 +88,7 @@ final class AppThemeTests: XCTestCase {
         settings.appTheme = .fjord
         settings.ringStyle = .progress
         settings.headerDecoration = .facet
+        settings.progressStyle = .segment
 
         let restored = AppSettings(defaults: context.defaults)
         restored.applyBackup(settings.backupSettings)
@@ -86,6 +96,7 @@ final class AppThemeTests: XCTestCase {
         XCTAssertEqual(restored.appTheme, .fjord)
         XCTAssertEqual(restored.ringStyle, .progress)
         XCTAssertEqual(restored.headerDecoration, .facet)
+        XCTAssertEqual(restored.progressStyle, .segment)
     }
 
     func test旧备份缺少主题设置时使用默认值() throws {
@@ -95,6 +106,7 @@ final class AppThemeTests: XCTestCase {
         settings.appTheme = .sand
         settings.ringStyle = .progress
         settings.headerDecoration = .contour
+        settings.progressStyle = .segment
 
         let data = try JSONEncoder().encode(settings.backupSettings)
         var object = try XCTUnwrap(
@@ -103,6 +115,7 @@ final class AppThemeTests: XCTestCase {
         object.removeValue(forKey: "appTheme")
         object.removeValue(forKey: "ringStyle")
         object.removeValue(forKey: "headerDecoration")
+        object.removeValue(forKey: "progressStyle")
 
         let legacy = try JSONDecoder().decode(
             ConfigurationBackupSettings.self,
@@ -111,11 +124,13 @@ final class AppThemeTests: XCTestCase {
         XCTAssertEqual(legacy.appTheme, .standard)
         XCTAssertEqual(legacy.ringStyle, .focus)
         XCTAssertEqual(legacy.headerDecoration, .guilloche)
+        XCTAssertEqual(legacy.progressStyle, .line)
 
         settings.applyBackup(legacy)
         XCTAssertEqual(settings.appTheme, .standard)
         XCTAssertEqual(settings.ringStyle, .focus)
         XCTAssertEqual(settings.headerDecoration, .guilloche)
+        XCTAssertEqual(settings.progressStyle, .line)
     }
 
     func test聚焦环点亮段数按十二段四舍五入() {
@@ -130,6 +145,26 @@ final class AppThemeTests: XCTestCase {
         XCTAssertEqual(FocusRingGeometry.litSegments(percent: 96), 12)
         XCTAssertEqual(FocusRingGeometry.litSegments(percent: 100), 12)
         XCTAssertEqual(FocusRingGeometry.litSegments(percent: 240), 12)
+    }
+
+    func test刻度进度条按十二格点亮并保证最小高度() {
+        XCTAssertEqual(SegmentMeterGeometry.segmentCount, 12)
+        XCTAssertEqual(SegmentMeterGeometry.minimumHeight, 8)
+        XCTAssertEqual(SegmentMeterGeometry.resolvedHeight(for: 3), 8)
+        XCTAssertEqual(SegmentMeterGeometry.resolvedHeight(for: 6), 8)
+        XCTAssertEqual(SegmentMeterGeometry.resolvedHeight(for: 10), 10)
+
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: nil), 0)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 0), 0)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: -8), 0)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 1), 1)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 4), 1)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 5), 1)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 50), 6)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 54), 6)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 96), 12)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 100), 12)
+        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 240), 12)
     }
 
     func test聚焦环几何与安卓参考实现一致() {
@@ -231,6 +266,10 @@ final class AppThemeTests: XCTestCase {
         XCTAssertEqual(
             AppRingStyle.allCases.map(\.displayName),
             ["聚焦环", "进度环"]
+        )
+        XCTAssertEqual(
+            AppProgressStyle.allCases.map(\.displayName),
+            ["线条", "刻度"]
         )
         XCTAssertEqual(
             AppDecoration.allCases.map(\.displayName),

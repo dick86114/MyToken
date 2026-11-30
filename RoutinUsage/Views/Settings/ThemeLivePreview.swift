@@ -25,6 +25,11 @@ struct ThemePreviewPanel: View {
                     Text(settings.headerDecoration.displayName)
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
+                    Text("·")
+                        .foregroundStyle(.tertiary)
+                    Text(settings.progressStyle.displayName)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -115,9 +120,10 @@ struct ThemePopoverPreview: View {
         .environment(\.appThemeFamily, settings.appTheme)
         .environment(\.appRingStyle, settings.ringStyle)
         .environment(\.appDecoration, settings.headerDecoration)
+        .environment(\.appProgressStyle, settings.progressStyle)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "弹窗预览，\(settings.appTheme.displayName)，\(settings.ringStyle.displayName)，\(settings.headerDecoration.displayName)"
+            "弹窗预览，\(settings.appTheme.displayName)，\(settings.ringStyle.displayName)，\(settings.headerDecoration.displayName)，\(settings.progressStyle.displayName)"
         )
     }
 
@@ -226,6 +232,9 @@ struct ThemePopoverPreview: View {
                 previewMetric(title: "5 小时", percent: 61)
                 previewMetric(title: "周", percent: 34)
             }
+
+            UsageMetricProgressBar(percent: 61, height: 3)
+                .padding(.top, 1)
         }
         .padding(7)
         .background {

@@ -14,6 +14,10 @@ private struct AppDecorationKey: EnvironmentKey {
     static let defaultValue: AppDecoration = .guilloche
 }
 
+private struct AppProgressStyleKey: EnvironmentKey {
+    static let defaultValue: AppProgressStyle = .line
+}
+
 extension EnvironmentValues {
     var appThemeFamily: AppThemeFamily {
         get { self[AppThemeFamilyKey.self] }
@@ -28,6 +32,11 @@ extension EnvironmentValues {
     var appDecoration: AppDecoration {
         get { self[AppDecorationKey.self] }
         set { self[AppDecorationKey.self] = newValue }
+    }
+
+    var appProgressStyle: AppProgressStyle {
+        get { self[AppProgressStyleKey.self] }
+        set { self[AppProgressStyleKey.self] = newValue }
     }
 }
 

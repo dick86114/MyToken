@@ -16,10 +16,13 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(source.contains("\"外观\""))
         XCTAssertTrue(source.contains("\"主题配色\""))
         XCTAssertTrue(source.contains("\"环样式\""))
+        XCTAssertTrue(source.contains("\"进度条样式\""))
         XCTAssertTrue(source.contains("\"票头装饰\""))
         XCTAssertTrue(source.contains("AppAppearanceSegmentedControl"))
         XCTAssertTrue(source.contains("SettingsSegmentedControl("))
         XCTAssertTrue(source.contains("AppRingStyle.allCases"))
+        XCTAssertTrue(source.contains("AppProgressStyle.allCases"))
+        XCTAssertTrue(source.contains("selection: $settings.progressStyle"))
         XCTAssertTrue(source.contains("ThemeFamilySwatchGrid("))
         XCTAssertTrue(source.contains("ThemeDecorationThumbnail("))
         XCTAssertTrue(source.contains("AppThemeFamily.allCases"))
@@ -81,6 +84,9 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(preview.contains("settings.appTheme"))
         XCTAssertTrue(preview.contains("settings.ringStyle"))
         XCTAssertTrue(preview.contains("settings.headerDecoration"))
+        XCTAssertTrue(preview.contains("settings.progressStyle"))
+        XCTAssertTrue(preview.contains("UsageMetricProgressBar(percent: 61"))
+        XCTAssertTrue(preview.contains(".environment(\\.appProgressStyle, settings.progressStyle)"))
         XCTAssertTrue(preview.contains("HeaderDecorationView("))
         XCTAssertTrue(preview.contains("FocusRingGauge("))
         XCTAssertTrue(preview.contains("palette.wash.verticalGradient"))
@@ -131,6 +137,7 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(popover.contains(".environment(\\.appThemeFamily, settings.appTheme)"))
         XCTAssertTrue(popover.contains(".environment(\\.appRingStyle, settings.ringStyle)"))
         XCTAssertTrue(popover.contains(".environment(\\.appDecoration, settings.headerDecoration)"))
+        XCTAssertTrue(popover.contains(".environment(\\.appProgressStyle, settings.progressStyle)"))
         XCTAssertTrue(popover.contains("var usageListHeader"))
     }
 
@@ -149,5 +156,30 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(focus.contains("FocusRingGeometry.litSegments"))
         XCTAssertTrue(focus.contains("gaugeTickColor"))
         XCTAssertTrue(focus.contains("segmentCount"))
+    }
+
+    func test弹窗进度条按设置切换线条与十二格刻度() throws {
+        let presentation = try TestSourceReader.read([
+            "RoutinUsage", "Views", "UsageMetricPresentation.swift"
+        ])
+        let segment = try TestSourceReader.read([
+            "RoutinUsage", "Views", "SegmentProgressBar.swift"
+        ])
+
+        XCTAssertTrue(presentation.contains("@Environment(\\.appProgressStyle)"))
+        XCTAssertTrue(presentation.contains("case .line:"))
+        XCTAssertTrue(presentation.contains("case .segment:"))
+        XCTAssertTrue(presentation.contains("SegmentProgressBar("))
+        XCTAssertTrue(presentation.contains("litColor"))
+        XCTAssertTrue(segment.contains("segmentCount = 12"))
+        XCTAssertTrue(segment.contains("minimumHeight: CGFloat = 8"))
+        XCTAssertTrue(segment.contains("resolvedHeight(for:"))
+        XCTAssertTrue(segment.contains("litSegments(percent:"))
+        XCTAssertTrue(segment.contains("gaugeTickColor"))
+        XCTAssertTrue(segment.contains("RoundedRectangle(cornerRadius: 1"))
+        XCTAssertTrue(segment.contains("RoundedRectangle(cornerRadius: cornerRadius"))
+        XCTAssertTrue(segment.contains("strokeBorder"))
+        XCTAssertTrue(segment.contains("SegmentMeterGeometry.spacing"))
+        XCTAssertTrue(segment.contains("SegmentMeterGeometry.inset"))
     }
 }

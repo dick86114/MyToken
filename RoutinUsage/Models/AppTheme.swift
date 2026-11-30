@@ -79,9 +79,30 @@ enum AppRingStyle: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// 弹窗用量进度条样式。line 为现有连续进度条，segment 为 Android 的 12 格刻度条。
+enum AppProgressStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case line
+    case segment
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .line: return "线条"
+        case .segment: return "刻度"
+        }
+    }
+
+    var caption: String {
+        switch self {
+        case .line: return "连续线条，端头圆润"
+        case .segment: return "12 格刻度，按占比点亮"
+        }
+    }
+}
+
 /// 票头装饰。纯色不绘制任何额外元素。
-enum AppDecoration: String, Codable, CaseIterable, Identifiable, Sendable {
-    case none
+enum AppDecoration: String, Codable, CaseIterable, Identifiable, Sendable {    case none
     case guilloche
     case aurora
     case facet

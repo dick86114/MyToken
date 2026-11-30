@@ -145,6 +145,7 @@ enum UsageMetricPresentation {
 struct UsageMetricProgressBar: View {
     @Environment(\.menuBarColorRules) private var menuBarColorRules
     @Environment(\.appThemeFamily) private var themeFamily
+    @Environment(\.appProgressStyle) private var progressStyle
     @Environment(\.colorScheme) private var colorScheme
     let percent: Double
     let height: CGFloat
@@ -160,20 +161,40 @@ struct UsageMetricProgressBar: View {
     }
 
     var body: some View {
+        Group {
+            switch progressStyle {
+            case .line:
+                lineBar
+            case .segment:
+                SegmentProgressBar(
+                    percent: percent,
+                    litColor: litColor,
+                    height: height
+                )
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var litColor: Color {
+        CompactPopoverPalette.statusColor(
+            for: UsageMetricPresentation.tone(
+                for: percent,
+                rules: menuBarColorRules
+            ),
+            colorScheme,
+            theme: themeFamily
+        )
+    }
+
+    private var lineBar: some View {
         GeometryReader { geometry in
             let clampedPercent = UsageMetricPresentation.clampedPercent(percent)
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(Color.primary.opacity(0.12))
                 Capsule()
-                    .fill(CompactPopoverPalette.statusColor(
-                        for: UsageMetricPresentation.tone(
-                            for: percent,
-                            rules: menuBarColorRules
-                        ),
-                        colorScheme,
-                        theme: themeFamily
-                    ))
+                    .fill(litColor)
                     .frame(
                         width: max(
                             // 极小占比保留一个完整端头，圆角半径始终是厚度的一半。
@@ -184,7 +205,6 @@ struct UsageMetricProgressBar: View {
             }
         }
         .frame(height: height)
-        .accessibilityHidden(true)
     }
 }
 

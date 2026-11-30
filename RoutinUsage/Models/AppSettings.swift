@@ -147,6 +147,12 @@ final class AppSettings {
         }
     }
 
+    var progressStyle: AppProgressStyle {
+        didSet {
+            defaults.set(progressStyle.rawValue, forKey: Keys.progressStyle)
+        }
+    }
+
     /// nil = 直连 GitHub；非空 = 走该镜像前缀下载和检测。
     var updateMirrorBase: String? {
         updateChannel == .cdn && !updateCDNBase.isEmpty ? updateCDNBase : nil
@@ -204,6 +210,7 @@ final class AppSettings {
             appTheme: appTheme,
             ringStyle: ringStyle,
             headerDecoration: headerDecoration,
+            progressStyle: progressStyle,
             menuBarStyle: menuBarStyle,
             notificationsEnabled: notificationsEnabled,
             thresholds: thresholds,
@@ -226,6 +233,7 @@ final class AppSettings {
         appTheme = backup.appTheme
         ringStyle = backup.ringStyle
         headerDecoration = backup.headerDecoration
+        progressStyle = backup.progressStyle
         menuBarStyle = backup.menuBarStyle
         notificationsEnabled = backup.notificationsEnabled
         thresholds = backup.thresholds
@@ -372,6 +380,8 @@ final class AppSettings {
             .flatMap(AppRingStyle.init(rawValue:)) ?? .focus
         headerDecoration = defaults.string(forKey: Keys.headerDecoration)
             .flatMap(AppDecoration.init(rawValue:)) ?? .guilloche
+        progressStyle = defaults.string(forKey: Keys.progressStyle)
+            .flatMap(AppProgressStyle.init(rawValue:)) ?? .line
 
         syncUpdateMirrorBase()
     }
@@ -396,6 +406,7 @@ private extension AppSettings {
         static let appTheme = "themeFamily"
         static let ringStyle = "ringStyle"
         static let headerDecoration = "headerDecoration"
+        static let progressStyle = "progressStyle"
     }
 
     static let displayOrderKey = "displayOrder.v1"
