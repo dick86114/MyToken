@@ -1,0 +1,521 @@
+import type {
+  AccountBalance,
+  AccountDetail,
+  AccountKind,
+  AccountSummary,
+  AppSettings,
+  BackupImportResult,
+  BackupMode,
+  BackupPreview,
+  BackupPreviewEntry,
+  HealthStatus,
+  MetricTone,
+  RefreshResponse,
+  SessionInfo,
+  SummaryBalance,
+  SummaryKpis,
+  SummaryResponse,
+  UsageMetric,
+} from './types'
+import { toneForPercent } from '../components/FocusRingGauge'
+import { isAppearance, isDensity, isThemeId } from '../theme/palettes'
+
+type RecordLike = Record<string, unknown>
+
+export function isRecord(value: unknown): value is RecordLike {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function pick(source: RecordLike, keys: string[]): unknown {
+  for (const key of keys) {
+    const value = source[key]
+    if (value !== undefined && value !== null) return value
+  }
+  return undefined
+}
+
+function pickString(source: RecordLike, keys: string[]): string | null {
+  const value = pick(source, keys)
+  if (typeof value === 'string' && value.trim() !== '') return value
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return null
+}
+
+function pickNumber(source: RecordLike, keys: string[]): number | null {
+  const value = pick(source, keys)
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+function pickBoolean(source: RecordLike, keys: string[]): boolean | null {
+  const value = pick(source, keys)
+  if (typeof value === 'boolean') return value
+  if (value === 1 || value === '1' || value === 'true') return true
+  if (value === 0 || value === '0' || value === 'false') return false
+  return null
+}
+
+function pickTimestamp(source: RecordLike, keys: string[]): string | number | null {
+  const value = pick(source, keys)
+  if (typeof value === 'string' || typeof value === 'number') return value
+  return null
+}
+
+function parseMaybeJson(value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  const trimmed = value.trim()
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return value
+  try {
+    return JSON.parse(trimmed) as unknown
+  } catch {
+    return value
+  }
+}
+
+function unwrapData(raw: unknown): RecordLike {
+  const root = isRecord(raw) ? raw : {}
+  const data = parseMaybeJson(root.data)
+  if (isRecord(data)) return data
+  const result = parseMaybeJson(root.result)
+  if (isRecord(result)) return result
+  return root
+}
+
+function normalizeHealth(value: string | null): HealthStatus {
+  if (!value) return 'normal'
+  const normalized = value.toLowerCase().replaceAll('-', '_')
+  if (normalized === 'ok' || normalized === 'healthy' || normalized === 'normal') return 'normal'
+  if (normalized === 'warning' || normalized === 'warn') return 'warning'
+  if (normalized === 'critical' || normalized === 'error' || normalized === 'failed') return 'critical'
+  if (normalized === 'stale' || normalized === 'cached') return 'stale'
+  if (normalized === 'auth_failed' || normalized === 'authfailed' || normalized === 'unauthorized') {
+    return 'auth_failed'
+  }
+  if (normalized === 'unavailable' || normalized === 'offline') return 'unavailable'
+  return normalized
+}
+
+function normalizeTone(value: string | null, percent: number | null): MetricTone {
+  if (value === 'warning' || value === 'critical' || value === 'normal') return value
+  if (percent === null) return 'normal'
+  return toneForPercent(percent)
+}
+
+export function normalizeMetric(raw: unknown, index: number): UsageMetric {
+  const source = isRecord(raw) ? raw : {}
+  const id = pickString(source, ['id', 'metricId', 'metric_id']) ?? `metric-${index}`
+  const label = pickString(source, ['label', 'name', 'title']) ?? pickString(source, ['metricId', 'metric_id']) ?? `指标 ${index + 1}`
+  const percent = pickNumber(source, [
+    'percent',
+    'usedPercent',
+    'used_percent',
+    'progress',
+    'usedPercentage',
+  ])
+  const balanceValue = pick(source, ['balance', 'balanceValue', 'balance_value'])
+  const balance = typeof balanceValue === 'number' ? balanceValue : pickNumber(source, ['balance', 'balanceValue', 'balance_value'])
+  const numericValue = pick(source, ['value', 'rawValue', 'raw_value', 'count'])
+  const value =
+    typeof numericValue === 'string' || typeof numericValue === 'number' ? numericValue : null
+  const explicitSemantic = pickString(source, ['semantic', 'metricType', 'metric_type'])
+  const semantic =
+    explicitSemantic ??
+    (percent !== null ? 'usedQuota' : balance !== null ? 'balance' : value !== null ? 'value' : 'status')
+
+  return {
+    id,
+    label,
+    semantic,
+    percent,
+    balance,
+    value,
+    currency: pickString(source, ['currency', 'unit']),
+    resetAt: pickTimestamp(source, ['resetAt', 'reset_at', 'resetsAt', 'resets_at']),
+    resetInSeconds: pickNumber(source, ['resetInSeconds', 'reset_in_seconds', 'resetIn']),
+    detail: pickString(source, ['detail', 'statusText', 'status_text', 'subtitle']),
+    tone: normalizeTone(pickString(source, ['tone', 'level']), percent),
+  }
+}
+
+function normalizeMetrics(source: RecordLike): UsageMetric[] {
+  const raw = parseMaybeJson(pick(source, ['metrics', 'metricsJson', 'metrics_json']))
+  if (!Array.isArray(raw)) return []
+  return raw.map((entry, index) => normalizeMetric(entry, index))
+}
+
+function normalizeMetadata(source: RecordLike): Record<string, unknown> {
+  const raw = parseMaybeJson(pick(source, ['metadata', 'metadataJson', 'metadata_json']))
+  return isRecord(raw) ? raw : {}
+}
+
+function inferKind(source: RecordLike, metrics: UsageMetric[]): AccountKind {
+  const explicit = pickString(source, ['kind', 'accountKind', 'account_kind'])
+  if (explicit === 'balance' || explicit === 'valueGrid') return explicit
+  if (explicit === 'progress') return 'progress'
+  if (metrics.some((metric) => metric.semantic === 'balance') || pick(source, ['balance'])) {
+    return 'balance'
+  }
+  const percentCount = metrics.filter(
+    (metric) => metric.percent !== null && metric.percent !== undefined,
+  ).length
+  const valueCount = metrics.filter((metric) => metric.semantic === 'value').length
+  if (valueCount > 0 && percentCount <= 1) return 'valueGrid'
+  return 'progress'
+}
+
+function normalizeBalance(source: RecordLike): AccountBalance | null {
+  const raw = pick(source, ['balance', 'balanceInfo', 'balance_info'])
+  let amount: number | null = null
+  let currency: string | null = null
+  let composition: string | null = null
+  let estimatedRemainingDays: number | null = null
+
+  if (isRecord(raw)) {
+    amount = pickNumber(raw, ['amount', 'value', 'total'])
+    currency = pickString(raw, ['currency', 'unit'])
+    composition = pickString(raw, ['composition', 'breakdown', 'detail'])
+    estimatedRemainingDays = pickNumber(raw, [
+      'estimatedRemainingDays',
+      'etaDays',
+      'estimated_remaining_days',
+    ])
+  } else if (typeof raw === 'number') {
+    amount = raw
+  } else if (typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw))) {
+    amount = Number(raw)
+  }
+
+  if (amount === null) {
+    const balanceMetric = normalizeMetrics(source).find(
+      (metric) => metric.semantic === 'balance' && metric.balance !== null && metric.balance !== undefined,
+    )
+    if (balanceMetric) {
+      amount = balanceMetric.balance ?? null
+      currency = balanceMetric.currency ?? null
+      composition = balanceMetric.detail ?? null
+    }
+  }
+
+  if (amount === null) return null
+  return {
+    amount,
+    currency: currency ?? pickString(source, ['balanceCurrency', 'balance_currency', 'currency']) ?? 'CNY',
+    composition:
+      composition ?? pickString(source, ['balanceComposition', 'balance_composition', 'composition']),
+    estimatedRemainingDays:
+      estimatedRemainingDays ??
+      pickNumber(source, ['estimatedRemainingDays', 'etaDays', 'estimated_remaining_days']),
+  }
+}
+
+function normalizeAccount(raw: unknown): AccountSummary | null {
+  if (!isRecord(raw)) return null
+  const snapshotRaw = parseMaybeJson(pick(raw, ['snapshot', 'latestSnapshot', 'latest_snapshot']))
+  const source: RecordLike = isRecord(snapshotRaw) ? { ...snapshotRaw, ...raw } : raw
+  const id = pickString(source, ['id', 'credentialId', 'credential_id'])
+  if (!id) return null
+
+  const metrics = normalizeMetrics(source)
+  const healthStatus = normalizeHealth(
+    pickString(source, ['healthStatus', 'health_status', 'status', 'health']),
+  )
+  const allowedModelsRaw = parseMaybeJson(
+    pick(source, ['allowedModels', 'allowed_models', 'allowedModelsJson', 'allowed_models_json']),
+  )
+  const allowedModels = Array.isArray(allowedModelsRaw)
+    ? allowedModelsRaw.filter((model): model is string => typeof model === 'string')
+    : []
+
+  const refreshIntervalSecDirect = pickNumber(source, ['refreshIntervalSec', 'refresh_interval_sec'])
+  const refreshIntervalMinutes = pickNumber(source, [
+    'refreshIntervalMinutes',
+    'refresh_interval_minutes',
+    'refreshMinutes',
+    'refresh_minutes',
+  ])
+  const refreshIntervalSec =
+    refreshIntervalSecDirect ?? (refreshIntervalMinutes !== null ? refreshIntervalMinutes * 60 : null)
+
+  const keySuffix = pickString(source, ['keySuffix', 'key_suffix'])
+  const keyMasked =
+    pickString(source, ['keyMasked', 'key_masked', 'secretMasked', 'secret_masked', 'maskedKey', 'masked_key']) ??
+    (keySuffix ? `****${keySuffix.replace(/^\*+/, '')}` : null)
+
+  return {
+    id,
+    name: pickString(source, ['name', 'displayName', 'display_name']) ?? id.slice(0, 8),
+    providerId:
+      pickString(source, ['providerId', 'provider_id', 'provider']) ?? 'unknown',
+    providerName: pickString(source, ['providerName', 'provider_name']),
+    credentialKind: pickString(source, ['credentialKind', 'credential_kind']),
+    kind: inferKind(source, metrics),
+    healthStatus,
+    subtitle: pickString(source, ['subtitle']),
+    planName: pickString(source, ['planName', 'plan_name']),
+    statusText: pickString(source, ['statusText', 'status_text']),
+    keyMasked,
+    metadata: normalizeMetadata(source),
+    metrics,
+    balance: normalizeBalance(source),
+    fetchedAt: pickTimestamp(source, ['fetchedAt', 'fetched_at', 'lastSuccessAt', 'last_success_at']),
+    refreshIntervalSec,
+    cooldownUntil: pickTimestamp(source, ['cooldownUntil', 'cooldown_until', 'backoffUntil', 'backoff_until']),
+    autoPaused: pickBoolean(source, ['autoPaused', 'auto_paused']) ?? false,
+    lastError: pickString(source, ['lastError', 'last_error', 'errorMessage', 'error_message']),
+    uptime24h: pickNumber(source, ['uptime24h', 'uptime_24h', 'availability24h']),
+    allowedModels,
+    subscriptionEndAt: pickTimestamp(source, [
+      'subscriptionEndAt',
+      'subscription_end_at',
+      'expiresAt',
+      'expires_at',
+    ]),
+    enabled: pickBoolean(source, ['enabled', 'isEnabled', 'is_enabled']) ?? true,
+    sortOrder: pickNumber(source, ['sortOrder', 'sort_order']),
+    stale: pickBoolean(source, ['stale']) ?? healthStatus === 'stale',
+  }
+}
+
+export function normalizeSummary(raw: unknown): SummaryResponse {
+  const root = isRecord(raw) ? raw : {}
+  let payload = unwrapData(root)
+  if (payload === root) {
+    const summary = parseMaybeJson(root.summary)
+    if (isRecord(summary) && (Array.isArray(summary.accounts) || Array.isArray(summary.items))) {
+      payload = summary
+    }
+  }
+
+  const accountsRaw = parseMaybeJson(
+    pick(payload, ['accounts', 'items', 'credentials']) ?? pick(root, ['accounts', 'items']),
+  )
+  const accounts = Array.isArray(accountsRaw)
+    ? accountsRaw
+        .map(normalizeAccount)
+        .filter((account): account is AccountSummary => account !== null)
+    : []
+
+  accounts.sort((a, b) => {
+    const orderA = a.sortOrder ?? Number.MAX_SAFE_INTEGER
+    const orderB = b.sortOrder ?? Number.MAX_SAFE_INTEGER
+    return orderA - orderB
+  })
+
+  const kpiSource = isRecord(payload.kpis)
+    ? payload.kpis
+    : isRecord(payload.stats)
+      ? payload.stats
+      : isRecord(root.kpis)
+        ? root.kpis
+        : payload
+
+  const balancesRaw = parseMaybeJson(pick(kpiSource, ['balances', 'balanceTotals', 'balance_totals']))
+  const balances: SummaryBalance[] = Array.isArray(balancesRaw)
+    ? balancesRaw
+        .map((entry) => {
+          if (!isRecord(entry)) return null
+          const amount = pickNumber(entry, ['amount', 'value', 'total'])
+          const currency = pickString(entry, ['currency', 'unit'])
+          if (amount === null || !currency) return null
+          return { amount, currency }
+        })
+        .filter((entry): entry is SummaryBalance => entry !== null)
+    : []
+
+  const warning = pickNumber(kpiSource, ['warning'])
+  const critical = pickNumber(kpiSource, ['critical'])
+  const stale = pickNumber(kpiSource, ['stale'])
+  const healthAlertTotal =
+    warning !== null || critical !== null || stale !== null
+      ? (warning ?? 0) + (critical ?? 0) + (stale ?? 0)
+      : null
+
+  const kpis: SummaryKpis = {
+    totalAccounts:
+      pickNumber(kpiSource, ['totalAccounts', 'total_accounts', 'total']) ?? accounts.length,
+    enabledAccounts:
+      pickNumber(kpiSource, ['enabledAccounts', 'enabled_accounts', 'enabled']) ??
+      accounts.filter((account) => account.enabled !== false).length,
+    alertCount:
+      pickNumber(kpiSource, ['alertCount', 'alert_count', 'alerts']) ?? healthAlertTotal,
+    balances,
+    cacheHitRate: pickNumber(kpiSource, ['cacheHitRate', 'cache_hit_rate', 'cacheHitRatio']),
+    lastSyncAt:
+      pickTimestamp(kpiSource, [
+        'lastSyncAt',
+        'last_sync_at',
+        'lastRefreshAt',
+        'last_refresh_at',
+      ]) ??
+      pickTimestamp(payload, ['refreshedAt', 'refreshed_at', 'cachedAt', 'cached_at']),
+    nextRefreshAt: pickTimestamp(kpiSource, [
+      'nextRefreshAt',
+      'next_refresh_at',
+      'nextSyncAt',
+      'next_sync_at',
+    ]),
+    upstreamCallsSavedToday: pickNumber(kpiSource, [
+      'upstreamCallsSavedToday',
+      'upstream_calls_saved_today',
+    ]),
+  }
+
+  const settingsRaw = parseMaybeJson(pick(payload, ['settings', 'appSettings', 'app_settings']))
+  const settings = isRecord(settingsRaw) ? normalizeSettings(settingsRaw) : undefined
+
+  return {
+    cachedAt: pickTimestamp(payload, ['cachedAt', 'cached_at', 'generatedAt', 'generated_at']),
+    generatedAt: pickTimestamp(payload, ['generatedAt', 'generated_at']),
+    settings: settings && Object.keys(settings).length > 0 ? settings : undefined,
+    kpis,
+    accounts,
+  }
+}
+
+/** Accepts the summary settings block and the future standalone settings shape. */
+export function normalizeSettings(raw: unknown): Partial<AppSettings> {
+  const root = isRecord(raw) ? raw : {}
+  const payload = isRecord(root.settings) ? root.settings : root
+  const themeCandidate = payload.theme ?? payload.themeId ?? payload.appTheme ?? payload.app_theme
+  const appearanceCandidate =
+    payload.appearance ?? payload.mode ?? payload.colorMode ?? payload.color_mode
+  const densityCandidate = payload.density ?? payload.usageCardDensity ?? payload.usage_card_density
+  const settings: Partial<AppSettings> = {}
+  if (isThemeId(themeCandidate)) settings.theme = themeCandidate
+  const normalizedAppearance = appearanceCandidate === 'auto' ? 'system' : appearanceCandidate
+  if (isAppearance(normalizedAppearance)) settings.appearance = normalizedAppearance
+  if (isDensity(densityCandidate)) settings.density = densityCandidate
+  return settings
+}
+
+export function normalizeAccountDetail(raw: unknown): AccountDetail | null {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const accountRaw =
+    parseMaybeJson(pick(payload, ['account'])) ??
+    parseMaybeJson(pick(root, ['account'])) ??
+    payload
+  return normalizeAccount(accountRaw)
+}
+
+function normalizePreviewEntry(raw: unknown, index: number): BackupPreviewEntry {
+  if (typeof raw === 'string') {
+    return { id: raw, name: raw, providerId: null, credentialKind: null, reason: null }
+  }
+  const source = isRecord(raw) ? raw : {}
+  return {
+    id: pickString(source, ['id', 'credentialId', 'credential_id']) ?? `entry-${index}`,
+    name: pickString(source, ['name', 'displayName', 'display_name']),
+    providerId: pickString(source, ['providerId', 'provider_id', 'providerID']),
+    credentialKind: pickString(source, ['credentialKind', 'credential_kind']),
+    reason: pickString(source, ['reason', 'message', 'error', 'conflictReason', 'conflict_reason']),
+  }
+}
+
+function previewEntries(value: unknown): BackupPreviewEntry[] {
+  const parsed = parseMaybeJson(value)
+  if (!Array.isArray(parsed)) return []
+  return parsed.map(normalizePreviewEntry)
+}
+
+function countOf(raw: unknown, entries: BackupPreviewEntry[]): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  if (isRecord(raw)) {
+    const nested = pickNumber(raw, ['count', 'total'])
+    if (nested !== null) return nested
+  }
+  return entries.length
+}
+
+export function normalizeBackupPreview(raw: unknown): BackupPreview {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const addedRaw = pick(payload, ['added', 'addedCredentials', 'added_credentials', 'new'])
+  const updatedRaw = pick(payload, ['updated', 'updatedCredentials', 'updated_credentials'])
+  const conflictsRaw = pick(payload, ['conflicts', 'conflict', 'errors'])
+  const added = previewEntries(addedRaw)
+  const updated = previewEntries(updatedRaw)
+  const conflicts = previewEntries(conflictsRaw)
+  const addedCount = countOf(addedRaw, added)
+  const updatedCount = countOf(updatedRaw, updated)
+  const conflictCount = countOf(conflictsRaw, conflicts)
+  const settings = parseMaybeJson(pick(payload, ['settings']))
+
+  return {
+    schemaVersion: pickNumber(payload, ['schemaVersion', 'schema_version']),
+    exportedAt: pickString(payload, ['exportedAt', 'exported_at']),
+    added,
+    updated,
+    conflicts,
+    counts: {
+      added: addedCount,
+      updated: updatedCount,
+      conflicts: conflictCount,
+      total:
+        pickNumber(payload, ['total', 'totalCount', 'total_count']) ??
+        addedCount + updatedCount + conflictCount,
+    },
+    settings: isRecord(settings) ? settings : null,
+  }
+}
+
+export function normalizeBackupImportResult(raw: unknown): BackupImportResult {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const addedRaw = pick(payload, ['added'])
+  const updatedRaw = pick(payload, ['updated'])
+  const conflictsRaw = pick(payload, ['conflicts'])
+  const added = countOf(addedRaw, previewEntries(addedRaw))
+  const updated = countOf(updatedRaw, previewEntries(updatedRaw))
+  const conflicts = countOf(conflictsRaw, previewEntries(conflictsRaw))
+  const settingsRaw = parseMaybeJson(pick(payload, ['settings']))
+  const settings = isRecord(settingsRaw) ? normalizeSettings(settingsRaw) : undefined
+  return {
+    imported: pickNumber(payload, ['imported', 'importedCount', 'imported_count']) ?? added + updated,
+    added,
+    updated,
+    conflicts,
+    settings: settings && Object.keys(settings).length > 0 ? settings : undefined,
+  }
+}
+
+export function normalizeRefresh(raw: unknown): RefreshResponse {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  return {
+    accepted: pickBoolean(payload, ['accepted', 'ok', 'success']) ?? false,
+    reason: pickString(payload, ['reason']),
+    cooldownRemainingSeconds:
+      pickNumber(payload, [
+        'cooldownRemainingSeconds',
+        'cooldown_remaining_seconds',
+        'retryAfterSeconds',
+        'retry_after_seconds',
+      ]) ?? null,
+  }
+}
+
+export function normalizeSession(raw: unknown): SessionInfo {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const explicit = pickBoolean(payload, ['authenticated', 'loggedIn', 'logged_in'])
+  const ok = pickBoolean(payload, ['ok', 'success'])
+  const initialized =
+    pickBoolean(payload, ['initialized', 'passwordInitialized', 'password_initialized']) ?? undefined
+  const setupRequired =
+    pickBoolean(payload, ['setupRequired', 'setup_required', 'needsSetup', 'needs_setup']) ?? undefined
+  return {
+    authenticated: explicit ?? (ok === true && setupRequired !== true),
+    initialized,
+    setupRequired,
+    mock: pickBoolean(payload, ['mock', 'demo']) ?? undefined,
+  }
+}
+
+export function normalizeBackupMode(value: unknown): BackupMode {
+  return value === 'overwrite' ? 'overwrite' : 'merge'
+}

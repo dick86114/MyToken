@@ -1,0 +1,226 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import {
+  DEFAULT_THEME_ID,
+  THEMES,
+  isAppearance,
+  isDensity,
+  isThemeId,
+  paletteFor,
+  paletteVariables,
+  resolveMode,
+  type Appearance,
+  type CardDensity,
+  type ResolvedMode,
+  type ThemeId,
+  type ThemePalette,
+} from './palettes'
+import type { AppSettings } from '../api/types'
+
+const STORAGE_KEYS = {
+  theme: 'mytoken.theme',
+  appearance: 'mytoken.appearance',
+  density: 'mytoken.density',
+  inspector: 'mytoken.inspectorOpen',
+} as const
+
+interface UrlOverrides {
+  theme?: ThemeId
+  appearance?: Appearance
+  density?: CardDensity
+}
+
+function readUrlOverrides(): UrlOverrides {
+  if (typeof window === 'undefined') return {}
+  const params = new URLSearchParams(window.location.search)
+  const overrides: UrlOverrides = {}
+  const theme = params.get('theme')
+  if (isThemeId(theme)) overrides.theme = theme
+  const mode = params.get('mode')
+  if (mode === 'light' || mode === 'dark') overrides.appearance = mode
+  else if (mode === 'system' || mode === 'auto') overrides.appearance = 'system'
+  const density = params.get('density')
+  if (isDensity(density)) overrides.density = density
+  return overrides
+}
+
+function readStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value)
+  } catch {
+    // Storage may be blocked in private modes; the in-memory state still works.
+  }
+}
+
+function initialThemeId(overrides: UrlOverrides): ThemeId {
+  if (overrides.theme) return overrides.theme
+  const stored = readStorage(STORAGE_KEYS.theme)
+  return isThemeId(stored) ? stored : DEFAULT_THEME_ID
+}
+
+function initialAppearance(overrides: UrlOverrides): Appearance {
+  if (overrides.appearance) return overrides.appearance
+  const stored = readStorage(STORAGE_KEYS.appearance)
+  return isAppearance(stored) ? stored : 'system'
+}
+
+function initialDensity(overrides: UrlOverrides): CardDensity {
+  if (overrides.density) return overrides.density
+  const stored = readStorage(STORAGE_KEYS.density)
+  return isDensity(stored) ? stored : 'full'
+}
+
+function initialInspectorOpen(): boolean {
+  return readStorage(STORAGE_KEYS.inspector) !== '0'
+}
+
+function hasStoredPreferences(): boolean {
+  return Boolean(
+    readStorage(STORAGE_KEYS.theme) ||
+      readStorage(STORAGE_KEYS.appearance) ||
+      readStorage(STORAGE_KEYS.density),
+  )
+}
+
+function systemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false
+  return window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+
+export interface ThemeContextValue {
+  themeId: ThemeId
+  themeName: string
+  appearance: Appearance
+  mode: ResolvedMode
+  palette: ThemePalette
+  density: CardDensity
+  inspectorOpen: boolean
+  setThemeId: (id: ThemeId) => void
+  setAppearance: (appearance: Appearance) => void
+  setDensity: (density: CardDensity) => void
+  setInspectorOpen: (open: boolean) => void
+  toggleInspector: () => void
+  applyRemoteSettings: (settings: Partial<AppSettings>, options?: { force?: boolean }) => void
+}
+
+const ThemeContext = createContext<ThemeContextValue | null>(null)
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const urlOverridesRef = useRef<UrlOverrides>(readUrlOverrides())
+  const hasStoredPreferencesRef = useRef<boolean>(hasStoredPreferences())
+  const [themeId, setThemeId] = useState<ThemeId>(() => initialThemeId(urlOverridesRef.current))
+  const [appearance, setAppearance] = useState<Appearance>(() =>
+    initialAppearance(urlOverridesRef.current),
+  )
+  const [density, setDensity] = useState<CardDensity>(() => initialDensity(urlOverridesRef.current))
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(initialInspectorOpen)
+  const [prefersDark, setPrefersDark] = useState<boolean>(systemPrefersDark)
+
+  useEffect(() => {
+    if (!window.matchMedia) return
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const listener = (event: MediaQueryListEvent) => setPrefersDark(event.matches)
+    query.addEventListener('change', listener)
+    return () => query.removeEventListener('change', listener)
+  }, [])
+
+  const mode = resolveMode(appearance, prefersDark)
+  const palette = paletteFor(themeId, mode)
+
+  useEffect(() => {
+    const root = document.documentElement
+    const variables = paletteVariables(palette)
+    for (const [name, value] of Object.entries(variables)) {
+      root.style.setProperty(name, value)
+    }
+    root.dataset.theme = themeId
+    root.dataset.mode = mode
+    root.style.colorScheme = mode
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute('content', palette.bg)
+  }, [palette, themeId, mode])
+
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.theme, themeId)
+  }, [themeId])
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.appearance, appearance)
+  }, [appearance])
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.density, density)
+  }, [density])
+  useEffect(() => {
+    writeStorage(STORAGE_KEYS.inspector, inspectorOpen ? '1' : '0')
+  }, [inspectorOpen])
+
+  const toggleInspector = useCallback(() => setInspectorOpen((open) => !open), [])
+
+  const applyRemoteSettings = useCallback(
+    (settings: Partial<AppSettings>, options: { force?: boolean } = {}) => {
+      // Phase 1 has no settings write endpoint: once this browser has a stored
+      // preference, keep it local instead of clobbering it from the summary.
+      // A successful backup import forces the imported settings through.
+      if (hasStoredPreferencesRef.current && !options.force) return
+      hasStoredPreferencesRef.current = true
+      const overrides = urlOverridesRef.current
+      if (settings.theme && !overrides.theme) setThemeId(settings.theme)
+      if (settings.appearance && !overrides.appearance) setAppearance(settings.appearance)
+      if (settings.density && !overrides.density) setDensity(settings.density)
+    },
+    [],
+  )
+
+  const value = useMemo<ThemeContextValue>(
+    () => ({
+      themeId,
+      themeName: THEMES[themeId].name,
+      appearance,
+      mode,
+      palette,
+      density,
+      inspectorOpen,
+      setThemeId,
+      setAppearance,
+      setDensity,
+      setInspectorOpen,
+      toggleInspector,
+      applyRemoteSettings,
+    }),
+    [
+      themeId,
+      appearance,
+      mode,
+      palette,
+      density,
+      inspectorOpen,
+      toggleInspector,
+      applyRemoteSettings,
+    ],
+  )
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
+}
+
+export function useTheme(): ThemeContextValue {
+  const context = useContext(ThemeContext)
+  if (!context) throw new Error('useTheme must be used inside ThemeProvider')
+  return context
+}
+
+export { STORAGE_KEYS }

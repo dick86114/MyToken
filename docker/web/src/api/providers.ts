@@ -1,0 +1,40 @@
+export interface ProviderMeta {
+  id: string
+  name: string
+  short: string
+  color: string
+}
+
+/** Display metadata mirrors the macOS provider list and the locked UI design. */
+export const PROVIDERS: Record<string, ProviderMeta> = {
+  glm: { id: 'glm', name: 'GLM', short: 'GLM', color: '#4F46E5' },
+  deepseek: { id: 'deepseek', name: 'DeepSeek', short: 'DS', color: '#0284C7' },
+  volcengine: { id: 'volcengine', name: '火山方舟', short: 'VE', color: '#EA580C' },
+  newAPI: { id: 'newAPI', name: 'New API', short: 'NA', color: '#0D9488' },
+  routin: { id: 'routin', name: 'Routin', short: 'RT', color: '#7C3AED' },
+  xiaomi: { id: 'xiaomi', name: '小米 MiMo', short: 'XM', color: '#F97316' },
+  opencode: { id: 'opencode', name: 'OpenCode', short: 'OC', color: '#334155' },
+  commandCode: { id: 'commandCode', name: 'CommandCode', short: 'CC', color: '#2563EB' },
+}
+
+export const PROVIDER_ORDER = [
+  'glm',
+  'deepseek',
+  'volcengine',
+  'newAPI',
+  'routin',
+  'xiaomi',
+  'opencode',
+  'commandCode',
+] as const
+
+export function providerMeta(providerId: string): ProviderMeta {
+  const known = PROVIDERS[providerId]
+  if (known) return known
+  const short = providerId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2).toUpperCase() || 'MT'
+  return { id: providerId, name: providerId, short, color: '#64748B' }
+}
+
+export function providerLabel(providerId: string): string {
+  return providerMeta(providerId).name
+}

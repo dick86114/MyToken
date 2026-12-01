@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#F4F6FA" />
+    <meta name="description" content="MyToken 多供应商用量看板" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <title>MyToken</title>
+    <script>
+      // Avoid a white flash before the theme provider runs.
+      ;(function () {
+        try {
+          var appearance = localStorage.getItem('mytoken.appearance') || 'system'
+          var dark =
+            appearance === 'dark' ||
+            (appearance === 'system' &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.style.background = dark ? '#0B0F14' : '#F4F6FA'
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+        } catch (error) {
+          /* localStorage may be blocked; the default background still applies. */
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,33 @@
+import { ApiError } from '../api/errors'
+
+export function describeApiError(error: unknown): string {
+  if (error instanceof ApiError) {
+    const code = error.code ?? ''
+    if (error.status === 401 || code === 'invalid_credentials' || code === 'bad_password') {
+      return '密码不正确'
+    }
+    if (code === 'empty_password' || code === 'password_required') return '请输入密码'
+    if (code === 'password_too_short') return '密码至少 8 个字符'
+    if (code === 'password_mismatch') return '两次输入的密码不一致'
+    if (code === 'setup_required') return '请先初始化管理密码'
+    if (code === 'already_initialized') return '管理密码已初始化'
+    if (error.status === 429 || code === 'locked' || code === 'too_many_attempts') {
+      const seconds = error.retryAfterSeconds
+      return seconds ? `尝试过多，请 ${Math.ceil(seconds / 60)} 分钟后再试` : '尝试过多，请稍后再试'
+    }
+    if (code === 'cooldown_active') return '刷新冷却中'
+    if (code === 'unsupported_schema' || code === 'unsupported_schema_version') {
+      return '仅支持 ConfigurationBackupV1'
+    }
+    if (code === 'duplicate_credential_id' || code === 'duplicate_id') return '备份中存在重复凭证 ID'
+    if (code === 'no_credentials') return '备份中没有凭证'
+    if (code === 'backup_too_large') return '备份文件过大'
+    if (code === 'invalid_mode') return '导入模式无效'
+    if (error.status === 404) return '服务尚未提供该接口'
+    if (error.status >= 500) return '服务暂时不可用'
+    return error.message || '请求失败'
+  }
+  if (error instanceof TypeError) return '无法连接服务'
+  if (error instanceof Error && error.message) return error.message
+  return '请求失败'
+}

@@ -1,0 +1,262 @@
+import type {
+  AccountDetail,
+  AppSettings,
+  BackupExportMode,
+  BackupImportResult,
+  BackupMode,
+  BackupPreview,
+  RefreshResponse,
+  SessionInfo,
+  SummaryResponse,
+} from './types'
+import { ApiError } from './errors'
+import {
+  isRecord,
+  normalizeAccountDetail,
+  normalizeBackupImportResult,
+  normalizeBackupPreview,
+  normalizeRefresh,
+  normalizeSession,
+  normalizeSettings,
+  normalizeSummary,
+} from './normalize'
+import {
+  MOCK_MODE,
+  mockAccountDetail,
+  mockBackupBlob,
+  mockBackupDryRun,
+  mockBackupImport,
+  mockLogin,
+  mockRefresh,
+  mockSaveSettings,
+  mockSession,
+  mockSummary,
+} from './mock'
+
+const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
+export const UNAUTHORIZED_EVENT = 'mytoken:unauthorized'
+export const MOCK_ENABLED = MOCK_MODE
+
+interface RequestOptions {
+  method?: string
+  body?: unknown
+  signal?: AbortSignal
+  skipUnauthorizedEvent?: boolean
+}
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  let code: string | null = null
+  let message = `HTTP ${response.status}`
+  let retryAfterSeconds: number | null = null
+  const retryAfterHeader = response.headers.get('Retry-After')
+  if (retryAfterHeader) {
+    const parsed = Number(retryAfterHeader)
+    if (Number.isFinite(parsed)) retryAfterSeconds = parsed
+  }
+  try {
+    const text = await response.text()
+    if (text) {
+      try {
+        const body = JSON.parse(text) as unknown
+        if (isRecord(body)) {
+          const nestedError = isRecord(body.error) ? body.error : null
+          code =
+            (nestedError && typeof nestedError.code === 'string' ? nestedError.code : null) ??
+            (typeof body.error === 'string'
+              ? body.error
+              : typeof body.code === 'string'
+                ? body.code
+                : null)
+          const bodyMessage =
+            (nestedError && typeof nestedError.message === 'string'
+              ? nestedError.message
+              : null) ??
+            (typeof body.message === 'string'
+              ? body.message
+              : typeof body.error_description === 'string'
+                ? body.error_description
+                : typeof body.error === 'string'
+                  ? body.error
+                  : null)
+          if (bodyMessage) message = bodyMessage
+          const bodyRetry = body.retryAfterSeconds ?? body.retry_after_seconds ?? body.cooldownRemainingSeconds
+          if (typeof bodyRetry === 'number' && Number.isFinite(bodyRetry)) {
+            retryAfterSeconds = bodyRetry
+          }
+        } else if (typeof body === 'string') {
+          message = body
+        }
+      } catch {
+        message = text.slice(0, 300)
+      }
+    }
+  } catch {
+    // Keep the status-based fallback message.
+  }
+  return new ApiError(response.status, message, { code, retryAfterSeconds })
+}
+
+async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  const init: RequestInit = {
+    method: options.method ?? 'GET',
+    credentials: 'include',
+    headers,
+    signal: options.signal,
+  }
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    init.body = JSON.stringify(options.body)
+  }
+
+  const response = await fetch(apiUrl(path), init)
+  if (!response.ok) {
+    const error = await toApiError(response)
+    if (response.status === 401 && !options.skipUnauthorizedEvent) {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+    }
+    throw error
+  }
+  if (response.status === 204) return undefined as T
+  const text = await response.text()
+  if (!text) return {} as T
+  return JSON.parse(text) as T
+}
+
+function downloadFilename(response: Response, mode: BackupExportMode): string {
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
+  if (encoded?.[1]) {
+    try {
+      return decodeURIComponent(encoded[1])
+    } catch {
+      return encoded[1]
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(disposition)
+  if (plain?.[1]) return plain[1]
+  const date = new Date().toISOString().slice(0, 10)
+  return `mytoken-backup-${mode}-${date}.json`
+}
+
+export const api = {
+  isMock: MOCK_MODE,
+
+  async getSession(): Promise<SessionInfo> {
+    if (MOCK_MODE) return mockSession()
+    try {
+      const raw = await requestJson<unknown>('/api/auth/session', {
+        skipUnauthorizedEvent: true,
+      })
+      return normalizeSession(raw)
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        return { authenticated: false }
+      }
+      throw error
+    }
+  },
+
+  async login(password: string): Promise<SessionInfo> {
+    if (MOCK_MODE) return mockLogin(password)
+    const raw = await requestJson<unknown>('/api/auth/login', {
+      method: 'POST',
+      body: { password },
+      skipUnauthorizedEvent: true,
+    })
+    const session = normalizeSession(raw)
+    return { ...session, authenticated: true }
+  },
+
+  async setup(password: string): Promise<SessionInfo> {
+    if (MOCK_MODE) return mockLogin(password)
+    const raw = await requestJson<unknown>('/api/auth/setup', {
+      method: 'POST',
+      body: { password },
+      skipUnauthorizedEvent: true,
+    })
+    const session = normalizeSession(raw)
+    return { ...session, authenticated: true }
+  },
+
+  async getSummary(signal?: AbortSignal): Promise<SummaryResponse> {
+    if (MOCK_MODE) return mockSummary()
+    const raw = await requestJson<unknown>('/api/v1/summary', { signal })
+    return normalizeSummary(raw)
+  },
+
+  async getAccount(id: string, signal?: AbortSignal): Promise<AccountDetail> {
+    if (MOCK_MODE) return mockAccountDetail(id)
+    const raw = await requestJson<unknown>(`/api/v1/accounts/${encodeURIComponent(id)}`, { signal })
+    const account = normalizeAccountDetail(raw)
+    if (!account) throw new ApiError(404, 'account_not_found')
+    return account
+  },
+
+  async refresh(accountId?: string): Promise<RefreshResponse> {
+    if (MOCK_MODE) return mockRefresh()
+    const raw = await requestJson<unknown>('/api/v1/refresh', {
+      method: 'POST',
+      body: accountId ? { accountId } : {},
+    })
+    return normalizeRefresh(raw)
+  },
+
+  async backupDryRun(backup: unknown): Promise<BackupPreview> {
+    if (MOCK_MODE) return mockBackupDryRun(backup)
+    const raw = await requestJson<unknown>('/api/v1/backup/import?dryRun=true', {
+      method: 'POST',
+      body: backup,
+    })
+    return normalizeBackupPreview(raw)
+  },
+
+  async backupImport(backup: unknown, mode: BackupMode): Promise<BackupImportResult> {
+    if (MOCK_MODE) return mockBackupImport(backup, mode)
+    const raw = await requestJson<unknown>(
+      `/api/v1/backup/import?mode=${mode === 'overwrite' ? 'overwrite' : 'merge'}`,
+      { method: 'POST', body: backup },
+    )
+    return normalizeBackupImportResult(raw)
+  },
+
+  async backupExport(mode: BackupExportMode): Promise<{ blob: Blob; filename: string }> {
+    if (MOCK_MODE) {
+      const date = new Date().toISOString().slice(0, 10)
+      return { blob: mockBackupBlob(mode), filename: `mytoken-backup-${mode}-${date}.json` }
+    }
+    const response = await fetch(apiUrl(`/api/v1/backup/export?mode=${mode}`), {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    })
+    if (!response.ok) {
+      const error = await toApiError(response)
+      if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+      throw error
+    }
+    return { blob: await response.blob(), filename: downloadFilename(response, mode) }
+  },
+
+  /**
+   * TODO(backend): Phase 1 returns settings inside GET /api/v1/summary and has
+   * no write endpoint. Keep the intended PUT surface so a later backend can
+   * implement it; the UI falls back to local storage on 404/405/501.
+   */
+  async saveSettings(settings: AppSettings): Promise<void> {
+    if (MOCK_MODE) {
+      mockSaveSettings(settings)
+      return
+    }
+    await requestJson<unknown>('/api/v1/settings', { method: 'PUT', body: settings })
+  },
+
+  eventStreamUrl(): string {
+    return apiUrl('/api/v1/events')
+  },
+}
+
+export { normalizeSettings }

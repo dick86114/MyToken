@@ -1,0 +1,207 @@
+import { describe, expect, it } from 'vitest'
+import {
+  normalizeAccountDetail,
+  normalizeBackupImportResult,
+  normalizeBackupPreview,
+  normalizeRefresh,
+  normalizeSession,
+  normalizeSummary,
+} from './normalize'
+import { formatRelativeTime, toMillis } from '../utils/time'
+
+const RAW_SUMMARY = {
+  data: {
+    cachedAt: '2026-12-01T10:30:00+08:00',
+    accounts: [
+      {
+        credential_id: 'id-glm',
+        name: 'GLM 主号',
+        provider_id: 'glm',
+        credential_kind: 'apiKey',
+        kind: 'periodic',
+        health_status: 'warning',
+        plan_name: 'Coding Plan',
+        status_text: '已触 80%',
+        key_masked: 'sk-****1a2b',
+        metadata_json: '{"region":"cn-beijing","userID":7}',
+        metrics_json: JSON.stringify([
+          {
+            metric_id: 'fiveHour',
+            name: '5 小时',
+            used_percent: 86,
+            reset_at: 1764567890,
+            status_text: '52m',
+          },
+          { metric_id: 'weekly', name: '周额度', used_percent: 74 },
+        ]),
+        fetched_at: 1764567890,
+        refresh_interval_sec: 300,
+        uptime_24h: 0.997,
+        cooldown_until: 1764568000,
+        auto_paused: 0,
+      },
+    ],
+    kpis: {
+      total_accounts: 1,
+      enabled_accounts: 1,
+      alert_count: 1,
+      balances: [{ currency: 'CNY', amount: 36.8 }],
+      cache_hit_rate: 0.933,
+      last_sync_at: 1764567890,
+      next_refresh_at: 1764568000,
+    },
+  },
+}
+
+describe('summary normalization', () => {
+  it('accepts snake_case Go shapes and JSON string columns', () => {
+    const summary = normalizeSummary(RAW_SUMMARY)
+    expect(summary.accounts).toHaveLength(1)
+    const account = summary.accounts[0]
+    expect(account.id).toBe('id-glm')
+    expect(account.providerId).toBe('glm')
+    expect(account.kind).toBe('progress')
+    expect(account.healthStatus).toBe('warning')
+    expect(account.planName).toBe('Coding Plan')
+    expect(account.keyMasked).toBe('sk-****1a2b')
+    expect(account.metadata).toEqual({ region: 'cn-beijing', userID: 7 })
+    expect(account.metrics).toHaveLength(2)
+    expect(account.metrics[0].percent).toBe(86)
+    expect(account.metrics[0].tone).toBe('warning')
+    expect(account.metrics[0].resetAt).toBe(1764567890)
+    expect(account.metrics[0].detail).toBe('52m')
+    expect(account.refreshIntervalSec).toBe(300)
+    expect(account.uptime24h).toBe(0.997)
+    expect(account.cooldownUntil).toBe(1764568000)
+    expect(account.autoPaused).toBe(false)
+    expect(summary.kpis.totalAccounts).toBe(1)
+    expect(summary.kpis.alertCount).toBe(1)
+    expect(summary.kpis.cacheHitRate).toBe(0.933)
+    expect(summary.kpis.balances).toEqual([{ currency: 'CNY', amount: 36.8 }])
+  })
+
+  it('maps the concrete backend KPI block, settings and refreshedAt', () => {
+    const summary = normalizeSummary({
+      accounts: [
+        { id: 'a', name: 'A', providerId: 'glm', healthStatus: 'warning', metrics: [] },
+        { id: 'b', name: 'B', providerId: 'glm', healthStatus: 'stale', metrics: [] },
+      ],
+      kpis: { total: 2, enabled: 1, warning: 1, critical: 0, stale: 1 },
+      settings: { theme: 'fjord', appearance: 'dark', density: 'compact' },
+      refreshedAt: 1796090000,
+    })
+    expect(summary.kpis.totalAccounts).toBe(2)
+    expect(summary.kpis.enabledAccounts).toBe(1)
+    expect(summary.kpis.alertCount).toBe(2)
+    expect(summary.kpis.lastSyncAt).toBe(1796090000)
+    expect(summary.settings).toEqual({
+      theme: 'fjord',
+      appearance: 'dark',
+      density: 'compact',
+    })
+  })
+
+  it('treats Unix epoch zero as never fetched', () => {
+    expect(toMillis(0)).toBeNull()
+    expect(formatRelativeTime(0)).toBe('—')
+  })
+
+  it('uses the valueGrid shape for one quota metric plus value metrics', () => {
+    const summary = normalizeSummary({
+      accounts: [
+        {
+          id: 'id-newapi',
+          name: 'NAS NewAPI',
+          provider_id: 'newAPI',
+          metrics: [
+            { id: 'quota', semantic: 'usedQuota', percent: 28, detail: '$144.2 / $200' },
+            { id: 'today', semantic: 'value', label: '今日 Token', value: 1842910 },
+            { id: 'rpm', semantic: 'value', label: 'RPM / TPM', value: '18 / 42.5K' },
+          ],
+        },
+      ],
+    })
+    expect(summary.accounts[0].kind).toBe('valueGrid')
+  })
+
+  it('normalizes account detail with a balance object', () => {
+    const detail = normalizeAccountDetail({
+      account: {
+        id: 'id-deepseek',
+        name: 'DeepSeek',
+        providerId: 'deepseek',
+        kind: 'balance',
+        healthStatus: 'normal',
+        balance: {
+          amount: 8.45,
+          currency: 'USD',
+          composition: '充值 $5 · 赠金 $3.45',
+          estimatedRemainingDays: 9,
+        },
+      },
+    })
+    expect(detail?.kind).toBe('balance')
+    expect(detail?.balance?.amount).toBe(8.45)
+    expect(detail?.balance?.currency).toBe('USD')
+    expect(detail?.balance?.estimatedRemainingDays).toBe(9)
+  })
+})
+
+describe('migration and auth normalization', () => {
+  it('normalizes dry-run previews with array or count fields', () => {
+    const preview = normalizeBackupPreview({
+      data: {
+        added: [{ id: 'a', name: 'A', providerID: 'glm' }],
+        updated: 2,
+        conflicts: [{ id: 'c', reason: 'duplicate_id' }],
+        total: 4,
+      },
+    })
+    expect(preview.counts).toEqual({ added: 1, updated: 2, conflicts: 1, total: 4 })
+    expect(preview.conflicts[0].reason).toBe('duplicate_id')
+  })
+
+  it('counts a post-import preview and keeps imported settings', () => {
+    const result = normalizeBackupImportResult({
+      dryRun: false,
+      mode: 'merge',
+      added: [{ id: 'a' }],
+      updated: [{ id: 'b' }],
+      conflicts: [],
+      settings: { theme: 'sand', appearance: 'light', density: 'full' },
+    })
+    expect(result).toMatchObject({
+      imported: 2,
+      added: 1,
+      updated: 1,
+      conflicts: 0,
+      settings: { theme: 'sand', appearance: 'light', density: 'full' },
+    })
+  })
+
+  it('normalizes cooldown refresh responses', () => {
+    const refresh = normalizeRefresh({
+      accepted: false,
+      reason: 'cooldown_active',
+      cooldown_remaining_seconds: 17,
+    })
+    expect(refresh).toEqual({
+      accepted: false,
+      reason: 'cooldown_active',
+      cooldownRemainingSeconds: 17,
+    })
+  })
+
+  it('recognizes setup-required sessions', () => {
+    expect(normalizeSession({ authenticated: false, initialized: false })).toMatchObject({
+      authenticated: false,
+      initialized: false,
+    })
+    expect(normalizeSession({ ok: true })).toMatchObject({ authenticated: true })
+    expect(normalizeSession({ setup_required: true })).toMatchObject({ setupRequired: true })
+    expect(normalizeSession({ authenticated: false, needsSetup: true })).toMatchObject({
+      authenticated: false,
+      setupRequired: true,
+    })
+  })
+})

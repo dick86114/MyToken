@@ -1,0 +1,164 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --mt-bg: #f4f6fa;
+  --mt-sidebar: #ffffff;
+  --mt-washTop: #ffffff;
+  --mt-washBot: #f3f5f8;
+  --mt-card: #ffffff;
+  --mt-tile: #f5f6f8;
+  --mt-tileSolid: #f5f6f8;
+  --mt-border: rgba(15, 23, 42, 0.09);
+  --mt-ink: #0f172a;
+  --mt-sub: #475569;
+  --mt-accent: #0a7aff;
+  --mt-badgeBg: #0f172a;
+  --mt-badgeFg: #ffffff;
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+html {
+  background: var(--mt-bg);
+}
+
+body {
+  margin: 0;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+  background: var(--mt-bg);
+  color: var(--mt-ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+select,
+input {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--mt-accent);
+  outline-offset: 2px;
+}
+
+option {
+  background: var(--mt-card);
+  color: var(--mt-ink);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 999px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.app-shell {
+  transition: background 0.18s ease;
+}
+
+.glass-card-hover {
+  transition:
+    transform 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+.glass-card-hover:hover {
+  transform: translateY(-1px);
+}
+
+@keyframes pulseDot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+.live-dot {
+  animation: pulseDot 2.2s ease-in-out infinite;
+}
+
+/* Center pane drives the card column count. */
+.center-pane {
+  container-type: inline-size;
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@container (min-width: 540px) {
+  .card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 860px) {
+  .card-grid.can-three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Metric tiles inside one card use the card as their container. */
+.account-card {
+  container-type: inline-size;
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+@container (min-width: 300px) {
+  .metric-grid.metric-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metric-grid.metric-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 400px) {
+  .metric-grid.metric-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 300px) and (max-width: 399.98px) {
+  .metric-grid.metric-3 > :last-child {
+    grid-column: span 2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot,
+  .animate-pulse,
+  .animate-spin {
+    animation: none !important;
+  }
+  .glass-card-hover:hover {
+    transform: none;
+  }
+}
