@@ -497,9 +497,12 @@ accepted). `trigger_refresh` additionally requires the `refresh` scope.
   `application/json`.
 - `initialize` returns `Mcp-Session-Id` (UUID) and echoes a supported
   `protocolVersion` (`2024-11-05`, `2025-03-26`, `2025-06-18`; default
-  `2025-03-26`). Subsequent requests may include that header; an unknown session
-  returns `404 session_not_found`. Requests without a session header are served
-  statelessly.
+  `2025-03-26`). Every response carries `MCP-Protocol-Version` set to the
+  negotiated version. Subsequent requests may include that session header; an
+  unknown session returns `404 session_not_found`. Sessions are bound to the
+  API token that created them: presenting a valid session with a different
+  token is treated as an unknown session (`404`). Requests without a session
+  header are served statelessly.
 - Notifications (no `id`) return `202 Accepted` with an empty body.
 - `GET /mcp` opens a `text/event-stream` that emits `retry: 3000`, an initial
   `: connected` comment, a `: ping` comment every 15s and scheduler events as

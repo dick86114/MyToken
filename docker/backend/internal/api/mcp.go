@@ -56,6 +56,7 @@ type mcpResponse struct {
 
 type mcpSession struct {
 	id              string
+	principalID     string
 	protocolVersion string
 	createdAt       time.Time
 	closed          chan struct{}
@@ -75,7 +76,7 @@ func newMCPSessionStore() *mcpSessionStore {
 	return &mcpSessionStore{sessions: make(map[string]*mcpSession)}
 }
 
-func (s *mcpSessionStore) create(protocolVersion string, now time.Time) *mcpSession {
+func (s *mcpSessionStore) create(principalID, protocolVersion string, now time.Time) *mcpSession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.sessions) >= mcpMaxSessions {
@@ -95,6 +96,7 @@ func (s *mcpSessionStore) create(protocolVersion string, now time.Time) *mcpSess
 	}
 	session := &mcpSession{
 		id:              uuid.NewString(),
+		principalID:     principalID,
 		protocolVersion: protocolVersion,
 		createdAt:       now,
 		closed:          make(chan struct{}),
@@ -149,31 +151,36 @@ func (s *Server) requireMCPToken(next http.Handler) http.Handler {
 func (s *Server) handleMCPPost(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcpMaxBodyBytes))
 	if err != nil {
-		s.writeMCPResponse(w, r, nil, mcpErrorResponse(nil, rpcParseError, "request body is too large or unreadable", nil))
+		s.writeMCPResponse(w, r, nil, mcpProtocolVersion, mcpErrorResponse(nil, rpcParseError, "request body is too large or unreadable", nil))
 		return
 	}
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
-		s.writeMCPResponse(w, r, nil, mcpErrorResponse(nil, rpcInvalidRequest, "empty request body", nil))
+		s.writeMCPResponse(w, r, nil, mcpProtocolVersion, mcpErrorResponse(nil, rpcInvalidRequest, "empty request body", nil))
 		return
 	}
 	if trimmed[0] == '[' {
-		s.writeMCPResponse(w, r, nil, mcpErrorResponse(nil, rpcInvalidRequest, "batch requests are not supported", nil))
+		s.writeMCPResponse(w, r, nil, mcpProtocolVersion, mcpErrorResponse(nil, rpcInvalidRequest, "batch requests are not supported", nil))
 		return
 	}
 	var request mcpRequest
 	if err := json.Unmarshal(trimmed, &request); err != nil {
-		s.writeMCPResponse(w, r, nil, mcpErrorResponse(nil, rpcParseError, "request is not valid JSON", nil))
+		s.writeMCPResponse(w, r, nil, mcpProtocolVersion, mcpErrorResponse(nil, rpcParseError, "request is not valid JSON", nil))
 		return
 	}
 	if request.JSONRPC != "2.0" || strings.TrimSpace(request.Method) == "" {
-		s.writeMCPResponse(w, r, nil, mcpErrorResponse(request.ID, rpcInvalidRequest, "jsonrpc 2.0 and method are required", nil))
+		s.writeMCPResponse(w, r, nil, mcpProtocolVersion, mcpErrorResponse(request.ID, rpcInvalidRequest, "jsonrpc 2.0 and method are required", nil))
 		return
 	}
 
-	session, ok := s.resolveMCPSession(w, r)
+	principal := tokenPrincipalFrom(r.Context())
+	session, ok := s.resolveMCPSession(w, r, principal)
 	if !ok {
 		return
+	}
+	protocolVersion := mcpProtocolVersion
+	if session != nil {
+		protocolVersion = session.protocolVersion
 	}
 
 	if len(request.ID) == 0 {
@@ -185,14 +192,14 @@ func (s *Server) handleMCPPost(w http.ResponseWriter, r *http.Request) {
 		if sessionID != "" {
 			w.Header().Set("Mcp-Session-Id", sessionID)
 		}
-		w.Header().Set("MCP-Protocol-Version", mcpProtocolVersion)
+		w.Header().Set("MCP-Protocol-Version", protocolVersion)
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 
-	principal := tokenPrincipalFrom(r.Context())
 	if request.Method == "initialize" {
-		session = s.mcpSessions.create(negotiatedProtocolVersion(request.Params), s.now())
+		session = s.mcpSessions.create(principal.ID, negotiatedProtocolVersion(request.Params), s.now())
+		protocolVersion = session.protocolVersion
 	}
 
 	var result any
@@ -219,7 +226,7 @@ func (s *Server) handleMCPPost(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Mcp-Session-Id", session.id)
 	}
 	response := mcpResponse{JSONRPC: "2.0", ID: request.ID, Result: result, Error: rpcErr}
-	s.writeMCPResponse(w, r, session, response)
+	s.writeMCPResponse(w, r, session, protocolVersion, response)
 }
 
 func negotiatedProtocolVersion(params json.RawMessage) string {
@@ -254,21 +261,24 @@ func (s *Server) dispatchMCP(ctx context.Context, principal *TokenPrincipal, req
 	}
 }
 
-func (s *Server) resolveMCPSession(w http.ResponseWriter, r *http.Request) (*mcpSession, bool) {
+// resolveMCPSession validates the Mcp-Session-Id header. Sessions are bound to
+// the API token that created them: a known session addressed with a different
+// token is treated as unknown so one token cannot ride another token's session.
+func (s *Server) resolveMCPSession(w http.ResponseWriter, r *http.Request, principal *TokenPrincipal) (*mcpSession, bool) {
 	id := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 	if id == "" {
 		return nil, true
 	}
 	session := s.mcpSessions.get(id)
-	if session == nil {
+	if session == nil || principal == nil || session.principalID != principal.ID {
 		writeAPIError(w, http.StatusNotFound, "session_not_found", "MCP session is unknown or expired")
 		return nil, false
 	}
 	return session, true
 }
 
-func (s *Server) writeMCPResponse(w http.ResponseWriter, r *http.Request, session *mcpSession, response any) {
-	w.Header().Set("MCP-Protocol-Version", mcpProtocolVersion)
+func (s *Server) writeMCPResponse(w http.ResponseWriter, r *http.Request, session *mcpSession, protocolVersion string, response any) {
+	w.Header().Set("MCP-Protocol-Version", protocolVersion)
 	if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 		payload, err := json.Marshal(response)
 		if err != nil {
@@ -297,7 +307,8 @@ func mcpErrorResponse(id json.RawMessage, code int, message string, data any) mc
 // scheduler events as notifications/message and keeps the connection alive with
 // comments so proxies do not time it out.
 func (s *Server) handleMCPGet(w http.ResponseWriter, r *http.Request) {
-	session, ok := s.resolveMCPSession(w, r)
+	principal := tokenPrincipalFrom(r.Context())
+	session, ok := s.resolveMCPSession(w, r, principal)
 	if !ok {
 		return
 	}
@@ -306,7 +317,6 @@ func (s *Server) handleMCPGet(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "stream_unsupported", "streaming is not supported")
 		return
 	}
-	principal := tokenPrincipalFrom(r.Context())
 	events, cancel := s.scheduler.SnapshotUpdated()
 	defer cancel()
 
@@ -314,7 +324,11 @@ func (s *Server) handleMCPGet(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache, no-transform")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
-	w.Header().Set("MCP-Protocol-Version", mcpProtocolVersion)
+	protocolVersion := mcpProtocolVersion
+	if session != nil {
+		protocolVersion = session.protocolVersion
+	}
+	w.Header().Set("MCP-Protocol-Version", protocolVersion)
 	if session != nil {
 		w.Header().Set("Mcp-Session-Id", session.id)
 	}
@@ -373,9 +387,12 @@ func (s *Server) handleMCPDelete(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if !s.mcpSessions.delete(id) {
+	principal := tokenPrincipalFrom(r.Context())
+	session := s.mcpSessions.get(id)
+	if session == nil || principal == nil || session.principalID != principal.ID {
 		writeAPIError(w, http.StatusNotFound, "session_not_found", "MCP session is unknown or expired")
 		return
 	}
+	s.mcpSessions.delete(id)
 	w.WriteHeader(http.StatusNoContent)
 }

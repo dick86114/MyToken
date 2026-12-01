@@ -90,6 +90,26 @@ func initializeMCP(t *testing.T, env *testEnv, token string) string {
 	return sessionID
 }
 
+func initializeMCPWithVersion(t *testing.T, env *testEnv, token, version string) *httptest.ResponseRecorder {
+	t.Helper()
+	recorder := postMCP(t, env, token, "", `{"jsonrpc":"2.0","id":9,"method":"initialize",
+		"params":{"protocolVersion":"`+version+`","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`, "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("initialize(%s) status = %d, body = %s", version, recorder.Code, recorder.Body.String())
+	}
+	var result struct {
+		ProtocolVersion string `json:"protocolVersion"`
+	}
+	envelope := decodeRPC(t, recorder)
+	if err := json.Unmarshal(envelope.Result, &result); err != nil {
+		t.Fatalf("decode initialize result: %v", err)
+	}
+	if result.ProtocolVersion != version {
+		t.Fatalf("negotiated version = %q, want %q", result.ProtocolVersion, version)
+	}
+	return recorder
+}
+
 type toolCallOutput struct {
 	Content []struct {
 		Type string `json:"type"`
@@ -156,6 +176,17 @@ func TestMCPAuthAndSessionHeaders(t *testing.T) {
 	}
 	if recorder := postMCP(t, env, mcpToken, "unknown-session", `{"jsonrpc":"2.0","id":3,"method":"ping"}`, ""); recorder.Code != http.StatusNotFound {
 		t.Fatalf("unknown session = %d", recorder.Code)
+	}
+	// Sessions are bound to the token that created them.
+	_, otherMCPToken := createTokenForTest(t, env, cookie, `{"name":"MCP Other","scopes":["mcp"]}`)
+	if recorder := postMCP(t, env, otherMCPToken, sessionID, `{"jsonrpc":"2.0","id":3,"method":"ping"}`, ""); recorder.Code != http.StatusNotFound {
+		t.Fatalf("cross-token session = %d, want 404", recorder.Code)
+	}
+
+	// The negotiated protocol version is echoed in the response header.
+	negotiated := initializeMCPWithVersion(t, env, mcpToken, "2025-06-18")
+	if got := negotiated.Header().Get("MCP-Protocol-Version"); got != "2025-06-18" {
+		t.Fatalf("protocol header = %q, want 2025-06-18", got)
 	}
 
 	// Notifications have no id and return 202 with no body.
