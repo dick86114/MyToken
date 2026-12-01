@@ -256,7 +256,8 @@ mytoken.example.com {
 
 重载 Caddy 后会自动申请并续期证书。云主机上 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM`
 保持 `false`（生产模板已固定），以拒绝 Adapter 访问内网与云元数据地址；只有
-上游 New API 等实例确实位于同一内网时，才在 `.env` 或 compose 中改为 `true`。
+上游 New API 等实例确实位于同一内网时，才把 `docker-compose.prod.yml` 中的该值
+改为 `true` 并重建容器。
 
 ### 升级与回滚
 
