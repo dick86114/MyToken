@@ -9,7 +9,7 @@
   4. `c2d94041` docs(docker-web): 补充 Phase 1 前端交付报告（`c71c9dfa`）
   5. `2617150c` refactor(docker): 将供应商响应夹具迁入 backend/testdata
   6. `988a63aa` feat(docker): 补齐设置接口与 summary 跨端字段
-  7. 本验收文档与 4 张新截图（本提交）
+  7. `af1466fb` 验收报告与 4 张新截图（另有随后的一次措辞修订提交）
 - 范围约束：未修改 `RoutinUsage/`、`android/`、未添加许可证、未提交真实密钥或运行数据。
 
 ## 1. 集成与约束修正
@@ -20,7 +20,8 @@
 （`chore(release): macOS v6.3.3`，仅 macOS 版本元数据，与 `docker/` 零重叠）。
 集成分支基于当前 `origin/master`（含 `2ed2a8ee`），四个提交按序 cherry-pick，
 无冲突、历史线性。若必须严格以 `2ed2a8ee` 为父提交，可直接 rebase，`docker/`
-内容不受影响。
+内容不受影响。分支名为 Orca 预创建的 `dick86114/docker-phase1-integration`
+（任务中为建议名 `dick86114/feat-docker-phase1-integration`）。
 
 ### 1.2 夹具迁移（硬约束修正）
 
@@ -50,7 +51,7 @@
 | 命令 | 结果 |
 | --- | --- |
 | `cd docker/web && pnpm install --frozen-lockfile && pnpm build` | 通过；输出 `../backend/dist`（index 1.37 kB、CSS 16.29 kB、JS 218.93 kB / gzip 68.72 kB） |
-| `cd docker/web && pnpm lint`（`tsc --noEmit`） | 通过，0 error |
+| `cd docker/web && pnpm lint`（`tsc --noEmit`） | 通过，0 error。注：直接执行时本机输出压缩器会把 lint 输出误当 ESLint JSON 解析并返回 1；`rtk bypass pnpm run lint` 与 `./node_modules/.bin/tsc --noEmit` 均退出 0 |
 | `cd docker/web && pnpm test`（`vitest run`） | 4 个文件 / 38 个测试通过 |
 | `cd docker/backend && CGO_ENABLED=0 go build ./...` | 通过 |
 | `cd docker/backend && go vet ./...` | 通过 |
@@ -85,7 +86,7 @@
 | `overwrite` 导入：清空后重建 | 通过 | e2e：`phase1-sand-overwrite.json` 覆盖后 summary 仅含 3 条（GLM 覆盖号 / Command Code / 小米 MiMo），设置切换为 sand/light/full |
 | 7 套主题映射（至少 2 套） | 通过 | 两份夹具分别使用 `fjord`（深色/compact）与 `sand`（浅色/full）；导入后 `GET /api/v1/settings` 与 summary.settings 同步；备份导出回写同一组 `ui.*` 键 |
 | 完整导出（含密钥）与脱敏导出 | 通过 | e2e：full 导出 4/7 条凭证 secret 非空，masked 导出 secret 全为空；导出 JSON 含 `refreshMinutes/displayDimension/menuBarColorRules/displayOrder/credentialUsagePreferences` 等 Swift 必需字段 |
-| 导出可被 macOS `ConfigurationBackupV1` 解码 | 通过（按任务口径） | 独立 `ConfigurationBackupCompat.swift` 逐字段复刻 Codable 后解码 full 导出：`PASS schema=1 credentials=7 theme=fjord ...`；**未在 macOS App target 内实跑 `ConfigurationBackupService.backup(from:)`**（见 §7） |
+| 导出可被 macOS `ConfigurationBackupV1` 解码 | 部分（结构镜像通过，App target 未跑） | 独立 `ConfigurationBackupCompat.swift` 逐字段复刻 Codable 后解码 full 导出：`PASS schema=1 credentials=7 theme=fjord ...`（任务要求的逐字段复刻检查通过）；**未在 macOS App target 内实跑 `ConfigurationBackupService.backup(from:)`**（见 §7） |
 | 真实 macOS 导出的备份文件导入 | 部分 | 未使用真实用户备份（无法获取真实凭证）；使用按 `ConfigurationBackup.swift` 逐字段构造的全假备份（2 个夹具，见 `docker/backend/testdata/backup/`） |
 | 导入后立即异步刷新 | 部分 | API 接受导入并持久化；验收中通过 `/credentials/:id/test` 与 scoped refresh 触发真实 Adapter 采集。未验证「导入即刻自动入队」的端到端时序（Phase 1 调度器按 poll 周期发现新凭证） |
 
@@ -101,7 +102,7 @@
 | 详情栏展开 1–2 列、收起 3 列 | 通过 | Playwright 实测：展开 `2` 列（`458px 458px`），收起 `3` 列；附 `phase1-integration-desktop-light-collapsed.png` |
 | 手机 1 列、KPI 2×2、底部 5 项导航、抽屉宽度约束 | 通过 | Playwright：390 宽 1 列；抽屉实测 `358px`，恰为 `calc(100vw - 2rem)`（上限 358） |
 | 7 套主题 × 浅/深 token 与 FocusRing 几何单测 | 通过 | `docker/web` 38 项单测（palettes 16、FocusRingGauge 11、normalize 9、client 2） |
-| 真实后端 SSE 连接与自动重连 | 通过 | 浏览器状态栏显示「实时已连接」；e2e SSE 捕获 `event: ready` 与两次 `event: snapshot_updated`；`at` 字段已修复为非 0 |
+| 真实后端 SSE 连接与事件 | 通过（连接/事件）；断线重连部分 | 浏览器状态栏显示「实时已连接」；e2e SSE 捕获 `event: ready` 与两次 `event: snapshot_updated`；`at` 字段已修复为非 0。本轮未人为断线复测自动重连（前端报告曾在 mock 环境验证） |
 | 设置页保存到后端 + 失败兜底 | 通过 | Playwright：选择「经典琥珀」→ 保存 → UI「已保存」，`GET /api/v1/settings` 返回 `theme=amber`；拦截 PUT 返回 501 后 UI 显示「已保存到本地」，后端值不变；ThemeProvider 本地持久化仍在 |
 
 ### 3.4 鉴权、健康与运行
@@ -112,7 +113,7 @@
 | 首访初始化（无密码）| 通过 | 第二个临时实例：`session.needsSetup=true` → `POST /auth/setup` 200 → 再次 setup 409 `already_initialized` → 带 cookie 访问 summary 200 |
 | 管理员密码登录 / 错误密码 / 5 次锁定 | 通过 | e2e 错误密码 401；单测 `TestSetupSessionAndLogout`、`TestLoginLockoutAfterFiveFailures` |
 | Cookie 安全属性与会话持久化 | 通过 | `HttpOnly; SameSite=Lax; Path=/`；重启进程后同一 master key 下会话仍有效 |
-| 设置持久化跨重启 | 通过 | PUT sand/light/full → 重启 → `GET /api/v1/settings` 仍为 sand/light/full（最终状态为导入后的 fjord/dark/compact，同样跨重启保持） |
+| 设置持久化跨重启 | 通过 | 最终导入后 settings=fjord/dark/compact → 重启 → `GET /api/v1/settings` 仍为 fjord/dark/compact，7 个账户与快照同样保持；PUT 写入的 sand 在后续备份导入前已即时回读验证 |
 | 凭证 CRUD 与脱敏 | 通过 | e2e：创建 201 → 更新 200（改名/周期保持）→ 查询 200 → 删除 204 → 再查 404；响应仅 `keySuffix`/`maskedSecret` |
 | `/test` 无真实凭证行为 | 通过 | stub 正常：`status=ok` 并持久化快照 + SSE；stub 401：`status=unauthorized` 且 `autoPaused=1`；不可达上游：`status=provider_unavailable` |
 | 静态 SPA fallback 与未知 API 404 | 通过 | 单测 `TestStaticSPAFallbackAndReservedAPI` |
