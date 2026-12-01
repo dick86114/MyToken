@@ -30,9 +30,9 @@ jobs:
   prepare:
     name: 计算版本与镜像标签
     runs-on: ubuntu-latest
+    # 只输出不含 secret 的值；镜像名含 DOCKERHUB_USERNAME，由各 job 用 job 级 env 构造。
     outputs:
       version: ${{ steps.meta.outputs.version }}
-      image: ${{ steps.meta.outputs.image }}
       latest: ${{ steps.meta.outputs.latest }}
     steps:
       - name: 计算版本与镜像标签
@@ -63,7 +63,6 @@ jobs:
             exit 1
           fi
 
-          image="${DOCKERHUB_USERNAME}/mytoken"
           # 预发布版本（版本号含 -）只推版本 tag，不覆盖 latest。
           latest=true
           if [[ "${version}" == *-* ]]; then
@@ -72,13 +71,16 @@ jobs:
 
           {
             echo "version=${version}"
-            echo "image=${image}"
             echo "latest=${latest}"
           } >> "${GITHUB_OUTPUT}"
 
   build:
     name: 构建 ${{ matrix.arch }} 镜像
     needs: prepare
+    # 镜像名含 DOCKERHUB_USERNAME secret，不能作为 prepare 的 job output（GitHub 会
+    # 跳过含 secret 的 output），因此在需要它的 job 内用 job 级 env 直接构造。
+    env:
+      IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/mytoken
     strategy:
       # 一个架构失败时不取消另一个，便于同时看到两边结果；merge 仍会因 needs 失败而不执行。
       fail-fast: false
@@ -115,7 +117,7 @@ jobs:
           file: ./docker/Dockerfile
           platforms: ${{ matrix.platform }}
           # 单架构按 digest 推送，不打 tag；最终的多架构 tag 由 merge 任务创建。
-          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
           cache-from: type=gha,scope=${{ matrix.arch }}
@@ -138,6 +140,9 @@ jobs:
     name: 合并多架构 manifest
     needs: [prepare, build]
     runs-on: ubuntu-latest
+    # 同 build：镜像名含 secret，不能从 prepare 的 job output 传递，改由 job 级 env 构造。
+    env:
+      IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/mytoken
     steps:
       - name: 下载各架构 digest
         uses: actions/download-artifact@v4
@@ -158,7 +163,6 @@ jobs:
 
       - name: 创建多架构 manifest
         env:
-          IMAGE: ${{ needs.prepare.outputs.image }}
           VERSION: ${{ needs.prepare.outputs.version }}
           LATEST: ${{ needs.prepare.outputs.latest }}
         run: |
