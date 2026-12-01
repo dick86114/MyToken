@@ -19,13 +19,15 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "metrics are disabled; set MYTOKEN_METRICS_ENABLED=true")
 		return
 	}
+	var principal *TokenPrincipal
 	if !s.metricsPublic && !s.auth.SessionFromRequest(r) {
 		token := bearerToken(r)
 		if token == "" {
 			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login, metrics token or MYTOKEN_METRICS_PUBLIC=true required")
 			return
 		}
-		principal, err := s.auth.AuthenticateToken(r.Context(), token)
+		var err error
+		principal, err = s.auth.AuthenticateToken(r.Context(), token)
 		if err != nil {
 			writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
 			return
@@ -42,16 +44,29 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached metrics")
 		return
 	}
+	if principal != nil {
+		filtered := credentials[:0]
+		for _, credential := range credentials {
+			if principal.AllowsCredential(credential.ID) {
+				filtered = append(filtered, credential)
+			}
+		}
+		credentials = filtered
+	}
 	snapshots, err := s.store.ListLatestSnapshots(r.Context())
 	if err != nil {
 		slog.Error("metrics list snapshots failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached metrics")
 		return
 	}
-	hits, err := s.store.CacheHitTotalsBySource(r.Context(), utcDayStart(s.now()))
-	if err != nil {
-		slog.Warn("metrics read cache hits failed", "error", mtcrypto.Scrub(err.Error()))
-		hits = map[string]int64{}
+	s.recordCacheHitSource(r.Context(), "metrics")
+	var hits map[string]int64
+	if principal == nil || !principal.Restricted() {
+		hits, err = s.store.CacheHitTotalsBySource(r.Context(), utcDayStart(s.now()))
+		if err != nil {
+			slog.Warn("metrics read cache hits failed", "error", mtcrypto.Scrub(err.Error()))
+			hits = map[string]int64{}
+		}
 	}
 
 	sort.Slice(credentials, func(i, j int) bool {
@@ -76,9 +91,10 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			if metric.Semantic != model.SemanticUsedQuota || metric.UsedPercent == nil {
 				continue
 			}
-			fmt.Fprintf(&builder, "mytoken_usage_percent{account=\"%s\",provider=\"%s\",metric_id=\"%s\"} %s\n",
+			fmt.Fprintf(&builder, "mytoken_usage_percent{account=\"%s\",provider=\"%s\",credential_id=\"%s\",metric_id=\"%s\"} %s\n",
 				prometheusLabel(credential.Name),
 				prometheusLabel(credential.ProviderID),
+				prometheusLabel(credential.ID),
 				prometheusLabel(metric.ID),
 				prometheusNumber(*metric.UsedPercent),
 			)
@@ -96,25 +112,29 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			if metric.Semantic != model.SemanticBalance || metric.BalanceValue == nil {
 				continue
 			}
-			fmt.Fprintf(&builder, "mytoken_balance_amount{account=\"%s\",provider=\"%s\",currency=\"%s\"} %s\n",
+			fmt.Fprintf(&builder, "mytoken_balance_amount{account=\"%s\",provider=\"%s\",credential_id=\"%s\",currency=\"%s\"} %s\n",
 				prometheusLabel(credential.Name),
 				prometheusLabel(credential.ProviderID),
+				prometheusLabel(credential.ID),
 				prometheusLabel(metric.Currency),
 				prometheusNumber(*metric.BalanceValue),
 			)
 		}
 	}
 
-	builder.WriteString("# HELP mytoken_credential_status Cached credential health (1 healthy, 0 stale or auth failed).\n")
+	builder.WriteString("# HELP mytoken_credential_status Cached credential health (1 healthy, 0 disabled, stale or auth failed).\n")
 	builder.WriteString("# TYPE mytoken_credential_status gauge\n")
 	for _, credential := range credentials {
 		status := 0.0
-		if snapshot, ok := snapshots[credential.ID]; ok && healthyStatus(snapshot.HealthStatus) {
-			status = 1
+		if credential.Enabled {
+			if snapshot, ok := snapshots[credential.ID]; ok && healthyStatus(snapshot.HealthStatus) {
+				status = 1
+			}
 		}
-		fmt.Fprintf(&builder, "mytoken_credential_status{account=\"%s\",provider=\"%s\"} %s\n",
+		fmt.Fprintf(&builder, "mytoken_credential_status{account=\"%s\",provider=\"%s\",credential_id=\"%s\"} %s\n",
 			prometheusLabel(credential.Name),
 			prometheusLabel(credential.ProviderID),
+			prometheusLabel(credential.ID),
 			prometheusNumber(status),
 		)
 	}
@@ -126,22 +146,25 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		fmt.Fprintf(&builder, "mytoken_last_refresh_timestamp_seconds{account=\"%s\",provider=\"%s\"} %d\n",
+		fmt.Fprintf(&builder, "mytoken_last_refresh_timestamp_seconds{account=\"%s\",provider=\"%s\",credential_id=\"%s\"} %d\n",
 			prometheusLabel(credential.Name),
 			prometheusLabel(credential.ProviderID),
+			prometheusLabel(credential.ID),
 			snapshot.FetchedAt,
 		)
 	}
 
-	builder.WriteString("# HELP mytoken_cache_hits_total Read-path cache hits served today, by source.\n")
-	builder.WriteString("# TYPE mytoken_cache_hits_total counter\n")
-	sources := make([]string, 0, len(hits))
-	for source := range hits {
-		sources = append(sources, source)
-	}
-	sort.Strings(sources)
-	for _, source := range sources {
-		fmt.Fprintf(&builder, "mytoken_cache_hits_total{source=\"%s\"} %d\n", prometheusLabel(source), hits[source])
+	if principal == nil || !principal.Restricted() {
+		builder.WriteString("# HELP mytoken_cache_hits_total Read-path cache hits served today, by source.\n")
+		builder.WriteString("# TYPE mytoken_cache_hits_total counter\n")
+		sources := make([]string, 0, len(hits))
+		for source := range hits {
+			sources = append(sources, source)
+		}
+		sort.Strings(sources)
+		for _, source := range sources {
+			fmt.Fprintf(&builder, "mytoken_cache_hits_total{source=\"%s\"} %d\n", prometheusLabel(source), hits[source])
+		}
 	}
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

@@ -664,7 +664,7 @@ func TestBackupImportDryRunApplyAndExport(t *testing.T) {
 	for _, credential := range document.Credentials {
 		secrets[credential.ID] = credential.Secret
 	}
-	if secrets["a1b2c3d4-1111-4000-8000-000000000001"] != "sk-fakefakefakefake9f2a" {
+	if secrets["A1B2C3D4-1111-4000-8000-000000000001"] != "sk-fakefakefakefake9f2a" {
 		t.Fatalf("export secrets = %v", secrets)
 	}
 
@@ -733,5 +733,296 @@ func TestEventsStreamSendsReadyEvent(t *testing.T) {
 	}
 	if ready.Type != "ready" || ready.At == 0 {
 		t.Fatalf("ready event = %+v", ready)
+	}
+}
+
+func TestCookieSecureModesAndGlobalNoSniff(t *testing.T) {
+	// Default cookieSecure = "auto": HTTP leaves Secure false, X-Forwarded-Proto: https sets Secure true.
+	autoEnv := newTestEnv(t)
+	setupHTTP := autoEnv.do(http.MethodPost, "/api/auth/setup", []byte(`{"password":"`+testPassword+`"}`), nil)
+	if got := setupHTTP.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("API X-Content-Type-Options = %q, want nosniff", got)
+	}
+	if c := sessionCookieFrom(t, setupHTTP); c.Secure {
+		t.Fatal("auto mode over plain HTTP set Secure=true")
+	}
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"password":"`+testPassword+`"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginReq.Header.Set("X-Forwarded-Proto", "https")
+	loginHTTPS := httptest.NewRecorder()
+	autoEnv.handler.ServeHTTP(loginHTTPS, loginReq)
+	if loginHTTPS.Code != http.StatusOK {
+		t.Fatalf("HTTPS forwarded login = %d", loginHTTPS.Code)
+	}
+	if c := sessionCookieFrom(t, loginHTTPS); !c.Secure {
+		t.Fatal("auto mode with X-Forwarded-Proto=https did not set Secure=true")
+	}
+
+	// Explicit CookieSecure = "true" forces Secure=true even on plain HTTP.
+	alwaysEnv := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.CookieSecure = "true"
+	})
+	setupAlways := alwaysEnv.do(http.MethodPost, "/api/auth/setup", []byte(`{"password":"`+testPassword+`"}`), nil)
+	if c := sessionCookieFrom(t, setupAlways); !c.Secure {
+		t.Fatal("cookieSecure=true did not set Secure=true on HTTP")
+	}
+
+	// Explicit CookieSecure = "false" forces Secure=false even with X-Forwarded-Proto=https.
+	neverEnv := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.CookieSecure = "false"
+	})
+	_ = neverEnv.setupAdmin()
+	neverReq := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"password":"`+testPassword+`"}`))
+	neverReq.Header.Set("Content-Type", "application/json")
+	neverReq.Header.Set("X-Forwarded-Proto", "https")
+	neverResp := httptest.NewRecorder()
+	neverEnv.handler.ServeHTTP(neverResp, neverReq)
+	if c := sessionCookieFrom(t, neverResp); c.Secure {
+		t.Fatal("cookieSecure=false unexpectedly set Secure=true")
+	}
+}
+
+func TestReorderCredentialsValidationAndPersistence(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.setupAdmin()
+
+	create := func(name string) CredentialDTO {
+		body := fmt.Sprintf(`{"name":%q,"providerId":"glm","credentialKind":"apiKey","secret":"sk-fakefakefakefake9f2a"}`, name)
+		resp := env.do(http.MethodPost, "/api/v1/credentials", []byte(body), cookie)
+		if resp.Code != http.StatusCreated {
+			t.Fatalf("create %s = %d", name, resp.Code)
+		}
+		return decodeResponse[CredentialDTO](t, resp)
+	}
+	a := create("First")
+	b := create("Second")
+	c := create("Third")
+
+	for _, bad := range []string{
+		fmt.Sprintf(`{"ids":[%q,%q]}`, b.ID, a.ID),
+		fmt.Sprintf(`{"ids":[%q,%q,%q]}`, a.ID, a.ID, c.ID),
+		fmt.Sprintf(`{"ids":[%q,%q,"non-existent"]}`, a.ID, b.ID),
+	} {
+		resp := env.do(http.MethodPut, "/api/v1/credentials/reorder", []byte(bad), cookie)
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("bad reorder %s = %d, body = %s", bad, resp.Code, resp.Body.String())
+		}
+	}
+
+	okResp := env.do(http.MethodPut, "/api/v1/credentials/reorder",
+		[]byte(fmt.Sprintf(`{"ids":[%q,%q,%q]}`, c.ID, a.ID, b.ID)), cookie)
+	if okResp.Code != http.StatusOK {
+		t.Fatalf("reorder = %d, body = %s", okResp.Code, okResp.Body.String())
+	}
+	var list struct {
+		Credentials []CredentialDTO `json:"credentials"`
+	}
+	if err := json.Unmarshal(okResp.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode reorder response: %v", err)
+	}
+	if len(list.Credentials) != 3 || list.Credentials[0].ID != c.ID || list.Credentials[1].ID != a.ID || list.Credentials[2].ID != b.ID {
+		t.Fatalf("reordered credentials = %+v", list.Credentials)
+	}
+}
+
+func TestAccountDetailUptimeEventsAndSummaryBackoffFields(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.setupAdmin()
+	ctx := context.Background()
+
+	resp := env.do(http.MethodPost, "/api/v1/credentials", []byte(`{
+		"name":"Backoff Key","providerId":"glm","credentialKind":"apiKey","secret":"sk-secret-value-9f2a"
+	}`), cookie)
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("create = %d", resp.Code)
+	}
+	cred := decodeResponse[CredentialDTO](t, resp)
+
+	futureCooldown := env.now.Add(5 * time.Minute).Unix()
+	if err := env.store.SetCredentialPaused(ctx, cred.ID, true, "HTTP 401 unauthorized bearer sk-secret-value-9f2a", env.now.Unix()); err != nil {
+		t.Fatalf("SetCredentialPaused: %v", err)
+	}
+	if err := env.store.SetCredentialCooldown(ctx, cred.ID, futureCooldown, 2, env.now.Unix()); err != nil {
+		t.Fatalf("SetCredentialCooldown: %v", err)
+	}
+	http429 := 429
+	if _, err := env.store.AppendSyncAudit(ctx, storage.SyncAuditLog{
+		CredentialID: cred.ID,
+		TriggerType:  "scheduled",
+		Status:       "ok",
+		DurationMS:   40,
+		CreatedAt:    env.now.Add(-2 * time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("AppendSyncAudit ok: %v", err)
+	}
+	if _, err := env.store.AppendSyncAudit(ctx, storage.SyncAuditLog{
+		CredentialID: cred.ID,
+		TriggerType:  "scheduled",
+		Status:       "rate_limited",
+		HTTPStatus:   &http429,
+		DurationMS:   80,
+		CreatedAt:    env.now.Add(-1 * time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("AppendSyncAudit 429: %v", err)
+	}
+	if _, err := env.store.InsertAlertHistory(ctx, &storage.AlertHistoryRecord{
+		RuleID:                "rule-1",
+		CredentialID:          cred.ID,
+		MetricID:              "fiveHour",
+		CycleKey:              "cycle-1",
+		Severity:              "critical",
+		Message:               "alert Bearer sk-topsecret123456 triggered",
+		DeliveredChannelsJSON: `[]`,
+		Status:                "sent",
+		FiredAt:               env.now.Add(-30 * time.Minute).Unix(),
+	}); err != nil {
+		t.Fatalf("InsertAlertHistory: %v", err)
+	}
+
+	summary := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, cookie))
+	if len(summary.Accounts) != 1 {
+		t.Fatalf("summary accounts = %d", len(summary.Accounts))
+	}
+	acct := summary.Accounts[0]
+	if !acct.AutoPaused || acct.CooldownUntil == nil || *acct.CooldownUntil != futureCooldown {
+		t.Fatalf("summary backoff/pause = %+v", acct)
+	}
+	if strings.Contains(acct.PauseReason, "sk-secret-value-9f2a") {
+		t.Fatalf("pauseReason leaked secret: %q", acct.PauseReason)
+	}
+
+	detail := decodeResponse[AccountDetailResponse](t, env.do(http.MethodGet, "/api/v1/accounts/"+cred.ID, nil, cookie))
+	if detail.Uptime24h == nil || *detail.Uptime24h != 0.5 {
+		t.Fatalf("uptime24h = %v, want 0.5", detail.Uptime24h)
+	}
+	if len(detail.RecentEvents) != 2 {
+		t.Fatalf("recentEvents = %+v", detail.RecentEvents)
+	}
+	if strings.Contains(detail.RecentEvents[0].Detail, "sk-topsecret123456") {
+		t.Fatalf("recentEvent leaked token: %q", detail.RecentEvents[0].Detail)
+	}
+	// Expired cooldown must not be reported as an active cooldown.
+	env.now = env.now.Add(10 * time.Minute)
+	after := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, cookie))
+	if after.Accounts[0].CooldownUntil != nil {
+		t.Fatalf("expired cooldown still returned: %v", *after.Accounts[0].CooldownUntil)
+	}
+}
+
+func TestDiagnosticsExportAdminAndScrubbed(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.setupAdmin()
+	ctx := context.Background()
+
+	if unauth := env.do(http.MethodGet, "/api/v1/diagnostics/export", nil, nil); unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated diagnostics export = %d", unauth.Code)
+	}
+
+	secret := "sk-live-supersecret-9f2a"
+	encrypted, _ := env.cipher.EncryptString(secret)
+	if err := env.store.CreateCredential(ctx, &model.Credential{
+		ID:                 "cred-diag",
+		Name:               "Diag Account",
+		ProviderID:         "glm",
+		CredentialKind:     "apiKey",
+		EncryptedSecret:    encrypted,
+		SecretMasked:       "sk-****9f2a",
+		Enabled:            true,
+		RefreshIntervalSec: 300,
+		CreatedAt:          env.now.Unix(),
+		UpdatedAt:          env.now.Unix(),
+	}); err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+	if err := env.store.UpsertLatestSnapshot(ctx, model.Snapshot{
+		CredentialID: "cred-diag",
+		HealthStatus: model.HealthAuthFailed,
+		Kind:         model.KindPeriodic,
+		LastError:    "upstream failed Authorization: Bearer my-bearer-secret-xyz?token=raw-query-tok",
+		FetchedAt:    env.now.Unix(),
+	}); err != nil {
+		t.Fatalf("UpsertLatestSnapshot: %v", err)
+	}
+	if _, err := env.store.InsertAlertHistory(ctx, &storage.AlertHistoryRecord{
+		RuleID:                "r1",
+		CredentialID:          "cred-diag",
+		MetricID:              "fiveHour",
+		CycleKey:              "c1",
+		Severity:              "warning",
+		Message:               "webhook error https://hooks.example.com?api_key=leakme999",
+		DeliveredChannelsJSON: `[]`,
+		Status:                "failed",
+		FiredAt:               env.now.Unix(),
+	}); err != nil {
+		t.Fatalf("InsertAlertHistory: %v", err)
+	}
+
+	resp := env.do(http.MethodGet, "/api/v1/diagnostics/export", nil, cookie)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("diagnostics export = %d, body = %s", resp.Code, resp.Body.String())
+	}
+	if disp := resp.Header().Get("Content-Disposition"); !strings.Contains(disp, "attachment") || !strings.Contains(disp, "mytoken-diagnostics-") {
+		t.Fatalf("Content-Disposition = %q", disp)
+	}
+	raw := resp.Body.String()
+	for _, forbidden := range []string{secret, "my-bearer-secret-xyz", "raw-query-tok", "leakme999", "encryptedSecret"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("diagnostics export leaked %q: %s", forbidden, raw)
+		}
+	}
+	bundle := decodeResponse[DiagnosticsExport](t, resp)
+	if bundle.Database.SchemaVersion != storage.SchemaVersion || len(bundle.Accounts) != 1 || len(bundle.RecentAlerts) != 1 {
+		t.Fatalf("diagnostics bundle = %+v", bundle)
+	}
+}
+
+func TestImmediateSyncEnqueuedOnCreateReenableAndImport(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.setupAdmin()
+
+	// Create disabled credential: no immediate sync queued.
+	disabledResp := env.do(http.MethodPost, "/api/v1/credentials", []byte(`{
+		"name":"Off","providerId":"glm","credentialKind":"apiKey","secret":"sk-secret-value-1111","enabled":false
+	}`), cookie)
+	if disabledResp.Code != http.StatusCreated {
+		t.Fatalf("create disabled = %d", disabledResp.Code)
+	}
+	disabled := decodeResponse[CredentialDTO](t, disabledResp)
+	if queued := env.sched.EnqueuedImmediate(); len(queued) != 0 {
+		t.Fatalf("disabled credential queued immediate sync: %v", queued)
+	}
+
+	// Re-enabling queues immediate sync.
+	enableResp := env.do(http.MethodPut, "/api/v1/credentials/"+disabled.ID, []byte(`{"enabled":true}`), cookie)
+	if enableResp.Code != http.StatusOK {
+		t.Fatalf("re-enable = %d, body = %s", enableResp.Code, enableResp.Body.String())
+	}
+	if queued := env.sched.EnqueuedImmediate(); len(queued) != 1 || queued[0] != disabled.ID {
+		t.Fatalf("after re-enable EnqueuedImmediate = %v, want [%s]", queued, disabled.ID)
+	}
+
+	// Dry-run backup import must NOT queue; real apply import queues enabled IDs only.
+	backupPayload := `{
+		"schemaVersion":1,
+		"exportedAt":"2026-12-01T10:00:00Z",
+		"settings":{"refreshMinutes":5},
+		"credentials":[
+			{"id":"11111111-1111-4000-8000-000000000001","name":"Imported Active","secret":"sk-import-1111","sortOrder":0,"isEnabled":true,"providerID":"deepseek","credentialKind":"apiKey","metadata":{}},
+			{"id":"22222222-2222-4000-8000-000000000002","name":"Imported Off","secret":"sk-import-2222","sortOrder":1,"isEnabled":false,"providerID":"glm","credentialKind":"apiKey","metadata":{}}
+		]
+	}`
+	dryResp := env.do(http.MethodPost, "/api/v1/backup/import?dryRun=true&mode=merge", []byte(backupPayload), cookie)
+	if dryResp.Code != http.StatusOK {
+		t.Fatalf("dry-run import = %d, body = %s", dryResp.Code, dryResp.Body.String())
+	}
+	if queued := env.sched.EnqueuedImmediate(); len(queued) != 1 {
+		t.Fatalf("dry-run queued unexpected sync: %v", queued)
+	}
+	applyResp := env.do(http.MethodPost, "/api/v1/backup/import?dryRun=false&mode=merge", []byte(backupPayload), cookie)
+	if applyResp.Code != http.StatusOK {
+		t.Fatalf("apply import = %d, body = %s", applyResp.Code, applyResp.Body.String())
+	}
+	if queued := env.sched.EnqueuedImmediate(); len(queued) != 2 || queued[1] != "11111111-1111-4000-8000-000000000001" {
+		t.Fatalf("apply import EnqueuedImmediate = %v", queued)
 	}
 }

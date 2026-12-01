@@ -69,4 +69,10 @@ func TestNoopSchedulerCooldownAndEvents(t *testing.T) {
 	if err := scheduler.Stop(context.Background()); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
+
+	scheduler.EnqueueImmediate(context.Background(), "cred-a", "", "cred-b")
+	got := scheduler.EnqueuedImmediate()
+	if len(got) != 2 || got[0] != "cred-a" || got[1] != "cred-b" {
+		t.Fatalf("EnqueuedImmediate = %v, want [cred-a cred-b]", got)
+	}
 }

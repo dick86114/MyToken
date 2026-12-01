@@ -53,6 +53,22 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		s.writeTransferError(w, err)
 		return
 	}
+	if !dryRun && s.scheduler != nil {
+		ids := make([]string, 0, len(preview.Added)+len(preview.Updated))
+		for _, item := range preview.Added {
+			if item.Enabled {
+				ids = append(ids, item.ID)
+			}
+		}
+		for _, item := range preview.Updated {
+			if item.Enabled {
+				ids = append(ids, item.ID)
+			}
+		}
+		if len(ids) > 0 {
+			s.scheduler.EnqueueImmediate(r.Context(), ids...)
+		}
+	}
 	writeJSON(w, http.StatusOK, preview)
 }
 

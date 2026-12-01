@@ -242,25 +242,30 @@ func (e *Engine) quotaItems(
 				line:     fmt.Sprintf("%s %s%%（%s）", label, percentText(percent), severityLabel(severity)),
 			})
 		}
-		if percent <= RecoveryPercent && rule.threshold.NotifyRecovery {
-			delivered, err := e.store.HasDeliveredAlert(ctx, credential.ID, metric.ID, cycleKey, string(SeverityCritical))
-			if err != nil || !delivered {
-				continue
+		if severity == "" {
+			recoveryEnqueued := false
+			if percent <= RecoveryPercent && rule.threshold.NotifyRecovery {
+				prev, prevErr := e.store.LatestUnrecoveredCriticalAlert(ctx, credential.ID, metric.ID)
+				if prevErr == nil && prev != nil {
+					recoveryCycle := "recovery:" + prev.CycleKey
+					already, dupErr := e.store.HasDeliveredAlert(ctx, credential.ID, metric.ID, recoveryCycle, string(SeverityInfo))
+					if dupErr == nil && !already {
+						recoveryEnqueued = true
+						items = append(items, pendingAlert{
+							rule:     rule.record,
+							quiet:    rule.quiet,
+							ruleType: rule.record.RuleType,
+							metricID: metric.ID,
+							severity: SeverityInfo,
+							cycleKey: recoveryCycle,
+							line:     fmt.Sprintf("%s 已恢复至 %s%%", metricLabel(metric), percentText(percent)),
+						})
+					}
+				}
 			}
-			recoveryCycle := "recovery:" + cycleKey
-			already, err := e.store.HasDeliveredAlert(ctx, credential.ID, metric.ID, recoveryCycle, string(SeverityInfo))
-			if err != nil || already {
-				continue
+			if !recoveryEnqueued && (!rule.threshold.NotifyRecovery || percent <= RecoveryPercent) {
+				_ = e.store.MarkAlertsRecovered(ctx, credential.ID, metric.ID, now.Unix())
 			}
-			items = append(items, pendingAlert{
-				rule:     rule.record,
-				quiet:    rule.quiet,
-				ruleType: rule.record.RuleType,
-				metricID: metric.ID,
-				severity: SeverityInfo,
-				cycleKey: recoveryCycle,
-				line:     fmt.Sprintf("%s 已恢复至 %s%%", metricLabel(metric), percentText(percent)),
-			})
 		}
 	}
 	return items
@@ -470,7 +475,7 @@ func (e *Engine) decide(ctx context.Context, credentialID string, item pendingAl
 		if anyDelivered {
 			return decision{silent: true}
 		}
-		if quietActive(item.quiet, now) {
+		if quietActive(item.quiet, now, e.loc) {
 			return decision{suppressReason: "quiet_hours"}
 		}
 		if item.rule.CooldownSec > 0 {
@@ -494,7 +499,7 @@ func (e *Engine) decide(ctx context.Context, credentialID string, item pendingAl
 			}
 		}
 	case SeverityCritical:
-		if quietActive(item.quiet, now) && !item.quiet.AllowsCritical() {
+		if quietActive(item.quiet, now, e.loc) && !item.quiet.AllowsCritical() {
 			return decision{suppressReason: "quiet_hours"}
 		}
 	}
@@ -595,6 +600,11 @@ func (e *Engine) deliver(
 			LogError("alert history insert failed", err)
 			continue
 		}
+		if status == StatusSent && item.severity == SeverityInfo {
+			if recErr := e.store.MarkAlertsRecovered(ctx, credential.ID, item.metricID, now.Unix()); recErr != nil {
+				LogError("alert recovery update failed", recErr)
+			}
+		}
 		e.publish(alertEvent(id, record))
 	}
 	return nil
@@ -659,7 +669,7 @@ func buildMessage(credential model.Credential, items []pendingAlert, now time.Ti
 	if allInfo {
 		title = "MyToken 恢复通知 · " + credential.Name
 	}
-	text := title + "\n" + strings.Join(lines, "\n")
+	text := strings.Join(lines, "\n")
 	markdown := "**" + title + "**\n\n" + strings.Join(markdownLines, "\n")
 	return Message{
 		Title:          title,

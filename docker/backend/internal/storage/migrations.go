@@ -154,6 +154,30 @@ var migrationV2Statements = []string{
 	`ALTER TABLE api_tokens ADD COLUMN allowed_credential_ids_json TEXT NOT NULL DEFAULT '[]'`,
 }
 
+// migrationV3Statements decouples alert deduplication & recovery tracking from
+// the 200-row alert_history retention trim.
+var migrationV3Statements = []string{
+	`CREATE TABLE IF NOT EXISTS alert_dedup (
+		credential_id TEXT NOT NULL,
+		metric_id TEXT NOT NULL,
+		cycle_key TEXT NOT NULL,
+		severity TEXT NOT NULL,
+		rule_id TEXT NOT NULL DEFAULT '',
+		message TEXT NOT NULL DEFAULT '',
+		fired_at INTEGER NOT NULL,
+		recovered_at INTEGER,
+		PRIMARY KEY (credential_id, metric_id, cycle_key, severity)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_alert_dedup_active
+		ON alert_dedup(credential_id, metric_id, severity, recovered_at, fired_at DESC)`,
+	`INSERT OR IGNORE INTO alert_dedup (credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at)
+	SELECT credential_id, metric_id, cycle_key, severity, rule_id, message, MAX(fired_at),
+		CASE WHEN severity IN ('warning', 'critical') THEN NULL ELSE MAX(fired_at) END
+	FROM alert_history
+	WHERE status = 'sent'
+	GROUP BY credential_id, metric_id, cycle_key, severity`,
+}
+
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -195,6 +219,19 @@ func (s *Store) migrate(ctx context.Context) error {
 				2, "phase2_tokens_scopes", time.Now().Unix(),
 			); err != nil {
 				return fmt.Errorf("record schema version 2: %w", err)
+			}
+		}
+		if current < 3 {
+			for _, statement := range migrationV3Statements {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("apply schema v3: %w", err)
+				}
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+				3, "phase3_alert_dedup", time.Now().Unix(),
+			); err != nil {
+				return fmt.Errorf("record schema version 3: %w", err)
 			}
 		}
 		return nil

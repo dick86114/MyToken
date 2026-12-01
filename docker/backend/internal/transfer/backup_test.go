@@ -296,12 +296,12 @@ func TestMergeImportSettingsAndSecrets(t *testing.T) {
 	if glm.Metadata["baseURL"] != "https://glm.example.invalid" {
 		t.Fatalf("metadata = %+v", glm.Metadata)
 	}
-	if glm.RefreshIntervalSec != 300 {
-		t.Fatalf("glm refresh interval = %d", glm.RefreshIntervalSec)
+	if glm.RefreshIntervalSec != 900 {
+		t.Fatalf("glm refresh interval = %d (want 900 from refreshMinutes=15)", glm.RefreshIntervalSec)
 	}
 	routin := findCredential(t, credentials, "a1b2c3d4-2222-4000-8000-000000000002")
-	if routin.RefreshIntervalSec != 300 {
-		t.Fatalf("routin refresh interval = %d", routin.RefreshIntervalSec)
+	if routin.RefreshIntervalSec != 900 {
+		t.Fatalf("routin refresh interval = %d (want 900 from refreshMinutes=15)", routin.RefreshIntervalSec)
 	}
 	if findCredential(t, credentials, dockerOnly.ID).Name != "Docker Only" {
 		t.Fatal("merge removed a Docker-only credential")
@@ -504,14 +504,28 @@ func TestExportFullSwiftCompatibility(t *testing.T) {
 	if len(order["menuBarCredentialIDs"].([]any)) != 1 || len(order["popoverCredentialIDs"].([]any)) != 2 {
 		t.Fatalf("displayOrder = %v", order)
 	}
+	for _, listKey := range []string{"menuBarCredentialIDs", "popoverCredentialIDs"} {
+		for _, rawID := range order[listKey].([]any) {
+			id := rawID.(string)
+			if id != strings.ToUpper(id) {
+				t.Fatalf("displayOrder.%s entry %q is not uppercase UUID", listKey, id)
+			}
+		}
+	}
+	preferences := settings["credentialUsagePreferences"].(map[string]any)
+	for prefKey := range preferences {
+		if prefKey != strings.ToUpper(prefKey) {
+			t.Fatalf("credentialUsagePreferences key %q is not uppercase UUID", prefKey)
+		}
+	}
 
 	credentials := document["credentials"].([]any)
 	if len(credentials) != 2 {
 		t.Fatalf("credentials = %d", len(credentials))
 	}
 	wantSecrets := map[string]string{
-		"a1b2c3d4-1111-4000-8000-000000000001": "sk-fakefakefakefake9f2a",
-		"a1b2c3d4-2222-4000-8000-000000000002": "plan-fakefakefakefake4c81",
+		"A1B2C3D4-1111-4000-8000-000000000001": "sk-fakefakefakefake9f2a",
+		"A1B2C3D4-2222-4000-8000-000000000002": "plan-fakefakefakefake4c81",
 	}
 	for index, item := range credentials {
 		credential := item.(map[string]any)
@@ -524,6 +538,9 @@ func TestExportFullSwiftCompatibility(t *testing.T) {
 			t.Fatalf("sortOrder = %v at %d", credential["sortOrder"], index)
 		}
 		id := credential["id"].(string)
+		if id != strings.ToUpper(id) {
+			t.Fatalf("exported credential id %q is not uppercase UUID", id)
+		}
 		if credential["secret"] != wantSecrets[id] {
 			t.Fatalf("secret for %s = %v", id, credential["secret"])
 		}
@@ -785,5 +802,53 @@ func assertSwiftSettings(t *testing.T, settings map[string]any) {
 		if _, ok := value["alertRules"].([]any); !ok {
 			t.Fatalf("preference alertRules type = %T", value["alertRules"])
 		}
+	}
+}
+
+func TestLegacyHeaderDecorationAndDefaultRefreshMinutes(t *testing.T) {
+	for _, legacy := range []string{"guilloche", "aurora", "facet", "contour"} {
+		legacy := legacy
+		t.Run("header_"+legacy, func(t *testing.T) {
+			service, store := newTestService(t)
+			data := mutateFixture(t, func(d map[string]any) {
+				settings := fixtureSettings(d)
+				settings["headerDecoration"] = legacy
+				delete(settings, "refreshMinutes")
+				firstCredential(d, 0)["providerID"] = "deepseek"
+				firstCredential(d, 0)["credentialKind"] = "apiKey"
+				firstCredential(d, 0)["metadata"] = map[string]any{}
+			})
+			parsed, err := service.Parse(data)
+			if err != nil {
+				t.Fatalf("Parse(%s): %v", legacy, err)
+			}
+			if parsed.Settings.HeaderDecoration == nil || *parsed.Settings.HeaderDecoration != "paper" {
+				t.Fatalf("headerDecoration = %v, want paper", parsed.Settings.HeaderDecoration)
+			}
+			if _, err := service.Import(context.Background(), parsed, ImportOptions{Mode: "merge"}); err != nil {
+				t.Fatalf("Import(%s): %v", legacy, err)
+			}
+
+			// Verify omitted refreshMinutes fell back to provider defaults (deepseek=900, routin=300).
+			creds, _ := store.ListCredentials(context.Background())
+			ds := findCredential(t, creds, "a1b2c3d4-1111-4000-8000-000000000001")
+			rt := findCredential(t, creds, "a1b2c3d4-2222-4000-8000-000000000002")
+			if ds.RefreshIntervalSec != 900 || rt.RefreshIntervalSec != 300 {
+				t.Fatalf("default refresh intervals = ds:%d rt:%d, want 900/300", ds.RefreshIntervalSec, rt.RefreshIntervalSec)
+			}
+
+			exported, err := service.Export(context.Background(), "full")
+			if err != nil {
+				t.Fatalf("Export: %v", err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(exported, &doc); err != nil {
+				t.Fatalf("decode export: %v", err)
+			}
+			settings := doc["settings"].(map[string]any)
+			if settings["headerDecoration"] != "paper" {
+				t.Fatalf("re-exported headerDecoration = %v, want paper", settings["headerDecoration"])
+			}
+		})
 	}
 }

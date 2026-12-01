@@ -1,10 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 const newTestPassword = "correct-battery-staple"
@@ -166,5 +170,73 @@ func TestChangePasswordAppliesLoginLockout(t *testing.T) {
 	recovered := env.do(http.MethodPost, "/api/v1/auth/password", changePasswordBody(testPassword, newTestPassword), cookie)
 	if recovered.Code != http.StatusOK {
 		t.Fatalf("post-lockout change = %d, body = %s", recovered.Code, recovered.Body.String())
+	}
+}
+
+func TestPasswordPersistsAcrossRestartUnlessForceReset(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.setupAdmin()
+
+	if resp := env.do(http.MethodPost, "/api/v1/auth/password", changePasswordBody(testPassword, newTestPassword), cookie); resp.Code != http.StatusOK {
+		t.Fatalf("change password = %d, body = %s", resp.Code, resp.Body.String())
+	}
+
+	// Restart with non-empty MYTOKEN_ADMIN_PASSWORD and forceReset=false: DB hash must stay intact.
+	key := bytes.Repeat([]byte{0x44}, 32)
+	keptAuth, err := NewAuth(env.store, key, "env-default-password", WithBcryptCost(bcrypt.MinCost), WithClock(func() time.Time { return env.now }))
+	if err != nil {
+		t.Fatalf("NewAuth restart: %v", err)
+	}
+	keptServer, err := New(Deps{
+		Store:     env.store,
+		Cipher:    env.cipher,
+		Auth:      keptAuth,
+		Scheduler: env.sched,
+		Transfer:  env.transfer,
+	})
+	if err != nil {
+		t.Fatalf("New server: %v", err)
+	}
+	keptHandler := keptServer.Router()
+
+	tryLogin := func(handler http.Handler, password string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewReader(loginBody(password)))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := tryLogin(keptHandler, newTestPassword); code != http.StatusOK {
+		t.Fatalf("login with changed password after restart = %d, want 200", code)
+	}
+	if code := tryLogin(keptHandler, "env-default-password"); code != http.StatusUnauthorized {
+		t.Fatalf("login with env password after restart = %d, want 401", code)
+	}
+
+	// Restart with MYTOKEN_FORCE_RESET_PASSWORD=true: overrides DB password with env value.
+	resetAuth, err := NewAuth(env.store, key, "env-default-password",
+		WithBcryptCost(bcrypt.MinCost),
+		WithClock(func() time.Time { return env.now }),
+		WithForceResetPassword(true),
+	)
+	if err != nil {
+		t.Fatalf("NewAuth force reset: %v", err)
+	}
+	resetServer, err := New(Deps{
+		Store:     env.store,
+		Cipher:    env.cipher,
+		Auth:      resetAuth,
+		Scheduler: env.sched,
+		Transfer:  env.transfer,
+	})
+	if err != nil {
+		t.Fatalf("New reset server: %v", err)
+	}
+	resetHandler := resetServer.Router()
+	if code := tryLogin(resetHandler, "env-default-password"); code != http.StatusOK {
+		t.Fatalf("login with force-reset env password = %d, want 200", code)
+	}
+	if code := tryLogin(resetHandler, newTestPassword); code != http.StatusUnauthorized {
+		t.Fatalf("old changed password still accepted after force reset = %d", code)
 	}
 }

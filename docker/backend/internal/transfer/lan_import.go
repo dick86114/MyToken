@@ -74,12 +74,13 @@ type LANPullPreview struct {
 
 // LANPullResult is the second-phase response after credentials are stored.
 type LANPullResult struct {
-	Imported             int `json:"imported"`
-	Added                int `json:"added"`
-	Updated              int `json:"updated"`
-	Conflicts            int `json:"conflicts"`
-	Skipped              int `json:"skipped"`
-	SkippedWithoutSecret int `json:"skippedWithoutSecret"`
+	Imported             int      `json:"imported"`
+	Added                int      `json:"added"`
+	Updated              int      `json:"updated"`
+	Conflicts            int      `json:"conflicts"`
+	Skipped              int      `json:"skipped"`
+	SkippedWithoutSecret int      `json:"skippedWithoutSecret"`
+	ImportedIDs          []string `json:"-"`
 }
 
 // buildLANImportCandidates decodes secrets by credential kind and validates
@@ -274,6 +275,9 @@ func (r *LANReceiver) importLANCandidates(ctx context.Context, candidates []lanI
 				result.Added++
 			} else {
 				result.Updated++
+			}
+			if record.Enabled {
+				result.ImportedIDs = append(result.ImportedIDs, record.ID)
 			}
 		}
 		return nil

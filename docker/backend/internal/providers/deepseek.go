@@ -107,7 +107,7 @@ func (p *DeepSeekProvider) Fetch(ctx context.Context, credential model.Credentia
 	}
 
 	snapshot := model.Snapshot{
-		Kind:          model.KindPeriodic,
+		Kind:          model.KindBalance,
 		PlanName:      "API 余额",
 		AllowedModels: allowedModels,
 		Metrics:       metrics,

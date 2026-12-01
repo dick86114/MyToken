@@ -82,7 +82,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	auth, err := api.NewAuth(store, cfg.MasterKey, cfg.AdminPassword)
+	auth, err := api.NewAuth(store, cfg.MasterKey, cfg.AdminPassword, api.WithForceResetPassword(cfg.ForceResetPassword))
 	if err != nil {
 		return err
 	}
@@ -106,10 +106,11 @@ func run() error {
 		return err
 	}
 	alertEngine, err := alerts.New(alerts.Options{
-		Store:     store,
-		Cipher:    alertCipher,
-		Publisher: hub,
-		ETA:       analyticsService,
+		Store:        store,
+		Cipher:       alertCipher,
+		Publisher:    hub,
+		ETA:          analyticsService,
+		AllowPrivate: cfg.AllowPrivateUpstream,
 	})
 	if err != nil {
 		return err
@@ -133,16 +134,25 @@ func run() error {
 		return fmt.Errorf("open embedded frontend: %w", err)
 	}
 	server, err := api.New(api.Deps{
-		Store:          store,
-		Cipher:         cipher,
-		Auth:           auth,
-		Registry:       registry,
-		Scheduler:      refreshScheduler,
-		Hub:            hub,
-		Transfer:       transferService,
-		Analytics:      analyticsService,
-		Alerts:         alertEngine,
-		Static:         web.New(dist),
+		Store:                store,
+		Cipher:               cipher,
+		Auth:                 auth,
+		Registry:             registry,
+		Scheduler:            refreshScheduler,
+		Hub:                  hub,
+		Transfer:             transferService,
+		Analytics:            analyticsService,
+		Alerts:               alertEngine,
+		Static:               web.New(dist),
+		Version:              version,
+		AllowPrivateUpstream: cfg.AllowPrivateUpstream,
+		CookieSecure:         cfg.CookieSecure,
+		EmbedPolicy: &api.EmbedPolicy{
+			Enabled:          cfg.EmbedEnabled,
+			RequireToken:     cfg.EmbedRequireToken,
+			ForceHideBalance: cfg.EmbedForceHideBalance,
+			FrameAncestors:   cfg.EmbedFrameAncestors,
+		},
 		MetricsEnabled: cfg.MetricsEnabled,
 		MetricsPublic:  cfg.MetricsPublic,
 	})

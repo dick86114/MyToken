@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,6 +22,7 @@ const (
 	mcpProtocolVersion = "2025-03-26"
 	mcpMaxBodyBytes    = 4 << 20
 	mcpMaxSessions     = 256
+	mcpSessionIdleTTL  = 30 * time.Minute
 )
 
 // JSON-RPC 2.0 error codes used by the MCP endpoint.
@@ -59,6 +61,7 @@ type mcpSession struct {
 	principalID     string
 	protocolVersion string
 	createdAt       time.Time
+	lastActive      atomic.Int64
 	closed          chan struct{}
 	closeOnce       sync.Once
 }
@@ -67,32 +70,61 @@ func (s *mcpSession) close() {
 	s.closeOnce.Do(func() { close(s.closed) })
 }
 
+func (s *mcpSession) touch(now time.Time) {
+	s.lastActive.Store(now.UnixNano())
+}
+
+func (s *mcpSession) lastActiveTime() time.Time {
+	ns := s.lastActive.Load()
+	if ns == 0 {
+		return s.createdAt
+	}
+	return time.Unix(0, ns)
+}
+
 type mcpSessionStore struct {
 	mu       sync.Mutex
 	sessions map[string]*mcpSession
+	idleTTL  time.Duration
 }
 
 func newMCPSessionStore() *mcpSessionStore {
-	return &mcpSessionStore{sessions: make(map[string]*mcpSession)}
+	return &mcpSessionStore{
+		sessions: make(map[string]*mcpSession),
+		idleTTL:  mcpSessionIdleTTL,
+	}
 }
 
 func (s *mcpSessionStore) create(principalID, protocolVersion string, now time.Time) *mcpSession {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.sessions) >= mcpMaxSessions {
-		for id, session := range s.sessions {
-			select {
-			case <-session.closed:
-				delete(s.sessions, id)
-			default:
+	var toClose []*mcpSession
+	for id, existing := range s.sessions {
+		select {
+		case <-existing.closed:
+			delete(s.sessions, id)
+			continue
+		default:
+		}
+		if s.idleTTL > 0 && now.Sub(existing.lastActiveTime()) > s.idleTTL {
+			delete(s.sessions, id)
+			toClose = append(toClose, existing)
+		}
+	}
+	for len(s.sessions) >= mcpMaxSessions {
+		var oldestID string
+		var oldest *mcpSession
+		for id, existing := range s.sessions {
+			if oldest == nil || existing.lastActiveTime().Before(oldest.lastActiveTime()) ||
+				(existing.lastActiveTime().Equal(oldest.lastActiveTime()) && existing.createdAt.Before(oldest.createdAt)) {
+				oldestID = id
+				oldest = existing
 			}
 		}
-		if len(s.sessions) >= mcpMaxSessions {
-			for id := range s.sessions {
-				delete(s.sessions, id)
-				break
-			}
+		if oldest == nil {
+			break
 		}
+		delete(s.sessions, oldestID)
+		toClose = append(toClose, oldest)
 	}
 	session := &mcpSession{
 		id:              uuid.NewString(),
@@ -101,14 +133,31 @@ func (s *mcpSessionStore) create(principalID, protocolVersion string, now time.T
 		createdAt:       now,
 		closed:          make(chan struct{}),
 	}
+	session.touch(now)
 	s.sessions[session.id] = session
+	s.mu.Unlock()
+	for _, evicted := range toClose {
+		evicted.close()
+	}
 	return session
 }
 
-func (s *mcpSessionStore) get(id string) *mcpSession {
+func (s *mcpSessionStore) get(id string, now time.Time) *mcpSession {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sessions[id]
+	session, ok := s.sessions[id]
+	if !ok {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.idleTTL > 0 && now.Sub(session.lastActiveTime()) > s.idleTTL {
+		delete(s.sessions, id)
+		s.mu.Unlock()
+		session.close()
+		return nil
+	}
+	session.touch(now)
+	s.mu.Unlock()
+	return session
 }
 
 func (s *mcpSessionStore) delete(id string) bool {
@@ -269,7 +318,7 @@ func (s *Server) resolveMCPSession(w http.ResponseWriter, r *http.Request, princ
 	if id == "" {
 		return nil, true
 	}
-	session := s.mcpSessions.get(id)
+	session := s.mcpSessions.get(id, s.now())
 	if session == nil || principal == nil || session.principalID != principal.ID {
 		writeAPIError(w, http.StatusNotFound, "session_not_found", "MCP session is unknown or expired")
 		return nil, false
@@ -388,7 +437,7 @@ func (s *Server) handleMCPDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	principal := tokenPrincipalFrom(r.Context())
-	session := s.mcpSessions.get(id)
+	session := s.mcpSessions.get(id, s.now())
 	if session == nil || principal == nil || session.principalID != principal.ID {
 		writeAPIError(w, http.StatusNotFound, "session_not_found", "MCP session is unknown or expired")
 		return

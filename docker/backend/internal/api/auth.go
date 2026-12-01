@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -63,6 +64,7 @@ type Auth struct {
 	store      *storage.Store
 	sessionKey []byte
 	bcryptCost int
+	forceReset bool
 	now        func() time.Time
 
 	mu                sync.Mutex
@@ -193,8 +195,15 @@ func WithBcryptCost(cost int) AuthOption {
 	return func(auth *Auth) { auth.bcryptCost = cost }
 }
 
-// NewAuth loads (or bootstraps) the admin credential. When envPassword is
-// non-empty it becomes authoritative and is re-hashed if it changed.
+// WithForceResetPassword controls whether MYTOKEN_ADMIN_PASSWORD overwrites
+// an already-initialized database password hash on startup.
+func WithForceResetPassword(force bool) AuthOption {
+	return func(auth *Auth) { auth.forceReset = force }
+}
+
+// NewAuth loads (or bootstraps) the admin credential. When a password hash is
+// already stored in SQLite, envPassword only overwrites it if forceReset is
+// enabled; otherwise the database password (such as an online rotation) wins.
 func NewAuth(store *storage.Store, masterKey []byte, envPassword string, options ...AuthOption) (*Auth, error) {
 	sessionKey, err := mtcrypto.DeriveKey(masterKey, mtcrypto.SessionKeyInfo)
 	if err != nil {
@@ -227,8 +236,15 @@ func (a *Auth) bootstrap(ctx context.Context, envPassword string) error {
 	}
 
 	if envPassword != "" {
-		if !exists || bcrypt.CompareHashAndPassword([]byte(hash), []byte(envPassword)) != nil {
+		if !exists {
 			return a.SetPassword(ctx, envPassword)
+		}
+		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(envPassword)) != nil {
+			if a.forceReset {
+				slog.Warn("admin password overwritten from MYTOKEN_ADMIN_PASSWORD because MYTOKEN_FORCE_RESET_PASSWORD=true")
+				return a.SetPassword(ctx, envPassword)
+			}
+			slog.Warn("stored admin password differs from MYTOKEN_ADMIN_PASSWORD; keeping database password (set MYTOKEN_FORCE_RESET_PASSWORD=true to override)")
 		}
 	}
 
@@ -407,12 +423,13 @@ func setSessionCookie(w http.ResponseWriter, auth *Auth, secure bool) error {
 	return nil
 }
 
-func clearSessionCookie(w http.ResponseWriter) {
+func clearSessionCookie(w http.ResponseWriter, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),

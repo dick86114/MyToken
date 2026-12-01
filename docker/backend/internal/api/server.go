@@ -14,6 +14,7 @@ import (
 
 	"github.com/mytoken/server/internal/alerts"
 	"github.com/mytoken/server/internal/analytics"
+	"github.com/mytoken/server/internal/config"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/scheduler"
@@ -43,6 +44,15 @@ type Deps struct {
 	// for trusted internal networks. Both default to false.
 	MetricsEnabled bool
 	MetricsPublic  bool
+	// Version identifies the running binary build for diagnostics.
+	Version string
+	// AllowPrivateUpstream records whether outbound private/LAN dialing is enabled.
+	AllowPrivateUpstream bool
+	// CookieSecure configures session cookie Secure flag: auto | true | false.
+	CookieSecure string
+	// EmbedPolicy seeds the default public embed/badge security policy when
+	// SQLite has no persisted override yet.
+	EmbedPolicy *EmbedPolicy
 	// AnonymousRateLimit caps anonymous embed/share/badge requests per client
 	// (or share token) in a fixed 60s window. Zero selects the default.
 	AnonymousRateLimit int
@@ -50,24 +60,28 @@ type Deps struct {
 
 // Server holds the dependency set and route handlers.
 type Server struct {
-	store          *storage.Store
-	cipher         *mtcrypto.Cipher
-	auth           *Auth
-	registry       *model.Registry
-	scheduler      scheduler.Scheduler
-	hub            *scheduler.Hub
-	transfer       *transfer.Service
-	lanReceiver    *transfer.LANReceiver
-	analytics      *analytics.Service
-	alerts         *alerts.Engine
-	static         http.Handler
-	startedAt      time.Time
-	now            func() time.Time
-	metricsEnabled bool
-	metricsPublic  bool
-	mcpSessions    *mcpSessionStore
-	indexHTML      []byte
-	anonymous      *anonymousRateLimiter
+	store                *storage.Store
+	cipher               *mtcrypto.Cipher
+	auth                 *Auth
+	registry             *model.Registry
+	scheduler            scheduler.Scheduler
+	hub                  *scheduler.Hub
+	transfer             *transfer.Service
+	lanReceiver          *transfer.LANReceiver
+	analytics            *analytics.Service
+	alerts               *alerts.Engine
+	static               http.Handler
+	startedAt            time.Time
+	now                  func() time.Time
+	metricsEnabled       bool
+	metricsPublic        bool
+	version              string
+	allowPrivateUpstream bool
+	cookieSecure         string
+	embedDefaults        EmbedPolicy
+	mcpSessions          *mcpSessionStore
+	indexHTML            []byte
+	anonymous            *anonymousRateLimiter
 }
 
 // indexHTMLProvider lets the API reuse the built SPA shell for the injected
@@ -123,24 +137,46 @@ func New(deps Deps) (*Server, error) {
 	if deps.LANReceiver == nil {
 		deps.LANReceiver = transfer.NewLANReceiver(deps.Store, deps.Cipher)
 	}
+	cookieSecure, err := config.NormalizeCookieSecure(deps.CookieSecure)
+	if err != nil {
+		return nil, err
+	}
+	embedDefaults := defaultEmbedPolicy()
+	if deps.EmbedPolicy != nil {
+		embedDefaults = *deps.EmbedPolicy
+		normalizedAncestors, err := config.ValidateFrameAncestors(firstNonEmptyString(embedDefaults.FrameAncestors, config.DefaultEmbedFrameAncestors))
+		if err != nil {
+			return nil, err
+		}
+		embedDefaults.FrameAncestors = normalizedAncestors
+	}
+	version := strings.TrimSpace(deps.Version)
+	if version == "" {
+		version = "dev"
+	}
+
 	server := &Server{
-		store:          deps.Store,
-		cipher:         deps.Cipher,
-		auth:           deps.Auth,
-		registry:       deps.Registry,
-		scheduler:      deps.Scheduler,
-		hub:            deps.Hub,
-		transfer:       deps.Transfer,
-		lanReceiver:    deps.LANReceiver,
-		analytics:      deps.Analytics,
-		alerts:         deps.Alerts,
-		static:         deps.Static,
-		startedAt:      deps.StartedAt,
-		now:            deps.Now,
-		metricsEnabled: deps.MetricsEnabled,
-		metricsPublic:  deps.MetricsPublic,
-		mcpSessions:    newMCPSessionStore(),
-		anonymous:      newAnonymousRateLimiter(deps.AnonymousRateLimit, deps.Now),
+		store:                deps.Store,
+		cipher:               deps.Cipher,
+		auth:                 deps.Auth,
+		registry:             deps.Registry,
+		scheduler:            deps.Scheduler,
+		hub:                  deps.Hub,
+		transfer:             deps.Transfer,
+		lanReceiver:          deps.LANReceiver,
+		analytics:            deps.Analytics,
+		alerts:               deps.Alerts,
+		static:               deps.Static,
+		startedAt:            deps.StartedAt,
+		now:                  deps.Now,
+		metricsEnabled:       deps.MetricsEnabled,
+		metricsPublic:        deps.MetricsPublic,
+		version:              version,
+		allowPrivateUpstream: deps.AllowPrivateUpstream,
+		cookieSecure:         cookieSecure,
+		embedDefaults:        embedDefaults,
+		mcpSessions:          newMCPSessionStore(),
+		anonymous:            newAnonymousRateLimiter(deps.AnonymousRateLimit, deps.Now),
 	}
 	if provider, ok := deps.Static.(indexHTMLProvider); ok {
 		if index, err := provider.IndexHTML(); err == nil {
@@ -154,6 +190,7 @@ func New(deps Deps) (*Server, error) {
 func (s *Server) Router() http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer)
+	router.Use(securityHeadersMiddleware)
 
 	router.Get("/healthz", s.handleHealthz)
 	router.Get("/metrics", s.handleMetrics)
@@ -199,12 +236,16 @@ func (s *Server) Router() http.Handler {
 			router.Post("/auth/password", s.handleChangePassword)
 			router.Get("/credentials", s.handleListCredentials)
 			router.Post("/credentials", s.handleCreateCredential)
+			router.Put("/credentials/reorder", s.handleReorderCredentials)
 			router.Get("/credentials/{id}", s.handleGetCredential)
 			router.Put("/credentials/{id}", s.handleUpdateCredential)
 			router.Delete("/credentials/{id}", s.handleDeleteCredential)
 			router.Post("/credentials/{id}/test", s.handleTestCredential)
 			router.Get("/settings", s.handleGetSettings)
 			router.Put("/settings", s.handleUpdateSettings)
+			router.Get("/embed/policy", s.handleGetEmbedPolicy)
+			router.Put("/embed/policy", s.handlePutEmbedPolicy)
+			router.Get("/diagnostics/export", s.handleDiagnosticsExport)
 			router.Post("/backup/import", s.handleBackupImport)
 			router.Get("/backup/export", s.handleBackupExport)
 			router.Post("/transfer/pull", s.handleTransferPull)
@@ -303,3 +344,19 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 
 // Store exposes the dependency for integration tests.
 func (s *Server) Store() *storage.Store { return s.store }
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}

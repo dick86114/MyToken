@@ -38,6 +38,7 @@ type Options struct {
 	ETA       ETAService
 	// HTTPClient is injectable for tests; production uses a 15s timeout.
 	HTTPClient     *http.Client
+	AllowPrivate   bool
 	Now            func() time.Time
 	Location       *time.Location
 	GlobalCooldown time.Duration
@@ -50,6 +51,7 @@ type Engine struct {
 	publisher      Publisher
 	eta            ETAService
 	notifiers      map[string]Notifier
+	allowPrivate   bool
 	now            func() time.Time
 	loc            *time.Location
 	globalCooldown time.Duration
@@ -80,7 +82,8 @@ func New(options Options) (*Engine, error) {
 		cipher:         options.Cipher,
 		publisher:      options.Publisher,
 		eta:            options.ETA,
-		notifiers:      NewNotifiers(options.HTTPClient),
+		notifiers:      NewNotifiersWithOptions(NotifierOptions{HTTPClient: options.HTTPClient, AllowPrivate: options.AllowPrivate}),
+		allowPrivate:   options.AllowPrivate,
 		now:            now,
 		loc:            loc,
 		globalCooldown: globalCooldown,
@@ -102,7 +105,7 @@ func (e *Engine) CreateChannel(ctx context.Context, input ChannelInput) (*Channe
 	if name == "" {
 		return nil, invalid("name is required")
 	}
-	config, err := normalizeChannelConfig(channelType, input.Config)
+	config, err := normalizeChannelConfigWithPolicy(channelType, input.Config, e.allowPrivate)
 	if err != nil {
 		return nil, err
 	}
@@ -162,16 +165,8 @@ func (e *Engine) UpdateChannel(ctx context.Context, id string, input ChannelInpu
 		}
 		oldConfig = decoded
 	}
-	merged := oldConfig
-	for key, value := range input.Config {
-		if isEmptyConfigValue(value) {
-			// An empty value means "keep the stored value" so the Web UI can
-			// submit a form without ever receiving the URL/token back.
-			continue
-		}
-		merged[key] = value
-	}
-	config, err := normalizeChannelConfig(channelType, merged)
+	merged := mergeChannelConfigValues(oldConfig, input.Config)
+	config, err := normalizeChannelConfigWithPolicy(channelType, merged, e.allowPrivate)
 	if err != nil {
 		return nil, err
 	}
@@ -305,6 +300,64 @@ func (e *Engine) decryptConfig(envelope []byte) (map[string]any, error) {
 	return config, nil
 }
 
+func mergeChannelConfigValues(existing, incoming map[string]any) map[string]any {
+	merged := make(map[string]any, len(existing)+len(incoming))
+	for key, value := range existing {
+		merged[key] = value
+	}
+	for key, value := range incoming {
+		if value == nil {
+			continue
+		}
+		if incomingMap, ok := toAnyMap(value); ok {
+			existingMap, _ := toAnyMap(merged[key])
+			merged[key] = mergeNestedConfigMap(existingMap, incomingMap)
+			continue
+		}
+		if isEmptyConfigValue(value) {
+			// An empty or redacted value means "keep the stored value" so the
+			// Web UI can submit a form without ever receiving the secret back.
+			continue
+		}
+		merged[key] = value
+	}
+	return merged
+}
+
+func mergeNestedConfigMap(existing, incoming map[string]any) map[string]any {
+	result := make(map[string]any, len(incoming))
+	for key, value := range incoming {
+		if nestedIncoming, ok := toAnyMap(value); ok {
+			nestedExisting, _ := toAnyMap(existing[key])
+			result[key] = mergeNestedConfigMap(nestedExisting, nestedIncoming)
+			continue
+		}
+		if isEmptyConfigValue(value) {
+			if existingVal, exists := existing[key]; exists {
+				result[key] = existingVal
+			}
+			continue
+		}
+		result[key] = value
+	}
+	return result
+}
+
+func toAnyMap(value any) (map[string]any, bool) {
+	switch typed := value.(type) {
+	case map[string]any:
+		return typed, true
+	case map[string]string:
+		converted := make(map[string]any, len(typed))
+		for k, v := range typed {
+			converted[k] = v
+		}
+		return converted, true
+	default:
+		return nil, false
+	}
+}
+
 func isEmptyConfigValue(value any) bool {
 	switch typed := value.(type) {
 	case nil:
@@ -313,7 +366,7 @@ func isEmptyConfigValue(value any) bool {
 		trimmed := strings.TrimSpace(typed)
 		// Redacted values returned by the API must never overwrite the stored
 		// secret when the edit form is submitted unchanged.
-		return trimmed == "" || strings.Contains(trimmed, "••") || strings.HasSuffix(trimmed, "…")
+		return trimmed == "" || strings.Contains(trimmed, "••") || strings.HasSuffix(trimmed, "…") || strings.HasPrefix(trimmed, "****")
 	default:
 		return false
 	}

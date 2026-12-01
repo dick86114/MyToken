@@ -188,3 +188,82 @@ func TestLoadMetricsFlags(t *testing.T) {
 		t.Fatal("expected an error for an invalid metrics flag")
 	}
 }
+
+func TestLoadEmbedCookieAndResetFlags(t *testing.T) {
+	base := map[string]string{
+		"MYTOKEN_DATA_DIR":   t.TempDir(),
+		"MYTOKEN_MASTER_KEY": testKeyHex(),
+	}
+	cfg, err := LoadFrom(envMap(base))
+	if err != nil {
+		t.Fatalf("LoadFrom defaults: %v", err)
+	}
+	if cfg.EmbedEnabled {
+		t.Fatal("EmbedEnabled must default to false")
+	}
+	if cfg.EmbedRequireToken {
+		t.Fatal("EmbedRequireToken must default to false")
+	}
+	if !cfg.EmbedForceHideBalance {
+		t.Fatal("EmbedForceHideBalance must default to true")
+	}
+	if cfg.EmbedFrameAncestors != "'self'" {
+		t.Fatalf("EmbedFrameAncestors = %q, want 'self'", cfg.EmbedFrameAncestors)
+	}
+	if cfg.CookieSecure != "auto" {
+		t.Fatalf("CookieSecure = %q, want auto", cfg.CookieSecure)
+	}
+	if cfg.ForceResetPassword {
+		t.Fatal("ForceResetPassword must default to false")
+	}
+
+	cfg, err = LoadFrom(envMap(map[string]string{
+		"MYTOKEN_DATA_DIR":                 t.TempDir(),
+		"MYTOKEN_MASTER_KEY":               testKeyHex(),
+		"MYTOKEN_EMBED_ENABLED":            "true",
+		"MYTOKEN_EMBED_REQUIRE_TOKEN":      "true",
+		"MYTOKEN_EMBED_FORCE_HIDE_BALANCE": "false",
+		"MYTOKEN_EMBED_FRAME_ANCESTORS":    "  https://dash.example.com   https://*.internal.test:8443 ",
+		"MYTOKEN_COOKIE_SECURE":            "TRUE",
+		"MYTOKEN_FORCE_RESET_PASSWORD":     "true",
+	}))
+	if err != nil {
+		t.Fatalf("LoadFrom custom embed/cookie: %v", err)
+	}
+	if !cfg.EmbedEnabled || !cfg.EmbedRequireToken || cfg.EmbedForceHideBalance || !cfg.ForceResetPassword {
+		t.Fatalf("unexpected custom flags: %+v", cfg)
+	}
+	if cfg.EmbedFrameAncestors != "https://dash.example.com https://*.internal.test:8443" {
+		t.Fatalf("normalized ancestors = %q", cfg.EmbedFrameAncestors)
+	}
+	if cfg.CookieSecure != "true" {
+		t.Fatalf("CookieSecure = %q, want true", cfg.CookieSecure)
+	}
+
+	invalidCases := map[string]map[string]string{
+		"crlf":         {"MYTOKEN_EMBED_FRAME_ANCESTORS": "https://a.com\r\nX-Evil: 1"},
+		"semicolon":    {"MYTOKEN_EMBED_FRAME_ANCESTORS": "https://a.com; script-src 'unsafe-inline'"},
+		"none combo":   {"MYTOKEN_EMBED_FRAME_ANCESTORS": "'none' 'self'"},
+		"js scheme":    {"MYTOKEN_EMBED_FRAME_ANCESTORS": "javascript:alert(1)"},
+		"path suffix":  {"MYTOKEN_EMBED_FRAME_ANCESTORS": "https://a.com/path"},
+		"bad cookie":   {"MYTOKEN_COOKIE_SECURE": "sometimes"},
+		"bad embed":    {"MYTOKEN_EMBED_ENABLED": "nope"},
+		"bad hide":     {"MYTOKEN_EMBED_FORCE_HIDE_BALANCE": "nope"},
+		"bad require":  {"MYTOKEN_EMBED_REQUIRE_TOKEN": "nope"},
+		"bad reset pw": {"MYTOKEN_FORCE_RESET_PASSWORD": "nope"},
+	}
+	for name, overrides := range invalidCases {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{
+				"MYTOKEN_DATA_DIR":   t.TempDir(),
+				"MYTOKEN_MASTER_KEY": testKeyHex(),
+			}
+			for k, v := range overrides {
+				env[k] = v
+			}
+			if _, err := LoadFrom(envMap(env)); err == nil {
+				t.Fatalf("expected validation error for %s", name)
+			}
+		})
+	}
+}

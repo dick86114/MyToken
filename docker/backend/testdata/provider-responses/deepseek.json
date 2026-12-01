@@ -43,7 +43,7 @@
         }
       ],
       "expected": {
-        "kind": "periodic",
+        "kind": "balance",
         "planName": "API 余额",
         "statusText": "",
         "billingMode": "",

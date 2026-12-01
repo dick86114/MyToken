@@ -104,8 +104,15 @@ func parseBackupSettings(raw json.RawMessage) (BackupSettings, map[string]json.R
 	if settings.RingStyle != nil && !oneOf(*settings.RingStyle, "focus", "progress") {
 		return settings, nil, nil, importErrorf("invalid_settings", "ringStyle is invalid")
 	}
-	if settings.HeaderDecoration != nil && !oneOf(*settings.HeaderDecoration, "none", "paper", "metal", "glass", "liquidGlass", "crease") {
-		return settings, nil, nil, importErrorf("invalid_settings", "headerDecoration is invalid")
+	if settings.HeaderDecoration != nil {
+		normalized := normalizeHeaderDecoration(strings.TrimSpace(*settings.HeaderDecoration))
+		if !oneOf(normalized, "none", "paper", "metal", "glass", "liquidGlass", "crease") {
+			return settings, nil, nil, importErrorf("invalid_settings", "headerDecoration is invalid")
+		}
+		if normalized != *settings.HeaderDecoration {
+			*settings.HeaderDecoration = normalized
+			rawMap["headerDecoration"] = json.RawMessage(strconv.Quote(normalized))
+		}
 	}
 	if settings.ProgressStyle != nil && !oneOf(*settings.ProgressStyle, "line", "segment") {
 		return settings, nil, nil, importErrorf("invalid_settings", "progressStyle is invalid")
@@ -449,6 +456,10 @@ func (s *Service) Import(ctx context.Context, parsed *ParsedBackup, options Impo
 			if err != nil {
 				return fmt.Errorf("encrypt imported credential %s: %w", credential.ID, err)
 			}
+			refreshIntervalSec := defaultRefreshInterval(credential.ProviderID)
+			if parsed.Settings.RefreshMinutes != nil && *parsed.Settings.RefreshMinutes >= 1 && *parsed.Settings.RefreshMinutes <= 1440 {
+				refreshIntervalSec = *parsed.Settings.RefreshMinutes * 60
+			}
 			record := model.Credential{
 				ID:                 credential.ID,
 				Name:               credential.Name,
@@ -461,7 +472,7 @@ func (s *Service) Import(ctx context.Context, parsed *ParsedBackup, options Impo
 				Enabled:            credential.Enabled,
 				AutoPaused:         false,
 				PauseReason:        "",
-				RefreshIntervalSec: defaultRefreshInterval(credential.ProviderID),
+				RefreshIntervalSec: refreshIntervalSec,
 				CreatedAt:          now,
 				UpdatedAt:          now,
 			}
@@ -561,6 +572,15 @@ func filterPreferences(preferences map[string]json.RawMessage, ids map[string]bo
 		}
 	}
 	return result
+}
+
+func normalizeHeaderDecoration(value string) string {
+	switch value {
+	case "guilloche", "aurora", "facet", "contour":
+		return "paper"
+	default:
+		return value
+	}
 }
 
 func defaultRefreshInterval(providerID string) int {

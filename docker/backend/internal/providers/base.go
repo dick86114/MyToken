@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mytoken/server/internal/model"
+	"github.com/mytoken/server/internal/netguard"
 )
 
 const (
@@ -38,23 +38,19 @@ type Dependencies struct {
 	AllowPrivateUpstream bool
 }
 
-var defaultHTTPClient = func() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	return &http.Client{
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			// Provider APIs do not need redirects; refusing them also blocks
-			// redirect-based SSRF pivots.
-			return http.ErrUseLastResponse
-		},
-	}
-}()
+var (
+	safePublicHTTPClient  = netguard.NewHTTPClient(false, 0, true)
+	safePrivateHTTPClient = netguard.NewHTTPClient(true, 0, true)
+)
 
 func (d Dependencies) client() *http.Client {
 	if d.HTTPClient != nil {
 		return d.HTTPClient
 	}
-	return defaultHTTPClient
+	if d.AllowPrivateUpstream {
+		return safePrivateHTTPClient
+	}
+	return safePublicHTTPClient
 }
 
 // doRequest performs one upstream request and normalizes every failure. The
@@ -155,20 +151,22 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 }
 
 // resolveBaseURL validates an optional user-supplied base URL and normalizes it
-// for path joining. Private hosts require the explicit opt-in.
+// for path joining. Cloud metadata, link-local, unspecified and multicast
+// addresses are unconditionally blocked; private/LAN hosts require
+// MYTOKEN_ALLOW_PRIVATE_UPSTREAM=true.
 func resolveBaseURL(raw, fallback string, allowPrivate bool) (string, error) {
 	value := strings.TrimSpace(raw)
 	if value == "" {
 		value = fallback
 	}
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return "", errors.New("baseURL must be an absolute http(s) URL")
+	parsed, err := netguard.ValidateURL(value, allowPrivate)
+	if err != nil {
+		return "", fmt.Errorf("baseURL rejected: %w", err)
 	}
 	if parsed.User != nil {
 		return "", errors.New("baseURL must not contain credentials")
 	}
-	if !allowPrivate && isPrivateHostname(parsed.Hostname()) {
+	if !allowPrivate && isLANOnlyHostname(parsed.Hostname()) {
 		return "", errors.New("baseURL points to a private address; enable MYTOKEN_ALLOW_PRIVATE_UPSTREAM to allow it")
 	}
 	parsed.RawQuery = ""
@@ -180,7 +178,7 @@ func resolveBaseURL(raw, fallback string, allowPrivate bool) (string, error) {
 	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
-func isPrivateHostname(hostname string) bool {
+func isLANOnlyHostname(hostname string) bool {
 	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
 	if host == "" {
 		return true
@@ -188,12 +186,8 @@ func isPrivateHostname(hostname string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") {
 		return true
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-			ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
-	}
 	// Single-label hosts are Docker/LAN service names.
-	return !strings.Contains(host, ".")
+	return !strings.Contains(host, ":") && !strings.Contains(host, ".")
 }
 
 func joinURL(base, path string) string {

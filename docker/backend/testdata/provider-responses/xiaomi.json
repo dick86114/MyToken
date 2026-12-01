@@ -51,7 +51,7 @@
         }
       ],
       "expected": {
-        "kind": "periodic",
+        "kind": "balance",
         "planName": "API 按量",
         "statusText": "可用",
         "billingMode": "按量计费",

@@ -36,7 +36,8 @@ docker/
 ## 快速开始（Docker Compose）
 
 前置条件：Docker 20.10+（Compose v2）。`docker/web` 源码随仓库提供，镜像构建
-会在 `node:22-alpine` 阶段自动执行 `pnpm install && pnpm build`。
+会在 `node:22-alpine` 阶段通过 Corepack + `pnpm-lock.yaml` 自动执行
+`pnpm install --frozen-lockfile && pnpm run build`。
 
 ```bash
 cd docker
@@ -80,10 +81,16 @@ sudo chown -R 65532:65532 data
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `MYTOKEN_MASTER_KEY` | 空 | 32 字节主密钥，Hex 或 Base64；空则读取/生成 `/data/master.key` |
-| `MYTOKEN_ADMIN_PASSWORD` | 空 | 管理员密码（至少 8 字符）。非空时启动时写入/更新 bcrypt 哈希；空则首访初始化 |
+| `MYTOKEN_ADMIN_PASSWORD` | 空 | 管理员密码（至少 8 字符）。仅首次初始化或数据库无密码时生效；容器重启保留库中已改密码 |
+| `MYTOKEN_FORCE_RESET_PASSWORD` | `false` | 设为 `true` 时启动允许用非空 `MYTOKEN_ADMIN_PASSWORD` 覆盖数据库已有密码哈希 |
+| `MYTOKEN_COOKIE_SECURE` | `auto` | 会话 Cookie `Secure` 策略：`auto`（识别直接 TLS 或反代 `X-Forwarded-Proto: https`）、`true`、`false` |
+| `MYTOKEN_EMBED_ENABLED` | `false` | 是否启用公开 `/embed`、`/api/v1/embed/summary` 与 `/badge/*.svg`；关闭时统一返回 `404`（不影响 `/share/{token}`） |
+| `MYTOKEN_EMBED_REQUIRE_TOKEN` | `false` | 开启后嵌入与徽章接口要求具备 `embed` Scope 的 Token 并按白名单过滤 |
+| `MYTOKEN_EMBED_FORCE_HIDE_BALANCE` | `true` | 开启后服务端强制忽略 `?hideBalance=false`，剥离所有余额与金额文本 |
+| `MYTOKEN_EMBED_FRAME_ANCESTORS` | `'self'` | 嵌入页 `Content-Security-Policy: frame-ancestors` 策略（严格校验禁止注入；可在 Web 设置持久化覆盖） |
 | `MYTOKEN_REFRESH_COOLDOWN_SEC` | `30` | 手动刷新全局/单账户冷却秒数，`0` 表示关闭 |
 | `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
-| `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 访问 RFC1918 / Docker 内网（Compose 模板默认 `true`） |
+| `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（Compose 开发模板默认 `true`，生产默认 `false`；无论真假恒定拦截云元数据与链路本地地址） |
 | `MYTOKEN_DATA_DIR` | `/data` | SQLite 与主密钥所在目录 |
 | `PORT` | `8080` | HTTP 监听端口 |
 
@@ -94,7 +101,7 @@ sudo chown -R 65532:65532 data
 
 ```bash
 cd docker/web
-pnpm install && pnpm build          # 输出 ../backend/dist（真实前端）
+pnpm install --frozen-lockfile && pnpm run build   # 输出 ../backend/dist（真实前端）
 
 cd ../backend
 CGO_ENABLED=0 go build ./...        # 纯 Go 静态构建（先构建前端才会内嵌真实页面）
@@ -137,7 +144,7 @@ docker buildx build --platform linux/amd64,linux/arm64 -t mytoken:dev .
 
 三个阶段：
 
-1. `node:22-alpine`：构建 `web/`，要求 Vite 输出到 `backend/dist`（工程规范锁定）；
+1. `node:22-alpine`：通过 Corepack 与 `web/pnpm-lock.yaml` 执行 `pnpm install --frozen-lockfile && pnpm run build`，将 Vite 产物输出到 `backend/dist`（工程规范锁定）；
 2. `golang:1.23-alpine`：`CGO_ENABLED=0` 静态编译，`-trimpath -ldflags "-s -w"`；
 3. `gcr.io/distroless/static-debian12:nonroot`：只含二进制，非 root、无 shell。
 
@@ -228,7 +235,15 @@ MYTOKEN_IMAGE=<DOCKERHUB_USERNAME>/mytoken:6.3.3
 MYTOKEN_MASTER_KEY=<openssl rand -hex 32 的输出>
 
 # 管理员密码（至少 8 字符）。留空则使用首次访问的初始化流程。
+# 已设置的密码会保留在数据库中；如需用该值强制覆盖请另设 MYTOKEN_FORCE_RESET_PASSWORD=true。
 MYTOKEN_ADMIN_PASSWORD=<强口令>
+
+# 公开嵌入与徽章安全策略（默认关闭，不影响 /share/{token}）
+MYTOKEN_EMBED_ENABLED=false
+MYTOKEN_EMBED_REQUIRE_TOKEN=false
+MYTOKEN_EMBED_FORCE_HIDE_BALANCE=true
+MYTOKEN_EMBED_FRAME_ANCESTORS='self'
+MYTOKEN_COOKIE_SECURE=auto
 ```
 
 ### 数据卷权限
@@ -283,10 +298,14 @@ mytoken.example.com {
 }
 ```
 
-重载 Caddy 后会自动申请并续期证书。云主机上 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM`
-保持 `false`（生产模板已固定），以拒绝 Adapter 访问内网与云元数据地址；只有
-上游 New API 等实例确实位于同一内网时，才把 `docker-compose.prod.yml` 中的该值
-改为 `true` 并重建容器。
+重载 Caddy 后会自动申请并续期证书，且 Caddy 默认转发 `X-Forwarded-Proto: https`，
+后端 `MYTOKEN_COOKIE_SECURE=auto` 会自动为管理员会话 Cookie 加上 `Secure` 属性
+（若使用自定义 Nginx 反代，请确保配置 `proxy_set_header X-Forwarded-Proto $scheme;`）。
+云主机上 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` 保持 `false`（生产模板已固定），以拒绝
+Adapter、告警 Webhook 与 SMTP 访问内网，同时无论该变量真假，统一 SSRF 防护都会
+恒定拦截云元数据与链路本地地址（`169.254.0.0/16`、`fe80::/10`、`100.100.100.200` 等）；
+只有上游 New API 等实例确实位于同一内网时，才把 `docker-compose.prod.yml` 中的
+`MYTOKEN_ALLOW_PRIVATE_UPSTREAM` 改为 `true` 并重建容器。
 
 ### 升级与回滚
 
@@ -358,13 +377,19 @@ docker compose -f docker-compose.prod.yml up -d
 
 - 凭证只以 AES-256-GCM 密文进入 SQLite；任何常规读接口只返回 `keySuffix` /
   `maskedSecret`。完整导出包含明文密钥，请按机密文件处理。
-- 所有日志经全局 `LogScrubber`：`Authorization`、`Cookie`、`X-Api-Key`、
-  `SecretAccessKey`、URL query token，以及 `sk-`/`tp-`/`rt-`/`oc-`/`mt_`/`plan-`
-  前缀均被遮蔽。
-- 登录失败锁定与 `HttpOnly; SameSite=Lax` Cookie 降低爆破/CSRF 面；公网部署请在
-  前方放置 Nginx/Caddy/Cloudflare Tunnel 并启用 HTTPS。
-- `MYTOKEN_ALLOW_PRIVATE_UPSTREAM=false` 时 Adapter 必须拒绝私网与
-  `169.254.0.0/16` 元数据地址；Compose 模板为 NAS 互访默认开启，云主机请关闭。
+- 所有日志经全局 `LogScrubber`：`Authorization`、`Bearer`、`Cookie`、
+  `X-Api-Key`、`SecretAccessKey`、URL query token，以及
+  `sk-`/`tp-`/`rt-`/`oc-`/`mt_`/`plan-` 前缀均被遮蔽。
+- 公开嵌入（`/embed`、`/api/v1/embed/summary`、`/badge/*.svg`）默认关闭（返回
+  `404`），高熵分享链接 `/share/{token}` 独立工作；开启嵌入时默认服务端强制
+  `hideBalance=true` 并仅通过 CSP `frame-ancestors` 约束嵌入来源。
+- 登录失败锁定与 `HttpOnly; SameSite=Lax` + `MYTOKEN_COOKIE_SECURE=auto` Cookie
+  降低爆破/CSRF 与明文窃听面；公网部署请在前方放置 Nginx/Caddy/Cloudflare
+  Tunnel 并启用 HTTPS（转发 `X-Forwarded-Proto: https`）。
+- 统一 SSRF 防护（`netguard`）在 Adapter、告警 Webhook 与 SMTP 拨号前解析全部
+  A/AAAA IP 并直接连接校验后 IP，恒定阻断云元数据与链路本地地址（无论
+  `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` 真假）；当为 `false` 时额外阻断 RFC1918 /
+  ULA / CGNAT / 回环，并禁用 Webhook HTTP 重定向。
 - 仓库尚未声明开源许可证；Docker Hub 仓库由维护者创建并控制可见性（建议设为
   private），未经维护者许可请勿公开再分发镜像或源码。
 
@@ -372,10 +397,11 @@ docker compose -f docker-compose.prod.yml up -d
 
 - **容器反复重启 / 健康检查失败**：`docker compose logs mytoken`；健康检查可用
   `docker exec mytoken /mytoken-server -healthcheck` 手动验证。
-- **忘记管理员密码**：设置 `MYTOKEN_ADMIN_PASSWORD` 后重启容器；启动时会更新
-  bcrypt 哈希（旧会话自动失效）。
-- **导入备份后看不到数据**：看板只读缓存，导入后需等调度器按
-  `refreshIntervalSec` 采集，或调用 `POST /api/v1/refresh` 立即触发（受 30 秒
-  冷却限制）。
+- **忘记管理员密码**：同时设置 `MYTOKEN_ADMIN_PASSWORD` 与
+  `MYTOKEN_FORCE_RESET_PASSWORD=true` 后重启容器完成重置（之后记得把
+  `MYTOKEN_FORCE_RESET_PASSWORD` 改回 `false`；默认保留数据库内已改密码）。
+- **导入备份后看不到数据**：新增、重新启用或通过备份/LAN 导入的已启用凭证会自动
+  入队执行一次非阻塞后台采集（通常数秒内更新，不消耗手动刷新冷却）；也可手动
+  调用 `POST /api/v1/refresh` 触发（受 30 秒冷却限制）。
 - **主密钥丢失**：已加密凭证无法恢复，只能重新录入；请从备份恢复
   `master.key` 或环境变量。

@@ -49,6 +49,19 @@ type AlertHistoryRecord struct {
 	FiredAt               int64
 }
 
+// AlertDedupRecord stores durable alert cycle deduplication and recovery state
+// independently from the 200-row alert_history retention limit.
+type AlertDedupRecord struct {
+	CredentialID string
+	MetricID     string
+	CycleKey     string
+	Severity     string
+	RuleID       string
+	Message      string
+	FiredAt      int64
+	RecoveredAt  *int64
+}
+
 // CreateAlertChannel inserts an encrypted channel.
 func (s *Store) CreateAlertChannel(ctx context.Context, channel *AlertChannel) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO alert_channels (
@@ -319,34 +332,97 @@ func (s *Store) ListApplicableAlertRules(ctx context.Context, credentialID strin
 	return rules, nil
 }
 
-// InsertAlertHistory appends one delivery record and trims the table to the
-// newest AlertHistoryRetention rows. It returns the new row ID.
+// InsertAlertHistory appends one delivery record (merging repeated suppressed
+// records for the same cycle in place), synchronizes alert_dedup when sent, and
+// trims the table to AlertHistoryRetention rows while preserving sent entries
+// over suppressed/failed entries.
 func (s *Store) InsertAlertHistory(ctx context.Context, record *AlertHistoryRecord) (int64, error) {
-	result, err := s.db.ExecContext(ctx, `INSERT INTO alert_history (
-		rule_id, credential_id, metric_id, cycle_key, severity, message,
-		delivered_channels_json, status, fired_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		record.RuleID,
-		record.CredentialID,
-		record.MetricID,
-		record.CycleKey,
-		record.Severity,
-		record.Message,
-		record.DeliveredChannelsJSON,
-		record.Status,
-		record.FiredAt,
-	)
+	var id int64
+	err := s.WithTx(ctx, func(tx *Tx) error {
+		if record.Status == "suppressed" {
+			var existingID int64
+			findErr := tx.QueryRowContext(ctx, `SELECT id FROM alert_history
+				WHERE rule_id = ? AND credential_id = ? AND metric_id = ? AND cycle_key = ? AND severity = ? AND status = 'suppressed'
+				ORDER BY id DESC LIMIT 1`,
+				record.RuleID, record.CredentialID, record.MetricID, record.CycleKey, record.Severity,
+			).Scan(&existingID)
+			if findErr == nil {
+				if _, updErr := tx.ExecContext(ctx, `UPDATE alert_history
+					SET message = ?, delivered_channels_json = ?, fired_at = ?
+					WHERE id = ?`,
+					record.Message, record.DeliveredChannelsJSON, record.FiredAt, existingID,
+				); updErr != nil {
+					return fmt.Errorf("update suppressed alert history: %w", updErr)
+				}
+				record.ID = existingID
+				id = existingID
+				return nil
+			}
+			if !errors.Is(findErr, sql.ErrNoRows) {
+				return fmt.Errorf("lookup suppressed alert history: %w", findErr)
+			}
+		}
+
+		result, execErr := tx.ExecContext(ctx, `INSERT INTO alert_history (
+			rule_id, credential_id, metric_id, cycle_key, severity, message,
+			delivered_channels_json, status, fired_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			record.RuleID,
+			record.CredentialID,
+			record.MetricID,
+			record.CycleKey,
+			record.Severity,
+			record.Message,
+			record.DeliveredChannelsJSON,
+			record.Status,
+			record.FiredAt,
+		)
+		if execErr != nil {
+			return fmt.Errorf("insert alert history: %w", execErr)
+		}
+		insertedID, idErr := result.LastInsertId()
+		if idErr != nil {
+			return fmt.Errorf("read alert history id: %w", idErr)
+		}
+		id = insertedID
+		record.ID = insertedID
+
+		if record.Status == "sent" {
+			var recoveredAt any
+			if record.Severity != "warning" && record.Severity != "critical" {
+				recoveredAt = record.FiredAt
+			}
+			if _, dedupErr := tx.ExecContext(ctx, `INSERT INTO alert_dedup (
+					credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(credential_id, metric_id, cycle_key, severity) DO UPDATE SET
+					rule_id = excluded.rule_id,
+					message = excluded.message,
+					fired_at = excluded.fired_at,
+					recovered_at = excluded.recovered_at`,
+				record.CredentialID,
+				record.MetricID,
+				record.CycleKey,
+				record.Severity,
+				record.RuleID,
+				record.Message,
+				record.FiredAt,
+				recoveredAt,
+			); dedupErr != nil {
+				return fmt.Errorf("upsert alert dedup: %w", dedupErr)
+			}
+		}
+
+		if _, trimErr := tx.ExecContext(ctx, `DELETE FROM alert_history WHERE id NOT IN (
+			SELECT id FROM alert_history
+			ORDER BY CASE WHEN status = 'sent' THEN 0 ELSE 1 END ASC, id DESC
+			LIMIT ?)`, AlertHistoryRetention); trimErr != nil {
+			return fmt.Errorf("trim alert history: %w", trimErr)
+		}
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("insert alert history: %w", err)
-	}
-	id, err := result.LastInsertId()
-	if err != nil {
-		return 0, fmt.Errorf("read alert history id: %w", err)
-	}
-	record.ID = id
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM alert_history WHERE id NOT IN (
-		SELECT id FROM alert_history ORDER BY id DESC LIMIT ?)`, AlertHistoryRetention); err != nil {
-		return id, fmt.Errorf("trim alert history: %w", err)
+		return 0, err
 	}
 	return id, nil
 }
@@ -399,13 +475,40 @@ func (s *Store) ListAlertHistory(ctx context.Context, limit int) ([]AlertHistory
 	return records, nil
 }
 
+// ListAlertHistoryForCredential returns newest-first delivery records for one
+// credential.
+func (s *Store) ListAlertHistoryForCredential(ctx context.Context, credentialID string, limit int) ([]AlertHistoryRecord, error) {
+	if limit <= 0 || limit > AlertHistoryRetention {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx, alertHistorySelect+` WHERE credential_id = ? ORDER BY id DESC LIMIT ?`, credentialID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list credential alert history: %w", err)
+	}
+	defer rows.Close()
+
+	records := make([]AlertHistoryRecord, 0)
+	for rows.Next() {
+		record, err := scanAlertHistory(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan credential alert history: %w", err)
+		}
+		records = append(records, *record)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate credential alert history: %w", err)
+	}
+	return records, nil
+}
+
 // HasDeliveredAlert reports whether an alert with the exact severity was
-// delivered (status sent) for the credential/metric/cycle dedup key.
+// delivered (status sent) for the credential/metric/cycle dedup key. It queries
+// alert_dedup so retention trimming of alert_history never loses dedup state.
 func (s *Store) HasDeliveredAlert(ctx context.Context, credentialID, metricID, cycleKey, severity string) (bool, error) {
 	var exists int
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM alert_history
-		WHERE credential_id = ? AND metric_id = ? AND cycle_key = ? AND severity = ? AND status = 'sent')`,
+		SELECT 1 FROM alert_dedup
+		WHERE credential_id = ? AND metric_id = ? AND cycle_key = ? AND severity = ?)`,
 		credentialID, metricID, cycleKey, severity).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("check alert dedup: %w", err)
@@ -419,13 +522,91 @@ func (s *Store) HasDeliveredAlert(ctx context.Context, credentialID, metricID, c
 func (s *Store) HasAnyDeliveredAlert(ctx context.Context, credentialID, metricID, cycleKey string) (bool, error) {
 	var exists int
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM alert_history
-		WHERE credential_id = ? AND metric_id = ? AND cycle_key = ? AND status = 'sent')`,
+		SELECT 1 FROM alert_dedup
+		WHERE credential_id = ? AND metric_id = ? AND cycle_key = ?)`,
 		credentialID, metricID, cycleKey).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("check alert cycle dedup: %w", err)
 	}
 	return exists != 0, nil
+}
+
+// LatestUnrecoveredCriticalAlert returns the most recent unrecovered critical
+// alert for one credential and metric regardless of cycle key, enabling
+// recovery notifications across billing/window resets.
+func (s *Store) LatestUnrecoveredCriticalAlert(ctx context.Context, credentialID, metricID string) (*AlertDedupRecord, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at
+		FROM alert_dedup
+		WHERE credential_id = ? AND metric_id = ? AND severity = 'critical' AND recovered_at IS NULL
+		ORDER BY fired_at DESC LIMIT 1`, credentialID, metricID)
+	record, err := scanAlertDedup(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("query unrecovered critical alert: %w", err)
+	}
+	return record, nil
+}
+
+// MarkAlertsRecovered marks all unrecovered warning/critical dedup rows for
+// (credentialID, metricID) as recovered.
+func (s *Store) MarkAlertsRecovered(ctx context.Context, credentialID, metricID string, recoveredAt int64) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE alert_dedup
+		SET recovered_at = ?
+		WHERE credential_id = ? AND metric_id = ? AND severity IN ('warning', 'critical') AND recovered_at IS NULL`,
+		recoveredAt, credentialID, metricID); err != nil {
+		return fmt.Errorf("mark alerts recovered: %w", err)
+	}
+	return nil
+}
+
+// ListActiveUnrecoveredAlerts returns every unrecovered warning/critical alert
+// record ordered newest first.
+func (s *Store) ListActiveUnrecoveredAlerts(ctx context.Context) ([]AlertDedupRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at
+		FROM alert_dedup
+		WHERE recovered_at IS NULL AND severity IN ('warning', 'critical')
+		ORDER BY fired_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list active unrecovered alerts: %w", err)
+	}
+	defer rows.Close()
+
+	records := make([]AlertDedupRecord, 0)
+	for rows.Next() {
+		record, err := scanAlertDedup(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan active unrecovered alert: %w", err)
+		}
+		records = append(records, *record)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate active unrecovered alerts: %w", err)
+	}
+	return records, nil
+}
+
+func scanAlertDedup(row rowScanner) (*AlertDedupRecord, error) {
+	var record AlertDedupRecord
+	var recoveredAt sql.NullInt64
+	if err := row.Scan(
+		&record.CredentialID,
+		&record.MetricID,
+		&record.CycleKey,
+		&record.Severity,
+		&record.RuleID,
+		&record.Message,
+		&record.FiredAt,
+		&recoveredAt,
+	); err != nil {
+		return nil, err
+	}
+	if recoveredAt.Valid {
+		value := recoveredAt.Int64
+		record.RecoveredAt = &value
+	}
+	return &record, nil
 }
 
 // LatestAlertDeliveryAt returns the newest sent/failed timestamp for one rule

@@ -59,6 +59,7 @@ func (s *Service) Series(ctx context.Context, credentialID, metricID string, fro
 	if todayStart-1 < rollupEnd {
 		rollupEnd = todayStart - 1
 	}
+	rawFrom := from
 	if from <= rollupEnd {
 		if bucketSec < 86400 {
 			hours, err := s.store.ListHourlyRollups(ctx, credentialID, metricID, from, rollupEnd)
@@ -68,6 +69,10 @@ func (s *Service) Series(ctx context.Context, credentialID, metricID string, fro
 			if len(hours) > 0 {
 				points = append(points, bucketHourlyRollups(hours, from, rollupEnd, bucketSec, s.loc)...)
 				source = "hourly"
+				nextHour := hours[len(hours)-1].BucketStart + 3600
+				if nextHour > rawFrom {
+					rawFrom = nextHour
+				}
 			}
 		} else {
 			days, err := s.store.ListDailyRollups(ctx, credentialID, metricID, from, rollupEnd)
@@ -77,14 +82,15 @@ func (s *Service) Series(ctx context.Context, credentialID, metricID string, fro
 			if len(days) > 0 {
 				points = append(points, bucketDailyRollups(days, from, rollupEnd, bucketSec, s.loc)...)
 				source = "daily"
+				lastDay := time.Unix(days[len(days)-1].DayStart, 0).In(s.loc)
+				nextDay := time.Date(lastDay.Year(), lastDay.Month(), lastDay.Day()+1, 0, 0, 0, 0, s.loc).Unix()
+				if nextDay > rawFrom {
+					rawFrom = nextDay
+				}
 			}
 		}
 	}
 
-	rawFrom := from
-	if todayStart > rawFrom {
-		rawFrom = todayStart
-	}
 	if rawFrom <= to {
 		samples, err := s.store.ListRawSamples(ctx, credentialID, metricID, rawFrom, to)
 		if err != nil {

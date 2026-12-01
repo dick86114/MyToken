@@ -30,7 +30,7 @@ func mcpResources() []mcpResource {
 			URI:         "mytoken://alerts/active",
 			Name:        "active-alerts",
 			Title:       "Active alerts",
-			Description: "Accounts whose cached health is warning, critical or auth_failed.",
+			Description: "Active unrecovered alerts from alert history together with unhealthy enabled account snapshots.",
 			MimeType:    "application/json",
 		},
 	}
@@ -65,7 +65,7 @@ func (s *Server) handleMCPResourceRead(ctx context.Context, principal *TokenPrin
 			Settings:         s.currentSettings(ctx),
 		}
 	case "mytoken://alerts/active":
-		alerts, err := s.mcpAlerts(ctx, principal, 50)
+		alerts, err := s.mcpAlerts(ctx, principal, "active", 50)
 		if err != nil {
 			slog.Error("mcp alerts resource failed", "error", mtcrypto.Scrub(err.Error()))
 			return nil, &mcpError{Code: rpcInternalError, Message: "could not read cached alerts"}

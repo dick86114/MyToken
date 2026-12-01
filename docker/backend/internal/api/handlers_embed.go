@@ -11,11 +11,133 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/mytoken/server/internal/config"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/storage"
 	"github.com/mytoken/server/internal/transfer"
 )
+
+// SettingEmbedPolicy persists the administrator-configurable public embed and
+// badge security guard inside SQLite system_settings.
+const SettingEmbedPolicy = "embed.policy"
+
+// EmbedPolicy controls public access, token scoping, server-enforced balance
+// redaction, and CSP frame-ancestors on /embed, /api/v1/embed/summary, and
+// /badge/*.svg. /share/{token} links remain independent.
+type EmbedPolicy struct {
+	Enabled          bool   `json:"enabled"`
+	RequireToken     bool   `json:"requireToken"`
+	ForceHideBalance bool   `json:"forceHideBalance"`
+	FrameAncestors   string `json:"frameAncestors"`
+}
+
+type embedPolicyUpdateRequest struct {
+	Enabled          *bool   `json:"enabled"`
+	RequireToken     *bool   `json:"requireToken"`
+	ForceHideBalance *bool   `json:"forceHideBalance"`
+	FrameAncestors   *string `json:"frameAncestors"`
+}
+
+func defaultEmbedPolicy() EmbedPolicy {
+	return EmbedPolicy{
+		Enabled:          false,
+		RequireToken:     false,
+		ForceHideBalance: true,
+		FrameAncestors:   config.DefaultEmbedFrameAncestors,
+	}
+}
+
+func (s *Server) loadEmbedPolicy(ctx context.Context) EmbedPolicy {
+	policy := s.embedDefaults
+	if strings.TrimSpace(policy.FrameAncestors) == "" {
+		policy.FrameAncestors = config.DefaultEmbedFrameAncestors
+	}
+	var stored EmbedPolicy
+	if exists, err := s.store.GetJSON(ctx, SettingEmbedPolicy, &stored); err == nil && exists {
+		if normalized, valErr := config.ValidateFrameAncestors(stored.FrameAncestors); valErr == nil {
+			stored.FrameAncestors = normalized
+		} else {
+			stored.FrameAncestors = policy.FrameAncestors
+		}
+		return stored
+	}
+	return policy
+}
+
+func (s *Server) handleGetEmbedPolicy(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.loadEmbedPolicy(r.Context()))
+}
+
+func (s *Server) handlePutEmbedPolicy(w http.ResponseWriter, r *http.Request) {
+	var request embedPolicyUpdateRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_json", "request body must be JSON")
+		return
+	}
+	policy := s.loadEmbedPolicy(r.Context())
+	if request.Enabled != nil {
+		policy.Enabled = *request.Enabled
+	}
+	if request.RequireToken != nil {
+		policy.RequireToken = *request.RequireToken
+	}
+	if request.ForceHideBalance != nil {
+		policy.ForceHideBalance = *request.ForceHideBalance
+	}
+	if request.FrameAncestors != nil {
+		normalized, err := config.ValidateFrameAncestors(*request.FrameAncestors)
+		if err != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid_embed_policy", err.Error())
+			return
+		}
+		policy.FrameAncestors = normalized
+	}
+	if err := s.store.SetJSON(r.Context(), SettingEmbedPolicy, policy); err != nil {
+		slog.Error("save embed policy failed", "error", mtcrypto.Scrub(err.Error()))
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not persist embed policy")
+		return
+	}
+	writeJSON(w, http.StatusOK, policy)
+}
+
+func (s *Server) authenticateEmbedRequest(w http.ResponseWriter, r *http.Request, policy EmbedPolicy, jsonErrors bool) (*TokenPrincipal, bool) {
+	rawToken := bearerToken(r)
+	if rawToken == "" {
+		rawToken = strings.TrimSpace(r.URL.Query().Get("token"))
+	}
+	if rawToken == "" {
+		if !policy.RequireToken {
+			return nil, true
+		}
+		w.Header().Set("WWW-Authenticate", `Bearer realm="mytoken-embed"`)
+		if jsonErrors {
+			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "embed token is required")
+		} else {
+			http.Error(w, "embed token is required", http.StatusUnauthorized)
+		}
+		return nil, false
+	}
+	principal, err := s.auth.AuthenticateToken(r.Context(), rawToken)
+	if err != nil {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="mytoken-embed"`)
+		if jsonErrors {
+			writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
+		} else {
+			http.Error(w, "invalid embed token", http.StatusUnauthorized)
+		}
+		return nil, false
+	}
+	if !principal.HasScope(ScopeEmbed) {
+		if jsonErrors {
+			writeAPIError(w, http.StatusForbidden, "insufficient_scope", "embed scope is required")
+		} else {
+			http.Error(w, "insufficient scope: embed required", http.StatusForbidden)
+		}
+		return nil, false
+	}
+	return principal, true
+}
 
 // EmbedOptions is the normalized /embed query. Invalid values fall back to the
 // admin UI preferences so a malformed iframe URL still renders a usable board.
@@ -82,8 +204,9 @@ type PublicSummary struct {
 	KPIs        PublicKPIs      `json:"kpis"`
 }
 
-// embedOptions resolves the query against the stored admin preferences.
-func (s *Server) embedOptions(r *http.Request) EmbedOptions {
+// embedOptions resolves the query against the stored admin preferences and
+// active embed security policy.
+func (s *Server) embedOptions(r *http.Request, policy EmbedPolicy) EmbedOptions {
 	query := r.URL.Query()
 	settings := s.currentSettings(r.Context())
 
@@ -111,6 +234,9 @@ func (s *Server) embedOptions(r *http.Request) EmbedOptions {
 	}
 	if value, ok := parseQueryBool(query.Get("hideBalance")); ok {
 		options.HideBalance = value
+	}
+	if policy.ForceHideBalance {
+		options.HideBalance = true
 	}
 	options.IDs = parseEmbedIDs(query.Get("ids"))
 	return options
@@ -175,8 +301,9 @@ func parseEmbedIDs(raw string) []string {
 
 // buildPublicSummary reads the local cache only. It never consults the
 // scheduler or a provider. hideBalance removes every metric that carries a
-// monetary amount, including the value metrics some providers use for balances.
-func (s *Server) buildPublicSummary(ctx context.Context, allowedIDs []string, hideBalance bool) (*PublicSummary, error) {
+// monetary amount, including the value metrics some providers use for balances,
+// as well as currency codes.
+func (s *Server) buildPublicSummary(ctx context.Context, allowedIDs []string, hideBalance bool, principal *TokenPrincipal, includeDisabled bool) (*PublicSummary, error) {
 	credentials, err := s.store.ListCredentials(ctx)
 	if err != nil {
 		return nil, err
@@ -196,6 +323,12 @@ func (s *Server) buildPublicSummary(ctx context.Context, allowedIDs []string, hi
 		Accounts:    make([]PublicAccount, 0, len(credentials)),
 	}
 	for _, credential := range credentials {
+		if !includeDisabled && !credential.Enabled {
+			continue
+		}
+		if principal != nil && !principal.AllowsCredential(credential.ID) {
+			continue
+		}
 		if len(allowed) > 0 && !allowed[credential.ID] {
 			continue
 		}
@@ -210,26 +343,30 @@ func (s *Server) buildPublicSummary(ctx context.Context, allowedIDs []string, hi
 		summary.KPIs.Total++
 		if account.Enabled {
 			summary.KPIs.Enabled++
-		}
-		switch account.HealthStatus {
-		case model.HealthWarning:
-			summary.KPIs.Warning++
-		case model.HealthCritical:
-			summary.KPIs.Critical++
-		case model.HealthStale:
-			summary.KPIs.Stale++
+			switch account.HealthStatus {
+			case model.HealthWarning:
+				summary.KPIs.Warning++
+			case model.HealthCritical:
+				summary.KPIs.Critical++
+			case model.HealthStale:
+				summary.KPIs.Stale++
+			}
 		}
 	}
 	return summary, nil
 }
 
 func publicAccount(credential model.Credential, snapshot *model.Snapshot, hideBalance bool) PublicAccount {
+	initialHealth := model.HealthStale
+	if !credential.Enabled {
+		initialHealth = model.HealthDisabled
+	}
 	account := PublicAccount{
 		ID:           credential.ID,
 		Name:         credential.Name,
 		ProviderID:   credential.ProviderID,
 		Kind:         model.KindPeriodic,
-		HealthStatus: model.HealthStale,
+		HealthStatus: initialHealth,
 		Enabled:      credential.Enabled,
 		Metrics:      []PublicMetric{},
 	}
@@ -238,7 +375,9 @@ func publicAccount(credential model.Credential, snapshot *model.Snapshot, hideBa
 	}
 	snapshot.Normalize()
 	health := snapshot.HealthStatus
-	if !health.Valid() {
+	if !credential.Enabled {
+		health = model.HealthDisabled
+	} else if !health.Valid() {
 		health = model.HealthStale
 	}
 	account.Kind = snapshot.Kind
@@ -255,13 +394,17 @@ func publicAccount(credential model.Credential, snapshot *model.Snapshot, hideBa
 		if hideBalance && metricRevealsBalance(metric) {
 			continue
 		}
+		currency := metric.Currency
+		if hideBalance {
+			currency = ""
+		}
 		publicMetric := PublicMetric{
 			ID:          metric.ID,
 			Label:       metric.Label,
 			Semantic:    metric.Semantic,
 			UsedPercent: metric.UsedPercent,
 			Value:       metric.Value,
-			Currency:    metric.Currency,
+			Currency:    currency,
 			ResetAt:     metric.ResetAt,
 		}
 		if !hideBalance {
@@ -286,21 +429,40 @@ func metricRevealsBalance(metric model.NormalizedUsageMetric) bool {
 // handleEmbedPage serves the SPA shell with the normalized options injected as
 // window.__MYTOKEN_EMBED__. The frontend renders a chrome-less board from it.
 func (s *Server) handleEmbedPage(w http.ResponseWriter, r *http.Request) {
+	policy := s.loadEmbedPolicy(r.Context())
+	if !policy.Enabled {
+		http.NotFound(w, r)
+		return
+	}
 	if !s.checkAnonymousLimit(w, r, "embed-page", "") {
 		return
 	}
-	options := s.embedOptions(r)
+	if _, ok := s.authenticateEmbedRequest(w, r, policy, false); !ok {
+		return
+	}
+	options := s.embedOptions(r, policy)
 	s.serveInjectedIndex(w, r, "__MYTOKEN_EMBED__", struct {
 		Options EmbedOptions `json:"options"`
-	}{Options: options}, embedFrameHeaders)
+	}{Options: options}, func(header http.Header) {
+		embedFrameHeaders(header, policy.FrameAncestors)
+	})
 }
 
 func (s *Server) handleEmbedSummary(w http.ResponseWriter, r *http.Request) {
+	policy := s.loadEmbedPolicy(r.Context())
+	if !policy.Enabled {
+		writeAPIError(w, http.StatusNotFound, "embed_disabled", "public embed endpoints are disabled")
+		return
+	}
 	if !s.checkAnonymousLimit(w, r, "embed-data", "") {
 		return
 	}
-	options := s.embedOptions(r)
-	summary, err := s.buildPublicSummary(r.Context(), options.IDs, options.HideBalance)
+	principal, ok := s.authenticateEmbedRequest(w, r, policy, true)
+	if !ok {
+		return
+	}
+	options := s.embedOptions(r, policy)
+	summary, err := s.buildPublicSummary(r.Context(), options.IDs, options.HideBalance, principal, false)
 	if err != nil {
 		slog.Error("build embed summary failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached summary")
@@ -345,12 +507,9 @@ func injectBeforeClosingTag(index, script []byte) []byte {
 	return append(append([]byte{}, index...), script...)
 }
 
-func embedFrameHeaders(header http.Header) {
+func embedFrameHeaders(header http.Header, frameAncestors string) {
 	header.Set("Cache-Control", "no-store")
-	header.Set("Content-Security-Policy", "frame-ancestors *")
-	// The spec names ALLOWALL. Modern browsers give CSP frame-ancestors
-	// precedence; the legacy header only matters to old user agents.
-	header.Set("X-Frame-Options", "ALLOWALL")
+	header.Set("Content-Security-Policy", "frame-ancestors "+frameAncestors)
 	header.Set("Referrer-Policy", "no-referrer")
 }
 
@@ -396,7 +555,7 @@ func (s *Server) handleShareSummary(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "share link not found")
 		return
 	}
-	summary, err := s.buildPublicSummary(r.Context(), link.Config.CredentialIDs, link.Config.HideBalance)
+	summary, err := s.buildPublicSummary(r.Context(), link.Config.CredentialIDs, link.Config.HideBalance, nil, true)
 	if err != nil {
 		slog.Error("build share summary failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached summary")

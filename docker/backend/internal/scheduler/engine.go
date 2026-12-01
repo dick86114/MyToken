@@ -285,6 +285,47 @@ func (e *Engine) TriggerRefresh(ctx context.Context, request RefreshRequest) Ref
 	return RefreshResult{Accepted: true, Reason: "accepted"}
 }
 
+// EnqueueImmediate queues non-blocking background fetches for newly added,
+// re-enabled, or imported credentials without touching the manual cooldown.
+// It is a safe no-op when the scheduler engine has not been started.
+func (e *Engine) EnqueueImmediate(_ context.Context, credentialIDs ...string) {
+	if !e.running.Load() {
+		return
+	}
+	seen := make(map[string]struct{}, len(credentialIDs))
+	for _, id := range credentialIDs {
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		e.enqueueNonBlocking(id, "immediate")
+	}
+}
+
+func (e *Engine) enqueueNonBlocking(credentialID, triggerType string) bool {
+	e.queuedMu.Lock()
+	if e.queued[credentialID] {
+		e.queuedMu.Unlock()
+		e.hub.PublishSyncStatus(credentialID, "coalesced", "singleflight")
+		return false
+	}
+	e.queued[credentialID] = true
+	e.queuedMu.Unlock()
+
+	e.pending.Add(1)
+	select {
+	case e.jobs <- engineJob{credentialID: credentialID, triggerType: triggerType}:
+		return true
+	default:
+		e.clearQueued(credentialID)
+		e.pending.Add(-1)
+		return false
+	}
+}
+
 func (e *Engine) enqueue(ctx context.Context, credentialID, triggerType string) bool {
 	e.queuedMu.Lock()
 	if e.queued[credentialID] {
@@ -331,6 +372,9 @@ func (e *Engine) syncOne(ctx context.Context, credentialID, triggerType string) 
 	credential, err := e.store.GetCredential(ctx, credentialID)
 	if err != nil {
 		return err
+	}
+	if !credential.Enabled {
+		return nil
 	}
 	if credential.AutoPaused {
 		e.hub.PublishSyncStatus(credentialID, "skipped_auto_paused", "auto_paused")

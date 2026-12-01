@@ -93,6 +93,7 @@ func newAlertHarness(t *testing.T, etaDays int) *alertHarness {
 		Store:          store,
 		Cipher:         cipher,
 		HTTPClient:     harness.receiver.Client(),
+		AllowPrivate:   true,
 		Now:            harness.clock.Now,
 		Location:       time.UTC,
 		GlobalCooldown: 30 * time.Minute,
@@ -572,5 +573,104 @@ func TestFailedDeliveryRecordsFailure(t *testing.T) {
 	}
 	if !strings.Contains(history[0].DeliveredChannelsJSON, "HTTP 500") {
 		t.Fatalf("failure reason = %s", history[0].DeliveredChannelsJSON)
+	}
+}
+
+func TestRecoveryFiresAcrossCycleResetWithoutDuplicate(t *testing.T) {
+	harness := newAlertHarness(t, 0)
+	credential := harness.createCredential(uuid.NewString(), "跨周期恢复账号")
+	harness.createWebhookChannel()
+	harness.createRule(RuleInput{
+		Type: RuleQuotaPercent,
+		Threshold: &Threshold{
+			Warning:        floatPointer(80),
+			Critical:       floatPointer(95),
+			NotifyRecovery: true,
+		},
+	})
+	reset1 := harness.clock.Now().Add(2 * time.Hour).Unix()
+	harness.evaluate(credential, quotaSnapshot(credential.ID, map[string]float64{"fiveHour": 97}, reset1))
+	if deliveries := harness.deliveryCount(); deliveries != 1 {
+		t.Fatalf("initial critical deliveries = %d, want 1", deliveries)
+	}
+
+	// Step down through 75% (<80 warning but >70 recovery threshold) first: must NOT swallow the 65% recovery notice!
+	harness.evaluate(credential, quotaSnapshot(credential.ID, map[string]float64{"fiveHour": 75}, reset1))
+	if deliveries := harness.deliveryCount(); deliveries != 1 {
+		t.Fatalf("75%% intermediate step should not send or clear recovery: deliveries = %d", deliveries)
+	}
+
+	// Cycle resets before recovery check: resetAt moves forward and usage drops to 0%.
+	harness.clock.Advance(3 * time.Hour)
+	reset2 := reset1 + 5*3600
+	harness.evaluate(credential, quotaSnapshot(credential.ID, map[string]float64{"fiveHour": 0}, reset2))
+	if deliveries := harness.deliveryCount(); deliveries != 2 {
+		t.Fatalf("cross-cycle recovery did not fire: deliveries = %d, want 2", deliveries)
+	}
+	history := harness.history()
+	if history[0].Severity != string(SeverityInfo) || !strings.Contains(history[0].Message, "已恢复至 0%") {
+		t.Fatalf("recovery history = %+v", history[0])
+	}
+
+	// Repeated checks in the new cycle must not send a second recovery.
+	harness.evaluate(credential, quotaSnapshot(credential.ID, map[string]float64{"fiveHour": 2}, reset2))
+	if deliveries := harness.deliveryCount(); deliveries != 2 {
+		t.Fatalf("duplicate cross-cycle recovery fired: deliveries = %d", deliveries)
+	}
+}
+
+func TestQuietHoursRespectsLocationTimezone(t *testing.T) {
+	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "tz-alerts.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	key := []byte("0123456789abcdef0123456789abcdef")
+	cipher, err := mtcrypto.NewCipherWithInfo(key, mtcrypto.AlertConfigKeyInfo)
+	if err != nil {
+		t.Fatalf("NewCipherWithInfo: %v", err)
+	}
+	shanghai := time.FixedZone("Asia/Shanghai", 8*3600)
+	// Store clock in UTC at 15:30Z -> 23:30 in +08:00 (inside 23:00-08:00 quiet window!).
+	clock := &alertClock{now: time.Date(2026, 12, 1, 15, 30, 0, 0, time.UTC)}
+	capture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(capture.Close)
+
+	engine, err := New(Options{
+		Store:        store,
+		Cipher:       cipher,
+		HTTPClient:   capture.Client(),
+		AllowPrivate: true,
+		Now:          clock.Now,
+		Location:     shanghai,
+	})
+	if err != nil {
+		t.Fatalf("alerts.New: %v", err)
+	}
+	if _, err := engine.CreateChannel(context.Background(), ChannelInput{
+		Type:   ChannelWebhook,
+		Name:   "tz",
+		Config: map[string]any{"url": capture.URL},
+	}); err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+	if _, err := engine.CreateRule(context.Background(), quotaRule()); err != nil {
+		t.Fatalf("CreateRule: %v", err)
+	}
+	credCipher, _ := mtcrypto.NewCipher(key)
+	secret, _ := credCipher.EncryptString("sec")
+	cred := model.Credential{
+		ID: uuid.NewString(), Name: "时区账号", ProviderID: "glm", CredentialKind: "apiKey",
+		EncryptedSecret: secret, SecretMasked: "sk-****1234", Enabled: true, RefreshIntervalSec: 300,
+	}
+	_ = store.CreateCredential(context.Background(), &cred)
+	resetAt := clock.Now().Add(2 * time.Hour).Unix()
+	engine.SnapshotEvaluated(context.Background(), cred, quotaSnapshot(cred.ID, map[string]float64{"fiveHour": 85}, resetAt))
+
+	history, _ := store.ListAlertHistory(context.Background(), 10)
+	if len(history) != 1 || history[0].Status != StatusSuppressed {
+		t.Fatalf("expected quiet_hours suppression at 15:30Z (+08:00 = 23:30), got %+v", history)
 	}
 }

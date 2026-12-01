@@ -15,7 +15,16 @@ services:
       # first start (back it up; losing it makes stored secrets unreadable).
       MYTOKEN_MASTER_KEY: "${MYTOKEN_MASTER_KEY:-}"
       # Leave empty to use the first-visit "set admin password" flow.
+      # Stored/changed DB passwords persist across restarts unless FORCE_RESET is true.
       MYTOKEN_ADMIN_PASSWORD: "${MYTOKEN_ADMIN_PASSWORD:-}"
+      MYTOKEN_FORCE_RESET_PASSWORD: "${MYTOKEN_FORCE_RESET_PASSWORD:-false}"
+      # auto honors TLS and X-Forwarded-Proto: https; also accepts true | false.
+      MYTOKEN_COOKIE_SECURE: "${MYTOKEN_COOKIE_SECURE:-auto}"
+      # Public /embed and /badge endpoints stay closed by default (/share/{token} unaffected).
+      MYTOKEN_EMBED_ENABLED: "${MYTOKEN_EMBED_ENABLED:-false}"
+      MYTOKEN_EMBED_REQUIRE_TOKEN: "${MYTOKEN_EMBED_REQUIRE_TOKEN:-false}"
+      MYTOKEN_EMBED_FORCE_HIDE_BALANCE: "${MYTOKEN_EMBED_FORCE_HIDE_BALANCE:-true}"
+      MYTOKEN_EMBED_FRAME_ANCESTORS: "${MYTOKEN_EMBED_FRAME_ANCESTORS:-'self'}"
       MYTOKEN_REFRESH_COOLDOWN_SEC: "30"
       MYTOKEN_SYNC_WORKERS: "4"
       # Compose default allows same-host / LAN New API instances. Set false on

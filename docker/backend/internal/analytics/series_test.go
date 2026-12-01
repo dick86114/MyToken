@@ -1,9 +1,12 @@
 package analytics
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/storage"
 )
 
@@ -79,5 +82,65 @@ func TestBucketHourlyRollupsWeightsAveragesBySampleCount(t *testing.T) {
 	}
 	if point.Balance == nil || *point.Balance != 70 {
 		t.Fatalf("close balance = %v, want 70", point.Balance)
+	}
+}
+
+func TestSeriesIncludesUnrolledYesterdayBeforeDailyMaintenance(t *testing.T) {
+	loc := time.FixedZone("Asia/Shanghai", 8*3600)
+	// Simulate 2026-12-03 00:05 local time (before 00:15 daily rollup runs).
+	now := time.Date(2026, 12, 3, 0, 5, 0, 0, loc)
+	day1 := time.Date(2026, 12, 1, 0, 0, 0, 0, loc)
+	day2 := time.Date(2026, 12, 2, 0, 0, 0, 0, loc)
+	day3 := time.Date(2026, 12, 3, 0, 0, 0, 0, loc)
+
+	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "series-gap.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	cred := model.Credential{
+		ID: "cred-gap", Name: "Gap", ProviderID: "glm", CredentialKind: "apiKey",
+		EncryptedSecret: []byte("sec"), SecretMasked: "sk-****", Enabled: true, RefreshIntervalSec: 300,
+	}
+	if err := store.CreateCredential(context.Background(), &cred); err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+	// Day 1 is in daily rollup; Day 2 (yesterday) is ONLY in raw samples; Day 3 (today 00:02) has a raw sample.
+	avg1 := 35.0
+	if err := store.UpsertDailyRollups(context.Background(), []storage.DailyRollup{{
+		CredentialID: cred.ID,
+		MetricID:     "fiveHour",
+		DayStart:     day1.Unix(),
+		AvgPercent:   &avg1,
+	}}); err != nil {
+		t.Fatalf("UpsertDailyRollups: %v", err)
+	}
+	p2 := 55.0
+	p3 := 10.0
+	if err := store.InsertUsageSamples(context.Background(), cred.ID, []model.NormalizedUsageMetric{{
+		ID: "fiveHour", Semantic: model.SemanticUsedQuota, UsedPercent: &p2,
+	}}, day2.Add(14*time.Hour).Unix()); err != nil {
+		t.Fatalf("InsertUsageSamples day2: %v", err)
+	}
+	if err := store.InsertUsageSamples(context.Background(), cred.ID, []model.NormalizedUsageMetric{{
+		ID: "fiveHour", Semantic: model.SemanticUsedQuota, UsedPercent: &p3,
+	}}, day3.Add(2*time.Minute).Unix()); err != nil {
+		t.Fatalf("InsertUsageSamples day3: %v", err)
+	}
+
+	svc, err := New(Options{Store: store, Location: loc, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("analytics.New: %v", err)
+	}
+	res, err := svc.Series(context.Background(), cred.ID, "fiveHour", day1.Unix(), now.Unix(), 86400)
+	if err != nil {
+		t.Fatalf("Series: %v", err)
+	}
+	if len(res.Points) != 3 {
+		t.Fatalf("expected all 3 days (day1 rollup + unrolled day2 raw + day3 raw), got %d: %+v", len(res.Points), res.Points)
+	}
+	if res.Points[0].T != day1.Unix() || res.Points[1].T != day2.Unix() || res.Points[2].T != day3.Unix() {
+		t.Fatalf("unexpected bucket timestamps: %+v", res.Points)
 	}
 }

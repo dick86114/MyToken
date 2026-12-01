@@ -241,6 +241,65 @@ func (s *Store) ListCredentials(ctx context.Context) ([]model.Credential, error)
 	return credentials, nil
 }
 
+// ErrInvalidReorder indicates that a reorder payload did not contain an exact
+// permutation of the persisted credentials.
+var ErrInvalidReorder = errors.New("invalid credential reorder list")
+
+// ReorderCredentials atomically updates sort_order for every persisted
+// credential in a single transaction.
+func (s *Store) ReorderCredentials(ctx context.Context, ids []string, now int64) ([]model.Credential, error) {
+	if len(ids) == 0 {
+		return nil, ErrInvalidReorder
+	}
+	err := s.WithTx(ctx, func(tx *Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM credentials`)
+		if err != nil {
+			return fmt.Errorf("list credential ids for reorder: %w", err)
+		}
+		existing := make(map[string]struct{})
+		for rows.Next() {
+			var id string
+			if scanErr := rows.Scan(&id); scanErr != nil {
+				_ = rows.Close()
+				return fmt.Errorf("scan credential id: %w", scanErr)
+			}
+			existing[id] = struct{}{}
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			_ = rows.Close()
+			return fmt.Errorf("iterate credential ids: %w", rowsErr)
+		}
+		_ = rows.Close()
+
+		if len(ids) != len(existing) {
+			return ErrInvalidReorder
+		}
+		seen := make(map[string]struct{}, len(ids))
+		for _, id := range ids {
+			if _, ok := existing[id]; !ok {
+				return ErrInvalidReorder
+			}
+			if _, dup := seen[id]; dup {
+				return ErrInvalidReorder
+			}
+			seen[id] = struct{}{}
+		}
+		for index, id := range ids {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE credentials SET sort_order = ?, updated_at = ? WHERE id = ?`,
+				index, now, id,
+			); err != nil {
+				return fmt.Errorf("update sort_order for %s: %w", id, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.ListCredentials(ctx)
+}
+
 // DeleteCredential removes one credential; snapshots cascade.
 func (s *Store) DeleteCredential(ctx context.Context, id string) error {
 	result, err := s.db.ExecContext(ctx, `DELETE FROM credentials WHERE id = ?`, id)

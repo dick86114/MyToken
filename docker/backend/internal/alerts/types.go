@@ -8,11 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mytoken/server/internal/netguard"
 )
 
 // Supported channel types.
@@ -216,6 +217,10 @@ var ErrNotFound = errors.New("alert resource not found")
 // normalizeChannelConfig validates one channel's configuration and returns a
 // canonical copy. It never includes the config in error messages.
 func normalizeChannelConfig(channelType string, raw map[string]any) (map[string]any, error) {
+	return normalizeChannelConfigWithPolicy(channelType, raw, false)
+}
+
+func normalizeChannelConfigWithPolicy(channelType string, raw map[string]any, allowPrivate bool) (map[string]any, error) {
 	if !IsValidChannelType(channelType) {
 		return nil, invalid("unknown channel type %q", channelType)
 	}
@@ -249,7 +254,7 @@ func normalizeChannelConfig(channelType string, raw map[string]any) (map[string]
 		if err != nil {
 			return "", err
 		}
-		normalized, err := validateWebhookURL(value)
+		normalized, err := validateWebhookURL(value, allowPrivate)
 		if err != nil {
 			return "", invalid("%s %s", key, err.Error())
 		}
@@ -282,7 +287,7 @@ func normalizeChannelConfig(channelType string, raw map[string]any) (map[string]
 		if !strings.Contains(value, "://") {
 			value = "https://" + value
 		}
-		normalized, err := validateWebhookURL(value)
+		normalized, err := validateWebhookURL(value, allowPrivate)
 		if err != nil {
 			return nil, invalid("url %s", err.Error())
 		}
@@ -310,8 +315,12 @@ func normalizeChannelConfig(channelType string, raw map[string]any) (map[string]
 			config["headers"] = normalized
 		}
 	case ChannelSMTP:
-		if _, err := requireString("host"); err != nil {
+		host, err := requireString("host")
+		if err != nil {
 			return nil, err
+		}
+		if err := netguard.ValidateHostLiteral(host, allowPrivate); err != nil {
+			return nil, invalid("host %s", err.Error())
 		}
 		port := configInt(config, "port")
 		if port == 0 {
@@ -419,19 +428,13 @@ func normalizedRecipients(raw any) []string {
 	return values
 }
 
-func validateWebhookURL(raw string) (string, error) {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return "", errors.New("must be an absolute http(s) URL")
+func validateWebhookURL(raw string, allowPrivate bool) (string, error) {
+	parsed, err := netguard.ValidateURL(raw, allowPrivate)
+	if err != nil {
+		return "", err
 	}
 	if parsed.User != nil {
 		return "", errors.New("must not contain credentials")
-	}
-	host := parsed.Hostname()
-	if ip := net.ParseIP(host); ip != nil && ip.IsLinkLocalUnicast() {
-		// Cloud metadata endpoints must never be reachable through an alert
-		// channel, even for an authenticated admin.
-		return "", errors.New("must not target a link-local address")
 	}
 	return parsed.String(), nil
 }
@@ -626,9 +629,9 @@ func parseClock(value string) (int, error) {
 	return hour*60 + minute, nil
 }
 
-// quietActive reports whether now falls inside the configured window. The
-// window may wrap midnight (23:00 → 08:00).
-func quietActive(quiet QuietHours, now time.Time) bool {
+// quietActive reports whether now (evaluated in loc) falls inside the
+// configured window. The window may wrap midnight (23:00 → 08:00).
+func quietActive(quiet QuietHours, now time.Time, loc *time.Location) bool {
 	if !quiet.Enabled {
 		return false
 	}
@@ -640,7 +643,11 @@ func quietActive(quiet QuietHours, now time.Time) bool {
 	if err != nil || start == end {
 		return false
 	}
-	current := now.Hour()*60 + now.Minute()
+	if loc == nil {
+		loc = time.Local
+	}
+	localNow := now.In(loc)
+	current := localNow.Hour()*60 + localNow.Minute()
 	if start < end {
 		return current >= start && current < end
 	}

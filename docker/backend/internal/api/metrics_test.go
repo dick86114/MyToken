@@ -106,17 +106,19 @@ func TestMetricsTextFormat(t *testing.T) {
 		t.Fatalf("content type = %q", contentType)
 	}
 	body := recorder.Body.String()
-	for _, expected := range []string{
+	builder_expected := []string{
 		"# TYPE mytoken_usage_percent gauge",
-		`mytoken_usage_percent{account="GLM 主号",provider="glm",metric_id="fiveHour"} 96`,
-		`mytoken_usage_percent{account="GLM 主号",provider="glm",metric_id="weekly"} 82.5`,
-		`mytoken_balance_amount{account="Deep\"Seek\\账号",provider="deepseek",currency="CNY"} 42.5`,
-		`mytoken_credential_status{account="GLM 主号",provider="glm"} 1`,
-		`mytoken_credential_status{account="Deep\"Seek\\账号",provider="deepseek"} 0`,
-		`mytoken_last_refresh_timestamp_seconds{account="GLM 主号",provider="glm"} `,
+		`mytoken_usage_percent{account="GLM 主号",provider="glm",credential_id="cred-glm",metric_id="fiveHour"} 96`,
+		`mytoken_usage_percent{account="GLM 主号",provider="glm",credential_id="cred-glm",metric_id="weekly"} 82.5`,
+		`mytoken_balance_amount{account="Deep\"Seek\\账号",provider="deepseek",credential_id="cred-deepseek",currency="CNY"} 42.5`,
+		`mytoken_credential_status{account="GLM 主号",provider="glm",credential_id="cred-glm"} 1`,
+		`mytoken_credential_status{account="Deep\"Seek\\账号",provider="deepseek",credential_id="cred-deepseek"} 0`,
+		`mytoken_last_refresh_timestamp_seconds{account="GLM 主号",provider="glm",credential_id="cred-glm"} `,
 		`mytoken_cache_hits_total{source="rest"} 3`,
 		`mytoken_cache_hits_total{source="mcp"} 1`,
-	} {
+		`mytoken_cache_hits_total{source="metrics"} 1`,
+	}
+	for _, expected := range builder_expected {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("metrics missing %q\n%s", expected, body)
 		}
@@ -144,5 +146,89 @@ func TestMetricsTokenLastUsedRecorded(t *testing.T) {
 	env.handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("metrics = %d", recorder.Code)
+	}
+}
+
+func TestMetricsTokenAllowlistDisambiguationAndDisabledStatus(t *testing.T) {
+	env := newTestEnvWithMetrics(t, true, false)
+	cookie := env.setupAdmin()
+
+	// Two credentials share the same display name and provider; credential_id
+	// prevents Prometheus series collision. A third disabled credential has a
+	// stale healthy snapshot whose metric status must be forced to 0.
+	createCredentialForTest(t, env, "cred-a", "Shared", "glm")
+	createCredentialForTest(t, env, "cred-b", "Shared", "glm")
+	disabledCred := model.Credential{
+		ID:                 "cred-off",
+		Name:               "Disabled",
+		ProviderID:         "glm",
+		CredentialKind:     "apiKey",
+		EncryptedSecret:    []byte("ciphertext"),
+		SecretMasked:       "sk-****0000",
+		Enabled:            false,
+		RefreshIntervalSec: 300,
+		CreatedAt:          env.now.Unix(),
+		UpdatedAt:          env.now.Unix(),
+	}
+	if err := env.store.CreateCredential(context.Background(), &disabledCred); err != nil {
+		t.Fatalf("create disabled credential: %v", err)
+	}
+
+	env.createSnapshot(t, "cred-a", model.Snapshot{
+		HealthStatus: model.HealthNormal,
+		Kind:         model.KindPeriodic,
+		FetchedAt:    env.now.Unix(),
+		Metrics: []model.NormalizedUsageMetric{
+			{ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(25)},
+		},
+	})
+	env.createSnapshot(t, "cred-b", model.Snapshot{
+		HealthStatus: model.HealthWarning,
+		Kind:         model.KindPeriodic,
+		FetchedAt:    env.now.Unix(),
+		Metrics: []model.NormalizedUsageMetric{
+			{ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(88)},
+		},
+	})
+	env.createSnapshot(t, "cred-off", model.Snapshot{
+		HealthStatus: model.HealthNormal,
+		Kind:         model.KindPeriodic,
+		FetchedAt:    env.now.Unix(),
+		Metrics: []model.NormalizedUsageMetric{
+			{ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(12)},
+		},
+	})
+
+	_, unrestrictedToken := createTokenForTest(t, env, cookie, `{"name":"All Metrics","scopes":["metrics"]}`)
+	_, restrictedToken := createTokenForTest(t, env, cookie, `{"name":"Scoped Metrics","scopes":["metrics"],"allowedCredentialIds":["cred-a"]}`)
+
+	allResp := bearerRequest(t, env, http.MethodGet, "/metrics", unrestrictedToken)
+	if allResp.Code != http.StatusOK {
+		t.Fatalf("unrestricted metrics = %d, body = %s", allResp.Code, allResp.Body.String())
+	}
+	allBody := allResp.Body.String()
+	for _, want := range []string{
+		`mytoken_usage_percent{account="Shared",provider="glm",credential_id="cred-a",metric_id="fiveHour"} 25`,
+		`mytoken_usage_percent{account="Shared",provider="glm",credential_id="cred-b",metric_id="fiveHour"} 88`,
+		`mytoken_credential_status{account="Disabled",provider="glm",credential_id="cred-off"} 0`,
+		`mytoken_cache_hits_total{source="metrics"} 1`,
+	} {
+		if !strings.Contains(allBody, want) {
+			t.Fatalf("unrestricted metrics missing %q\n%s", want, allBody)
+		}
+	}
+
+	scopedResp := bearerRequest(t, env, http.MethodGet, "/metrics", restrictedToken)
+	if scopedResp.Code != http.StatusOK {
+		t.Fatalf("restricted metrics = %d, body = %s", scopedResp.Code, scopedResp.Body.String())
+	}
+	scopedBody := scopedResp.Body.String()
+	if !strings.Contains(scopedBody, `credential_id="cred-a"`) {
+		t.Fatalf("restricted metrics missing allowed cred-a:\n%s", scopedBody)
+	}
+	for _, forbidden := range []string{`credential_id="cred-b"`, `credential_id="cred-off"`, "mytoken_cache_hits_total"} {
+		if strings.Contains(scopedBody, forbidden) {
+			t.Fatalf("restricted metrics leaked global/disallowed %q:\n%s", forbidden, scopedBody)
+		}
 	}
 }

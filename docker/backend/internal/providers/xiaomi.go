@@ -191,7 +191,7 @@ func (p *XiaomiProvider) fetchAPIUsage(
 		valueMetric("cache-tokens", "命中缓存", cacheTokens, ""),
 	}
 	snapshot := model.Snapshot{
-		Kind:          model.KindPeriodic,
+		Kind:          model.KindBalance,
 		PlanName:      "API 按量",
 		StatusText:    "可用",
 		BillingMode:   "按量计费",

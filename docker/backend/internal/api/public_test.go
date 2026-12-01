@@ -94,7 +94,13 @@ func anonymousRequest(env *testEnv, method, path, remoteAddr string) *httptest.R
 }
 
 func TestEmbedPageInjectsNormalizedOptionsAndFrameHeaders(t *testing.T) {
-	env := newTestEnv(t)
+	env := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.EmbedPolicy = &EmbedPolicy{
+			Enabled:          true,
+			ForceHideBalance: false,
+			FrameAncestors:   "'self' https://dash.example.com",
+		}
+	})
 	seedPublicAccount(t, env, "cred-percent", "GLM 主号", "glm", model.HealthNormal, "",
 		publicPercentMetric("fiveHour", "5 小时", 32))
 
@@ -104,11 +110,11 @@ func TestEmbedPageInjectsNormalizedOptionsAndFrameHeaders(t *testing.T) {
 		t.Fatalf("embed page = %d, body = %s", recorder.Code, recorder.Body.String())
 	}
 	headers := recorder.Header()
-	if got := headers.Get("Content-Security-Policy"); !strings.Contains(got, "frame-ancestors *") {
+	if got := headers.Get("Content-Security-Policy"); got != "frame-ancestors 'self' https://dash.example.com" {
 		t.Fatalf("CSP = %q", got)
 	}
-	if got := headers.Get("X-Frame-Options"); got != "ALLOWALL" {
-		t.Fatalf("X-Frame-Options = %q", got)
+	if got := headers.Get("X-Frame-Options"); got != "" {
+		t.Fatalf("X-Frame-Options should be removed when using CSP frame-ancestors, got %q", got)
 	}
 	if got := headers.Get("Content-Type"); !strings.HasPrefix(got, "text/html") {
 		t.Fatalf("Content-Type = %q", got)
@@ -150,7 +156,13 @@ func TestEmbedPageInjectsNormalizedOptionsAndFrameHeaders(t *testing.T) {
 }
 
 func TestEmbedSummaryFiltersAccountsAndHidesBalances(t *testing.T) {
-	env := newTestEnv(t)
+	env := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.EmbedPolicy = &EmbedPolicy{
+			Enabled:          true,
+			ForceHideBalance: false,
+			FrameAncestors:   "'self'",
+		}
+	})
 	seedPublicAccount(t, env, "cred-percent", "GLM 主号", "glm", model.HealthNormal, "调用 1,248",
 		publicPercentMetric("fiveHour", "5 小时", 32),
 		publicPercentMetric("weekly", "周额度", 61))
@@ -353,7 +365,13 @@ func TestShareLinksCRUDPublicAccessExpiryAndRevocation(t *testing.T) {
 }
 
 func TestBadgeSVGContentHeadersHideBalanceAndEscaping(t *testing.T) {
-	env := newTestEnv(t)
+	env := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.EmbedPolicy = &EmbedPolicy{
+			Enabled:          true,
+			ForceHideBalance: false,
+			FrameAncestors:   "'self'",
+		}
+	})
 	seedPublicAccount(t, env, "cred-glm", "SuperSecretAccount", "glm", model.HealthWarning, "",
 		publicPercentMetric("fiveHour", "5 小时", 86))
 	seedPublicAccount(t, env, "cred-balance", "Hidden Name", "deepseek", model.HealthNormal, "日均 ¥2.62",
@@ -438,6 +456,11 @@ func TestBadgeSVGContentHeadersHideBalanceAndEscaping(t *testing.T) {
 func TestAnonymousRateLimitAppliesPerIPAndShareToken(t *testing.T) {
 	env := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
 		deps.AnonymousRateLimit = 2
+		deps.EmbedPolicy = &EmbedPolicy{
+			Enabled:          true,
+			ForceHideBalance: true,
+			FrameAncestors:   "'self'",
+		}
 	})
 	seedPublicAccount(t, env, "cred-percent", "GLM", "glm", model.HealthNormal, "",
 		publicPercentMetric("fiveHour", "5 小时", 32))
@@ -491,5 +514,202 @@ func TestAnonymousRateLimitAppliesPerIPAndShareToken(t *testing.T) {
 	}
 	if recorder := anonymousRequest(env, http.MethodGet, "/api/v1/share/"+created.Token+"/summary", ""); recorder.Code != http.StatusTooManyRequests {
 		t.Fatalf("limited share summary = %d", recorder.Code)
+	}
+}
+
+func TestEmbedAndBadgeDisabledByDefaultAndShareUnaffected(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.setupAdmin()
+	seedPublicAccount(t, env, "cred-percent", "GLM 主号", "glm", model.HealthNormal, "",
+		publicPercentMetric("fiveHour", "5 小时", 32))
+
+	for _, path := range []string{"/embed", "/api/v1/embed/summary", "/badge/summary.svg", "/badge/cred-percent.svg"} {
+		resp := anonymousRequest(env, http.MethodGet, path, "")
+		if resp.Code != http.StatusNotFound {
+			t.Fatalf("default-closed GET %s = %d, want 404", path, resp.Code)
+		}
+	}
+
+	// High-entropy /share/{token} links work even when public embed/badge are closed.
+	create := env.do(http.MethodPost, "/api/v1/shares", []byte(`{"theme":"fjord","mode":"dark","hideBalance":true,"credentialIds":["cred-percent"]}`), cookie)
+	if create.Code != http.StatusCreated {
+		t.Fatalf("create share = %d, body = %s", create.Code, create.Body.String())
+	}
+	var created createShareResponse
+	if err := json.Unmarshal(create.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode share: %v", err)
+	}
+	if page := anonymousRequest(env, http.MethodGet, created.Path, ""); page.Code != http.StatusOK {
+		t.Fatalf("share page while embed disabled = %d", page.Code)
+	}
+	if sum := anonymousRequest(env, http.MethodGet, "/api/v1/share/"+created.Token+"/summary", ""); sum.Code != http.StatusOK {
+		t.Fatalf("share summary while embed disabled = %d", sum.Code)
+	}
+}
+
+func TestEmbedPolicyAdminAPIValidationAndPersistence(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.setupAdmin()
+
+	if unauth := env.do(http.MethodGet, "/api/v1/embed/policy", nil, nil); unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET embed policy = %d", unauth.Code)
+	}
+	initial := decodeResponse[EmbedPolicy](t, env.do(http.MethodGet, "/api/v1/embed/policy", nil, cookie))
+	if initial.Enabled || initial.RequireToken || !initial.ForceHideBalance || initial.FrameAncestors != "'self'" {
+		t.Fatalf("unexpected default embed policy: %+v", initial)
+	}
+
+	for _, bad := range []string{
+		`{"frameAncestors":"https://evil.test; script-src 'unsafe-inline'"}`,
+		`{"frameAncestors":"https://evil.test\r\nX-Inject: 1"}`,
+		`{"frameAncestors":"   "}`,
+	} {
+		resp := env.do(http.MethodPut, "/api/v1/embed/policy", []byte(bad), cookie)
+		if resp.Code != http.StatusBadRequest {
+			t.Fatalf("PUT invalid policy %s = %d, body = %s", bad, resp.Code, resp.Body.String())
+		}
+		if payload := decodeResponse[errorPayload](t, resp); payload.Error.Code != "invalid_embed_policy" {
+			t.Fatalf("invalid policy error code = %q", payload.Error.Code)
+		}
+	}
+
+	updated := decodeResponse[EmbedPolicy](t, env.do(http.MethodPut, "/api/v1/embed/policy",
+		[]byte(`{"enabled":true,"requireToken":true,"forceHideBalance":true,"frameAncestors":"'self' https://status.example.com"}`), cookie))
+	if !updated.Enabled || !updated.RequireToken || !updated.ForceHideBalance || updated.FrameAncestors != "'self' https://status.example.com" {
+		t.Fatalf("updated embed policy = %+v", updated)
+	}
+
+	reloaded := decodeResponse[EmbedPolicy](t, env.do(http.MethodGet, "/api/v1/embed/policy", nil, cookie))
+	if reloaded != updated {
+		t.Fatalf("reloaded embed policy = %+v, want %+v", reloaded, updated)
+	}
+}
+
+func TestEmbedForceHideBalanceAndDisabledIsolation(t *testing.T) {
+	env := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.EmbedPolicy = &EmbedPolicy{
+			Enabled:          true,
+			RequireToken:     false,
+			ForceHideBalance: true,
+			FrameAncestors:   "'self'",
+		}
+	})
+	seedPublicAccount(t, env, "cred-enabled-balance", "DeepSeek Prod", "deepseek", model.HealthNormal, "余额 ¥42.10 · 日均 $1.23",
+		publicBalanceMetric("balance", "余额", 42.10, "CNY"))
+	disabledCred := model.Credential{
+		ID:                 "cred-disabled",
+		Name:               "Paused Key",
+		ProviderID:         "glm",
+		CredentialKind:     "apiKey",
+		EncryptedSecret:    []byte("ciphertext"),
+		SecretMasked:       "sk-****0000",
+		Enabled:            false,
+		RefreshIntervalSec: 300,
+		CreatedAt:          env.now.Unix(),
+		UpdatedAt:          env.now.Unix(),
+	}
+	if err := env.store.CreateCredential(context.Background(), &disabledCred); err != nil {
+		t.Fatalf("create disabled cred: %v", err)
+	}
+
+	// Attempt to bypass hideBalance=false is ignored by server ForceHideBalance=true.
+	page := env.do(http.MethodGet, "/embed?hideBalance=false", nil, nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("embed page = %d", page.Code)
+	}
+	if !strings.Contains(page.Body.String(), `"hideBalance":true`) {
+		t.Fatalf("embed page did not force hideBalance=true: %s", page.Body.String())
+	}
+
+	summary := env.do(http.MethodGet, "/api/v1/embed/summary?hideBalance=false", nil, nil)
+	if summary.Code != http.StatusOK {
+		t.Fatalf("embed summary = %d, body = %s", summary.Code, summary.Body.String())
+	}
+	raw := summary.Body.String()
+	for _, forbidden := range []string{"42.10", "1.23", "balanceValue", "CNY", "cred-disabled", "Paused Key"} {
+		if strings.Contains(raw, forbidden) {
+			t.Fatalf("embed summary leaked balance/disabled data %q: %s", forbidden, raw)
+		}
+	}
+	var decoded PublicSummary
+	if err := json.Unmarshal(summary.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode embed summary: %v", err)
+	}
+	if !decoded.HideBalance || len(decoded.Accounts) != 1 || decoded.Accounts[0].ID != "cred-enabled-balance" {
+		t.Fatalf("unexpected embed summary: %+v", decoded)
+	}
+
+	balBadge := env.do(http.MethodGet, "/badge/cred-enabled-balance.svg?hideBalance=false", nil, nil)
+	if balBadge.Code != http.StatusOK || strings.Contains(balBadge.Body.String(), "42.10") || !strings.Contains(balBadge.Body.String(), "已隐藏") {
+		t.Fatalf("forced hidden balance badge = %d %s", balBadge.Code, balBadge.Body.String())
+	}
+	disabledBadge := env.do(http.MethodGet, "/badge/cred-disabled.svg", nil, nil)
+	if disabledBadge.Code != http.StatusOK || !strings.Contains(disabledBadge.Body.String(), "已停用") {
+		t.Fatalf("disabled badge = %d %s", disabledBadge.Code, disabledBadge.Body.String())
+	}
+	summaryBadge := env.do(http.MethodGet, "/badge/summary.svg", nil, nil)
+	if summaryBadge.Code != http.StatusOK || !strings.Contains(summaryBadge.Body.String(), "正常") {
+		t.Fatalf("summary badge with 1 healthy + 1 disabled = %d %s", summaryBadge.Code, summaryBadge.Body.String())
+	}
+}
+
+func TestEmbedRequireTokenScopeAllowlistAndBadgeFormatting(t *testing.T) {
+	env := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.EmbedPolicy = &EmbedPolicy{
+			Enabled:          true,
+			RequireToken:     true,
+			ForceHideBalance: false,
+			FrameAncestors:   "'self'",
+		}
+	})
+	cookie := env.setupAdmin()
+	seedPublicAccount(t, env, "cred-usd", "USD Account", "newAPI", model.HealthNormal, "",
+		publicBalanceMetric("balance", "余额", 12.34, "USD"))
+	seedPublicAccount(t, env, "cred-other", "Other Account", "glm", model.HealthNormal, "",
+		publicPercentMetric("fiveHour", "5 小时", 10))
+
+	_, readOnlyToken := createTokenForTest(t, env, cookie, `{"name":"Read","scopes":["read"]}`)
+	_, embedToken := createTokenForTest(t, env, cookie, `{"name":"Embed","scopes":["embed"],"allowedCredentialIds":["cred-usd"]}`)
+
+	// Missing token -> 401; wrong scope -> 403.
+	if unauth := env.do(http.MethodGet, "/api/v1/embed/summary", nil, nil); unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("anon embed summary with requireToken = %d", unauth.Code)
+	}
+	if unauthPage := env.do(http.MethodGet, "/embed", nil, nil); unauthPage.Code != http.StatusUnauthorized {
+		t.Fatalf("anon embed page with requireToken = %d", unauthPage.Code)
+	}
+	if wrongScope := bearerRequest(t, env, http.MethodGet, "/api/v1/embed/summary", readOnlyToken); wrongScope.Code != http.StatusForbidden {
+		t.Fatalf("read token on embed summary = %d", wrongScope.Code)
+	}
+
+	// Restricted embed token only sees allowlisted credential.
+	allowedSummary := bearerRequest(t, env, http.MethodGet, "/api/v1/embed/summary", embedToken)
+	if allowedSummary.Code != http.StatusOK {
+		t.Fatalf("embed token summary = %d, body = %s", allowedSummary.Code, allowedSummary.Body.String())
+	}
+	var sum PublicSummary
+	if err := json.Unmarshal(allowedSummary.Body.Bytes(), &sum); err != nil {
+		t.Fatalf("decode summary: %v", err)
+	}
+	if len(sum.Accounts) != 1 || sum.Accounts[0].ID != "cred-usd" {
+		t.Fatalf("allowlist accounts = %+v", sum.Accounts)
+	}
+
+	// Query token works on badge SVG, formats "$12.34" cleanly, sets private no-store, and enforces allowlist.
+	usdBadge := env.do(http.MethodGet, "/badge/cred-usd.svg?token="+embedToken, nil, nil)
+	if usdBadge.Code != http.StatusOK {
+		t.Fatalf("allowed usd badge = %d, body = %s", usdBadge.Code, usdBadge.Body.String())
+	}
+	if cc := usdBadge.Header().Get("Cache-Control"); cc != "private, no-store" {
+		t.Fatalf("authenticated badge Cache-Control = %q, want private, no-store", cc)
+	}
+	if !strings.Contains(usdBadge.Body.String(), "$12.34") || strings.Contains(usdBadge.Body.String(), "$ 12.34") {
+		t.Fatalf("USD badge formatting = %s", usdBadge.Body.String())
+	}
+	if deniedBadge := env.do(http.MethodGet, "/badge/cred-other.svg?token="+embedToken, nil, nil); deniedBadge.Code != http.StatusForbidden {
+		t.Fatalf("disallowed cred-other badge = %d, want 403", deniedBadge.Code)
+	}
+	if deniedMissing := env.do(http.MethodGet, "/badge/missing-cred.svg?token="+embedToken, nil, nil); deniedMissing.Code != http.StatusForbidden {
+		t.Fatalf("disallowed missing cred badge = %d, want 403 before existence probe", deniedMissing.Code)
 	}
 }

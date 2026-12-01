@@ -19,9 +19,18 @@ services:
       TZ: Asia/Shanghai
       # 32-byte hex/base64 key. 留空则首次启动时生成 /data/master.key；
       # 必须与 data/ 一起备份，丢失后已存凭证无法解密。
-      MYTOKEN_MASTER_KEY: "${MYTOKEN_MASTER_KEY}"
+      MYTOKEN_MASTER_KEY: "${MYTOKEN_MASTER_KEY:-}"
       # 留空则使用首次访问的「初始化管理员密码」流程。
+      # 重启容器默认保留已设置/已修改的数据库密码，除非显式设置 MYTOKEN_FORCE_RESET_PASSWORD=true。
       MYTOKEN_ADMIN_PASSWORD: "${MYTOKEN_ADMIN_PASSWORD:-}"
+      MYTOKEN_FORCE_RESET_PASSWORD: "${MYTOKEN_FORCE_RESET_PASSWORD:-false}"
+      # Cookie Secure 标志：auto（按反代 X-Forwarded-Proto: https 或直连 TLS 自动启用）| true | false
+      MYTOKEN_COOKIE_SECURE: "${MYTOKEN_COOKIE_SECURE:-auto}"
+      # 公开 /embed 与 /badge 安全策略默认关闭（不影响自带高熵令牌的 /share/{token}）
+      MYTOKEN_EMBED_ENABLED: "${MYTOKEN_EMBED_ENABLED:-false}"
+      MYTOKEN_EMBED_REQUIRE_TOKEN: "${MYTOKEN_EMBED_REQUIRE_TOKEN:-false}"
+      MYTOKEN_EMBED_FORCE_HIDE_BALANCE: "${MYTOKEN_EMBED_FORCE_HIDE_BALANCE:-true}"
+      MYTOKEN_EMBED_FRAME_ANCESTORS: "${MYTOKEN_EMBED_FRAME_ANCESTORS:-'self'}"
       MYTOKEN_REFRESH_COOLDOWN_SEC: "30"
       MYTOKEN_SYNC_WORKERS: "4"
       # 云主机保持 false：拒绝 Adapter 访问 RFC1918 / Docker 内网与元数据地址。

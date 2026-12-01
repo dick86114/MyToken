@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,11 +9,58 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/mytoken/server/internal/alerts"
+	"github.com/mytoken/server/internal/analytics"
+	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/model"
 )
+
+func newPrivateAlertEnv(t *testing.T) *testEnv {
+	t.Helper()
+	env := newTestEnv(t)
+	analyticsService, err := analytics.New(analytics.Options{Store: env.store})
+	if err != nil {
+		t.Fatalf("analytics.New: %v", err)
+	}
+	alertCipher, err := mtcrypto.NewCipherWithInfo(bytes.Repeat([]byte{0x44}, 32), mtcrypto.AlertConfigKeyInfo)
+	if err != nil {
+		t.Fatalf("NewCipherWithInfo: %v", err)
+	}
+	alertEngine, err := alerts.New(alerts.Options{
+		Store:        env.store,
+		Cipher:       alertCipher,
+		Publisher:    env.hub,
+		ETA:          analyticsService,
+		AllowPrivate: true,
+		Now:          func() time.Time { return env.now },
+		Location:     time.UTC,
+	})
+	if err != nil {
+		t.Fatalf("alerts.New: %v", err)
+	}
+	env.alertEngine = alertEngine
+	server, err := New(Deps{
+		Store:     env.store,
+		Cipher:    env.cipher,
+		Auth:      env.auth,
+		Registry:  env.registry,
+		Scheduler: env.sched,
+		Hub:       env.hub,
+		Transfer:  env.transfer,
+		Alerts:    alertEngine,
+		StartedAt: env.now,
+		Now:       func() time.Time { return env.now },
+	})
+	if err != nil {
+		t.Fatalf("api.New: %v", err)
+	}
+	env.handler = server.Router()
+	return env
+}
 
 func decodeEnvelope(t *testing.T, recorder *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
@@ -24,7 +72,18 @@ func decodeEnvelope(t *testing.T, recorder *httptest.ResponseRecorder) map[strin
 }
 
 func TestAlertChannelAdminAPIEncryptsAndRedacts(t *testing.T) {
-	env := newTestEnv(t)
+	// Production default (AllowPrivate=false) blocks loopback as well as cloud metadata.
+	strictEnv := newTestEnv(t)
+	strictCookie := strictEnv.setupAdmin()
+	for _, blocked := range []string{"http://127.0.0.1:8080/hook", "http://169.254.169.254/latest"} {
+		body := fmt.Sprintf(`{"type":"webhook","name":"bad","config":{"url":%q}}`, blocked)
+		resp := strictEnv.do(http.MethodPost, "/api/v1/alerts/channels", []byte(body), strictCookie)
+		if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "invalid_alert") {
+			t.Fatalf("blocked %s = %d %s", blocked, resp.Code, resp.Body.String())
+		}
+	}
+
+	env := newPrivateAlertEnv(t)
 	cookie := env.setupAdmin()
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -150,7 +209,7 @@ func TestAlertRulesAdminAPI(t *testing.T) {
 }
 
 func TestAlertHistoryAPIAndTestFailure(t *testing.T) {
-	env := newTestEnv(t)
+	env := newPrivateAlertEnv(t)
 	cookie := env.setupAdmin()
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

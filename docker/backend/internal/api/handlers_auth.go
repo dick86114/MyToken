@@ -5,7 +5,19 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 )
+
+func (s *Server) isSecureCookie(r *http.Request) bool {
+	switch s.cookieSecure {
+	case "true":
+		return true
+	case "false":
+		return false
+	default:
+		return r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+	}
+}
 
 type sessionResponse struct {
 	Authenticated bool `json:"authenticated"`
@@ -41,7 +53,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_password", err.Error())
 		return
 	}
-	if err := setSessionCookie(w, s.auth, r.TLS != nil); err != nil {
+	if err := setSessionCookie(w, s.auth, s.isSecureCookie(r)); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
 		return
 	}
@@ -80,7 +92,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "login_failed", "login failed")
 		return
 	}
-	if err := setSessionCookie(w, s.auth, r.TLS != nil); err != nil {
+	if err := setSessionCookie(w, s.auth, s.isSecureCookie(r)); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
 		return
 	}
@@ -142,7 +154,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "password change failed")
 		return
 	}
-	if err := setSessionCookie(w, s.auth, r.TLS != nil); err != nil {
+	if err := setSessionCookie(w, s.auth, s.isSecureCookie(r)); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
 		return
 	}
@@ -150,6 +162,6 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	clearSessionCookie(w)
+	clearSessionCookie(w, s.isSecureCookie(r))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

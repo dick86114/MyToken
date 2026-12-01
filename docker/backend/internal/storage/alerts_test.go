@@ -213,3 +213,102 @@ func TestAlertHistoryRetentionAndDedupQueries(t *testing.T) {
 		t.Fatalf("LatestCredentialAlertAt = %d, %v", latestCredential, err)
 	}
 }
+
+func TestSuppressedMergesAndNeverEvictsDedup(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	// Record one critical sent alert for target cycle.
+	if _, err := store.InsertAlertHistory(ctx, &AlertHistoryRecord{
+		RuleID:                "rule-1",
+		CredentialID:          "cred-target",
+		MetricID:              "fiveHour",
+		CycleKey:              "cycle-quiet",
+		Severity:              "critical",
+		Message:               "97%",
+		DeliveredChannelsJSON: `[{"type":"webhook","status":"sent"}]`,
+		Status:                "sent",
+		FiredAt:               1000,
+	}); err != nil {
+		t.Fatalf("InsertAlertHistory sent: %v", err)
+	}
+
+	// Simulate 10 repeated suppressed evaluations for the same cycle: merges in place.
+	for i := 0; i < 10; i++ {
+		if _, err := store.InsertAlertHistory(ctx, &AlertHistoryRecord{
+			RuleID:                "rule-1",
+			CredentialID:          "cred-target",
+			MetricID:              "fiveHour",
+			CycleKey:              "cycle-quiet",
+			Severity:              "warning",
+			Message:               "85%",
+			DeliveredChannelsJSON: `[{"type":"policy","status":"suppressed","error":"quiet_hours"}]`,
+			Status:                "suppressed",
+			FiredAt:               int64(2000 + i),
+		}); err != nil {
+			t.Fatalf("InsertAlertHistory suppressed #%d: %v", i, err)
+		}
+	}
+
+	history, err := store.ListAlertHistory(ctx, 200)
+	if err != nil {
+		t.Fatalf("ListAlertHistory: %v", err)
+	}
+	if len(history) != 2 {
+		t.Fatalf("expected suppressed updates to merge in place (len=2), got %d", len(history))
+	}
+
+	// Even if >200 distinct cycles generate suppressed rows OR 205 other sent rows arrive,
+	// alert_dedup retains sent state independently.
+	for i := 0; i < AlertHistoryRetention+10; i++ {
+		if _, err := store.InsertAlertHistory(ctx, &AlertHistoryRecord{
+			RuleID:                "rule-other",
+			CredentialID:          "cred-noise",
+			MetricID:              fmt.Sprintf("m-%d", i),
+			CycleKey:              fmt.Sprintf("c-%d", i),
+			Severity:              "warning",
+			Message:               "suppressed",
+			DeliveredChannelsJSON: `[]`,
+			Status:                "suppressed",
+			FiredAt:               int64(3000 + i),
+		}); err != nil {
+			t.Fatalf("noise suppressed %d: %v", i, err)
+		}
+	}
+	history, err = store.ListAlertHistory(ctx, 500)
+	if err != nil {
+		t.Fatalf("ListAlertHistory after noise: %v", err)
+	}
+	foundOriginalSent := false
+	for _, row := range history {
+		if row.CredentialID == "cred-target" && row.Status == "sent" {
+			foundOriginalSent = true
+			break
+		}
+	}
+	if !foundOriginalSent {
+		t.Fatal("suppressed flood evicted the sent alert from alert_history")
+	}
+
+	delivered, err := store.HasDeliveredAlert(ctx, "cred-target", "fiveHour", "cycle-quiet", "critical")
+	if err != nil || !delivered {
+		t.Fatalf("HasDeliveredAlert lost after flood: %v, %v", delivered, err)
+	}
+
+	// Cross-cycle unrecovered lookup + recovery marking.
+	active, err := store.LatestUnrecoveredCriticalAlert(ctx, "cred-target", "fiveHour")
+	if err != nil || active == nil || active.CycleKey != "cycle-quiet" {
+		t.Fatalf("LatestUnrecoveredCriticalAlert = %+v, %v", active, err)
+	}
+	allActive, err := store.ListActiveUnrecoveredAlerts(ctx)
+	if err != nil || len(allActive) != 1 {
+		t.Fatalf("ListActiveUnrecoveredAlerts = %+v, %v", allActive, err)
+	}
+	if err := store.MarkAlertsRecovered(ctx, "cred-target", "fiveHour", 9999); err != nil {
+		t.Fatalf("MarkAlertsRecovered: %v", err)
+	}
+	active, err = store.LatestUnrecoveredCriticalAlert(ctx, "cred-target", "fiveHour")
+	if err != nil || active != nil {
+		t.Fatalf("expected nil after recovery, got %+v, %v", active, err)
+	}
+}

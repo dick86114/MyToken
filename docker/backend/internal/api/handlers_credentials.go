@@ -129,7 +129,45 @@ func (s *Server) handleCreateCredential(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not create credential")
 		return
 	}
+	if credential.Enabled {
+		s.scheduler.EnqueueImmediate(r.Context(), credential.ID)
+	}
 	writeJSON(w, http.StatusCreated, credentialDTO(credential))
+}
+
+type reorderCredentialsRequest struct {
+	IDs []string `json:"ids"`
+}
+
+func (s *Server) handleReorderCredentials(w http.ResponseWriter, r *http.Request) {
+	var request reorderCredentialsRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
+		return
+	}
+	if len(request.IDs) == 0 {
+		writeAPIError(w, http.StatusBadRequest, "invalid_reorder", "ids must contain every existing credential ID")
+		return
+	}
+	cleaned := make([]string, len(request.IDs))
+	for i, id := range request.IDs {
+		cleaned[i] = strings.TrimSpace(id)
+	}
+	reordered, err := s.store.ReorderCredentials(r.Context(), cleaned, s.now().Unix())
+	if errors.Is(err, storage.ErrInvalidReorder) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_reorder", "ids must be a complete permutation of existing credential IDs")
+		return
+	}
+	if err != nil {
+		slog.Error("reorder credentials failed", "error", mtcrypto.Scrub(err.Error()))
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not reorder credentials")
+		return
+	}
+	items := make([]CredentialDTO, 0, len(reordered))
+	for _, credential := range reordered {
+		items = append(items, credentialDTO(credential))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"credentials": items})
 }
 
 func (s *Server) handleUpdateCredential(w http.ResponseWriter, r *http.Request) {
@@ -156,6 +194,9 @@ func (s *Server) handleUpdateCredential(w http.ResponseWriter, r *http.Request) 
 	}
 	effectiveSecret := currentSecret
 	secretChanged := false
+	wasEnabled := credential.Enabled
+	metadataChanged := request.Metadata != nil
+	providerOrKindChanged := false
 	if request.Secret != nil && strings.TrimSpace(*request.Secret) != "" {
 		effectiveSecret = *request.Secret
 		secretChanged = true
@@ -164,10 +205,18 @@ func (s *Server) handleUpdateCredential(w http.ResponseWriter, r *http.Request) 
 		credential.Name = strings.TrimSpace(*request.Name)
 	}
 	if request.ProviderID != nil {
-		credential.ProviderID = strings.TrimSpace(*request.ProviderID)
+		nextProvider := strings.TrimSpace(*request.ProviderID)
+		if nextProvider != credential.ProviderID {
+			providerOrKindChanged = true
+		}
+		credential.ProviderID = nextProvider
 	}
 	if request.CredentialKind != nil {
-		credential.CredentialKind = strings.TrimSpace(*request.CredentialKind)
+		nextKind := strings.TrimSpace(*request.CredentialKind)
+		if nextKind != credential.CredentialKind {
+			providerOrKindChanged = true
+		}
+		credential.CredentialKind = nextKind
 	}
 	if request.Metadata != nil {
 		credential.Metadata = *request.Metadata
@@ -206,6 +255,9 @@ func (s *Server) handleUpdateCredential(w http.ResponseWriter, r *http.Request) 
 		slog.Error("update credential failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not update credential")
 		return
+	}
+	if credential.Enabled && (!wasEnabled || secretChanged || metadataChanged || providerOrKindChanged) {
+		s.scheduler.EnqueueImmediate(r.Context(), credential.ID)
 	}
 	writeJSON(w, http.StatusOK, credentialDTO(*credential))
 }

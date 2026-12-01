@@ -110,12 +110,12 @@ func TestTokenHash(t *testing.T) {
 }
 
 func TestScrubberRemovesCredentials(t *testing.T) {
-	input := `Authorization: Bearer sk-abcdefgh1234 Cookie: sid=secretcookie; theme=dark ` +
+	input := `Authorization: Bearer sk-abcdefgh1234 Authorization: Bearer opaque.jwt.secret99 Cookie: sid=secretcookie; theme=dark ` +
 		`X-Api-Key: tp-12345678 SecretAccessKey=verysecret ` +
 		`https://example.invalid/x?token=topsecret&foo=1 ` +
 		`body sk-abcdefgh1234 mt_12345678 plan-12345678`
 	output := Scrub(input)
-	for _, secret := range []string{"sk-abcdefgh1234", "secretcookie", "tp-12345678", "verysecret", "topsecret", "mt_12345678", "plan-12345678"} {
+	for _, secret := range []string{"sk-abcdefgh1234", "opaque.jwt.secret99", "secretcookie", "tp-12345678", "verysecret", "topsecret", "mt_12345678", "plan-12345678"} {
 		if strings.Contains(output, secret) {
 			t.Fatalf("scrubbed output still contains %q: %s", secret, output)
 		}

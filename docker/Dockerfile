@@ -9,10 +9,13 @@
 # docker/backend/dist, which is embedded into the Go binary.
 FROM node:22-alpine AS web
 WORKDIR /src/web
-COPY web/package*.json ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+ARG PNPM_VERSION=12.25.1
+RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN mkdir -p ../backend/dist && npm run build \
+RUN mkdir -p ../backend/dist && pnpm run build \
     && test -f ../backend/dist/index.html
 
 # Stage 2 builds the static Go binary with the frontend bundle embedded.

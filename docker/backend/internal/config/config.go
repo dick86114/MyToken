@@ -16,29 +16,39 @@ import (
 )
 
 const (
-	DefaultDataDir  = "/data"
-	DefaultPort     = 8080
-	DefaultCooldown = 30 * time.Second
-	DefaultWorkers  = 4
-	MinWorkers      = 1
-	MaxWorkers      = 8
-	MasterKeyFile   = "master.key"
-	MasterKeyBytes  = 32
+	DefaultDataDir             = "/data"
+	DefaultPort                = 8080
+	DefaultCooldown            = 30 * time.Second
+	DefaultWorkers             = 4
+	MinWorkers                 = 1
+	MaxWorkers                 = 8
+	MasterKeyFile              = "master.key"
+	MasterKeyBytes             = 32
+	DefaultEmbedFrameAncestors = "'self'"
+	DefaultCookieSecure        = "auto"
+	maxFrameAncestorsBytes     = 512
+	maxFrameAncestorsTokens    = 16
 )
 
 // Config is the fully resolved runtime configuration.
 type Config struct {
-	DataDir              string
-	Port                 int
-	MasterKey            []byte
-	MasterKeySource      string // env | file | generated
-	MasterKeyPath        string
-	AdminPassword        string
-	RefreshCooldown      time.Duration
-	SyncWorkers          int
-	AllowPrivateUpstream bool
-	MetricsEnabled       bool
-	MetricsPublic        bool
+	DataDir               string
+	Port                  int
+	MasterKey             []byte
+	MasterKeySource       string // env | file | generated
+	MasterKeyPath         string
+	AdminPassword         string
+	ForceResetPassword    bool
+	RefreshCooldown       time.Duration
+	SyncWorkers           int
+	AllowPrivateUpstream  bool
+	MetricsEnabled        bool
+	MetricsPublic         bool
+	EmbedEnabled          bool
+	EmbedRequireToken     bool
+	EmbedForceHideBalance bool
+	EmbedFrameAncestors   string
+	CookieSecure          string
 }
 
 // MasterKeyGenerated reports whether the key was created on this startup. The
@@ -91,6 +101,36 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	forceResetPassword, err := boolEnv(getenv, "MYTOKEN_FORCE_RESET_PASSWORD", false)
+	if err != nil {
+		return nil, err
+	}
+	embedEnabled, err := boolEnv(getenv, "MYTOKEN_EMBED_ENABLED", false)
+	if err != nil {
+		return nil, err
+	}
+	embedRequireToken, err := boolEnv(getenv, "MYTOKEN_EMBED_REQUIRE_TOKEN", false)
+	if err != nil {
+		return nil, err
+	}
+	embedForceHideBalance, err := boolEnv(getenv, "MYTOKEN_EMBED_FORCE_HIDE_BALANCE", true)
+	if err != nil {
+		return nil, err
+	}
+
+	rawAncestors := strings.TrimSpace(getenv("MYTOKEN_EMBED_FRAME_ANCESTORS"))
+	if rawAncestors == "" {
+		rawAncestors = DefaultEmbedFrameAncestors
+	}
+	embedFrameAncestors, err := ValidateFrameAncestors(rawAncestors)
+	if err != nil {
+		return nil, fmt.Errorf("MYTOKEN_EMBED_FRAME_ANCESTORS: %w", err)
+	}
+
+	cookieSecure, err := NormalizeCookieSecure(getenv("MYTOKEN_COOKIE_SECURE"))
+	if err != nil {
+		return nil, err
+	}
 
 	key, source, keyPath, err := resolveMasterKey(dataDir, strings.TrimSpace(getenv("MYTOKEN_MASTER_KEY")))
 	if err != nil {
@@ -98,18 +138,173 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 	}
 
 	return &Config{
-		DataDir:              dataDir,
-		Port:                 port,
-		MasterKey:            key,
-		MasterKeySource:      source,
-		MasterKeyPath:        keyPath,
-		AdminPassword:        getenv("MYTOKEN_ADMIN_PASSWORD"),
-		RefreshCooldown:      time.Duration(cooldownSec) * time.Second,
-		SyncWorkers:          workers,
-		AllowPrivateUpstream: allowPrivate,
-		MetricsEnabled:       metricsEnabled,
-		MetricsPublic:        metricsPublic,
+		DataDir:               dataDir,
+		Port:                  port,
+		MasterKey:             key,
+		MasterKeySource:       source,
+		MasterKeyPath:         keyPath,
+		AdminPassword:         getenv("MYTOKEN_ADMIN_PASSWORD"),
+		ForceResetPassword:    forceResetPassword,
+		RefreshCooldown:       time.Duration(cooldownSec) * time.Second,
+		SyncWorkers:           workers,
+		AllowPrivateUpstream:  allowPrivate,
+		MetricsEnabled:        metricsEnabled,
+		MetricsPublic:         metricsPublic,
+		EmbedEnabled:          embedEnabled,
+		EmbedRequireToken:     embedRequireToken,
+		EmbedForceHideBalance: embedForceHideBalance,
+		EmbedFrameAncestors:   embedFrameAncestors,
+		CookieSecure:          cookieSecure,
 	}, nil
+}
+
+// NormalizeCookieSecure parses MYTOKEN_COOKIE_SECURE (auto | true | false).
+func NormalizeCookieSecure(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return DefaultCookieSecure, nil
+	}
+	switch trimmed {
+	case "auto", "true", "false":
+		return trimmed, nil
+	default:
+		return "", fmt.Errorf("MYTOKEN_COOKIE_SECURE must be one of auto, true, false")
+	}
+}
+
+// ValidateFrameAncestors validates and normalizes a CSP frame-ancestors policy
+// value, blocking header injection characters (CR, LF, NUL, semicolons, quotes,
+// paths, and unsafe schemes).
+func ValidateFrameAncestors(raw string) (string, error) {
+	if len(raw) > maxFrameAncestorsBytes {
+		return "", fmt.Errorf("frame-ancestors exceeds %d bytes", maxFrameAncestorsBytes)
+	}
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if ch < 0x20 && ch != '\t' || ch == 0x7f || ch == ';' || ch == ',' {
+			return "", errors.New("frame-ancestors contains forbidden control or delimiter characters")
+		}
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("frame-ancestors cannot be empty")
+	}
+	tokens := strings.Fields(trimmed)
+	if len(tokens) == 0 || len(tokens) > maxFrameAncestorsTokens {
+		return "", fmt.Errorf("frame-ancestors must contain between 1 and %d sources", maxFrameAncestorsTokens)
+	}
+
+	hasNone := false
+	normalized := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		if token == "'none'" {
+			hasNone = true
+		}
+		if !isValidFrameAncestorToken(token) {
+			return "", fmt.Errorf("invalid frame-ancestors source %q", token)
+		}
+		normalized = append(normalized, token)
+	}
+	if hasNone && len(normalized) > 1 {
+		return "", errors.New("'none' cannot be combined with other frame-ancestors sources")
+	}
+	return strings.Join(normalized, " "), nil
+}
+
+func isValidFrameAncestorToken(token string) bool {
+	if token == "'self'" || token == "'none'" || token == "*" || token == "https:" || token == "http:" {
+		return true
+	}
+
+	lower := strings.ToLower(token)
+	hostPort := token
+	switch {
+	case strings.HasPrefix(lower, "https://"):
+		hostPort = token[len("https://"):]
+	case strings.HasPrefix(lower, "http://"):
+		hostPort = token[len("http://"):]
+	case strings.Contains(lower, "://"):
+		return false
+	}
+	if hostPort == "" || strings.ContainsAny(hostPort, "'\"`\\/?#@") {
+		return false
+	}
+	if strings.Contains(hostPort, ":") {
+		// Wait: check if port suffix or bracketed IPv6; reject non-port colons cleanly.
+		if strings.HasPrefix(hostPort, "[") {
+			closeBracket := strings.IndexByte(hostPort, ']')
+			if closeBracket <= 1 {
+				return false
+			}
+			host := hostPort[1:closeBracket]
+			rest := hostPort[closeBracket+1:]
+			if !isValidIPv6HostChars(host) {
+				return false
+			}
+			if rest == "" {
+				return true
+			}
+			if !strings.HasPrefix(rest, ":") {
+				return false
+			}
+			return isValidCSPPort(rest[1:])
+		}
+		parts := strings.Split(hostPort, ":")
+		if len(parts) != 2 {
+			return false
+		}
+		return isValidCSPHost(parts[0]) && isValidCSPPort(parts[1])
+	}
+	return isValidCSPHost(hostPort)
+}
+
+func isValidCSPHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if host == "*" {
+		return true
+	}
+	trimmed := strings.TrimPrefix(host, "*.")
+	if trimmed == "" || strings.HasPrefix(trimmed, ".") || strings.HasSuffix(trimmed, ".") || strings.Contains(trimmed, "..") || strings.Contains(trimmed, "*") {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		ch := trimmed[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isValidIPv6HostChars(host string) bool {
+	if host == "" {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		ch := host[i]
+		if (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') || ch == ':' || ch == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isValidCSPPort(port string) bool {
+	if port == "*" {
+		return true
+	}
+	if port == "" {
+		return false
+	}
+	value, err := strconv.Atoi(port)
+	if err != nil {
+		return false
+	}
+	return value >= 1 && value <= 65535
 }
 
 func boolEnv(getenv func(string) string, key string, fallback bool) (bool, error) {

@@ -16,6 +16,7 @@ import (
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/scheduler"
+	"github.com/mytoken/server/internal/storage"
 )
 
 // mcpServerVersion is reported to MCP clients. The build overrides version in
@@ -43,6 +44,14 @@ func objectSchema(properties map[string]any) map[string]any {
 	}
 }
 
+func objectSchemaRequired(properties map[string]any, required ...string) map[string]any {
+	schema := objectSchema(properties)
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return schema
+}
+
 func stringProperty(description string) map[string]any {
 	return map[string]any{"type": "string", "description": description}
 }
@@ -62,31 +71,31 @@ func mcpTools() []mcpTool {
 			Name:        "get_account_detail",
 			Title:       "Account detail",
 			Description: "Full cached metric list, allowed models, reset countdowns and 24h availability for one account. Never includes secrets.",
-			InputSchema: objectSchema(map[string]any{
+			InputSchema: objectSchemaRequired(map[string]any{
 				"account_id": stringProperty("Credential/account ID"),
-			}),
+			}, "account_id"),
 		},
 		{
 			Name:        "get_usage_trend",
 			Title:       "Usage trend",
 			Description: "Downsampled history for one account metric over 24h, 7d or 30d, plus cycle limit hits or balance burn/ETA. Reads SQLite only.",
-			InputSchema: objectSchema(map[string]any{
+			InputSchema: objectSchemaRequired(map[string]any{
 				"account_id": stringProperty("Credential/account ID"),
 				"range": map[string]any{
 					"type": "string", "enum": []string{"24h", "7d", "30d"}, "default": "24h",
 					"description": "Trailing window",
 				},
 				"metric_id": stringProperty("Optional metric ID; defaults to the account's primary metric"),
-			}),
+			}, "account_id"),
 		},
 		{
 			Name:        "list_alerts",
-			Title:       "Active alerts",
-			Description: "Accounts whose cached health is warning, critical or auth_failed. Alert history is not persisted in Phase 2, so active alerts are derived from the latest snapshot.",
+			Title:       "Active & persisted alerts",
+			Description: "Persistent alerts from alert_history/alert_dedup combined with enabled account snapshot health (warning, critical, auth_failed, stale). Reads SQLite only.",
 			InputSchema: objectSchema(map[string]any{
 				"status": map[string]any{
 					"type": "string", "enum": []string{"active", "all"}, "default": "active",
-					"description": "Accepted for forward compatibility; both values return current snapshot alerts",
+					"description": "Filter alerts: 'active' merges unrecovered alerts with unhealthy enabled snapshot states; 'all' returns persisted delivery history from alert_history.",
 				},
 				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
 			}),
@@ -304,6 +313,9 @@ func mcpAccountFrom(account SummaryAccount, now int64) mcpAccount {
 func buildMCPRouting(accounts []mcpAccount) []mcpRouteEntry {
 	entries := make([]mcpRouteEntry, 0, len(accounts))
 	for _, account := range accounts {
+		if !account.Enabled {
+			continue
+		}
 		if account.HealthStatus != model.HealthNormal && account.HealthStatus != model.HealthWarning {
 			continue
 		}
@@ -435,7 +447,7 @@ func (s *Server) toolAccountDetail(ctx context.Context, principal *TokenPrincipa
 		slog.Error("mcp snapshot lookup failed", "error", mtcrypto.Scrub(err.Error()))
 		return mcpToolResult{}, &mcpError{Code: rpcInternalError, Message: "could not load account snapshot"}
 	}
-	account := buildAccount(*credential, snapshot)
+	account := s.buildAccount(*credential, snapshot)
 	now := s.now().Unix()
 	output := mcpAccountFrom(account, now)
 	if snapshot != nil {
@@ -599,6 +611,7 @@ type mcpAlert struct {
 	UsedPercent  *float64           `json:"usedPercent,omitempty"`
 	DetectedAt   int64              `json:"detectedAt"`
 	Source       string             `json:"source"`
+	Status       string             `json:"status,omitempty"`
 }
 
 type mcpAlertsOutput struct {
@@ -606,20 +619,110 @@ type mcpAlertsOutput struct {
 	Note   string     `json:"note"`
 }
 
-const mcpAlertsNote = "Alert history is not persisted in Phase 2. Active alerts are derived from the latest cached snapshot health (warning, critical, auth_failed); no provider is contacted."
+const mcpAlertsNote = "Backed by persisted alert_history and alert_dedup combined with enabled account snapshot health (warning, critical, auth_failed, stale); no provider is contacted."
 
-func (s *Server) mcpAlerts(ctx context.Context, principal *TokenPrincipal, limit int) (*mcpAlertsOutput, error) {
+func (s *Server) mcpAlerts(ctx context.Context, principal *TokenPrincipal, status string, limit int) (*mcpAlertsOutput, error) {
+	normalizedStatus := strings.ToLower(strings.TrimSpace(status))
+	if normalizedStatus == "" {
+		normalizedStatus = "active"
+	}
+
 	credentials, err := s.store.ListCredentials(ctx)
 	if err != nil {
 		return nil, err
+	}
+	credByID := make(map[string]model.Credential, len(credentials))
+	for _, credential := range credentials {
+		credByID[credential.ID] = credential
 	}
 	snapshots, err := s.store.ListLatestSnapshots(ctx)
 	if err != nil {
 		return nil, err
 	}
+
 	alerts := make([]mcpAlert, 0)
+	if normalizedStatus == "all" {
+		history, err := s.store.ListAlertHistory(ctx, storage.AlertHistoryRetention)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range history {
+			if !principal.AllowsCredential(row.CredentialID) {
+				continue
+			}
+			name := row.CredentialID
+			providerID := ""
+			health := model.HealthStatus(row.Severity)
+			var usedPercent *float64
+			if cred, ok := credByID[row.CredentialID]; ok {
+				name = cred.Name
+				providerID = cred.ProviderID
+				if !cred.Enabled {
+					health = model.HealthDisabled
+				} else if snap, hasSnap := snapshots[row.CredentialID]; hasSnap {
+					health = snap.HealthStatus
+					usedPercent = snapshotMetricUsedPercent(snap, row.MetricID)
+				}
+			}
+			alerts = append(alerts, mcpAlert{
+				AccountID:    row.CredentialID,
+				Name:         name,
+				ProviderID:   providerID,
+				HealthStatus: health,
+				Severity:     model.HealthStatus(row.Severity),
+				Message:      mtcrypto.Scrub(row.Message),
+				MetricID:     row.MetricID,
+				UsedPercent:  usedPercent,
+				DetectedAt:   row.FiredAt,
+				Source:       "history",
+				Status:       row.Status,
+			})
+			if limit > 0 && len(alerts) >= limit {
+				break
+			}
+		}
+		return &mcpAlertsOutput{Alerts: alerts, Note: mcpAlertsNote}, nil
+	}
+
+	unrecovered, err := s.store.ListActiveUnrecoveredAlerts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seenCred := make(map[string]bool)
+	seenCredMetric := make(map[string]bool)
+	for _, row := range unrecovered {
+		if !principal.AllowsCredential(row.CredentialID) {
+			continue
+		}
+		cred, ok := credByID[row.CredentialID]
+		if !ok || !cred.Enabled {
+			continue
+		}
+		health := model.HealthStatus(row.Severity)
+		var usedPercent *float64
+		if snap, hasSnap := snapshots[row.CredentialID]; hasSnap {
+			health = snap.HealthStatus
+			usedPercent = snapshotMetricUsedPercent(snap, row.MetricID)
+		}
+		alerts = append(alerts, mcpAlert{
+			AccountID:    row.CredentialID,
+			Name:         cred.Name,
+			ProviderID:   cred.ProviderID,
+			HealthStatus: health,
+			Severity:     model.HealthStatus(row.Severity),
+			Message:      mtcrypto.Scrub(row.Message),
+			MetricID:     row.MetricID,
+			UsedPercent:  usedPercent,
+			DetectedAt:   row.FiredAt,
+			Source:       "history",
+			Status:       "active",
+		})
+		seenCred[row.CredentialID] = true
+		seenCredMetric[row.CredentialID+"\x00"+row.MetricID] = true
+	}
+
 	for _, credential := range credentials {
-		if !principal.AllowsCredential(credential.ID) {
+		if !credential.Enabled || !principal.AllowsCredential(credential.ID) {
 			continue
 		}
 		snapshot, ok := snapshots[credential.ID]
@@ -627,38 +730,49 @@ func (s *Server) mcpAlerts(ctx context.Context, principal *TokenPrincipal, limit
 			continue
 		}
 		switch snapshot.HealthStatus {
-		case model.HealthWarning, model.HealthCritical, model.HealthAuthFailed:
+		case model.HealthWarning, model.HealthCritical, model.HealthAuthFailed, model.HealthStale:
 		default:
 			continue
 		}
-		alert := mcpAlert{
+		bestMetricID, bestUsedPercent := highestUsedQuotaMetric(snapshot.Metrics)
+		if bestMetricID != "" {
+			if seenCredMetric[credential.ID+"\x00"+bestMetricID] {
+				continue
+			}
+		} else if seenCred[credential.ID] {
+			continue
+		}
+		msg := "cached health is " + string(snapshot.HealthStatus)
+		if strings.TrimSpace(snapshot.LastError) != "" && (snapshot.HealthStatus == model.HealthAuthFailed || snapshot.HealthStatus == model.HealthStale) {
+			msg = mtcrypto.Scrub(snapshot.LastError)
+		}
+		alerts = append(alerts, mcpAlert{
 			AccountID:    credential.ID,
 			Name:         credential.Name,
 			ProviderID:   credential.ProviderID,
 			HealthStatus: snapshot.HealthStatus,
 			Severity:     snapshot.HealthStatus,
-			Message:      "cached health is " + string(snapshot.HealthStatus),
+			Message:      msg,
+			MetricID:     bestMetricID,
+			UsedPercent:  bestUsedPercent,
 			DetectedAt:   snapshot.FetchedAt,
 			Source:       "snapshot",
-		}
-		for _, metric := range snapshot.Metrics {
-			if metric.Semantic == model.SemanticUsedQuota && metric.UsedPercent != nil {
-				alert.MetricID = metric.ID
-				used := *metric.UsedPercent
-				alert.UsedPercent = &used
-				break
-			}
-		}
-		alerts = append(alerts, alert)
+			Status:       "active",
+		})
 	}
+
 	rank := func(status model.HealthStatus) int {
 		switch status {
 		case model.HealthAuthFailed:
 			return 0
 		case model.HealthCritical:
 			return 1
-		default:
+		case model.HealthWarning:
 			return 2
+		case model.HealthStale:
+			return 3
+		default:
+			return 4
 		}
 	}
 	sort.SliceStable(alerts, func(i, j int) bool {
@@ -673,6 +787,32 @@ func (s *Server) mcpAlerts(ctx context.Context, principal *TokenPrincipal, limit
 	return &mcpAlertsOutput{Alerts: alerts, Note: mcpAlertsNote}, nil
 }
 
+func snapshotMetricUsedPercent(snapshot model.Snapshot, metricID string) *float64 {
+	for _, metric := range snapshot.Metrics {
+		if metric.ID == metricID && metric.UsedPercent != nil {
+			used := *metric.UsedPercent
+			return &used
+		}
+	}
+	return nil
+}
+
+func highestUsedQuotaMetric(metrics []model.NormalizedUsageMetric) (string, *float64) {
+	var bestID string
+	var bestUsed *float64
+	for _, metric := range metrics {
+		if metric.Semantic != model.SemanticUsedQuota || metric.UsedPercent == nil {
+			continue
+		}
+		if bestUsed == nil || *metric.UsedPercent > *bestUsed {
+			bestID = metric.ID
+			used := *metric.UsedPercent
+			bestUsed = &used
+		}
+	}
+	return bestID, bestUsed
+}
+
 func (s *Server) toolListAlerts(ctx context.Context, principal *TokenPrincipal, raw json.RawMessage) (mcpToolResult, *mcpError) {
 	var args struct {
 		Status string `json:"status"`
@@ -683,7 +823,8 @@ func (s *Server) toolListAlerts(ctx context.Context, principal *TokenPrincipal, 
 			return mcpToolResult{}, &mcpError{Code: rpcInvalidParams, Message: "invalid arguments for list_alerts"}
 		}
 	}
-	switch strings.ToLower(strings.TrimSpace(args.Status)) {
+	status := strings.ToLower(strings.TrimSpace(args.Status))
+	switch status {
 	case "", "active", "all":
 	default:
 		return mcpToolResult{}, &mcpError{Code: rpcInvalidParams, Message: "status must be active or all"}
@@ -695,7 +836,7 @@ func (s *Server) toolListAlerts(ctx context.Context, principal *TokenPrincipal, 
 	if limit > 200 {
 		limit = 200
 	}
-	output, err := s.mcpAlerts(ctx, principal, limit)
+	output, err := s.mcpAlerts(ctx, principal, status, limit)
 	if err != nil {
 		slog.Error("mcp alerts failed", "error", mtcrypto.Scrub(err.Error()))
 		return mcpToolResult{}, &mcpError{Code: rpcInternalError, Message: "could not read cached alerts"}

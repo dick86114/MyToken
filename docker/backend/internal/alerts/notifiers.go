@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mytoken/server/internal/netguard"
 )
 
 // Message is the channel-independent notification payload. Markdown is used by
@@ -46,11 +48,24 @@ var telegramAPIBase = "https://api.telegram.org"
 
 const maxChannelResponseBytes = 64 << 10
 
+// NotifierOptions configures the notification transports.
+type NotifierOptions struct {
+	HTTPClient   *http.Client
+	AllowPrivate bool
+}
+
 // NewNotifiers builds the nine channel implementations around client. A nil
-// client uses a safe default with a 15s timeout.
+// client uses a safe SSRF-guarded HTTP client with a 15s timeout.
 func NewNotifiers(client *http.Client) map[string]Notifier {
+	return NewNotifiersWithOptions(NotifierOptions{HTTPClient: client})
+}
+
+// NewNotifiersWithOptions builds the nine channel implementations with
+// configurable SSRF policy.
+func NewNotifiersWithOptions(options NotifierOptions) map[string]Notifier {
+	client := options.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = netguard.NewHTTPClient(options.AllowPrivate, 15*time.Second, true)
 	}
 	notifiers := map[string]Notifier{
 		ChannelFeishu:   &feishuNotifier{client: client},
@@ -61,9 +76,29 @@ func NewNotifiers(client *http.Client) map[string]Notifier {
 		ChannelSlack:    &slackNotifier{client: client},
 		ChannelDiscord:  &discordNotifier{client: client},
 		ChannelWebhook:  &webhookNotifier{client: client},
-		ChannelSMTP:     &smtpNotifier{},
+		ChannelSMTP:     &smtpNotifier{allowPrivate: options.AllowPrivate},
 	}
 	return notifiers
+}
+
+// bodyText returns message.Text with any redundant leading Title line removed
+// so channels that format Title separately never emit duplicate headers.
+func bodyText(message Message) string {
+	text := strings.TrimSpace(message.Text)
+	title := strings.TrimSpace(message.Title)
+	if title == "" {
+		return text
+	}
+	if text == title {
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(text, title+"\n"); ok {
+		return strings.TrimLeft(rest, "\r\n")
+	}
+	if rest, ok := strings.CutPrefix(text, title+"\r\n"); ok {
+		return strings.TrimLeft(rest, "\r\n")
+	}
+	return text
 }
 
 type httpNotifier struct{ client *http.Client }
@@ -130,9 +165,14 @@ func (n *feishuNotifier) Type() string { return ChannelFeishu }
 
 func (n *feishuNotifier) Send(ctx context.Context, config map[string]any, message Message) error {
 	endpoint := configString(config, "webhookUrl")
+	body := bodyText(message)
+	text := message.Title
+	if body != "" {
+		text += "\n" + body
+	}
 	payload := map[string]any{
 		"msg_type": "text",
-		"content":  map[string]any{"text": message.Title + "\n" + message.Text},
+		"content":  map[string]any{"text": text},
 	}
 	if secret := configString(config, "secret"); secret != "" {
 		timestamp := strconv.FormatInt(messageTime(message).Unix(), 10)
@@ -222,7 +262,10 @@ func (n *telegramNotifier) Type() string { return ChannelTelegram }
 func (n *telegramNotifier) Send(ctx context.Context, config map[string]any, message Message) error {
 	token := configString(config, "botToken")
 	endpoint := strings.TrimRight(telegramAPIBase, "/") + "/bot" + token + "/sendMessage"
-	markdown := "*" + escapeMarkdownV2(message.Title) + "*\n" + escapeMarkdownV2(message.Text)
+	markdown := "*" + escapeMarkdownV2(message.Title) + "*"
+	if body := bodyText(message); body != "" {
+		markdown += "\n" + escapeMarkdownV2(body)
+	}
 	data, err := (&httpNotifier{client: n.client}).postJSON(ctx, endpoint, map[string]any{
 		"chat_id":                  configString(config, "chatId"),
 		"text":                     markdown,
@@ -291,8 +334,12 @@ type slackNotifier struct{ client *http.Client }
 func (n *slackNotifier) Type() string { return ChannelSlack }
 
 func (n *slackNotifier) Send(ctx context.Context, config map[string]any, message Message) error {
+	text := message.Title
+	if body := bodyText(message); body != "" {
+		text += "\n" + body
+	}
 	data, err := (&httpNotifier{client: n.client}).postJSON(ctx, configString(config, "webhookUrl"), map[string]any{
-		"text": message.Title + "\n" + message.Text,
+		"text": text,
 	})
 	if err != nil {
 		return fmt.Errorf("slack: %w", err)
@@ -309,8 +356,12 @@ type discordNotifier struct{ client *http.Client }
 func (n *discordNotifier) Type() string { return ChannelDiscord }
 
 func (n *discordNotifier) Send(ctx context.Context, config map[string]any, message Message) error {
+	content := message.Title
+	if body := bodyText(message); body != "" {
+		content += "\n" + body
+	}
 	if _, err := (&httpNotifier{client: n.client}).postJSON(ctx, configString(config, "webhookUrl"), map[string]any{
-		"content": message.Title + "\n" + message.Text,
+		"content": content,
 	}); err != nil {
 		return fmt.Errorf("discord: %w", err)
 	}
@@ -364,7 +415,9 @@ func (n *webhookNotifier) Send(ctx context.Context, config map[string]any, messa
 
 // smtpNotifier sends a plain-text email over implicit TLS, STARTTLS or (for
 // local test relays) an unencrypted connection.
-type smtpNotifier struct{}
+type smtpNotifier struct {
+	allowPrivate bool
+}
 
 func (n *smtpNotifier) Type() string { return ChannelSMTP }
 
@@ -384,18 +437,24 @@ func (n *smtpNotifier) Send(ctx context.Context, config map[string]any, message 
 		return errors.New("smtp: no recipients")
 	}
 	address := net.JoinHostPort(host, strconv.Itoa(port))
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	dialer := &netguard.Dialer{
+		AllowPrivate: n.allowPrivate,
+		Timeout:      10 * time.Second,
+	}
 	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
 
 	var connection net.Conn
 	var err error
 	if mode == "tls" {
-		connection, err = tls.DialWithDialer(dialer, "tcp", address, tlsConfig)
+		connection, err = dialer.DialTLSContext(ctx, "tcp", address, tlsConfig)
 	} else {
 		connection, err = dialer.DialContext(ctx, "tcp", address)
 	}
 	if err != nil {
 		return fmt.Errorf("smtp: connect failed: %s", scrubError(err))
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = connection.SetDeadline(deadline)
 	}
 	client, err := smtp.NewClient(connection, host)
 	if err != nil {
@@ -443,7 +502,10 @@ func (n *smtpNotifier) Send(ctx context.Context, config map[string]any, message 
 
 func smtpBody(from string, recipients []string, message Message) string {
 	subject := mime.QEncoding.Encode("UTF-8", sanitizeHeader(message.Title))
-	body := message.Title + "\n\n" + message.Text
+	body := message.Title
+	if text := bodyText(message); text != "" {
+		body += "\n\n" + text
+	}
 	var builder strings.Builder
 	builder.WriteString("From: " + from + "\r\n")
 	builder.WriteString("To: " + strings.Join(recipients, ", ") + "\r\n")

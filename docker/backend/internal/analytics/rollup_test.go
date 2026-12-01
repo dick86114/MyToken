@@ -220,3 +220,24 @@ func TestRunMaintenanceAppliesRetentionAndCheckpoints(t *testing.T) {
 		t.Fatalf("old hourly rollups = %d, want 0", len(oldHours))
 	}
 }
+
+func TestShouldRunMaintenanceUsesLocationTimezone(t *testing.T) {
+	shanghai := time.FixedZone("Asia/Shanghai", 8*3600)
+	// 16:15 UTC == 00:15 +08:00 next day in Shanghai -> must trigger in Shanghai!
+	utcTime := time.Date(2026, 12, 1, 16, 15, 0, 0, time.UTC)
+	day, ok := shouldRunMaintenance(utcTime, shanghai, 0)
+	if !ok {
+		t.Fatal("expected maintenance trigger at 16:15Z (00:15+08:00)")
+	}
+	wantDay := time.Date(2026, 12, 2, 0, 0, 0, 0, shanghai).Unix()
+	if day != wantDay {
+		t.Fatalf("day = %d, want %d", day, wantDay)
+	}
+	if _, again := shouldRunMaintenance(utcTime.Add(5*time.Minute), shanghai, day); again {
+		t.Fatal("same local day must not trigger twice")
+	}
+	// 00:15 UTC == 08:15 +08:00 -> must NOT trigger when location is Shanghai.
+	if _, wrongHour := shouldRunMaintenance(time.Date(2026, 12, 2, 0, 15, 0, 0, time.UTC), shanghai, 0); wrongHour {
+		t.Fatal("08:15 local must not trigger daily maintenance")
+	}
+}

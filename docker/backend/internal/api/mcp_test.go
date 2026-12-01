@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mytoken/server/internal/model"
+	"github.com/mytoken/server/internal/storage"
 )
 
 type rpcEnvelope struct {
@@ -711,3 +712,286 @@ func TestMCPStreamableGET(t *testing.T) {
 func int64Ptr(value int64) *int64 { return &value }
 
 var _ = fmt.Sprintf
+
+func TestMCPRequiredSchemasAndDisabledRoutingExclusion(t *testing.T) {
+	env := newTestEnv(t)
+	token := env.mcpToken(t, `["mcp"]`)
+	sessionID := initializeMCP(t, env, token)
+
+	recorder := postMCP(t, env, token, sessionID, `{"jsonrpc":"2.0","id":21,"method":"tools/list"}`, "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("tools/list = %d", recorder.Code)
+	}
+	var list struct {
+		Tools []struct {
+			Name        string         `json:"name"`
+			Description string         `json:"description"`
+			InputSchema map[string]any `json:"inputSchema"`
+		} `json:"tools"`
+	}
+	envelope := decodeRPC(t, recorder)
+	if err := json.Unmarshal(envelope.Result, &list); err != nil {
+		t.Fatalf("decode tools/list: %v", err)
+	}
+	byName := map[string]struct {
+		Description string
+		InputSchema map[string]any
+	}{}
+	for _, tool := range list.Tools {
+		byName[tool.Name] = struct {
+			Description string
+			InputSchema map[string]any
+		}{tool.Description, tool.InputSchema}
+	}
+	for _, toolName := range []string{"get_account_detail", "get_usage_trend"} {
+		required, _ := byName[toolName].InputSchema["required"].([]any)
+		if len(required) != 1 || required[0] != "account_id" {
+			t.Fatalf("%s inputSchema.required = %v, want [account_id]", toolName, byName[toolName].InputSchema["required"])
+		}
+	}
+	alertsDesc := byName["list_alerts"].Description
+	if strings.Contains(alertsDesc, "Phase 2") || !strings.Contains(alertsDesc, "alert_history") {
+		t.Fatalf("unexpected list_alerts description: %q", alertsDesc)
+	}
+
+	// Enabled account + disabled account with healthy snapshot: disabled must
+	// never appear in recommendedRoutingOrder.
+	createCredentialForTest(t, env, "cred-on", "Active", "glm")
+	env.createSnapshot(t, "cred-on", model.Snapshot{
+		HealthStatus: model.HealthNormal,
+		Kind:         model.KindPeriodic,
+		FetchedAt:    env.now.Unix(),
+		Metrics: []model.NormalizedUsageMetric{
+			{ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(20)},
+		},
+	})
+	if err := env.store.CreateCredential(context.Background(), &model.Credential{
+		ID:                 "cred-off",
+		Name:               "Disabled",
+		ProviderID:         "glm",
+		CredentialKind:     "apiKey",
+		EncryptedSecret:    []byte("ciphertext"),
+		SecretMasked:       "sk-****0000",
+		Enabled:            false,
+		RefreshIntervalSec: 300,
+		CreatedAt:          env.now.Unix(),
+		UpdatedAt:          env.now.Unix(),
+	}); err != nil {
+		t.Fatalf("create disabled: %v", err)
+	}
+	env.createSnapshot(t, "cred-off", model.Snapshot{
+		HealthStatus: model.HealthNormal,
+		Kind:         model.KindPeriodic,
+		FetchedAt:    env.now.Unix(),
+		Metrics: []model.NormalizedUsageMetric{
+			{ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(1)},
+		},
+	})
+
+	_, sumOut := callTool(t, env, token, sessionID, "get_usage_summary", nil)
+	var sum struct {
+		Accounts []struct {
+			AccountID    string `json:"accountId"`
+			HealthStatus string `json:"healthStatus"`
+		} `json:"accounts"`
+		RecommendedRoutingOrder []struct {
+			AccountID string `json:"accountId"`
+		} `json:"recommendedRoutingOrder"`
+	}
+	if err := json.Unmarshal([]byte(toolText(t, sumOut)), &sum); err != nil {
+		t.Fatalf("decode summary: %v", err)
+	}
+	if len(sum.RecommendedRoutingOrder) != 1 || sum.RecommendedRoutingOrder[0].AccountID != "cred-on" {
+		t.Fatalf("routing = %+v, want only cred-on", sum.RecommendedRoutingOrder)
+	}
+	for _, acct := range sum.Accounts {
+		if acct.AccountID == "cred-off" && acct.HealthStatus != string(model.HealthDisabled) {
+			t.Fatalf("disabled account healthStatus = %q, want disabled", acct.HealthStatus)
+		}
+	}
+}
+
+func TestMCPListAlertsHistoryActiveMergingAndHighestMetric(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.setupAdmin()
+	ctx := context.Background()
+
+	createCredentialForTest(t, env, "cred-opencode", "OpenCode", "opencode")
+	env.createSnapshot(t, "cred-opencode", model.Snapshot{
+		HealthStatus: model.HealthCritical,
+		Kind:         model.KindPeriodic,
+		FetchedAt:    env.now.Unix(),
+		Metrics: []model.NormalizedUsageMetric{
+			{ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(0)},
+			{ID: "monthly", Label: "月度", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(98.27)},
+		},
+	})
+
+	_, allToken := createTokenForTest(t, env, cookie, `{"name":"MCP All","scopes":["mcp"]}`)
+	_, scopedToken := createTokenForTest(t, env, cookie, `{"name":"MCP Scoped","scopes":["mcp"],"allowedCredentialIds":["cred-opencode"]}`)
+	sessionID := initializeMCP(t, env, allToken)
+
+	createCredentialForTest(t, env, "cred-hist", "Hist", "glm")
+	env.createSnapshot(t, "cred-hist", model.Snapshot{
+		HealthStatus: model.HealthCritical,
+		Kind:         model.KindPeriodic,
+		FetchedAt:    env.now.Unix(),
+		Metrics: []model.NormalizedUsageMetric{
+			{ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(97)},
+		},
+	})
+	if _, err := env.store.InsertAlertHistory(ctx, &storage.AlertHistoryRecord{
+		RuleID:                "rule-1",
+		CredentialID:          "cred-hist",
+		MetricID:              "fiveHour",
+		CycleKey:              "c1",
+		Severity:              "critical",
+		Message:               "Hist reached 97% Bearer sk-topsecret1234",
+		DeliveredChannelsJSON: `[]`,
+		Status:                "sent",
+		FiredAt:               env.now.Add(-time.Minute).Unix(),
+	}); err != nil {
+		t.Fatalf("InsertAlertHistory: %v", err)
+	}
+
+	if err := env.store.CreateCredential(ctx, &model.Credential{
+		ID:                 "cred-off",
+		Name:               "Off",
+		ProviderID:         "glm",
+		CredentialKind:     "apiKey",
+		EncryptedSecret:    []byte("ciphertext"),
+		SecretMasked:       "sk-****0000",
+		Enabled:            false,
+		RefreshIntervalSec: 300,
+		CreatedAt:          env.now.Unix(),
+		UpdatedAt:          env.now.Unix(),
+	}); err != nil {
+		t.Fatalf("create cred-off: %v", err)
+	}
+	env.createSnapshot(t, "cred-off", model.Snapshot{
+		HealthStatus: model.HealthCritical,
+		Kind:         model.KindPeriodic,
+		FetchedAt:    env.now.Unix(),
+	})
+
+	_, activeOut := callTool(t, env, allToken, sessionID, "list_alerts", map[string]any{"status": "active"})
+	var active struct {
+		Alerts []mcpAlert `json:"alerts"`
+		Note   string     `json:"note"`
+	}
+	if err := json.Unmarshal([]byte(toolText(t, activeOut)), &active); err != nil {
+		t.Fatalf("decode active alerts: %v", err)
+	}
+	if strings.Contains(active.Note, "Phase 2") {
+		t.Fatalf("stale note: %q", active.Note)
+	}
+	if len(active.Alerts) != 2 {
+		t.Fatalf("active alerts count = %d (%+v), want 2 (cred-off excluded, cred-hist not duplicated)", len(active.Alerts), active.Alerts)
+	}
+	found := map[string]mcpAlert{}
+	for _, a := range active.Alerts {
+		found[a.AccountID] = a
+		if strings.Contains(a.Message, "sk-topsecret1234") {
+			t.Fatalf("alert leaked secret: %q", a.Message)
+		}
+	}
+	oc, ok := found["cred-opencode"]
+	if !ok || oc.MetricID != "monthly" || oc.UsedPercent == nil || *oc.UsedPercent != 98.27 || oc.Source != "snapshot" {
+		t.Fatalf("cred-opencode alert = %+v, want monthly 98.27%% snapshot", oc)
+	}
+	if h, ok := found["cred-hist"]; !ok || h.Source != "history" {
+		t.Fatalf("cred-hist alert = %+v, want source=history", h)
+	}
+
+	// Resource mytoken://alerts/active matches list_alerts active view.
+	resReq := postMCP(t, env, allToken, sessionID, `{"jsonrpc":"2.0","id":31,"method":"resources/read","params":{"uri":"mytoken://alerts/active"}}`, "")
+	if resReq.Code != http.StatusOK || !strings.Contains(resReq.Body.String(), "98.27") {
+		t.Fatalf("mytoken://alerts/active = %d %s", resReq.Code, resReq.Body.String())
+	}
+
+	// status=all returns persisted history rows, filtered & scrubbed for restricted tokens.
+	_, allHistory := callTool(t, env, allToken, sessionID, "list_alerts", map[string]any{"status": "all"})
+	var histOut struct {
+		Alerts []mcpAlert `json:"alerts"`
+	}
+	if err := json.Unmarshal([]byte(toolText(t, allHistory)), &histOut); err != nil {
+		t.Fatalf("decode all history: %v", err)
+	}
+	if len(histOut.Alerts) != 1 || histOut.Alerts[0].AccountID != "cred-hist" || histOut.Alerts[0].Source != "history" {
+		t.Fatalf("all history alerts = %+v", histOut.Alerts)
+	}
+
+	scopedSession := initializeMCP(t, env, scopedToken)
+	_, scopedHistory := callTool(t, env, scopedToken, scopedSession, "list_alerts", map[string]any{"status": "all"})
+	var scopedOut struct {
+		Alerts []mcpAlert `json:"alerts"`
+	}
+	if err := json.Unmarshal([]byte(toolText(t, scopedHistory)), &scopedOut); err != nil {
+		t.Fatalf("decode scoped history: %v", err)
+	}
+	if len(scopedOut.Alerts) != 0 {
+		t.Fatalf("restricted token saw unpermitted alert history: %+v", scopedOut.Alerts)
+	}
+}
+
+func TestMCPSessionEvictionAndIdleTimeout(t *testing.T) {
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	env := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.Now = func() time.Time { return now }
+	})
+	env.now = now
+	server, err := New(Deps{
+		Store:     env.store,
+		Cipher:    env.cipher,
+		Auth:      env.auth,
+		Registry:  env.registry,
+		Scheduler: env.sched,
+		Hub:       env.hub,
+		Transfer:  env.transfer,
+		StartedAt: now,
+		Now:       func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	env.handler = server.Router()
+	token := env.mcpToken(t, `["mcp"]`)
+
+	// Fill session capacity; creating one more evicts the oldest and closes its closed channel.
+	firstID := initializeMCP(t, env, token)
+	firstSession := server.mcpSessions.get(firstID, now)
+	if firstSession == nil {
+		t.Fatal("first session missing")
+	}
+	for i := 1; i < mcpMaxSessions; i++ {
+		now = now.Add(time.Second)
+		_ = initializeMCP(t, env, token)
+	}
+	now = now.Add(time.Second)
+	_ = initializeMCP(t, env, token)
+
+	select {
+	case <-firstSession.closed:
+	case <-time.After(time.Second):
+		t.Fatal("evicted MCP session did not close its SSE channel")
+	}
+	if evicted := postMCP(t, env, token, firstID, `{"jsonrpc":"2.0","id":2,"method":"ping"}`, ""); evicted.Code != http.StatusNotFound {
+		t.Fatalf("evicted session request = %d, want 404", evicted.Code)
+	}
+
+	// Idle session past TTL is cleaned up and closes its SSE channel.
+	idleID := initializeMCP(t, env, token)
+	idleSession := server.mcpSessions.get(idleID, now)
+	if idleSession == nil {
+		t.Fatal("idle session missing")
+	}
+	now = now.Add(mcpSessionIdleTTL + time.Minute)
+	if expired := postMCP(t, env, token, idleID, `{"jsonrpc":"2.0","id":3,"method":"ping"}`, ""); expired.Code != http.StatusNotFound {
+		t.Fatalf("idle expired session request = %d, want 404", expired.Code)
+	}
+	select {
+	case <-idleSession.closed:
+	case <-time.After(time.Second):
+		t.Fatal("idle expired MCP session did not close its SSE channel")
+	}
+}

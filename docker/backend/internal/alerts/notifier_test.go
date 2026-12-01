@@ -18,6 +18,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/mytoken/server/internal/model"
 )
 
 type capturedRequest struct {
@@ -399,7 +401,7 @@ func handleSMTPConnection(conn net.Conn, capture *smtpCapture) {
 
 func TestSMTPDelivery(t *testing.T) {
 	host, port, capture := startSMTPServer(t)
-	notifier := &smtpNotifier{}
+	notifier := &smtpNotifier{allowPrivate: true}
 	err := notifier.Send(context.Background(), map[string]any{
 		"host": host,
 		"port": float64(port),
@@ -424,7 +426,7 @@ func TestSMTPDelivery(t *testing.T) {
 
 func TestSMTPRequiresStartTLSWhenConfigured(t *testing.T) {
 	host, port, _ := startSMTPServer(t)
-	notifier := &smtpNotifier{}
+	notifier := &smtpNotifier{allowPrivate: true}
 	err := notifier.Send(context.Background(), map[string]any{
 		"host": host,
 		"port": float64(port),
@@ -434,5 +436,123 @@ func TestSMTPRequiresStartTLSWhenConfigured(t *testing.T) {
 	}, fixedMessage())
 	if err == nil || !strings.Contains(err.Error(), "STARTTLS") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestSMTPSSRFPolicyAndContextCancel(t *testing.T) {
+	host, port, _ := startSMTPServer(t)
+	strict := &smtpNotifier{allowPrivate: false}
+	err := strict.Send(context.Background(), map[string]any{
+		"host": host,
+		"port": float64(port),
+		"from": "alerts@example.com",
+		"to":   []string{"ops@example.com"},
+		"tls":  "none",
+	}, fixedMessage())
+	if err == nil {
+		t.Fatal("expected allowPrivate=false SMTP to block 127.0.0.1")
+	}
+
+	permissive := &smtpNotifier{allowPrivate: true}
+	err = permissive.Send(context.Background(), map[string]any{
+		"host": "169.254.169.254",
+		"port": float64(25),
+		"from": "alerts@example.com",
+		"to":   []string{"ops@example.com"},
+		"tls":  "tls",
+	}, fixedMessage())
+	if err == nil {
+		t.Fatal("expected allowPrivate=true SMTP to block 169.254.169.254")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = permissive.Send(ctx, map[string]any{
+		"host": host,
+		"port": float64(port),
+		"from": "alerts@example.com",
+		"to":   []string{"ops@example.com"},
+		"tls":  "tls",
+	}, fixedMessage())
+	if err == nil {
+		t.Fatal("expected canceled context to fail immediately")
+	}
+}
+
+func TestAllFiveChannelsNeverDuplicateTitle(t *testing.T) {
+	credential := model.Credential{ID: "cred-dup", Name: "主账号"}
+	msg := buildMessage(credential, []pendingAlert{{
+		metricID: "fiveHour",
+		severity: SeverityCritical,
+		line:     "5 小时 用量 98%（严重）",
+	}}, time.Unix(1796100000, 0).UTC())
+
+	feishuCap := newCaptureServer(t, http.StatusOK, `{"code":0}`)
+	if err := (&feishuNotifier{client: feishuCap.server.Client()}).Send(context.Background(), map[string]any{
+		"webhookUrl": feishuCap.server.URL,
+	}, msg); err != nil {
+		t.Fatalf("feishu: %v", err)
+	}
+	feishuPayload := decodeJSONBody(t, feishuCap.last(t).body)
+	feishuText := fmt.Sprint(feishuPayload["content"].(map[string]any)["text"])
+	if strings.Count(feishuText, msg.Title) != 1 {
+		t.Fatalf("feishu title count = %d in %q", strings.Count(feishuText, msg.Title), feishuText)
+	}
+
+	tgCap := newCaptureServer(t, http.StatusOK, `{"ok":true}`)
+	prevTG := telegramAPIBase
+	telegramAPIBase = tgCap.server.URL
+	defer func() { telegramAPIBase = prevTG }()
+	if err := (&telegramNotifier{client: tgCap.server.Client()}).Send(context.Background(), map[string]any{
+		"botToken": "123:XYZ",
+		"chatId":   "1",
+	}, msg); err != nil {
+		t.Fatalf("telegram: %v", err)
+	}
+	tgText := fmt.Sprint(decodeJSONBody(t, tgCap.last(t).body)["text"])
+	escapedTitle := escapeMarkdownV2(msg.Title)
+	if strings.Count(tgText, escapedTitle) != 1 {
+		t.Fatalf("telegram title count = %d in %q", strings.Count(tgText, escapedTitle), tgText)
+	}
+
+	slackCap := newCaptureServer(t, http.StatusOK, "ok")
+	if err := (&slackNotifier{client: slackCap.server.Client()}).Send(context.Background(), map[string]any{
+		"webhookUrl": slackCap.server.URL,
+	}, msg); err != nil {
+		t.Fatalf("slack: %v", err)
+	}
+	slackText := fmt.Sprint(decodeJSONBody(t, slackCap.last(t).body)["text"])
+	if strings.Count(slackText, msg.Title) != 1 {
+		t.Fatalf("slack title count = %d in %q", strings.Count(slackText, msg.Title), slackText)
+	}
+
+	discordCap := newCaptureServer(t, http.StatusNoContent, "")
+	if err := (&discordNotifier{client: discordCap.server.Client()}).Send(context.Background(), map[string]any{
+		"webhookUrl": discordCap.server.URL,
+	}, msg); err != nil {
+		t.Fatalf("discord: %v", err)
+	}
+	discordText := fmt.Sprint(decodeJSONBody(t, discordCap.last(t).body)["content"])
+	if strings.Count(discordText, msg.Title) != 1 {
+		t.Fatalf("discord title count = %d in %q", strings.Count(discordText, msg.Title), discordText)
+	}
+
+	host, port, smtpCap := startSMTPServer(t)
+	if err := (&smtpNotifier{allowPrivate: true}).Send(context.Background(), map[string]any{
+		"host": host,
+		"port": float64(port),
+		"from": "alerts@example.com",
+		"to":   []string{"ops@example.com"},
+		"tls":  "none",
+	}, msg); err != nil {
+		t.Fatalf("smtp: %v", err)
+	}
+	rawEmail := smtpCap.last(t)
+	parts := strings.SplitN(rawEmail, "\r\n\r\n", 2)
+	if len(parts) != 2 {
+		t.Fatalf("malformed SMTP DATA: %q", rawEmail)
+	}
+	if strings.Count(parts[1], msg.Title) != 1 {
+		t.Fatalf("smtp body title count = %d in %q", strings.Count(parts[1], msg.Title), parts[1])
 	}
 }

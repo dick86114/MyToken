@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"log/slog"
@@ -38,11 +39,23 @@ var providerDisplayNames = map[string]string{
 // provider display name, one reading and the health colour are emitted; no
 // account name, key suffix or interface address is included.
 func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
+	policy := s.loadEmbedPolicy(r.Context())
+	if !policy.Enabled {
+		http.NotFound(w, r)
+		return
+	}
 	if !s.checkAnonymousLimit(w, r, "badge", "") {
+		return
+	}
+	principal, ok := s.authenticateEmbedRequest(w, r, policy, false)
+	if !ok {
 		return
 	}
 	name := strings.TrimSpace(chi.URLParam(r, "name"))
 	hideBalance, _ := parseQueryBool(r.URL.Query().Get("hideBalance"))
+	if policy.ForceHideBalance {
+		hideBalance = true
+	}
 	// chi matches the whole segment; the public contract requires the .svg
 	// suffix so a browser or Markdown renderer still sees an image path.
 	if !strings.HasSuffix(name, ".svg") {
@@ -57,9 +70,18 @@ func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
 
 	var label, value, color string
 	if strings.EqualFold(name, "summary") {
-		label, value, color = s.summaryBadge(r)
+		label, value, color = s.summaryBadge(r, principal)
 	} else {
+		if principal != nil && !principal.AllowsCredential(name) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		credential, err := s.store.GetCredential(r.Context(), name)
+		if errors.Is(err, model.ErrCredentialNotFound) {
+			slog.Debug("badge credential not found", "credentialId", name)
+			http.NotFound(w, r)
+			return
+		}
 		if err != nil || credential == nil {
 			if err != nil {
 				slog.Error("load badge account failed", "error", mtcrypto.Scrub(err.Error()))
@@ -67,19 +89,27 @@ func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		snapshot, err := s.store.GetLatestSnapshot(r.Context(), credential.ID)
-		if err != nil {
-			slog.Error("load badge snapshot failed", "error", mtcrypto.Scrub(err.Error()))
-			http.NotFound(w, r)
-			return
-		}
 		label = providerBadgeLabel(credential.ProviderID)
-		value, color = credentialBadgeReading(snapshot, hideBalance)
+		if !credential.Enabled {
+			value, color = "已停用", badgeStaleColor
+		} else {
+			snapshot, err := s.store.GetLatestSnapshot(r.Context(), credential.ID)
+			if err != nil {
+				slog.Error("load badge snapshot failed", "error", mtcrypto.Scrub(err.Error()))
+				http.NotFound(w, r)
+				return
+			}
+			value, color = credentialBadgeReading(snapshot, hideBalance)
+		}
 	}
 	s.recordCacheHitSource(r.Context(), "embed")
 
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=60")
+	if policy.RequireToken || principal != nil {
+		w.Header().Set("Cache-Control", "private, no-store")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=60")
+	}
 	w.Header().Set("Content-Disposition", "inline")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
@@ -87,7 +117,7 @@ func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(renderBadgeSVG(label, value, color)))
 }
 
-func (s *Server) summaryBadge(r *http.Request) (label, value, color string) {
+func (s *Server) summaryBadge(r *http.Request, principal *TokenPrincipal) (label, value, color string) {
 	credentials, err := s.store.ListCredentials(r.Context())
 	if err != nil {
 		slog.Error("load badge summary failed", "error", mtcrypto.Scrub(err.Error()))
@@ -104,6 +134,9 @@ func (s *Server) summaryBadge(r *http.Request) (label, value, color string) {
 	failing := 0
 	for _, credential := range credentials {
 		if !credential.Enabled {
+			continue
+		}
+		if principal != nil && !principal.AllowsCredential(credential.ID) {
 			continue
 		}
 		total++
@@ -143,10 +176,17 @@ func credentialBadgeReading(snapshot *model.Snapshot, hideBalance bool) (value, 
 	}
 	color = badgeHealthColor(snapshot.HealthStatus)
 	snapshot.Normalize()
+	var worstPercent *float64
 	for _, metric := range snapshot.Metrics {
 		if metric.UsedPercent != nil {
-			return fmt.Sprintf("%.0f%%", *metric.UsedPercent), color
+			if worstPercent == nil || *metric.UsedPercent > *worstPercent {
+				val := *metric.UsedPercent
+				worstPercent = &val
+			}
 		}
+	}
+	if worstPercent != nil {
+		return fmt.Sprintf("%.0f%%", *worstPercent), color
 	}
 	if hideBalance {
 		return "已隐藏", color
@@ -198,10 +238,14 @@ func badgeMoney(amount float64, currency string) string {
 
 func badgeCurrencySymbol(currency string) string {
 	switch strings.ToUpper(strings.TrimSpace(currency)) {
-	case "CNY", "RMB":
+	case "CNY", "RMB", "¥":
 		return "¥"
-	case "USD":
+	case "USD", "$":
 		return "$"
+	case "EUR", "€":
+		return "€"
+	case "GBP", "£":
+		return "£"
 	}
 	trimmed := strings.TrimSpace(currency)
 	if trimmed == "" {

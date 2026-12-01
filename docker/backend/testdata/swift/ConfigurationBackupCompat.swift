@@ -172,9 +172,39 @@ func run() throws {
     guard Set(backup.settings.displayOrder.popoverCredentialIDs).isSubset(of: idSet) else {
         fail("displayOrder.popoverCredentialIDs references an unknown credential")
     }
+
+    if let rawObject = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let rawCreds = rawObject["credentials"] as? [[String: Any]],
+       let rawSettings = rawObject["settings"] as? [String: Any],
+       let rawOrder = rawSettings["displayOrder"] as? [String: Any] {
+        for rawCred in rawCreds {
+            if let rawID = rawCred["id"] as? String {
+                guard rawID == rawID.uppercased() else {
+                    fail("credential id \(rawID) must be uppercase UUID to match Foundation UUID.uuidString")
+                }
+            }
+        }
+        for key in ["menuBarCredentialIDs", "popoverCredentialIDs"] {
+            for rawID in rawOrder[key] as? [String] ?? [] {
+                guard rawID == rawID.uppercased() else {
+                    fail("displayOrder.\(key) id \(rawID) must be uppercase UUID")
+                }
+            }
+        }
+    }
+
     for key in backup.settings.credentialUsagePreferences.keys {
+        guard key == key.uppercased() else {
+            fail("credentialUsagePreferences key \(key) must be uppercase UUID")
+        }
         guard let uuid = UUID(uuidString: key), idSet.contains(uuid) else {
             fail("credentialUsagePreferences key \(key) is not a known credential UUID")
+        }
+    }
+    if !backup.settings.credentialUsagePreferences.isEmpty {
+        let matched = backup.credentials.contains { backup.settings.credentialUsagePreferences[$0.id.uuidString] != nil }
+        guard matched else {
+            fail("direct lookup backup.settings.credentialUsagePreferences[cred.id.uuidString] returned nil")
         }
     }
 

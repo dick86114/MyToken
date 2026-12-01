@@ -2,33 +2,70 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#F4F6FA" />
-    <meta name="description" content="MyToken 多供应商用量看板" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/icon-192.png" />
-    <title>MyToken</title>
-    <script>
-      // Avoid a white flash before the theme provider runs.
-      ;(function () {
-        try {
-          var appearance = localStorage.getItem('mytoken.appearance') || 'system'
-          var dark =
-            appearance === 'dark' ||
-            (appearance === 'system' &&
-              window.matchMedia('(prefers-color-scheme: dark)').matches)
-          document.documentElement.style.background = dark ? '#0B0F14' : '#F4F6FA'
-          document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-        } catch (error) {
-          /* localStorage may be blocked; the default background still applies. */
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MyToken — 前端尚未构建</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #f5f5f7;
+        color: #1d1d1f;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #141416;
+          color: #f5f5f7;
         }
-      })()
-    </script>
-    <script type="module" crossorigin src="/assets/index-CaT1E8aQ.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-Hhnn_uej.css">
+        main {
+          background: #1c1c1f;
+          border-color: #2c2c32;
+        }
+        code {
+          background: #27272d;
+        }
+      }
+      main {
+        max-width: 560px;
+        padding: 28px 32px;
+        border-radius: 16px;
+        background: #ffffff;
+        border: 1px solid #e5e5ea;
+        line-height: 1.6;
+      }
+      h1 {
+        margin: 0 0 12px;
+        font-size: 20px;
+      }
+      p {
+        margin: 0 0 12px;
+        font-size: 14px;
+      }
+      code {
+        display: block;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: #f0f0f4;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 13px;
+        overflow-x: auto;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main>
+        <h1>MyToken Web UI 占位页</h1>
+        <p>当前 Go 二进制内嵌的是仓库占位页面，尚未包含 <code>docker/web</code> 构建产物。</p>
+        <p>请使用 Docker 构建完整镜像，或在本地先编译前端资源后重新构建后端：</p>
+        <code>cd docker/web &amp;&amp; pnpm install --frozen-lockfile &amp;&amp; pnpm run build</code>
+      </main>
+    </div>
   </body>
 </html>

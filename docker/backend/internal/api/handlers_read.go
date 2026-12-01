@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"sort"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -83,7 +85,16 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not load account snapshot")
 		return
 	}
-	writeJSON(w, http.StatusOK, buildAccount(*credential, snapshot))
+	detail := AccountDetailResponse{
+		SummaryAccount: s.buildAccount(*credential, snapshot),
+		RecentEvents:   s.buildAccountRecentEvents(r.Context(), credential.ID),
+	}
+	if stat, err := s.store.UptimeStats(r.Context(), credential.ID, s.now().Add(-24*time.Hour).Unix()); err == nil {
+		detail.Uptime24h = stat.Ratio()
+	} else {
+		slog.Warn("load account uptime failed", "error", mtcrypto.Scrub(err.Error()))
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func (s *Server) buildSummary(ctx context.Context) (*SummaryResponse, error) {
@@ -121,20 +132,20 @@ func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal)
 			copied := cached
 			snapshot = &copied
 		}
-		account := buildAccount(credential, snapshot)
+		account := s.buildAccount(credential, snapshot)
 		summary.Accounts = append(summary.Accounts, account)
 
 		summary.KPIs.Total++
 		if account.Enabled {
 			summary.KPIs.Enabled++
-		}
-		switch account.HealthStatus {
-		case model.HealthWarning:
-			summary.KPIs.Warning++
-		case model.HealthCritical:
-			summary.KPIs.Critical++
-		case model.HealthStale:
-			summary.KPIs.Stale++
+			switch account.HealthStatus {
+			case model.HealthWarning:
+				summary.KPIs.Warning++
+			case model.HealthCritical:
+				summary.KPIs.Critical++
+			case model.HealthStale:
+				summary.KPIs.Stale++
+			}
 		}
 		if account.FetchedAt > summary.RefreshedAt {
 			summary.RefreshedAt = account.FetchedAt
@@ -180,15 +191,27 @@ func utcDayStart(at time.Time) int64 {
 	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC).Unix()
 }
 
-func buildAccount(credential model.Credential, snapshot *model.Snapshot) SummaryAccount {
+func (s *Server) buildAccount(credential model.Credential, snapshot *model.Snapshot) SummaryAccount {
+	initialHealth := model.HealthStale
+	if !credential.Enabled {
+		initialHealth = model.HealthDisabled
+	}
+	var cooldownUntil *int64
+	if credential.CooldownUntil != nil && *credential.CooldownUntil > s.now().Unix() {
+		v := *credential.CooldownUntil
+		cooldownUntil = &v
+	}
 	account := SummaryAccount{
 		ID:                 credential.ID,
 		Name:               credential.Name,
 		ProviderID:         credential.ProviderID,
 		CredentialKind:     credential.CredentialKind,
 		Enabled:            credential.Enabled,
+		AutoPaused:         credential.AutoPaused,
+		PauseReason:        mtcrypto.Scrub(credential.PauseReason),
+		CooldownUntil:      cooldownUntil,
 		KeySuffix:          credential.KeySuffix(),
-		HealthStatus:       model.HealthStale,
+		HealthStatus:       initialHealth,
 		Metadata:           redactedMetadata(credential.Metadata),
 		RefreshIntervalSec: credential.RefreshIntervalSec,
 		Metrics:            []SummaryMetric{},
@@ -198,7 +221,9 @@ func buildAccount(credential model.Credential, snapshot *model.Snapshot) Summary
 	}
 	snapshot.Normalize()
 	health := snapshot.HealthStatus
-	if !health.Valid() {
+	if !credential.Enabled {
+		health = model.HealthDisabled
+	} else if !health.Valid() {
 		health = model.HealthStale
 	}
 	account.HealthStatus = health
@@ -208,9 +233,75 @@ func buildAccount(credential model.Credential, snapshot *model.Snapshot) Summary
 	account.BillingMode = snapshot.BillingMode
 	account.SubscriptionEndAt = snapshot.SubscriptionEndAt
 	account.FetchedAt = snapshot.FetchedAt
-	account.LastError = snapshot.LastError
+	account.LastError = mtcrypto.Scrub(snapshot.LastError)
 	account.Metrics = snapshot.Metrics
 	return account
+}
+
+func (s *Server) buildAccountRecentEvents(ctx context.Context, credentialID string) []AccountEvent {
+	events := make([]AccountEvent, 0)
+	since := s.now().Add(-7 * 24 * time.Hour).Unix()
+
+	if anomalies, err := s.store.RecentAnomalies(ctx, credentialID, since, 10); err == nil {
+		for _, anomaly := range anomalies {
+			title := "同步异常"
+			severity := "warning"
+			switch anomaly.Status {
+			case "unauthorized":
+				title = "认证失败"
+				severity = "critical"
+			case "rate_limited":
+				title = "触发限流 (429)"
+				severity = "warning"
+			}
+			detail := anomaly.Status
+			if anomaly.HTTPStatus != nil {
+				detail = fmt.Sprintf("HTTP %d (%s)", *anomaly.HTTPStatus, anomaly.Status)
+			}
+			events = append(events, AccountEvent{
+				ID:        "sync-" + strconv.FormatInt(anomaly.ID, 10),
+				Kind:      anomaly.Status,
+				Severity:  severity,
+				Status:    anomaly.Status,
+				Title:     title,
+				Detail:    mtcrypto.Scrub(detail),
+				Timestamp: anomaly.CreatedAt,
+			})
+		}
+	} else {
+		slog.Warn("load recent anomalies failed", "error", mtcrypto.Scrub(err.Error()))
+	}
+
+	if history, err := s.store.ListAlertHistoryForCredential(ctx, credentialID, 10); err == nil {
+		for _, row := range history {
+			title := "告警事件"
+			if row.Severity == "info" {
+				title = "恢复通知"
+			}
+			events = append(events, AccountEvent{
+				ID:        "alert-" + strconv.FormatInt(row.ID, 10),
+				Kind:      "alert",
+				Severity:  row.Severity,
+				Status:    row.Status,
+				Title:     title,
+				Detail:    mtcrypto.Scrub(row.Message),
+				Timestamp: row.FiredAt,
+			})
+		}
+	} else {
+		slog.Warn("load credential alert history failed", "error", mtcrypto.Scrub(err.Error()))
+	}
+
+	sort.SliceStable(events, func(i, j int) bool {
+		if events[i].Timestamp != events[j].Timestamp {
+			return events[i].Timestamp > events[j].Timestamp
+		}
+		return events[i].ID > events[j].ID
+	})
+	if len(events) > 10 {
+		events = events[:10]
+	}
+	return events
 }
 
 func (s *Server) uiSetting(ctx context.Context, key string, allowed []string, fallback string) string {

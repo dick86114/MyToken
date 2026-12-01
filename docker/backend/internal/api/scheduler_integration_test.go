@@ -185,6 +185,12 @@ func TestReadPathsNeverReachUpstreamAndRefreshIsSingleFlighted(t *testing.T) {
 		t.Fatalf("create = %d, body = %s", create.Code, create.Body.String())
 	}
 	credential := decodeResponse[CredentialDTO](t, create)
+	// Creating an enabled credential enqueues an immediate background sync
+	// without consuming the manual refresh cooldown.
+	env.waitIdle()
+	if count := transport.Count(); count != 2 {
+		t.Fatalf("initial immediate fetch made %d upstream requests, want 2 (balance + models)", count)
+	}
 
 	// Read endpoints must serve SQLite only, even when a credential exists.
 	for index := 0; index < 100; index++ {
@@ -198,8 +204,8 @@ func TestReadPathsNeverReachUpstreamAndRefreshIsSingleFlighted(t *testing.T) {
 			t.Fatalf("account = %d", recorder.Code)
 		}
 	}
-	if count := transport.Count(); count != 0 {
-		t.Fatalf("read paths reached upstream %d times", count)
+	if count := transport.Count(); count != 2 {
+		t.Fatalf("read paths reached upstream %d total times, want 2 (initial fetch only)", count)
 	}
 
 	refresh := decodeResponse[scheduler.RefreshResult](t, env.do(http.MethodPost, "/api/v1/refresh",
@@ -208,8 +214,8 @@ func TestReadPathsNeverReachUpstreamAndRefreshIsSingleFlighted(t *testing.T) {
 		t.Fatalf("refresh = %+v", refresh)
 	}
 	env.waitIdle()
-	if count := transport.Count(); count != 2 {
-		t.Fatalf("refresh made %d upstream requests, want 2 (balance + models)", count)
+	if count := transport.Count(); count != 4 {
+		t.Fatalf("refresh made %d total upstream requests, want 4", count)
 	}
 
 	summary := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, env.cookie))
@@ -224,7 +230,7 @@ func TestReadPathsNeverReachUpstreamAndRefreshIsSingleFlighted(t *testing.T) {
 	for index := 0; index < 100; index++ {
 		_ = env.do(http.MethodGet, "/api/v1/summary", nil, env.cookie)
 	}
-	if count := transport.Count(); count != 2 {
+	if count := transport.Count(); count != 4 {
 		t.Fatalf("read paths after refresh reached upstream: %d", count)
 	}
 
@@ -233,7 +239,7 @@ func TestReadPathsNeverReachUpstreamAndRefreshIsSingleFlighted(t *testing.T) {
 	if blocked.Accepted || blocked.Reason != "cooldown_active" || blocked.CooldownRemainingSeconds <= 0 {
 		t.Fatalf("cooldown refresh = %+v", blocked)
 	}
-	if count := transport.Count(); count != 2 {
+	if count := transport.Count(); count != 4 {
 		t.Fatalf("cooldown refresh pierced to upstream: %d", count)
 	}
 }

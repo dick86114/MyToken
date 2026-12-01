@@ -265,9 +265,12 @@ func metricFromSample(sample storage.UsageSample) *model.NormalizedUsageMetric {
 
 func trendAccountDTO(credential model.Credential, snapshot *model.Snapshot) *TrendAccount {
 	health := model.HealthStale
+	if !credential.Enabled {
+		health = model.HealthDisabled
+	}
 	kind := model.SnapshotKind("")
 	if snapshot != nil {
-		if snapshot.HealthStatus.Valid() {
+		if credential.Enabled && snapshot.HealthStatus.Valid() {
 			health = snapshot.HealthStatus
 		}
 		kind = snapshot.Kind
@@ -349,11 +352,15 @@ func (s *Server) buildTrendCompareRows(ctx context.Context, now time.Time, princ
 		if metric == nil {
 			continue
 		}
+		health := snapshot.HealthStatus
+		if !credential.Enabled {
+			health = model.HealthDisabled
+		}
 		row := TrendCompareRow{
 			AccountID:    credential.ID,
 			Name:         credential.Name,
 			ProviderID:   credential.ProviderID,
-			HealthStatus: snapshot.HealthStatus,
+			HealthStatus: health,
 			MetricID:     metric.ID,
 			MetricLabel:  metric.Label,
 			Semantic:     metric.Semantic,

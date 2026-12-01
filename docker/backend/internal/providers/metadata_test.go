@@ -2,7 +2,9 @@ package providers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -152,5 +154,128 @@ func TestAdapterErrorsDoNotLeakSecrets(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), secret) {
 		t.Fatalf("error leaked the secret: %v", err)
+	}
+}
+
+func TestProviderSSRFUnconditionallyBlocksMetadataAndLANHosts(t *testing.T) {
+	metadataTargets := []string{
+		"http://169.254.169.254/latest/meta-data",
+		"http://[::ffff:169.254.169.254]/latest/meta-data",
+		"http://[fe80::1]/latest/meta-data",
+		"http://100.100.100.200/latest/meta-data",
+		"http://0.0.0.0:8080/api",
+	}
+	for _, target := range metadataTargets {
+		for _, allowPrivate := range []bool{false, true} {
+			if _, err := resolveBaseURL(target, "", allowPrivate); err == nil {
+				t.Fatalf("resolveBaseURL(%q, allowPrivate=%v) must reject metadata/unspecified address", target, allowPrivate)
+			}
+			provider := NewNewAPI(Dependencies{AllowPrivateUpstream: allowPrivate})
+			cred := model.Credential{
+				ID:             "ssrf-cred",
+				ProviderID:     "newAPI",
+				CredentialKind: "bearerAPIKey",
+				Metadata:       map[string]string{"baseURL": target, "userID": "1"},
+			}
+			if _, err := provider.Fetch(context.Background(), cred, "sk-test"); err == nil {
+				t.Fatalf("newAPI.Fetch(%q, allowPrivate=%v) must fail", target, allowPrivate)
+			}
+		}
+	}
+
+	privateOnly := []string{
+		"http://127.0.0.1:8080",
+		"http://10.0.0.5:3000",
+		"http://newapi:3000",
+		"http://nas.local:8080",
+	}
+	for _, target := range privateOnly {
+		if _, err := resolveBaseURL(target, "", false); err == nil {
+			t.Fatalf("resolveBaseURL(%q, allowPrivate=false) must fail", target)
+		}
+		if _, err := resolveBaseURL(target, "", true); err != nil {
+			t.Fatalf("resolveBaseURL(%q, allowPrivate=true) failed: %v", target, err)
+		}
+	}
+}
+
+func TestCommandCodeCombinesBalanceAndUsedQuotaHealth(t *testing.T) {
+	serveCommandCode := func(t *testing.T, monthlyRemaining float64, fiveHourUsed float64) model.Snapshot {
+		t.Helper()
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/alpha/whoami":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"user": map[string]any{"id": "u1", "userName": "u"},
+					"org":  map[string]any{"id": "o1", "login": "acme"},
+				})
+			case r.URL.Path == "/alpha/billing/credits":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"credits": map[string]any{
+						"planId":           "individual-pro", // $30/mo plan
+						"monthlyCredits":   monthlyRemaining,
+						"purchasedCredits": 0,
+						"freeCredits":      0,
+					},
+					"windowLimits": map[string]any{
+						"limited": true,
+						"fiveHour": map[string]any{
+							"used":    fiveHourUsed,
+							"cap":     10.0,
+							"resetAt": 1796101200000,
+						},
+					},
+				})
+			case r.URL.Path == "/alpha/billing/subscriptions":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"data": map[string]any{
+						"planId":           "individual-pro",
+						"status":           "active",
+						"currentPeriodEnd": "2026-12-01T00:00:00Z",
+					},
+				})
+			case r.URL.Path == "/alpha/usage/summary":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"totalCost":  30.0 - monthlyRemaining,
+					"totalCount": 100,
+				})
+			case r.URL.Path == "/provider/v1/models":
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(server.Close)
+
+		provider := NewCommandCode(Dependencies{
+			HTTPClient:           server.Client(),
+			BaseURL:              server.URL,
+			AllowPrivateUpstream: true,
+		})
+		cred := model.Credential{ID: "cc-1", ProviderID: "commandCode", CredentialKind: "bearerAPIKey"}
+		snapshot, err := provider.Fetch(context.Background(), cred, "sk-cc")
+		if err != nil {
+			t.Fatalf("CommandCode Fetch: %v", err)
+		}
+		return snapshot
+	}
+
+	// $0.68 remaining on $30 Pro plan => 97.73% used -> must be HealthCritical even though balance > 0!
+	criticalSnap := serveCommandCode(t, 0.68, 1.0)
+	if criticalSnap.HealthStatus != model.HealthCritical {
+		t.Fatalf("97.73%% used health = %q, want critical", criticalSnap.HealthStatus)
+	}
+
+	// $4.50 remaining on $30 Pro plan => 85% used -> HealthWarning.
+	warningSnap := serveCommandCode(t, 4.5, 1.0)
+	if warningSnap.HealthStatus != model.HealthWarning {
+		t.Fatalf("85%% used health = %q, want warning", warningSnap.HealthStatus)
+	}
+
+	// Low monthly usage (10%) but 5h window at 96% -> HealthCritical from 5h metric.
+	windowCriticalSnap := serveCommandCode(t, 27.0, 9.6)
+	if windowCriticalSnap.HealthStatus != model.HealthCritical {
+		t.Fatalf("96%% five-hour window health = %q, want critical", windowCriticalSnap.HealthStatus)
 	}
 }

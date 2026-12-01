@@ -1,14 +1,15 @@
-# MyToken Docker Backend · REST API, MCP & Metrics (Phase 2)
+# MyToken Docker Backend · REST API, MCP & Metrics
 
 Base URL: `http://<host>:8080`. All request and response bodies are JSON
-(`application/json; charset=utf-8`) unless stated otherwise. Timestamps are Unix
-seconds. Secrets are never returned in plaintext; only `keySuffix` and
-`maskedSecret` are exposed.
+(`application/json; charset=utf-8`) unless stated otherwise. Every response sets
+`X-Content-Type-Options: nosniff`. Timestamps are Unix seconds. Secrets are never
+returned in plaintext; only `keySuffix` and `maskedSecret` are exposed.
 
-This document is the contract implemented by `docker/backend`. It covers the
-Phase 1 surface plus Phase 2 trends, API tokens/scopes, Prometheus `/metrics` and
-the MCP server at `/mcp`, and the Phase 3 anonymous embed/share/badge surfaces.
-Alerts history and LAN transfer remain later phases.
+This document is the contract implemented by `docker/backend`. It covers the REST
+dashboard & admin APIs, SQLite-backed trends, scoped API tokens, Prometheus
+`/metrics`, MCP Server (`/mcp`), multi-channel alert engine, runtime-governed
+`/embed` & `/badge/*.svg` surfaces, tokenized `/share/{token}` links, LAN
+transfer pull (`mytoken-transfer://v1`), and redacted diagnostics export.
 
 ## Authentication
 
@@ -16,10 +17,15 @@ Two mechanisms exist:
 
 1. **Admin session cookie** — obtained from `POST /api/auth/setup` or
    `POST /api/auth/login`. Cookie name `mytoken_session`, `HttpOnly`,
-   `SameSite=Lax`, path `/`, lifetime 7 days. Its HMAC is derived from the
-   master key. The password can be rotated from a signed-in session with
-   `POST /api/v1/auth/password`: every previously issued cookie stops working
-   and the response sets a fresh cookie so the current session stays signed in.
+   `SameSite=Lax`, path `/`, lifetime 7 days. The `Secure` attribute follows
+   `MYTOKEN_COOKIE_SECURE` (`auto` by default: sets `Secure` when TLS is direct
+   or `X-Forwarded-Proto: https` is present; `true` always sets `Secure`;
+   `false` disables it). Its HMAC is derived from the master key. The password
+   can be rotated from a signed-in session with `POST /api/v1/auth/password`:
+   every previously issued cookie stops working and the response sets a fresh
+   cookie so the current session stays signed in. Once a password hash exists in
+   SQLite, container restarts preserve the stored password unless
+   `MYTOKEN_FORCE_RESET_PASSWORD=true` is explicitly set.
 2. **Bearer API token** — `Authorization: Bearer mt_...`, created in the admin
    UI or with `POST /api/v1/tokens`. Only the SHA-256 hash is stored; the
    plaintext is returned exactly once by the create response. Each token carries
@@ -31,18 +37,22 @@ Two mechanisms exist:
 | `refresh` | `POST /api/v1/refresh` (and MCP `trigger_refresh` together with `mcp`) |
 | `mcp` | `POST/GET/DELETE /mcp` |
 | `metrics` | `GET /metrics` |
-| `embed` | Reserved; `/embed`, `/share/{token}` and `/badge/{id}.svg` are anonymous per the spec |
+| `embed` | `GET /embed`, `/api/v1/embed/summary`, `/badge/*.svg` when `requireToken` is enabled (always scoped by `allowedCredentialIds`) |
 
-Admin endpoints (`/auth/password`, `/credentials`, `/settings`, `/backup/*`, `/transfer/*`, `/tokens`) accept
-**only** the session cookie. A request without a token (or with an unknown,
-revoked or expired token) is `401`; a valid token missing the required scope is
-`403 insufficient_scope`. Tokens restricted with `allowedCredentialIds` only see
-and refresh those accounts: list responses are filtered, and direct access to
-another account is `403 account_forbidden`. A restricted token must target one
-allowed account when refreshing (a full refresh is rejected).
+Admin endpoints (`/api/v1/auth/password`, `/credentials/*`, `/settings`,
+`/embed/policy`, `/diagnostics/export`, `/backup/*`, `/transfer/*`, `/tokens`,
+`/alerts/*`, `/shares/*`) accept **only** the session cookie. A request without a
+token (or with an unknown, revoked or expired token) is `401`; a valid token
+missing the required scope is `403 insufficient_scope`. Tokens restricted with
+`allowedCredentialIds` only see and refresh those accounts: list responses are
+filtered, and direct access to another account is `403 account_forbidden`. A
+restricted token must target one allowed account when refreshing (a full refresh
+is rejected).
 
-`GET /api/v1/events` also accepts `?token=mt_...` because `EventSource` cannot
-set headers. Do not put tokens in URLs anywhere else.
+`GET /api/v1/events` accepts `?token=mt_...` because `EventSource` cannot set
+headers; `/embed`, `/api/v1/embed/summary` and `/badge/*.svg` also accept
+`Authorization: Bearer mt_...` or `?token=mt_...` when token enforcement is
+enabled. Do not put tokens in URLs anywhere else.
 
 Failed login lockout: 5 consecutive failures lock login for 5 minutes
 (`429`, `Retry-After` header). A successful login resets the counter.
@@ -55,14 +65,17 @@ Failed login lockout: 5 consecutive failures lock login for 5 minutes
 
 | Status | Codes |
 | --- | --- |
-| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `invalid_metric`, `invalid_token`, `invalid_share`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload`, `weak_password` |
+| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_reorder`, `invalid_settings`, `invalid_embed_policy`, `invalid_metric`, `invalid_token`, `invalid_share`, `invalid_alert`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload`, `weak_password`, `invalid_uri`, `public_address_rejected` |
 | 401 | `unauthorized`, `invalid_credentials`, `invalid_token` |
 | 403 | `insufficient_scope`, `account_forbidden` |
-| 404 | `not_found`, `session_not_found` |
-| 409 | `setup_required`, `already_initialized` |
+| 404 | `not_found`, `embed_disabled`, `session_not_found` |
+| 409 | `setup_required`, `already_initialized`, `code_mismatch` |
+| 410 | `expired` |
 | 413 | `backup_too_large` |
+| 422 | `decrypt_failed`, `invalid_payload` |
 | 429 | `locked`, `rate_limited` |
 | 500 | `internal_error`, `credential_error`, `session_error`, `login_failed` |
+| 502 | `unreachable`, `handshake_rejected`, `delivery_failed` |
 
 Error messages never contain credential material; provider errors pass through
 the global log scrubber before being displayed.
@@ -148,6 +161,9 @@ Locked dashboard DTO. Keys must not be renamed; extra keys may be added later.
       "providerId": "glm",
       "credentialKind": "apiKey",
       "enabled": true,
+      "autoPaused": false,
+      "pauseReason": "",
+      "cooldownUntil": null,
       "keySuffix": "9f2a",
       "healthStatus": "normal",
       "kind": "periodic",
@@ -185,16 +201,21 @@ Locked dashboard DTO. Keys must not be renamed; extra keys may be added later.
 
 Contract notes:
 
-- `healthStatus`: `normal | warning | critical | stale | auth_failed`.
+- `healthStatus`: `normal | warning | critical | stale | auth_failed | disabled`.
+- `autoPaused`, `pauseReason`, `cooldownUntil` (`*int64` Unix seconds, cleared to
+  `null` once expired) surface scheduler 401 circuit-breaker and 429 exponential
+  backoff state.
 - `kind`: `periodic | balance | tokenPack`; `""` when no snapshot exists.
 - `metrics[].semantic`: `usedQuota | balance | value | status`. Numeric metric
   fields are `null` when the provider does not report them; the keys are
   always present.
-- Accounts without a successful snapshot are returned with `healthStatus:
-  "stale"`, `fetchedAt: 0`, empty strings, `subscriptionEndAt: null` and
-  `metrics: []`. Data is never fabricated.
+- Enabled accounts without a successful snapshot return `healthStatus: "stale"`;
+  disabled accounts (`enabled: false`) return `healthStatus: "disabled"`, are
+  never counted in `kpis.stale`, and never fire alerts. Data is never
+  fabricated.
 - `kpis.total` counts every stored account; `enabled` counts enabled accounts;
-  `warning`/`critical`/`stale` count by current health status.
+  `warning`/`critical`/`stale` count active (enabled) accounts by current health
+  status.
 - `settings` defaults: `theme=default`, `appearance=system`, `density=full`.
   Valid themes: `default`, `amber`, `obsidian`, `fjord`, `celadon`, `sand`,
   `iris`.
@@ -222,9 +243,13 @@ Contract notes:
 
 ### `GET /api/v1/accounts/{id}`
 
-Returns one account DTO directly. `404 {"error":{"code":"not_found",...}}` when
-the credential does not exist. May return a stale account DTO when no snapshot
-exists.
+Returns the extended account detail DTO (`SummaryAccount` plus `uptime24h`
+(`*float64`, trailing 24h sync success ratio in `0..1`, `null` when no attempts)
+and `recentEvents` (newest-first merged stream of trailing 7-day sync anomalies
+and credential alert history, with `id`, `kind`, `severity`, `status`, `title`,
+`detail`, `timestamp`, all error/message strings passed through `mtcrypto.Scrub`)).
+Returns `404 {"error":{"code":"not_found",...}}` when the credential does not
+exist.
 
 ### `GET /api/v1/events` (SSE)
 
@@ -246,28 +271,55 @@ event: alert_fired
 data: {"type":"alert_fired","data":{...},"at":...}
 ```
 
-`alert_fired` is reserved for the Phase 3 alert engine. `snapshot_updated` is
-emitted by successful connection tests (and later by the scheduler).
+`alert_fired` is emitted by the alert engine on sent/failed/suppressed
+evaluations; `snapshot_updated` is emitted by the scheduler and successful
+connection tests.
 
-## Embed, read-only shares and badges (anonymous)
+## Embed, read-only shares and badges
 
-These routes never require a login, bearer token or cookie. Every read is served
-from the local SQLite cache; no handler can call a provider or the scheduler.
-Each route has an in-memory fixed-window rate limit of 120 requests per minute
-per key (client IP plus, for share routes, the hashed share token). Exceeding it
-returns `429 {"error":{"code":"rate_limited",...}}` with `Retry-After`.
+Public `/embed`, `/api/v1/embed/summary` and `/badge/*.svg` are **disabled by
+default** (`MYTOKEN_EMBED_ENABLED=false`, returning `404`) and governed by a
+runtime policy persisted in SQLite (`GET/PUT /api/v1/embed/policy`). Every read
+is served from the local SQLite cache; no handler can call a provider or the
+scheduler. Each route has an in-memory fixed-window rate limit of 120 requests
+per minute per key (client IP plus, for share routes, the hashed share token).
+Exceeding it returns `429 {"error":{"code":"rate_limited",...}}` with
+`Retry-After`.
+
+### `GET /api/v1/embed/policy` and `PUT /api/v1/embed/policy` (admin session)
+
+Reads or updates the runtime public embed & badge security guard persisted in
+`system_settings` (`embed.policy`), seeded from `MYTOKEN_EMBED_*` env vars:
+
+```json
+{
+  "enabled": false,
+  "requireToken": false,
+  "forceHideBalance": true,
+  "frameAncestors": "'self'"
+}
+```
+
+- `PUT` accepts any subset of those 4 fields.
+- `frameAncestors` is strictly validated (non-empty, max 1024 bytes, no CR/LF or
+  `;`) and rejected with `400 invalid_embed_policy`.
 
 ### `GET /embed`
 
-Returns the SPA shell with the normalized options injected as
-`window.__MYTOKEN_EMBED__.options`. The shell renders a chrome-less board (no
-sidebar, navigation or settings). Response headers:
+When `policy.enabled=false`, returns `404`. When `policy.requireToken=true`,
+requires a token with the `embed` scope (`Authorization: Bearer mt_...` or
+`?token=...`). Returns the SPA shell with normalized options injected as
+`window.__MYTOKEN_EMBED__.options`. Response headers:
 
 ```
-Content-Security-Policy: frame-ancestors *
-X-Frame-Options: ALLOWALL
+Content-Security-Policy: frame-ancestors <policy.frameAncestors>
 Cache-Control: no-store
+Referrer-Policy: no-referrer
+X-Content-Type-Options: nosniff
 ```
+
+(`X-Frame-Options: ALLOWALL` is never emitted; frame embedding is controlled
+exclusively via CSP `frame-ancestors`.)
 
 | Query | Values | Default |
 | --- | --- | --- |
@@ -276,16 +328,19 @@ Cache-Control: no-store
 | `density` | `compact`, `full` | stored density |
 | `cols` | `1`, `2`, `3` | `2` |
 | `transparent` | `true`, `false` | `false` |
-| `hideBalance` | `true`, `false` | `false` |
-| `ids` | comma-separated credential ids (max 100) | all accounts |
+| `hideBalance` | `true`, `false` | `true` when `policy.forceHideBalance=true` (query `false` ignored) |
+| `ids` | comma-separated credential ids (max 100) | all allowed enabled accounts |
 
-Invalid values fall back silently. `hideBalance=true` removes every monetary
-metric, including the `value` metrics some providers use for balances, and
-suppresses provider status prose.
+Invalid values fall back silently. When `hideBalance=true` (forced by server by
+default), all monetary metrics, `currency` fields, and status prose are
+stripped. Disabled credentials (`enabled: false`) are excluded.
 
 ### `GET /api/v1/embed/summary`
 
-Same query parameters as `/embed`. Returns the anonymous-safe summary:
+Same policy, token guard, and query parameters as `/embed` (returns `404
+embed_disabled` when disabled). When `requireToken=true`, enforces
+`principal.AllowsCredential(...)`. Always excludes disabled credentials (`enabled:
+false`). Returns the anonymous-safe summary:
 
 ```json
 {
@@ -317,24 +372,28 @@ monetary status string is present anywhere in the response.
 
 ### `GET /share/{token}` and `GET /api/v1/share/{token}/summary`
 
-`/share/{token}` returns the same SPA shell with
-`window.__MYTOKEN_SHARE__ = {theme,mode,hideBalance}`; the page is read-only and
-has no admin navigation. `/api/v1/share/{token}/summary` returns the same public
-summary shape, filtered to the link's selected credentials and applying its
-stored `hideBalance`. Unknown, expired and revoked tokens all return an
-identical `404` (the HTML page and the JSON endpoint alike); revocation deletes
-the row, so the hash stops resolving. Share metadata (theme/mode/hideBalance/
-credential ids/expiry) always comes from the database, never from query
-parameters.
+High-entropy `/share/{token}` links remain active even when `policy.enabled` is
+`false`. `/share/{token}` returns the same SPA shell with
+`window.__MYTOKEN_SHARE__ = {theme,mode,hideBalance}` and sets
+`Content-Security-Policy: frame-ancestors 'none'` + `X-Frame-Options: DENY`.
+`/api/v1/share/{token}/summary` returns the same public summary shape, filtered
+to the link's selected credentials and applying its stored `hideBalance`.
+Unknown, expired and revoked tokens all return an identical `404` (HTML and JSON
+alike); revocation deletes the row. Share metadata always comes from SQLite,
+never from query parameters.
 
 ### `GET /badge/{credentialId}.svg` and `GET /badge/summary.svg`
 
-A shields-style compact SVG (`Content-Type: image/svg+xml; charset=utf-8`,
-`Cache-Control: public, max-age=60`). A credential badge shows the provider
-name, its primary percentage or balance and the health colour; `summary`
-aggregates enabled accounts. `?hideBalance=true` replaces monetary values with
-`已隐藏` while percentages remain visible. The SVG contains no account name,
-key suffix or interface address.
+Governed by the same `policy.enabled` (404 when disabled), `policy.requireToken`
+(`embed` scope + `AllowsCredential` 403 check before DB existence lookup), and
+`policy.forceHideBalance` rules as `/embed`. Renders a shields-style SVG
+(`Content-Type: image/svg+xml; charset=utf-8`; `Cache-Control: private, no-store`
+when authenticated or token-gated, `public, max-age=60` when public). A
+credential badge displays the provider display name, worst quota usage percent
+or balance (`$12.34` without extra spacing when balance is allowed; `已隐藏` when
+hidden; `已停用` when disabled). `summary.svg` excludes disabled accounts and
+restricted-out credentials. No account name, key suffix or interface address is
+emitted.
 
 ### Share link administration (admin session only)
 
@@ -693,14 +752,20 @@ entry instead of channel results. `limit` must be a positive integer.
 
 ### Deduplication and quiet hours
 
-- Dedup key: `(credential_id, metric_id, cycle_key, severity)`, where
-  `cycle_key` is the metric's `resetAt`, `balance:<date>`, `expiry:<epoch>`,
-  `auth:<date>` or `rate:<date>`. A delivered warning blocks further warnings in
-  the cycle; a later critical is still pushed once. Recoveries use
-  `recovery:<cycle>` and require the quota rule's `notifyRecovery`.
-- Warning-level messages respect quiet hours (default `23:00–08:00`) and the
-  rule/global cooldowns (30 minutes per credential). `critical` messages bypass
-  them unless `allowCritical=false`; `auth_failed` is always critical.
+- Dedup key: `(credential_id, metric_id, cycle_key, severity)` persisted in
+  `alert_dedup` (independent from the 200-row `alert_history` retention trim),
+  where `cycle_key` is the metric's `resetAt`, `balance:<date>`,
+  `expiry:<epoch>`, `auth:<date>` or `rate:<date>`. A delivered warning blocks
+  further warnings in the cycle; a later critical is still pushed once. Repeated
+  suppressed entries in the same window merge into the newest `alert_history`
+  suppressed row without evicting older `sent` records. Recoveries track
+  unrecovered critical alerts in `alert_dedup` across billing/window resets,
+  require `notifyRecovery` and hysteresis, and mark `recovered_at` on send.
+- Warning-level messages respect quiet hours (evaluated in server local
+  timezone, default `23:00–08:00`) and the rule/global cooldowns (30 minutes per
+  credential). `critical` messages bypass them unless `allowCritical=false`;
+  `auth_failed` is always critical. Disabled credentials (`enabled: false`)
+  never fire alerts.
 - Every successful refresh evaluates at most one combined message per credential
   even when several metrics breach together; history still stores one row per
   metric.
@@ -717,32 +782,38 @@ the endpoint returns `404 not_found` (JSON, never the SPA shell). When enabled,
 authentication is the admin session, a Bearer token with the `metrics` scope, or
 no auth at all when `MYTOKEN_METRICS_PUBLIC=true` (trusted/internal networks
 only). Missing/invalid credentials return `401`; a valid token without
-`metrics` returns `403 insufficient_scope`.
+`metrics` returns `403 insufficient_scope`. Restricted Bearer tokens filter all
+per-credential series by `allowedCredentialIds` and omit the global
+`mytoken_cache_hits_total` family. Reads record one `source="metrics"` hit in
+`cache_hit_daily`.
 
 The exposition reads `latest_snapshots` and `cache_hit_daily` only; it never
 asks the scheduler or a provider for data.
 
 ```
 # TYPE mytoken_usage_percent gauge
-mytoken_usage_percent{account="GLM 主号",provider="glm",metric_id="fiveHour"} 32.5
+mytoken_usage_percent{account="GLM 主号",provider="glm",credential_id="cred-glm",metric_id="fiveHour"} 32.5
 # TYPE mytoken_balance_amount gauge
-mytoken_balance_amount{account="DeepSeek",provider="deepseek",currency="CNY"} 42.5
+mytoken_balance_amount{account="DeepSeek",provider="deepseek",credential_id="cred-ds",currency="CNY"} 42.5
 # TYPE mytoken_credential_status gauge
-mytoken_credential_status{account="GLM 主号",provider="glm"} 1
+mytoken_credential_status{account="GLM 主号",provider="glm",credential_id="cred-glm"} 1
 # TYPE mytoken_last_refresh_timestamp_seconds gauge
-mytoken_last_refresh_timestamp_seconds{account="GLM 主号",provider="glm"} 1796090000
+mytoken_last_refresh_timestamp_seconds{account="GLM 主号",provider="glm",credential_id="cred-glm"} 1796090000
 # TYPE mytoken_cache_hits_total counter
 mytoken_cache_hits_total{source="rest"} 128
 mytoken_cache_hits_total{source="mcp"} 42
+mytoken_cache_hits_total{source="metrics"} 7
 ```
 
 - `mytoken_usage_percent` covers `usedQuota` metrics with a reported percentage.
 - `mytoken_balance_amount` covers `balance` metrics; `currency` may be empty.
-- `mytoken_credential_status` is `1` for `normal`, `warning` and `critical`
-  (the account is reachable) and `0` for `stale`, `auth_failed` or no snapshot.
+- `mytoken_credential_status` is `1` only for enabled credentials whose snapshot
+  is `normal`, `warning` or `critical`, and `0` for `disabled`, `stale`,
+  `auth_failed` or missing snapshots.
 - `mytoken_last_refresh_timestamp_seconds` is the cached `fetchedAt`.
-- `mytoken_cache_hits_total` sums today's read-path hits by source; the day
-  boundary is UTC midnight. Label values escape `\`, `"` and newlines.
+- `mytoken_cache_hits_total` sums today's read-path hits by source (emitted only
+  for unrestricted readers); the day boundary is UTC midnight. Label values
+  escape `\`, `"` and newlines.
 
 ## MCP Server
 
@@ -761,10 +832,12 @@ accepted). `trigger_refresh` additionally requires the `refresh` scope.
   `protocolVersion` (`2024-11-05`, `2025-03-26`, `2025-06-18`; default
   `2025-03-26`). Every response carries `MCP-Protocol-Version` set to the
   negotiated version. Subsequent requests may include that session header; an
-  unknown session returns `404 session_not_found`. Sessions are bound to the
-  API token that created them: presenting a valid session with a different
-  token is treated as an unknown session (`404`). Requests without a session
-  header are served statelessly.
+  unknown or idle-expired session (30-minute idle TTL) returns
+  `404 session_not_found`. Sessions are bound to the API token that created
+  them: presenting a valid session with a different token returns `404`.
+  Evicting a session at capacity (`mcpMaxSessions`) or on idle timeout closes
+  its notification channel so any attached `GET /mcp` SSE stream terminates
+  cleanly. Requests without a session header are served statelessly.
 - Notifications (no `id`) return `202 Accepted` with an empty body.
 - `GET /mcp` opens a `text/event-stream` that emits `retry: 3000`, an initial
   `: connected` comment, a `: ping` comment every 15s and scheduler events as
@@ -804,10 +877,10 @@ secrets and metadata are never included.
 
 | Tool | Input schema | Output |
 | --- | --- | --- |
-| `get_usage_summary` | `{ provider?: string, account_id?: string }` | `accounts[]` (latest metrics with `remainingPercent`/`resetInSeconds`, health, plan, `cachedAt`), `kpis`, `recommendedRoutingOrder` (healthy accounts, highest remaining quota first, balance-only accounts after), `cachedAt`, `upstreamCallsSavedToday` |
-| `get_account_detail` | `{ account_id: string }` | One account with full metrics, `allowedModels`, `resetAt`/`resetInSeconds` per metric, `uptime24h`, `subscriptionEndAt`, `cachedAt`. Unknown account → `isError: true` |
-| `get_usage_trend` | `{ account_id: string, range?: "24h"\|"7d"\|"30d", metric_id?: string }` | `points[]` (downsampled buckets), `dataSource`, `hitCount` (trailing 7 days), `eta`/`dailyBurn` for balance metrics, `uptime`, `empty` |
-| `list_alerts` | `{ status?: "active"\|"all", limit?: number }` | `alerts[]` derived from cached `warning`/`critical`/`auth_failed` snapshots and a `note` explaining that Phase 2 does not persist alert history |
+| `get_usage_summary` | `{ provider?: string, account_id?: string }` | `accounts[]` (latest metrics with `remainingPercent`/`resetInSeconds`, health, plan, `cachedAt`), `kpis`, `recommendedRoutingOrder` (enabled healthy accounts only, highest remaining quota first, balance-only accounts after), `cachedAt`, `upstreamCallsSavedToday` |
+| `get_account_detail` | `{ account_id: string }` (`required: ["account_id"]`) | One account with full metrics, `allowedModels`, `resetAt`/`resetInSeconds` per metric, `uptime24h`, `subscriptionEndAt`, `cachedAt`. Unknown account → `isError: true` |
+| `get_usage_trend` | `{ account_id: string, range?: "24h"\|"7d"\|"30d", metric_id?: string }` (`required: ["account_id"]`) | `points[]` (downsampled buckets), `dataSource`, `hitCount` (trailing 7 days), `eta`/`dailyBurn` for balance metrics, `uptime`, `empty` |
+| `list_alerts` | `{ status?: "active"\|"all", limit?: number }` | `status="active"` merges unrecovered `alert_dedup` rows (`source="history"`) with unhealthy enabled snapshots (`source="snapshot"`, selecting the highest `usedPercent` `usedQuota` metric); `status="all"` returns scrubbed persisted `alert_history` rows. Filtered by `allowedCredentialIds`. |
 | `get_provider_capabilities` | `{}` | The capability matrix embedded from `shared/provider-contracts/provider-capabilities.json` at build time (8 providers, credential kinds, quota/balance/reset support) |
 | `trigger_refresh` | `{ account_id?: string }` | `{ accountId, accepted, reason, cooldownRemainingSeconds }`. Requires `refresh`; the scheduler's 30s cooldown and 429 backoff still apply, so a cooled-down call returns `accepted:false`, `reason:"cooldown_active"` and makes no upstream request |
 
@@ -816,7 +889,7 @@ secrets and metadata are never included.
 | URI | Content |
 | --- | --- |
 | `mytoken://summary` | Full cached summary: accounts, KPIs, routing order, settings, `cachedAt`, `upstreamCallsSavedToday` |
-| `mytoken://alerts/active` | Active snapshot alerts with the same `note` as `list_alerts` |
+| `mytoken://alerts/active` | Active unrecovered alerts combined with unhealthy enabled account snapshots (`status="active"`, limit 50) |
 
 `resources/read` returns `contents[0].text` as `application/json`; an unknown
 URI is `-32602`.
@@ -870,6 +943,19 @@ expose `keySuffix` (last 4 characters) and `maskedSecret` (e.g.
 ]}
 ```
 
+### `PUT /api/v1/credentials/reorder`
+
+Atomically updates display `sortOrder` across all credentials inside a single
+SQLite transaction:
+
+```json
+{"ids":["uuid-3","uuid-1","uuid-2"]}
+```
+
+The list must contain every existing credential ID exactly once without
+duplicates or unknown IDs (`400 invalid_reorder` on mismatch). Returns `200`
+with `{"credentials":[...]}` in the updated order.
+
 ### `GET /api/v1/credentials/{id}`
 
 One credential DTO, or `404 not_found`.
@@ -899,6 +985,8 @@ One credential DTO, or `404 not_found`.
   `deepseek`/`xiaomi`/`commandCode`).
 - Provider-specific requirements: `newAPI` needs `baseURL` + positive `userID`;
   `volcengine` needs `accessKeyID`, `region`, `planType` (`agent|coding`).
+- When `enabled: true`, schedules a non-blocking immediate background sync
+  without consuming manual refresh cooldown.
 - Returns `201` with the credential DTO.
 
 ### `PUT /api/v1/credentials/{id}`
@@ -906,7 +994,8 @@ One credential DTO, or `404 not_found`.
 Partial update; every field from create is optional. An omitted or empty
 `secret` keeps the stored secret (and its pause/cooldown state). Providing a new
 secret clears `autoPaused`, `pauseReason`, `cooldownUntil` and
-`consecutiveRateLimits`. Returns `200` with the DTO.
+`consecutiveRateLimits`. Re-enabling a disabled credential (`enabled: true`)
+queues an immediate background sync. Returns `200` with the DTO.
 
 ### `DELETE /api/v1/credentials/{id}`
 
@@ -935,6 +1024,17 @@ returns `200` for a provider outcome; the result is in `status`:
 - `unauthorized` (provider 401/403) sets `autoPaused=1` with a pause reason.
 - Provider messages are scrubbed before reaching the client.
 
+### `GET /api/v1/diagnostics/export` (admin session only)
+
+Downloads a sanitized JSON troubleshooting bundle
+(`Content-Disposition: attachment; filename="mytoken-diagnostics-YYYYMMDD-HHMMSS.json"`,
+`Cache-Control: no-store`). Includes runtime flags, SQLite schema/WAL mode,
+today's cache-hit stats, masked/scrubbed account runtime states (including
+`healthStatus`, `autoPaused`, `pauseReason`, `cooldownUntil`, `lastError`),
+alert channel summaries (`id`, `type`, `name`, `enabled` only — never URLs,
+secrets or SMTP passwords), recent sync audit rows, and recent scrubbed alert
+history rows. All error/message text is passed through `mtcrypto.Scrub`.
+
 ## Backup import / export (admin session only)
 
 Compatible with the macOS `ConfigurationBackupV1` JSON produced by
@@ -954,7 +1054,9 @@ Validation:
 - `metadata` is filtered to the eight allowed keys; provider-specific metadata
   rules apply.
 - Settings enums (`appTheme` 7 IDs, `appearance`, `usageCardDensity`,
-  thresholds, display order, credential usage preferences) are validated.
+  `headerDecoration` including legacy `guilloche`/`aurora`/`facet`/`contour`
+  migrated to `paper`, thresholds, display order, credential usage preferences)
+  are validated.
 
 Dry run returns the preview without writing anything:
 
@@ -981,8 +1083,11 @@ With `dryRun=false` (default) the same preview is returned after applying:
 - `overwrite`: delete all existing credentials first, then insert the file.
 - Secrets are encrypted with AES-256-GCM; settings are mapped to the web UI
   (`ui.theme`, `ui.appearance`, `ui.density`), thresholds, display order and
-  per-credential usage preferences. The raw settings object is preserved for a
-  lossless export.
+  per-credential usage preferences. Legacy `refreshMinutes` sets imported
+  credentials' `refreshIntervalSec = refreshMinutes * 60` when omitted. The raw
+  settings object is preserved for a lossless export.
+- Every added or updated enabled credential is queued for immediate non-blocking
+  background sync (also triggered on `POST /api/v1/transfer/pull` confirmation).
 
 The two-step UI flow is: call with `dryRun=true`, show the preview, then call
 again without `dryRun`.
@@ -999,8 +1104,11 @@ Returns a downloadable `ConfigurationBackupV1` document
   is **not** importable.
 
 Exports are decodable by the macOS `ConfigurationBackupV1` decoder: ISO-8601
-`exportedAt`, complete settings (including `menuBarColorRules`, display order
-and credential usage preferences), UUID strings and the eight metadata keys.
+`exportedAt`, complete settings (including `menuBarColorRules`, `headerDecoration`
+normalized for legacy values, display order and credential usage preferences),
+uppercase canonical UUID strings (`credentials[].id`, `displayOrder.*`, and
+`credentialUsagePreferences` dictionary keys to match Swift's `UUID.uuidString`
+dictionary lookups) and the eight metadata keys.
 
 ## LAN transfer pull (`mytoken-transfer://v1`, admin session only)
 
@@ -1093,15 +1201,16 @@ Errors: `invalid_json` 400, `invalid_uri` 400, `public_address_rejected` 400,
 ## Static frontend
 
 Any path that is not `/api/*`, `/mcp` or `/metrics` is served from the embedded
-Vite build in `docker/backend/dist`; unknown extension-less paths fall back to
-`index.html` (SPA history mode). Missing assets return 404; unknown `/api/*`
-paths return a JSON 404. `GET /embed` and `GET /share/{token}` are rendered by
-the server from the same SPA shell with their own metadata.
+Vite build in `docker/backend/dist` with `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and
+a strict SPA `Content-Security-Policy` (`frame-ancestors 'none'`). Unknown
+extension-less paths fall back to `index.html` (SPA history mode). Missing
+assets return 404; unknown `/api/*` paths return a JSON 404. `GET /embed` and
+`GET /share/{token}` are rendered by the server from the same SPA shell with
+their own frame headers and injected metadata.
 
-## Not implemented yet
+## Runtime Status
 
-The Phase 3 surfaces above are implemented: alert channels, rules and history;
-share administration; the anonymous `/embed`, `/share/{token}` and `/badge/*`
-pages; and `POST /api/v1/transfer/pull`. Provider adapters and the real
-scheduler remain implemented behind the `model.Provider` /
-`scheduler.Scheduler` interfaces wired in `main`.
+The full Docker backend surface is implemented, tested, and wired behind
+`model.Provider`, `scheduler.Scheduler`, `netguard.Dialer`, and SQLite storage
+migrations (schema version `3`, including `alert_dedup`).

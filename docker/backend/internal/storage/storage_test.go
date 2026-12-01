@@ -70,6 +70,7 @@ func TestSchemaPragmasAndMigration(t *testing.T) {
 		"alert_channels",
 		"alert_rules",
 		"alert_history",
+		"alert_dedup",
 		"api_tokens",
 		"system_settings",
 		"share_links",
@@ -178,6 +179,48 @@ func TestCredentialCRUDAndUpsertConflict(t *testing.T) {
 	}
 	if remaining, _ := store.ListCredentials(ctx); len(remaining) != 0 {
 		t.Fatalf("credentials remain: %d", len(remaining))
+	}
+}
+
+func TestReorderCredentialsAtomicValidation(t *testing.T) {
+	ctx := context.Background()
+	store := newTestStore(t)
+
+	c1 := sampleCredential("c1", "First", "glm", 0)
+	c2 := sampleCredential("c2", "Second", "deepseek", 1)
+	c3 := sampleCredential("c3", "Third", "routin", 2)
+	for _, item := range []*model.Credential{&c1, &c2, &c3} {
+		if err := store.CreateCredential(ctx, item); err != nil {
+			t.Fatalf("CreateCredential(%s): %v", item.ID, err)
+		}
+	}
+
+	// Invalid permutations must reject without partial updates.
+	for _, bad := range [][]string{
+		{},
+		{"c1", "c2"},
+		{"c1", "c1", "c3"},
+		{"c1", "c2", "unknown"},
+		{"c1", "c2", "c3", "extra"},
+	} {
+		if _, err := store.ReorderCredentials(ctx, bad, 1_700_000_500); !errors.Is(err, ErrInvalidReorder) {
+			t.Fatalf("ReorderCredentials(%v) error = %v, want ErrInvalidReorder", bad, err)
+		}
+	}
+	listed, err := store.ListCredentials(ctx)
+	if err != nil || listed[0].ID != "c1" || listed[1].ID != "c2" || listed[2].ID != "c3" {
+		t.Fatalf("order mutated on failed reorder: %+v, err=%v", listed, err)
+	}
+
+	reordered, err := store.ReorderCredentials(ctx, []string{"c3", "c1", "c2"}, 1_700_000_600)
+	if err != nil {
+		t.Fatalf("ReorderCredentials: %v", err)
+	}
+	if len(reordered) != 3 || reordered[0].ID != "c3" || reordered[1].ID != "c1" || reordered[2].ID != "c2" {
+		t.Fatalf("unexpected reorder result: %+v", reordered)
+	}
+	if reordered[0].SortOrder != 0 || reordered[1].SortOrder != 1 || reordered[2].SortOrder != 2 {
+		t.Fatalf("sortOrder mismatch: %+v", reordered)
 	}
 }
 

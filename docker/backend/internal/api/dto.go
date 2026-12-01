@@ -15,6 +15,9 @@ type SummaryAccount struct {
 	ProviderID         string             `json:"providerId"`
 	CredentialKind     string             `json:"credentialKind"`
 	Enabled            bool               `json:"enabled"`
+	AutoPaused         bool               `json:"autoPaused"`
+	PauseReason        string             `json:"pauseReason"`
+	CooldownUntil      *int64             `json:"cooldownUntil"`
 	KeySuffix          string             `json:"keySuffix"`
 	HealthStatus       model.HealthStatus `json:"healthStatus"`
 	Kind               model.SnapshotKind `json:"kind"`
@@ -27,6 +30,26 @@ type SummaryAccount struct {
 	Metadata           map[string]string  `json:"metadata"`
 	RefreshIntervalSec int                `json:"refreshIntervalSec"`
 	Metrics            []SummaryMetric    `json:"metrics"`
+}
+
+// AccountEvent represents a recent sync anomaly or alert history item shown in
+// the account inspector timeline.
+type AccountEvent struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Severity  string `json:"severity"`
+	Status    string `json:"status"`
+	Title     string `json:"title"`
+	Detail    string `json:"detail"`
+	Timestamp int64  `json:"timestamp"`
+}
+
+// AccountDetailResponse extends SummaryAccount with trailing-24h availability
+// and recent status/alert events for GET /api/v1/accounts/{id}.
+type AccountDetailResponse struct {
+	SummaryAccount
+	Uptime24h    *float64       `json:"uptime24h"`
+	RecentEvents []AccountEvent `json:"recentEvents"`
 }
 
 // SummaryKPIs is the dashboard headline count.

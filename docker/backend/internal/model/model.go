@@ -16,12 +16,13 @@ const (
 	HealthCritical   HealthStatus = "critical"
 	HealthStale      HealthStatus = "stale"
 	HealthAuthFailed HealthStatus = "auth_failed"
+	HealthDisabled   HealthStatus = "disabled"
 )
 
 // Valid reports whether the status belongs to the normalized set.
 func (h HealthStatus) Valid() bool {
 	switch h {
-	case HealthNormal, HealthWarning, HealthCritical, HealthStale, HealthAuthFailed:
+	case HealthNormal, HealthWarning, HealthCritical, HealthStale, HealthAuthFailed, HealthDisabled:
 		return true
 	}
 	return false

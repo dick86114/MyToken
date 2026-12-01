@@ -313,7 +313,7 @@ func (s *Service) maintenanceLoop(ctx context.Context) {
 	case <-ctx.Done():
 		return
 	case <-catchUp.C:
-		s.runMaintenance(ctx, s.now())
+		s.runMaintenance(ctx, s.now().In(s.loc))
 	}
 
 	ticker := time.NewTicker(time.Minute)
@@ -323,25 +323,33 @@ func (s *Service) maintenanceLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			now := s.now()
-			// Any tick after 00:15 still counts, so a slow or paused ticker
-			// cannot skip the day entirely.
-			if now.Hour() != maintenanceAtHour || now.Minute() < maintenanceAtMinute {
-				continue
-			}
-			day := LocalDayStart(now.Unix(), s.loc)
 			s.mu.Lock()
-			alreadyRan := s.lastRunDay == day
+			day, ok := shouldRunMaintenance(s.now(), s.loc, s.lastRunDay)
 			s.mu.Unlock()
-			if alreadyRan {
+			if !ok {
 				continue
 			}
-			s.runMaintenance(ctx, now)
+			s.runMaintenance(ctx, s.now().In(s.loc))
 			s.mu.Lock()
 			s.lastRunDay = day
 			s.mu.Unlock()
 		}
 	}
+}
+
+func shouldRunMaintenance(now time.Time, loc *time.Location, lastRunDay int64) (int64, bool) {
+	if loc == nil {
+		loc = time.Local
+	}
+	localNow := now.In(loc)
+	if localNow.Hour() != maintenanceAtHour || localNow.Minute() < maintenanceAtMinute {
+		return 0, false
+	}
+	day := LocalDayStart(localNow.Unix(), loc)
+	if lastRunDay == day {
+		return 0, false
+	}
+	return day, true
 }
 
 func (s *Service) runMaintenance(ctx context.Context, now time.Time) {

@@ -99,6 +99,11 @@ func TestThousandReadCallsNeverReachUpstream(t *testing.T) {
 		}),
 		StartedAt: now,
 		Now:       func() time.Time { return now },
+		EmbedPolicy: &EmbedPolicy{
+			Enabled:          true,
+			ForceHideBalance: true,
+			FrameAncestors:   "'self'",
+		},
 	})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)

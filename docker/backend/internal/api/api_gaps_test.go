@@ -174,6 +174,12 @@ func TestSummaryExtendedAccountFieldsAndKPIs(t *testing.T) {
 	if volc.RefreshIntervalSec != 300 || disabledAccount.RefreshIntervalSec != 300 {
 		t.Fatalf("refresh intervals = %d/%d", volc.RefreshIntervalSec, disabledAccount.RefreshIntervalSec)
 	}
+	if disabledAccount.HealthStatus != model.HealthDisabled {
+		t.Fatalf("disabled account healthStatus = %q, want %q", disabledAccount.HealthStatus, model.HealthDisabled)
+	}
+	if summary.KPIs.Stale != 1 {
+		t.Fatalf("KPIs.Stale = %d, want 1 (only snapshotless active volc account; disabled excluded)", summary.KPIs.Stale)
+	}
 
 	wantNext := env.now.Unix() + 300
 	if summary.KPIs.NextRefreshAt == nil || *summary.KPIs.NextRefreshAt != wantNext {

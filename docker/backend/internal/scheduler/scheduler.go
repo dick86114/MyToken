@@ -6,6 +6,7 @@ package scheduler
 import (
 	"context"
 	"math"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,9 @@ type Scheduler interface {
 	Start(ctx context.Context) error
 	Stop(ctx context.Context) error
 	TriggerRefresh(ctx context.Context, request RefreshRequest) RefreshResult
+	// EnqueueImmediate queues non-blocking background fetches for newly added,
+	// re-enabled, or imported credentials without consuming manual cooldown.
+	EnqueueImmediate(ctx context.Context, credentialIDs ...string)
 	// SnapshotUpdated returns the SSE event stream. Callers must cancel the
 	// subscription when the client disconnects.
 	SnapshotUpdated() (<-chan Event, func())
@@ -56,10 +60,12 @@ type Singleflight interface {
 // NoopScheduler wires the refresh cooldown and SSE hub without ever touching an
 // upstream provider. It is what Phase 1 ships.
 type NoopScheduler struct {
-	hub      *Hub
-	cooldown *Cooldown
-	now      func() time.Time
-	running  atomic.Bool
+	hub       *Hub
+	cooldown  *Cooldown
+	now       func() time.Time
+	running   atomic.Bool
+	mu        sync.Mutex
+	immediate []string
 }
 
 // NewNoop builds the Phase 1 scheduler.
@@ -107,6 +113,27 @@ func (n *NoopScheduler) TriggerRefresh(ctx context.Context, request RefreshReque
 	}
 	n.hub.PublishSyncStatus(request.CredentialID, "accepted", "refresh_accepted")
 	return RefreshResult{Accepted: true, Reason: "accepted", CooldownRemainingSeconds: 0}
+}
+
+// EnqueueImmediate records requested IDs on NoopScheduler without contacting
+// any upstream provider.
+func (n *NoopScheduler) EnqueueImmediate(_ context.Context, credentialIDs ...string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, id := range credentialIDs {
+		if id != "" {
+			n.immediate = append(n.immediate, id)
+		}
+	}
+}
+
+// EnqueuedImmediate returns a copy of IDs queued via EnqueueImmediate.
+func (n *NoopScheduler) EnqueuedImmediate() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	copied := make([]string, len(n.immediate))
+	copy(copied, n.immediate)
+	return copied
 }
 
 // SnapshotUpdated subscribes to the SSE hub.

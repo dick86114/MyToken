@@ -51,6 +51,9 @@ func (s *Server) handleTransferPull(w http.ResponseWriter, r *http.Request) {
 		s.writeLANTransferError(w, err)
 		return
 	}
+	if s.scheduler != nil && len(result.ImportedIDs) > 0 {
+		s.scheduler.EnqueueImmediate(r.Context(), result.ImportedIDs...)
+	}
 	writeJSON(w, http.StatusOK, result)
 }
 

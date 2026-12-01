@@ -121,7 +121,8 @@ func (p *CommandCodeProvider) Fetch(ctx context.Context, credential model.Creden
 	if err := requireCredentialKind(credential, "commandCode", "bearerAPIKey"); err != nil {
 		return model.Snapshot{}, err
 	}
-	if _, err := providerMetadata(credential, p.dependencies.AllowPrivateUpstream); err != nil {
+	metadata, err := providerMetadata(credential, p.dependencies.AllowPrivateUpstream)
+	if err != nil {
 		return model.Snapshot{}, err
 	}
 
@@ -194,7 +195,6 @@ func (p *CommandCodeProvider) Fetch(ctx context.Context, credential model.Creden
 		totalPool = maxFloat(*plan.monthlyCredits, monthlyRemaining) + purchasedRemaining + freeRemaining
 	}
 	totalUsed := maxFloat(0, totalPool-totalRemaining)
-	health := healthForBalance(totalRemaining, nil, true)
 
 	progress := model.NormalizedUsageMetric{
 		ID:          "credit-progress",
@@ -214,6 +214,9 @@ func (p *CommandCodeProvider) Fetch(ctx context.Context, credential model.Creden
 		valueMetric("request-count", "累计请求", intPointerValue(summary.TotalCount), ""),
 	}
 	metrics = append(metrics, commandCodeWindowMetrics(creditsResponse.WindowLimits)...)
+
+	balanceHealth := healthForBalance(totalRemaining, metadata.BalanceWarningThreshold, true)
+	health := worseHealth(balanceHealth, healthFromMetrics(metrics))
 
 	snapshot := model.Snapshot{
 		Kind:          model.KindPeriodic,

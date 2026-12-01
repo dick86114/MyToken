@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -55,7 +56,7 @@ func (s *Service) Export(ctx context.Context, mode string) ([]byte, error) {
 		}
 		metadata := filterMetadataOnly(credential.Metadata)
 		exported = append(exported, exportCredential{
-			ID:             credential.ID,
+			ID:             exportUUID(credential.ID),
 			Name:           credential.Name,
 			Secret:         secret,
 			SortOrder:      index,
@@ -64,8 +65,9 @@ func (s *Service) Export(ctx context.Context, mode string) ([]byte, error) {
 			CredentialKind: credential.CredentialKind,
 			Metadata:       metadata,
 		})
-		ids[credential.ID] = true
-		orderedIDs = append(orderedIDs, credential.ID)
+		canonicalID := strings.ToLower(strings.TrimSpace(credential.ID))
+		ids[canonicalID] = true
+		orderedIDs = append(orderedIDs, canonicalID)
 	}
 
 	settings, err := s.buildExportSettings(ctx, ids, orderedIDs)
@@ -111,7 +113,7 @@ func (s *Service) buildExportSettings(ctx context.Context, ids map[string]bool, 
 	settings["appearance"] = appearance
 	settings["appTheme"] = theme
 	settings["ringStyle"] = pickString(settings["ringStyle"], "focus", "progress")
-	settings["headerDecoration"] = pickString(settings["headerDecoration"], "paper", "none", "metal", "glass", "liquidGlass", "crease")
+	settings["headerDecoration"] = pickString(normalizeHeaderDecorationAny(settings["headerDecoration"]), "paper", "none", "metal", "glass", "liquidGlass", "crease")
 	settings["progressStyle"] = pickString(settings["progressStyle"], "line", "segment")
 	settings["menuBarStyle"] = pickString(settings["menuBarStyle"], "percent", "aliasLogoProgress", "logoProgress", "aliasVerticalBar", "aliasPercent")
 	settings["notificationsEnabled"] = pickBool(settings["notificationsEnabled"], true)
@@ -184,21 +186,18 @@ func (s *Service) exportDisplayOrder(ctx context.Context, fallbackValue any, ids
 			_ = json.Unmarshal(raw, &order)
 		}
 	}
-	menuBar := filterIDs(order.MenuBarCredentialIDs, ids)
+	menuBar := filterLowercaseIDs(order.MenuBarCredentialIDs, ids)
 	if len(menuBar) > 5 {
 		menuBar = menuBar[:5]
 	}
-	popover := filterIDs(order.PopoverCredentialIDs, ids)
+	popover := filterLowercaseIDs(order.PopoverCredentialIDs, ids)
 	if len(popover) == 0 {
 		popover = append([]string{}, orderedIDs...)
 	}
-	if menuBar == nil {
-		menuBar = []string{}
-	}
-	if popover == nil {
-		popover = []string{}
-	}
-	return DisplayOrder{MenuBarCredentialIDs: menuBar, PopoverCredentialIDs: popover}, nil
+	return DisplayOrder{
+		MenuBarCredentialIDs: exportUUIDSlice(menuBar),
+		PopoverCredentialIDs: exportUUIDSlice(popover),
+	}, nil
 }
 
 func (s *Service) exportPreferences(ctx context.Context, fallbackValue any, ids map[string]bool) (map[string]any, error) {
@@ -214,16 +213,46 @@ func (s *Service) exportPreferences(ctx context.Context, fallbackValue any, ids 
 	valid, _ := filterValidPreferences(preferences)
 	result := make(map[string]any, len(valid))
 	for id, raw := range valid {
-		if !ids[id] {
+		if !ids[strings.ToLower(strings.TrimSpace(id))] {
 			continue
 		}
 		var value any
 		if err := json.Unmarshal(raw, &value); err != nil {
 			continue
 		}
-		result[id] = value
+		result[exportUUID(id)] = value
 	}
 	return result, nil
+}
+
+func exportUUID(id string) string {
+	return strings.ToUpper(strings.TrimSpace(id))
+}
+
+func exportUUIDSlice(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, exportUUID(id))
+	}
+	return out
+}
+
+func filterLowercaseIDs(ids []string, allowed map[string]bool) []string {
+	result := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		canonical := strings.ToLower(strings.TrimSpace(raw))
+		if allowed[canonical] {
+			result = append(result, canonical)
+		}
+	}
+	return result
+}
+
+func normalizeHeaderDecorationAny(value any) any {
+	if s, ok := value.(string); ok {
+		return normalizeHeaderDecoration(s)
+	}
+	return value
 }
 
 func pickString(value any, allowed ...string) string {

@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+
+	mtcrypto "github.com/mytoken/server/internal/crypto"
+	"github.com/mytoken/server/internal/storage"
 )
 
 func TestChannelConfigIsEncryptedAndRedacted(t *testing.T) {
@@ -235,5 +239,79 @@ func TestRuleUpdateReplacesFields(t *testing.T) {
 	}
 	if err := harness.engine.DeleteRule(context.Background(), rule.ID); err != ErrNotFound {
 		t.Fatalf("second delete = %v", err)
+	}
+}
+
+func TestChannelUpdatePreservesNestedHeadersRedactedValues(t *testing.T) {
+	harness := newAlertHarness(t, 0)
+	created, err := harness.engine.CreateChannel(context.Background(), ChannelInput{
+		Type: ChannelWebhook,
+		Name: "Headers Hook",
+		Config: map[string]any{
+			"url":    "https://hooks.example.com/notify",
+			"secret": "hook-secret",
+			"headers": map[string]any{
+				"Authorization": "Bearer real-token-999",
+				"X-Env":         "staging",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateChannel: %v", err)
+	}
+
+	// Browser submits back redacted "••••••" for Authorization alongside an updated header.
+	_, err = harness.engine.UpdateChannel(context.Background(), created.ID, ChannelInput{
+		Config: map[string]any{
+			"headers": map[string]any{
+				"Authorization": created.Config["headers"].(map[string]string)["Authorization"],
+				"X-Env":         "production",
+				"X-New":         "added",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("UpdateChannel: %v", err)
+	}
+
+	records, _ := harness.store.ListAlertChannels(context.Background())
+	decrypted, err := harness.engine.decryptConfig(records[0].EncryptedConfig)
+	if err != nil {
+		t.Fatalf("decryptConfig: %v", err)
+	}
+	headers, _ := normalizeHeaders(decrypted["headers"])
+	if headers["Authorization"] != "Bearer real-token-999" {
+		t.Fatalf("nested redacted header overwritten: %+v", headers)
+	}
+	if headers["X-Env"] != "production" || headers["X-New"] != "added" {
+		t.Fatalf("updated/added headers missing: %+v", headers)
+	}
+}
+
+func TestStrictSSRFBlocksLoopbackWebhookWhenAllowPrivateFalse(t *testing.T) {
+	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "ssrf.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	key := []byte("0123456789abcdef0123456789abcdef")
+	cipher, _ := mtcrypto.NewCipherWithInfo(key, mtcrypto.AlertConfigKeyInfo)
+	engine, err := New(Options{Store: store, Cipher: cipher, AllowPrivate: false})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	for _, target := range []string{
+		"http://127.0.0.1:8080/hook",
+		"http://10.0.0.1/hook",
+		"http://169.254.169.254/latest/meta-data",
+		"http://100.100.100.200/latest/meta-data",
+	} {
+		if _, err := engine.CreateChannel(context.Background(), ChannelInput{
+			Type:   ChannelWebhook,
+			Name:   "ssrf",
+			Config: map[string]any{"url": target},
+		}); err == nil {
+			t.Fatalf("expected strict SSRF rejection for %s", target)
+		}
 	}
 }

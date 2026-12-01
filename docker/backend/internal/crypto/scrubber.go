@@ -12,6 +12,13 @@ var scrubbers = []struct {
 	re          *regexp.Regexp
 	replacement string
 }{
+	// Bearer credentials in prose or unquoted headers must run before the
+	// generic Authorization key=value scrubber so opaque non-prefixed tokens
+	// (e.g. JWTs) are redacted rather than only the literal word "Bearer".
+	{
+		regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}`),
+		`$1 ` + redacted,
+	},
 	// Header / JSON / key=value forms. Values run to whitespace or a delimiter.
 	{
 		regexp.MustCompile(`(?i)\b(authorization|proxy-authorization|x-api-key|x-auth-token|secretaccesskey|secret_access_key|access_key_secret)\b(\s*[:=]\s*)("[^"]*"|[^\s,;}\r\n]+)`),
@@ -25,11 +32,6 @@ var scrubbers = []struct {
 	{
 		regexp.MustCompile(`(?i)([?&](?:access_token|token|api_key|apikey|key|secret|client_secret|signature|sig|password|passwd|code)=)([^&\s#]+)`),
 		`$1` + redacted,
-	},
-	// Bearer credentials in prose or headers.
-	{
-		regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}`),
-		`$1 ` + redacted,
 	},
 }
 
