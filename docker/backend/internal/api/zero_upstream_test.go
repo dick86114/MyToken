@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -93,7 +94,9 @@ func TestThousandReadCallsNeverReachUpstream(t *testing.T) {
 		Scheduler: engine,
 		Hub:       hub,
 		Transfer:  transfer.NewService(store, cipher),
-		Static:    web.New(nil),
+		Static: web.New(fstest.MapFS{
+			"index.html": &fstest.MapFile{Data: []byte("<html><head></head><body>my-token-app</body></html>")},
+		}),
 		StartedAt: now,
 		Now:       func() time.Time { return now },
 	})
@@ -187,6 +190,38 @@ func TestThousandReadCallsNeverReachUpstream(t *testing.T) {
 	}
 	if calls := provider.calls.Load(); calls != 0 {
 		t.Fatalf("upstream provider calls = %d after %d reads, want 0", calls, total)
+	}
+
+	// Anonymous embed/share/badge reads must also stay on the cache path.
+	shareRequest := httptest.NewRequest(http.MethodPost, "/api/v1/shares", strings.NewReader(
+		`{"theme":"fjord","mode":"dark","hideBalance":true,"credentialIds":["cred-zero"]}`))
+	shareRequest.Header.Set("Content-Type", "application/json")
+	shareRequest.AddCookie(cookie)
+	shareRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(shareRecorder, shareRequest)
+	if shareRecorder.Code != http.StatusCreated {
+		t.Fatalf("create share = %d, body = %s", shareRecorder.Code, shareRecorder.Body.String())
+	}
+	var shareResponse createShareResponse
+	if err := json.Unmarshal(shareRecorder.Body.Bytes(), &shareResponse); err != nil {
+		t.Fatalf("decode share: %v", err)
+	}
+	for index := 0; index < 25; index++ {
+		for _, path := range []string{
+			"/embed?hideBalance=true",
+			"/api/v1/embed/summary?hideBalance=true",
+			"/share/" + shareResponse.Token,
+			"/api/v1/share/" + shareResponse.Token + "/summary",
+			"/badge/cred-zero.svg?hideBalance=true",
+			"/badge/summary.svg",
+		} {
+			if recorder := call(http.MethodGet, path, nil, ""); recorder.Code != http.StatusOK {
+				t.Fatalf("anonymous read %s = %d, body = %s", path, recorder.Code, recorder.Body.String())
+			}
+		}
+	}
+	if calls := provider.calls.Load(); calls != 0 {
+		t.Fatalf("upstream provider calls = %d after anonymous reads, want 0", calls)
 	}
 
 	hits, err := store.CacheHitTotalsBySource(ctx, utcDayStart(now))

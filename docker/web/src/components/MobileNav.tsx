@@ -14,7 +14,7 @@ const ITEMS: MobileNavItem[] = [
   { label: '总览', shortLabel: '总览', icon: 'dashboard', route: 'dashboard' },
   { label: '趋势', shortLabel: '趋势', icon: 'trends', route: 'trends' },
   { label: 'MCP & API', shortLabel: 'MCP', icon: 'mcp', route: 'mcp' },
-  { label: '迁移', shortLabel: '迁移', icon: 'migration', route: 'migration' },
+  { label: '嵌入分享', shortLabel: '嵌入', icon: 'embed', route: 'embed' },
   { label: '设置', shortLabel: '设置', icon: 'settings', route: 'settings' },
 ]
 

@@ -33,6 +33,11 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (request.mode === 'navigate') {
+    // Embed and share documents carry per-request config (and a share token);
+    // never cache them as the app shell.
+    if (url.pathname === '/embed' || url.pathname.startsWith('/share/')) {
+      return
+    }
     event.respondWith(
       fetch(request)
         .then((response) => {

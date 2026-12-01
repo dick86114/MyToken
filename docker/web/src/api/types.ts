@@ -165,6 +165,45 @@ export interface AppSettings {
   density: CardDensity
 }
 
+export type EmbedMode = 'light' | 'dark' | 'auto'
+
+/** Normalized /embed query, shared by the preview page, the standalone board
+ * and the anonymous data request. */
+export interface EmbedOptions {
+  theme: ThemeId
+  mode: EmbedMode
+  density: CardDensity
+  cols: 1 | 2 | 3
+  transparent: boolean
+  hideBalance: boolean
+  ids: string[]
+}
+
+/** A read-only share link. The token ciphertext is only returned at creation. */
+export interface ShareLink {
+  id: string
+  theme: ThemeId
+  mode: EmbedMode
+  hideBalance: boolean
+  credentialIds: string[]
+  expiresAt: number | null
+  createdAt: number
+}
+
+export interface CreateShareInput {
+  theme: ThemeId
+  mode: EmbedMode
+  hideBalance: boolean
+  credentialIds: string[]
+  expiresInDays?: number
+}
+
+export interface CreateShareResult {
+  share: ShareLink
+  token: string
+  path: string
+}
+
 export type TrendRange = '24h' | '7d' | '30d' | '90d'
 
 export interface TrendPoint {

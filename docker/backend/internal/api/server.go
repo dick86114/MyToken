@@ -38,6 +38,9 @@ type Deps struct {
 	// for trusted internal networks. Both default to false.
 	MetricsEnabled bool
 	MetricsPublic  bool
+	// AnonymousRateLimit caps anonymous embed/share/badge requests per client
+	// (or share token) in a fixed 60s window. Zero selects the default.
+	AnonymousRateLimit int
 }
 
 // Server holds the dependency set and route handlers.
@@ -56,6 +59,14 @@ type Server struct {
 	metricsEnabled bool
 	metricsPublic  bool
 	mcpSessions    *mcpSessionStore
+	indexHTML      []byte
+	anonymous      *anonymousRateLimiter
+}
+
+// indexHTMLProvider lets the API reuse the built SPA shell for the injected
+// /embed and /share pages instead of maintaining a second template.
+type indexHTMLProvider interface {
+	IndexHTML() ([]byte, error)
 }
 
 type principalContextKey struct{}
@@ -102,7 +113,7 @@ func New(deps Deps) (*Server, error) {
 		}
 		deps.Analytics = service
 	}
-	return &Server{
+	server := &Server{
 		store:          deps.Store,
 		cipher:         deps.Cipher,
 		auth:           deps.Auth,
@@ -117,7 +128,14 @@ func New(deps Deps) (*Server, error) {
 		metricsEnabled: deps.MetricsEnabled,
 		metricsPublic:  deps.MetricsPublic,
 		mcpSessions:    newMCPSessionStore(),
-	}, nil
+		anonymous:      newAnonymousRateLimiter(deps.AnonymousRateLimit, deps.Now),
+	}
+	if provider, ok := deps.Static.(indexHTMLProvider); ok {
+		if index, err := provider.IndexHTML(); err == nil {
+			server.indexHTML = index
+		}
+	}
+	return server, nil
 }
 
 // Router builds the chi router.
@@ -127,6 +145,12 @@ func (s *Server) Router() http.Handler {
 
 	router.Get("/healthz", s.handleHealthz)
 	router.Get("/metrics", s.handleMetrics)
+
+	// Anonymous, cache-only public surfaces: chrome-less embed board, read-only
+	// share page and README badge. Each handler applies its own rate limit.
+	router.Get("/embed", s.handleEmbedPage)
+	router.Get("/share/{token}", s.handleSharePage)
+	router.Get("/badge/{name}", s.handleBadge)
 
 	router.Group(func(router chi.Router) {
 		router.Use(s.requireMCPToken)
@@ -143,6 +167,8 @@ func (s *Server) Router() http.Handler {
 	})
 
 	router.Route("/api/v1", func(router chi.Router) {
+		router.Get("/embed/summary", s.handleEmbedSummary)
+		router.Get("/share/{token}/summary", s.handleShareSummary)
 		router.Group(func(router chi.Router) {
 			router.Use(s.requireScope(ScopeRead))
 			router.Get("/summary", s.handleSummary)
@@ -171,6 +197,10 @@ func (s *Server) Router() http.Handler {
 			router.Get("/tokens", s.handleListTokens)
 			router.Post("/tokens", s.handleCreateToken)
 			router.Delete("/tokens/{id}", s.handleRevokeToken)
+			router.Get("/shares", s.handleListShares)
+			router.Post("/shares", s.handleCreateShare)
+			router.Put("/shares/{id}", s.handleUpdateShare)
+			router.Delete("/shares/{id}", s.handleRevokeShare)
 		})
 	})
 

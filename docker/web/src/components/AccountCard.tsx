@@ -127,6 +127,8 @@ export interface AccountCardProps {
   density: CardDensity
   selected?: boolean
   onSelect: (account: AccountSummary) => void
+  /** Embedded/share boards render a static card without hover or focus chrome. */
+  interactive?: boolean
 }
 
 export function AccountCard({
@@ -136,6 +138,7 @@ export function AccountCard({
   density,
   selected = false,
   onSelect,
+  interactive = true,
 }: AccountCardProps) {
   const compact = density === 'compact'
   const subtitle = accountSubtitle(account)
@@ -231,19 +234,18 @@ export function AccountCard({
       )
   }
 
-  return (
-    <button
-      type="button"
-      onClick={() => onSelect(account)}
-      aria-pressed={selected}
-      title={healthLabel(account.healthStatus)}
-      className="account-card glass-card-hover flex min-w-0 cursor-pointer flex-col justify-between rounded-2xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      style={{
-        background: palette.card,
-        borderColor: selected ? palette.accent : palette.border,
-        boxShadow: selected ? `0 0 0 1px ${palette.accent}` : 'none',
-      }}
-    >
+  const cardClass = `account-card flex min-w-0 flex-col justify-between rounded-2xl border p-3.5 text-left ${
+    interactive
+      ? 'glass-card-hover cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
+      : ''
+  }`
+  const cardStyle = {
+    background: palette.card,
+    borderColor: selected ? palette.accent : palette.border,
+    boxShadow: selected ? `0 0 0 1px ${palette.accent}` : 'none',
+  }
+  const content = (
+    <>
       <div className="min-w-0">
         <div className="mb-2.5 flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -284,6 +286,26 @@ export function AccountCard({
           ) : null}
         </div>
       ) : null}
+    </>
+  )
+
+  if (!interactive) {
+    return (
+      <div className={cardClass} style={cardStyle} title={healthLabel(account.healthStatus)}>
+        {content}
+      </div>
+    )
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(account)}
+      aria-pressed={selected}
+      title={healthLabel(account.healthStatus)}
+      className={cardClass}
+      style={cardStyle}
+    >
+      {content}
     </button>
   )
 }

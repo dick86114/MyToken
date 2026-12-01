@@ -7,8 +7,8 @@ seconds. Secrets are never returned in plaintext; only `keySuffix` and
 
 This document is the contract implemented by `docker/backend`. It covers the
 Phase 1 surface plus Phase 2 trends, API tokens/scopes, Prometheus `/metrics` and
-the MCP server at `/mcp`. Alerts history, shares and LAN transfer remain later
-phases.
+the MCP server at `/mcp`, and the Phase 3 anonymous embed/share/badge surfaces.
+Alerts history and LAN transfer remain later phases.
 
 ## Authentication
 
@@ -29,7 +29,7 @@ Two mechanisms exist:
 | `refresh` | `POST /api/v1/refresh` (and MCP `trigger_refresh` together with `mcp`) |
 | `mcp` | `POST/GET/DELETE /mcp` |
 | `metrics` | `GET /metrics` |
-| `embed` | Reserved for the Phase 3 `/embed` and `/share` routes |
+| `embed` | Reserved; `/embed`, `/share/{token}` and `/badge/{id}.svg` are anonymous per the spec |
 
 Admin endpoints (`/credentials`, `/settings`, `/backup/*`, `/tokens`) accept
 **only** the session cookie. A request without a token (or with an unknown,
@@ -53,13 +53,13 @@ Failed login lockout: 5 consecutive failures lock login for 5 minutes
 
 | Status | Codes |
 | --- | --- |
-| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `invalid_metric`, `invalid_token`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload` |
+| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `invalid_metric`, `invalid_token`, `invalid_share`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload` |
 | 401 | `unauthorized`, `invalid_credentials`, `invalid_token` |
 | 403 | `insufficient_scope`, `account_forbidden` |
 | 404 | `not_found`, `session_not_found` |
 | 409 | `setup_required`, `already_initialized` |
 | 413 | `backup_too_large` |
-| 429 | `locked` |
+| 429 | `locked`, `rate_limited` |
 | 500 | `internal_error`, `credential_error`, `session_error`, `login_failed` |
 
 Error messages never contain credential material; provider errors pass through
@@ -224,6 +224,119 @@ data: {"type":"alert_fired","data":{...},"at":...}
 
 `alert_fired` is reserved for the Phase 3 alert engine. `snapshot_updated` is
 emitted by successful connection tests (and later by the scheduler).
+
+## Embed, read-only shares and badges (anonymous)
+
+These routes never require a login, bearer token or cookie. Every read is served
+from the local SQLite cache; no handler can call a provider or the scheduler.
+Each route has an in-memory fixed-window rate limit of 120 requests per minute
+per key (client IP plus, for share routes, the hashed share token). Exceeding it
+returns `429 {"error":{"code":"rate_limited",...}}` with `Retry-After`.
+
+### `GET /embed`
+
+Returns the SPA shell with the normalized options injected as
+`window.__MYTOKEN_EMBED__.options`. The shell renders a chrome-less board (no
+sidebar, navigation or settings). Response headers:
+
+```
+Content-Security-Policy: frame-ancestors *
+X-Frame-Options: ALLOWALL
+Cache-Control: no-store
+```
+
+| Query | Values | Default |
+| --- | --- | --- |
+| `theme` | `default`, `amber`, `obsidian`, `fjord`, `celadon`, `sand`, `iris` | stored UI theme |
+| `mode` | `light`, `dark`, `auto` | stored appearance |
+| `density` | `compact`, `full` | stored density |
+| `cols` | `1`, `2`, `3` | `2` |
+| `transparent` | `true`, `false` | `false` |
+| `hideBalance` | `true`, `false` | `false` |
+| `ids` | comma-separated credential ids (max 100) | all accounts |
+
+Invalid values fall back silently. `hideBalance=true` removes every monetary
+metric, including the `value` metrics some providers use for balances, and
+suppresses provider status prose.
+
+### `GET /api/v1/embed/summary`
+
+Same query parameters as `/embed`. Returns the anonymous-safe summary:
+
+```json
+{
+  "generatedAt": 1796090000,
+  "hideBalance": true,
+  "accounts": [
+    {
+      "id": "uuid",
+      "name": "GLM 主号",
+      "providerId": "glm",
+      "kind": "periodic",
+      "healthStatus": "normal",
+      "planName": "Coding Plan",
+      "statusText": "",
+      "fetchedAt": 1796090000,
+      "enabled": true,
+      "metrics": [
+        {"id":"fiveHour","label":"5 小时","semantic":"usedQuota","usedPercent":32}
+      ]
+    }
+  ],
+  "kpis": {"total": 1, "enabled": 1, "warning": 0, "critical": 0, "stale": 0}
+}
+```
+
+The DTO never contains `keySuffix`, `metadata`, `baseURL`, `lastError`, secrets
+or aggregated balances. With `hideBalance=true` neither a `balanceValue` nor a
+monetary status string is present anywhere in the response.
+
+### `GET /share/{token}` and `GET /api/v1/share/{token}/summary`
+
+`/share/{token}` returns the same SPA shell with
+`window.__MYTOKEN_SHARE__ = {theme,mode,hideBalance}`; the page is read-only and
+has no admin navigation. `/api/v1/share/{token}/summary` returns the same public
+summary shape, filtered to the link's selected credentials and applying its
+stored `hideBalance`. Unknown, expired and revoked tokens all return an
+identical `404` (the HTML page and the JSON endpoint alike); revocation deletes
+the row, so the hash stops resolving. Share metadata (theme/mode/hideBalance/
+credential ids/expiry) always comes from the database, never from query
+parameters.
+
+### `GET /badge/{credentialId}.svg` and `GET /badge/summary.svg`
+
+A shields-style compact SVG (`Content-Type: image/svg+xml; charset=utf-8`,
+`Cache-Control: public, max-age=60`). A credential badge shows the provider
+name, its primary percentage or balance and the health colour; `summary`
+aggregates enabled accounts. `?hideBalance=true` replaces monetary values with
+`已隐藏` while percentages remain visible. The SVG contains no account name,
+key suffix or interface address.
+
+### Share link administration (admin session only)
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/v1/shares` | List links (no token or hash is returned) |
+| `POST` | `/api/v1/shares` | Create a link; returns the `ms_...` plaintext exactly once |
+| `PUT` | `/api/v1/shares/{id}` | Update theme/mode/hideBalance/credentialIds/expiry |
+| `DELETE` | `/api/v1/shares/{id}` | Revoke (delete) the link |
+
+Create/update body:
+
+```json
+{
+  "theme": "fjord",
+  "mode": "dark",
+  "hideBalance": true,
+  "credentialIds": ["uuid"],
+  "expiresInDays": 30
+}
+```
+
+`expiresInDays` is optional (`1..3650`); `expiresAt` (Unix seconds) is also
+accepted and takes precedence. Omit both for a link that never expires. Only
+`SHA-256(token)` is stored. The create response is
+`{"share":{...},"token":"ms_...","path":"/share/ms_..."}`.
 
 ## Trends
 

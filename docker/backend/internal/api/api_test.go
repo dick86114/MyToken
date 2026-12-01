@@ -54,7 +54,7 @@ func newTestEnvWithMetrics(t *testing.T, metricsEnabled, metricsPublic bool) *te
 	return newTestEnvWithOptions(t, metricsEnabled, metricsPublic)
 }
 
-func newTestEnvWithOptions(t *testing.T, metricsEnabled, metricsPublic bool) *testEnv {
+func newTestEnvWithOptions(t *testing.T, metricsEnabled, metricsPublic bool, configure ...func(*Deps)) *testEnv {
 	t.Helper()
 	ctx := context.Background()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "api-test.db"))
@@ -83,7 +83,7 @@ func newTestEnvWithOptions(t *testing.T, metricsEnabled, metricsPublic bool) *te
 	env.sched = scheduler.NewNoop(env.hub, 30*time.Second)
 	env.sched.SetClock(func() time.Time { return env.now })
 	env.transfer = transfer.NewService(store, cipher)
-	server, err := New(Deps{
+	deps := Deps{
 		Store:     store,
 		Cipher:    cipher,
 		Auth:      auth,
@@ -92,13 +92,17 @@ func newTestEnvWithOptions(t *testing.T, metricsEnabled, metricsPublic bool) *te
 		Hub:       env.hub,
 		Transfer:  env.transfer,
 		Static: web.New(fstest.MapFS{
-			"index.html": &fstest.MapFile{Data: []byte("<html>my-token-app</html>")},
+			"index.html": &fstest.MapFile{Data: []byte("<html><head><title>MyToken</title></head><body>my-token-app<div id=\"root\"></div></body></html>")},
 		}),
 		StartedAt:      env.now,
 		Now:            func() time.Time { return env.now },
 		MetricsEnabled: metricsEnabled,
 		MetricsPublic:  metricsPublic,
-	})
+	}
+	for _, apply := range configure {
+		apply(&deps)
+	}
+	server, err := New(deps)
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}

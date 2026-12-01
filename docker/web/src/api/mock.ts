@@ -7,10 +7,14 @@ import type {
   BackupImportResult,
   BackupMode,
   BackupPreview,
+  CreateShareInput,
+  CreateShareResult,
   CreateTokenInput,
   CreateTokenResult,
+  EmbedOptions,
   RefreshResponse,
   SessionInfo,
+  ShareLink,
   SummaryResponse,
   TrendCompareRow,
   TrendDailyBurn,
@@ -24,6 +28,7 @@ import type {
 } from './types'
 import { ApiError } from './errors'
 import { normalizeSettings } from './normalize'
+import { sanitizeSummaryForHideBalance } from './embed'
 import { isDensity, isAppearance, isThemeId } from '../theme/palettes'
 import { toMillis } from '../utils/time'
 
@@ -829,6 +834,67 @@ export async function mockCreateToken(input: CreateTokenInput): Promise<CreateTo
 export async function mockRevokeToken(id: string): Promise<void> {
   const token = mockTokenState.find((candidate) => candidate.id === id)
   if (token) token.revoked = true
+}
+
+interface MockShareRecord {
+  token: string
+  share: ShareLink
+}
+
+const mockShareState: MockShareRecord[] = []
+
+/** Filters the fixture board the same way the public endpoints do. */
+function applyPublicConfig(summary: SummaryResponse, ids: string[], hideBalance: boolean): SummaryResponse {
+  let result = summary
+  if (ids.length > 0) {
+    const allowed = new Set(ids)
+    const accounts = result.accounts.filter((account) => allowed.has(account.id))
+    result = {
+      ...result,
+      accounts,
+      kpis: { ...result.kpis, totalAccounts: accounts.length, enabledAccounts: accounts.length },
+    }
+  }
+  return hideBalance ? sanitizeSummaryForHideBalance(result) : result
+}
+
+export function mockEmbedSummary(options: EmbedOptions): SummaryResponse {
+  return applyPublicConfig(mockSummary(), options.ids, options.hideBalance)
+}
+
+export async function mockShares(): Promise<ShareLink[]> {
+  return mockShareState.map((record) => ({
+    ...record.share,
+    credentialIds: [...record.share.credentialIds],
+  }))
+}
+
+export async function mockCreateShare(input: CreateShareInput): Promise<CreateShareResult> {
+  const createdAt = Math.floor(now() / 1000)
+  const token = `ms_mock_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
+  const share: ShareLink = {
+    id: `mock-share-${createdAt}-${mockShareState.length}`,
+    theme: input.theme,
+    mode: input.mode,
+    hideBalance: input.hideBalance,
+    credentialIds: [...input.credentialIds],
+    expiresAt:
+      input.expiresInDays === undefined ? null : createdAt + input.expiresInDays * 86400,
+    createdAt,
+  }
+  mockShareState.unshift({ token, share })
+  return { share, token, path: `/share/${token}` }
+}
+
+export async function mockRevokeShare(id: string): Promise<void> {
+  const index = mockShareState.findIndex((record) => record.share.id === id)
+  if (index >= 0) mockShareState.splice(index, 1)
+}
+
+export function mockShareSummary(token: string): SummaryResponse {
+  const record = mockShareState.find((candidate) => candidate.token === token)
+  if (!record) throw new ApiError(404, 'not_found')
+  return applyPublicConfig(mockSummary(), record.share.credentialIds, record.share.hideBalance)
 }
 
 export function mockMcpToolText(tool: string): string {

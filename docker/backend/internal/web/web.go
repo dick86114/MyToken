@@ -3,6 +3,7 @@ package web
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"io/fs"
 	"mime"
@@ -19,6 +20,20 @@ type Handler struct {
 
 // New builds the static handler. fsys is normally fs.Sub(DistFS, "dist").
 func New(fsys fs.FS) *Handler { return &Handler{fsys: fsys} }
+
+// IndexHTML returns the built SPA shell. The API injects the embed/share
+// configuration into this document instead of keeping a second HTML template.
+func (h *Handler) IndexHTML() ([]byte, error) {
+	if h.fsys == nil {
+		return nil, errors.New("frontend filesystem is missing")
+	}
+	file, err := h.fsys.Open("index.html")
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(file)
+}
 
 // ServeHTTP serves an existing file, falls back to index.html for SPA routes,
 // and returns 404 for missing asset files and reserved API paths.

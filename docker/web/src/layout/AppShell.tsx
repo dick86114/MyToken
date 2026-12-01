@@ -4,6 +4,7 @@ import { StatusBar } from '../components/StatusBar'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import type { Route } from '../hooks/useHashRoute'
 import { DashboardPage } from '../pages/DashboardPage'
+import { EmbedPage } from '../pages/embed/EmbedPage'
 import { McpPage } from '../pages/mcp/McpPage'
 import { MigrationPage } from '../pages/MigrationPage'
 import { SettingsPage } from '../pages/SettingsPage'
@@ -30,6 +31,8 @@ export function AppShell({ route }: { route: Route }) {
               <TrendsPage />
             ) : route === 'mcp' ? (
               <McpPage />
+            ) : route === 'embed' ? (
+              <EmbedPage />
             ) : route === 'migration' ? (
               <MigrationPage />
             ) : route === 'settings' ? (
