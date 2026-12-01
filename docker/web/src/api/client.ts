@@ -1,5 +1,10 @@
 import type {
   AccountDetail,
+  AlertChannel,
+  AlertChannelInput,
+  AlertHistoryEntry,
+  AlertRule,
+  AlertRuleInput,
   ApiToken,
   AppSettings,
   BackupExportMode,
@@ -42,6 +47,16 @@ import {
   mockRevokeToken,
   mockTrends,
   mockTrendsCsv,
+  mockAlertChannels,
+  mockAlertHistory,
+  mockAlertRules,
+  mockCreateAlertChannel,
+  mockCreateAlertRule,
+  mockDeleteAlertChannel,
+  mockDeleteAlertRule,
+  mockTestAlertChannel,
+  mockUpdateAlertChannel,
+  mockUpdateAlertRule,
 } from './mock'
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
@@ -336,6 +351,75 @@ export const api = {
       return
     }
     await requestJson<unknown>('/api/v1/settings', { method: 'PUT', body: settings })
+  },
+
+  async listAlertChannels(): Promise<AlertChannel[]> {
+    if (MOCK_MODE) return mockAlertChannels()
+    const raw = await requestJson<{ channels?: AlertChannel[] }>('/api/v1/alerts/channels')
+    return Array.isArray(raw.channels) ? raw.channels : []
+  },
+
+  async createAlertChannel(input: AlertChannelInput): Promise<AlertChannel> {
+    if (MOCK_MODE) return mockCreateAlertChannel(input)
+    return requestJson<AlertChannel>('/api/v1/alerts/channels', { method: 'POST', body: input })
+  },
+
+  async updateAlertChannel(id: string, input: AlertChannelInput): Promise<AlertChannel> {
+    if (MOCK_MODE) return mockUpdateAlertChannel(id, input)
+    return requestJson<AlertChannel>(`/api/v1/alerts/channels/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: input,
+    })
+  },
+
+  async deleteAlertChannel(id: string): Promise<void> {
+    if (MOCK_MODE) return mockDeleteAlertChannel(id)
+    await requestJson<unknown>(`/api/v1/alerts/channels/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  },
+
+  async testAlertChannel(id: string): Promise<{ sent: boolean }> {
+    if (MOCK_MODE) return mockTestAlertChannel(id)
+    return requestJson<{ sent: boolean }>(
+      `/api/v1/alerts/channels/${encodeURIComponent(id)}/test`,
+      { method: 'POST' },
+    )
+  },
+
+  async listAlertRules(): Promise<AlertRule[]> {
+    if (MOCK_MODE) return mockAlertRules()
+    const raw = await requestJson<{ rules?: AlertRule[] }>('/api/v1/alerts/rules')
+    return Array.isArray(raw.rules) ? raw.rules : []
+  },
+
+  async createAlertRule(input: AlertRuleInput): Promise<AlertRule> {
+    if (MOCK_MODE) return mockCreateAlertRule(input)
+    return requestJson<AlertRule>('/api/v1/alerts/rules', { method: 'POST', body: input })
+  },
+
+  async updateAlertRule(id: string, input: AlertRuleInput): Promise<AlertRule> {
+    if (MOCK_MODE) return mockUpdateAlertRule(id, input)
+    return requestJson<AlertRule>(`/api/v1/alerts/rules/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: input,
+    })
+  },
+
+  async deleteAlertRule(id: string): Promise<void> {
+    if (MOCK_MODE) return mockDeleteAlertRule(id)
+    await requestJson<unknown>(`/api/v1/alerts/rules/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  },
+
+  async listAlertHistory(limit = 200): Promise<AlertHistoryEntry[]> {
+    if (MOCK_MODE) return mockAlertHistory()
+    const raw = await requestJson<{ history?: AlertHistoryEntry[]; alerts?: AlertHistoryEntry[] }>(
+      `/api/v1/alerts/history?limit=${limit}`,
+    )
+    const list = raw.history ?? raw.alerts
+    return Array.isArray(list) ? list : []
   },
 
   eventStreamUrl(): string {

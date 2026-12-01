@@ -895,3 +895,289 @@ export function mockMcpToolText(tool: string): string {
       })
   }
 }
+
+// --- Phase 3 alert fixtures -------------------------------------------------
+
+import type {
+  AlertChannel,
+  AlertChannelInput,
+  AlertHistoryEntry,
+  AlertRule,
+  AlertRuleInput,
+} from './types'
+
+let mockAlertChannelState: AlertChannel[] = [
+  {
+    id: 'mock-channel-feishu',
+    type: 'feishu',
+    name: '飞书 · 运维群',
+    enabled: true,
+    target: 'https://open.feishu.cn/…',
+    config: { webhookUrl: 'https://open.feishu.cn/…', secret: '••••••' },
+    createdAt: Math.floor(now() / 1000) - 86400 * 12,
+    updatedAt: Math.floor(now() / 1000) - 3600,
+  },
+  {
+    id: 'mock-channel-bark',
+    type: 'bark',
+    name: 'Bark · iPhone',
+    enabled: true,
+    target: 'https://api.day.app/…',
+    config: { url: 'https://api.day.app/…', level: 'timeSensitive' },
+    createdAt: Math.floor(now() / 1000) - 86400 * 9,
+    updatedAt: Math.floor(now() / 1000) - 7200,
+  },
+  {
+    id: 'mock-channel-telegram',
+    type: 'telegram',
+    name: 'Telegram · 值班',
+    enabled: true,
+    target: 'chat 88421031',
+    config: { botToken: '••••••', chatId: '88421031' },
+    createdAt: Math.floor(now() / 1000) - 86400 * 7,
+    updatedAt: Math.floor(now() / 1000) - 86400,
+  },
+  {
+    id: 'mock-channel-wecom',
+    type: 'wecom',
+    name: '企微 · 告警群',
+    enabled: false,
+    target: 'https://qyapi.weixin.qq.com/…',
+    config: { webhookUrl: 'https://qyapi.weixin.qq.com/…' },
+    createdAt: Math.floor(now() / 1000) - 86400 * 3,
+    updatedAt: Math.floor(now() / 1000) - 86400,
+  },
+]
+
+let mockAlertRuleState: AlertRule[] = [
+  {
+    id: 'mock-rule-quota',
+    credentialId: null,
+    ruleType: 'quota_percent',
+    threshold: { warning: 80, critical: 95, notifyRecovery: true },
+    cooldownSec: 1800,
+    quietHours: { enabled: true, start: '23:00', end: '08:00', allowCritical: true },
+    enabled: true,
+  },
+  {
+    id: 'mock-rule-balance',
+    credentialId: 'A1B2C3D4-2222-4000-8000-000000000002',
+    credentialName: 'DeepSeek 生产号',
+    ruleType: 'balance_below',
+    threshold: { minBalance: 10, currency: 'CNY', etaDays: 3 },
+    cooldownSec: 3600,
+    quietHours: { enabled: true, start: '23:00', end: '08:00', allowCritical: true },
+    enabled: true,
+  },
+  {
+    id: 'mock-rule-expiry',
+    credentialId: 'A1B2C3D4-3333-4000-8000-000000000003',
+    credentialName: '方舟 Coding Plan',
+    ruleType: 'plan_expiry',
+    threshold: { warningDays: 3, criticalHours: 24 },
+    cooldownSec: 3600,
+    quietHours: { enabled: true, start: '23:00', end: '08:00', allowCritical: true },
+    enabled: true,
+  },
+  {
+    id: 'mock-rule-auth',
+    credentialId: null,
+    ruleType: 'auth_failed',
+    threshold: {},
+    cooldownSec: 3600,
+    quietHours: { enabled: true, start: '23:00', end: '08:00', allowCritical: true },
+    enabled: true,
+  },
+  {
+    id: 'mock-rule-streak',
+    credentialId: null,
+    ruleType: 'rate_limit_streak',
+    threshold: { streak: 3 },
+    cooldownSec: 3600,
+    quietHours: { enabled: true, start: '23:00', end: '08:00', allowCritical: true },
+    enabled: false,
+  },
+]
+
+let mockAlertHistoryState: AlertHistoryEntry[] = [
+  {
+    id: 4,
+    ruleId: 'mock-rule-quota',
+    credentialId: 'A1B2C3D4-3333-4000-8000-000000000003',
+    credentialName: '方舟 Coding Plan',
+    ruleType: 'quota_percent',
+    metricId: 'fiveHour',
+    cycleKey: '1796100000',
+    severity: 'critical',
+    message: '5 小时 用量 96%（严重）',
+    channels: [
+      { id: 'mock-channel-feishu', name: '飞书 · 运维群', type: 'feishu', status: 'sent' },
+      { id: 'mock-channel-bark', name: 'Bark · iPhone', type: 'bark', status: 'sent' },
+    ],
+    status: 'sent',
+    firedAt: Math.floor(now() / 1000) - 25 * 60,
+  },
+  {
+    id: 3,
+    ruleId: 'mock-rule-quota',
+    credentialId: 'A1B2C3D4-3333-4000-8000-000000000003',
+    credentialName: '方舟 Coding Plan',
+    ruleType: 'quota_percent',
+    metricId: 'fiveHour',
+    cycleKey: '1796100000',
+    severity: 'warning',
+    message: '5 小时 用量 86%（警告）',
+    channels: [{ id: 'mock-channel-feishu', name: '飞书 · 运维群', type: 'feishu', status: 'sent' }],
+    status: 'sent',
+    firedAt: Math.floor(now() / 1000) - 70 * 60,
+  },
+  {
+    id: 2,
+    ruleId: 'mock-rule-balance',
+    credentialId: 'A1B2C3D4-2222-4000-8000-000000000002',
+    credentialName: 'DeepSeek 生产号',
+    ruleType: 'balance_below',
+    metricId: 'balance',
+    cycleKey: 'balance:2026-12-01',
+    severity: 'warning',
+    message: '余额 8.4 CNY 低于 10',
+    channels: [
+      { id: 'mock-channel-feishu', name: '飞书 · 运维群', type: 'feishu', status: 'sent' },
+      { id: 'mock-channel-wecom', name: '企微 · 告警群', type: 'wecom', status: 'failed', error: 'HTTP 502' },
+    ],
+    status: 'failed',
+    firedAt: Math.floor(now() / 1000) - 3 * 3600,
+  },
+  {
+    id: 1,
+    ruleId: 'mock-rule-quota',
+    credentialId: 'A1B2C3D4-1111-4000-8000-000000000001',
+    credentialName: 'GLM Coding 主号',
+    ruleType: 'quota_percent',
+    metricId: 'weekly',
+    cycleKey: '1795800000',
+    severity: 'warning',
+    message: '周额度 用量 82%（警告）',
+    channels: [{ type: 'policy', status: 'suppressed', error: 'quiet_hours' }],
+    status: 'suppressed',
+    firedAt: Math.floor(now() / 1000) - 5 * 3600,
+  },
+]
+
+function cloneAlertChannel(channel: AlertChannel): AlertChannel {
+  return { ...channel, config: { ...channel.config } }
+}
+
+function cloneAlertRule(rule: AlertRule): AlertRule {
+  return { ...rule, threshold: { ...rule.threshold }, quietHours: { ...rule.quietHours } }
+}
+
+function mockAlertTarget(channelType: string, config: Record<string, unknown>): string {
+  if (channelType === 'telegram') return `chat ${String(config.chatId ?? '')}`
+  if (channelType === 'smtp') return `${String(config.host ?? '')}:${String(config.port ?? 587)}`
+  const raw = String(config.webhookUrl ?? config.url ?? '')
+  try {
+    const parsed = new URL(raw)
+    return `${parsed.protocol}//${parsed.host}/…`
+  } catch {
+    return raw || '—'
+  }
+}
+
+export async function mockAlertChannels(): Promise<AlertChannel[]> {
+  return mockAlertChannelState.map(cloneAlertChannel)
+}
+
+export async function mockCreateAlertChannel(input: AlertChannelInput): Promise<AlertChannel> {
+  const createdAt = Math.floor(now() / 1000)
+  const channel: AlertChannel = {
+    id: `mock-channel-${createdAt}-${Math.random().toString(36).slice(2, 6)}`,
+    type: input.type,
+    name: input.name,
+    enabled: input.enabled,
+    target: mockAlertTarget(input.type, input.config),
+    config: { ...input.config },
+    createdAt,
+    updatedAt: createdAt,
+  }
+  mockAlertChannelState = [channel, ...mockAlertChannelState]
+  return cloneAlertChannel(channel)
+}
+
+export async function mockUpdateAlertChannel(
+  id: string,
+  input: Partial<AlertChannelInput>,
+): Promise<AlertChannel> {
+  const index = mockAlertChannelState.findIndex((channel) => channel.id === id)
+  if (index < 0) throw new ApiError(404, 'alert channel not found')
+  const current = mockAlertChannelState[index]
+  const updated: AlertChannel = {
+    ...current,
+    name: input.name ?? current.name,
+    enabled: input.enabled ?? current.enabled,
+    config: { ...current.config, ...(input.config ?? {}) },
+    updatedAt: Math.floor(now() / 1000),
+  }
+  updated.target = mockAlertTarget(updated.type, updated.config)
+  mockAlertChannelState[index] = updated
+  return cloneAlertChannel(updated)
+}
+
+export async function mockDeleteAlertChannel(id: string): Promise<void> {
+  mockAlertChannelState = mockAlertChannelState.filter((channel) => channel.id !== id)
+}
+
+export async function mockTestAlertChannel(id: string): Promise<{ sent: boolean }> {
+  if (!mockAlertChannelState.some((channel) => channel.id === id)) {
+    throw new ApiError(404, 'alert channel not found')
+  }
+  return { sent: true }
+}
+
+export async function mockAlertRules(): Promise<AlertRule[]> {
+  return mockAlertRuleState.map(cloneAlertRule)
+}
+
+export async function mockCreateAlertRule(input: AlertRuleInput): Promise<AlertRule> {
+  const rule: AlertRule = {
+    id: `mock-rule-${Math.floor(now() / 1000)}-${Math.random().toString(36).slice(2, 6)}`,
+    credentialId: input.credentialId,
+    credentialName: input.credentialId ? `账户 ${input.credentialId.slice(-4)}` : undefined,
+    ruleType: input.ruleType,
+    threshold: { ...input.threshold },
+    cooldownSec: input.cooldownSec,
+    quietHours: { ...input.quietHours },
+    enabled: input.enabled,
+  }
+  mockAlertRuleState = [rule, ...mockAlertRuleState]
+  return cloneAlertRule(rule)
+}
+
+export async function mockUpdateAlertRule(id: string, input: AlertRuleInput): Promise<AlertRule> {
+  const index = mockAlertRuleState.findIndex((rule) => rule.id === id)
+  if (index < 0) throw new ApiError(404, 'alert rule not found')
+  const current = mockAlertRuleState[index]
+  const updated: AlertRule = {
+    ...current,
+    credentialId: input.credentialId,
+    credentialName: input.credentialId ? current.credentialName : undefined,
+    ruleType: input.ruleType,
+    threshold: { ...input.threshold },
+    cooldownSec: input.cooldownSec,
+    quietHours: { ...input.quietHours },
+    enabled: input.enabled,
+  }
+  mockAlertRuleState[index] = updated
+  return cloneAlertRule(updated)
+}
+
+export async function mockDeleteAlertRule(id: string): Promise<void> {
+  mockAlertRuleState = mockAlertRuleState.filter((rule) => rule.id !== id)
+}
+
+export async function mockAlertHistory(): Promise<AlertHistoryEntry[]> {
+  return mockAlertHistoryState.map((entry) => ({
+    ...entry,
+    channels: entry.channels.map((channel) => ({ ...channel })),
+  }))
+}
