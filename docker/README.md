@@ -315,8 +315,9 @@ docker compose -f docker-compose.prod.yml up -d
   SHA-256，全局日志脱敏；
 - SQLite WAL + `busy_timeout=5000` + `foreign_keys=ON`，规范 §5.2 全部表与
   `schema_migrations`；
-- 管理员初始化/登录/退出/会话，bcrypt、5 次失败锁 5 分钟、HMAC Cookie
-  （HttpOnly + SameSite=Lax，改密后旧会话失效）；
+- 管理员初始化/登录/退出/会话与登录后修改密码（`POST /api/v1/auth/password`），
+  bcrypt、5 次失败锁 5 分钟、HMAC Cookie（HttpOnly + SameSite=Lax，改密后旧会话
+  失效、当前会话自动续签）；
 - `ConfigurationBackupV1` 导入预检（added/updated/conflicts）、merge/overwrite、
   7 套主题与密度/阈值/排序/单账户偏好映射、完整与脱敏导出；
 - 只读缓存 API：`/healthz`、`/api/v1/summary`、`/accounts`、`/accounts/:id`、

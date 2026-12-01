@@ -8,6 +8,12 @@ export function describeApiError(error: unknown): string {
     }
     if (code === 'empty_password' || code === 'password_required') return '请输入密码'
     if (code === 'password_too_short') return '密码至少 8 个字符'
+    if (code === 'weak_password') {
+      if (error.message.includes('different from the current')) return '新密码不能与当前密码相同'
+      if (error.message.includes('at least')) return '密码至少 8 个字符'
+      if (error.message.includes('at most')) return '密码最多 72 字节'
+      return '新密码不符合要求'
+    }
     if (code === 'password_mismatch') return '两次输入的密码不一致'
     if (code === 'setup_required') return '请先初始化管理密码'
     if (code === 'already_initialized') return '管理密码已初始化'

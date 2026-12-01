@@ -32,6 +32,12 @@ import { ApiError } from './errors'
 import { normalizeSettings } from './normalize'
 import { sanitizeSummaryForHideBalance } from './embed'
 import { isDensity, isAppearance, isThemeId } from '../theme/palettes'
+import {
+  MAX_PASSWORD_BYTES,
+  MIN_PASSWORD_CHARS,
+  passwordByteLength,
+  passwordCharLength,
+} from '../utils/password'
 import { toMillis } from '../utils/time'
 
 /**
@@ -273,6 +279,33 @@ export function mockSession(): SessionInfo {
 
 export function mockLogin(password: string): SessionInfo {
   if (!password.trim()) throw new ApiError(400, 'empty_password')
+  return { authenticated: true, initialized: true, mock: true }
+}
+
+// Demo mode has no fixture admin password, so the first change accepts any
+// non-empty current password. The new value is remembered afterwards, which
+// makes both success and wrong-current failures demonstrable.
+let mockAdminPassword: string | null = null
+
+export function mockChangePassword(currentPassword: string, newPassword: string): SessionInfo {
+  if (!currentPassword.trim()) {
+    throw new ApiError(401, 'invalid password', { code: 'invalid_credentials' })
+  }
+  if (mockAdminPassword !== null && currentPassword !== mockAdminPassword) {
+    throw new ApiError(401, 'invalid password', { code: 'invalid_credentials' })
+  }
+  if (passwordCharLength(newPassword) < MIN_PASSWORD_CHARS) {
+    throw new ApiError(400, 'password must be at least 8 characters', { code: 'weak_password' })
+  }
+  if (passwordByteLength(newPassword) > MAX_PASSWORD_BYTES) {
+    throw new ApiError(400, 'password must be at most 72 bytes', { code: 'weak_password' })
+  }
+  if (newPassword === currentPassword) {
+    throw new ApiError(400, 'new password must be different from the current password', {
+      code: 'weak_password',
+    })
+  }
+  mockAdminPassword = newPassword
   return { authenticated: true, initialized: true, mock: true }
 }
 

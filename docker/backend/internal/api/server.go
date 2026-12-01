@@ -196,6 +196,7 @@ func (s *Server) Router() http.Handler {
 		})
 		router.Group(func(router chi.Router) {
 			router.Use(s.requireAdmin)
+			router.Post("/auth/password", s.handleChangePassword)
 			router.Get("/credentials", s.handleListCredentials)
 			router.Post("/credentials", s.handleCreateCredential)
 			router.Get("/credentials/{id}", s.handleGetCredential)

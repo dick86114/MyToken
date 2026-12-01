@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
 import { ApiError } from '../api/errors'
 import { Segmented } from '../components/Segmented'
+import { PasswordSection } from './settings/PasswordSection'
 import { THEMES, THEME_IDS } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
@@ -172,6 +173,10 @@ export function SettingsPage() {
             {saveState === 'saving' ? '保存中' : '保存'}
           </button>
         </div>
+
+        <Section title="修改密码">
+          <PasswordSection />
+        </Section>
       </div>
     </div>
   )

@@ -17,7 +17,9 @@ Two mechanisms exist:
 1. **Admin session cookie** — obtained from `POST /api/auth/setup` or
    `POST /api/auth/login`. Cookie name `mytoken_session`, `HttpOnly`,
    `SameSite=Lax`, path `/`, lifetime 7 days. Its HMAC is derived from the
-   master key; changing the password invalidates all sessions.
+   master key. The password can be rotated from a signed-in session with
+   `POST /api/v1/auth/password`: every previously issued cookie stops working
+   and the response sets a fresh cookie so the current session stays signed in.
 2. **Bearer API token** — `Authorization: Bearer mt_...`, created in the admin
    UI or with `POST /api/v1/tokens`. Only the SHA-256 hash is stored; the
    plaintext is returned exactly once by the create response. Each token carries
@@ -31,7 +33,7 @@ Two mechanisms exist:
 | `metrics` | `GET /metrics` |
 | `embed` | Reserved; `/embed`, `/share/{token}` and `/badge/{id}.svg` are anonymous per the spec |
 
-Admin endpoints (`/credentials`, `/settings`, `/backup/*`, `/transfer/*`, `/tokens`) accept
+Admin endpoints (`/auth/password`, `/credentials`, `/settings`, `/backup/*`, `/transfer/*`, `/tokens`) accept
 **only** the session cookie. A request without a token (or with an unknown,
 revoked or expired token) is `401`; a valid token missing the required scope is
 `403 insufficient_scope`. Tokens restricted with `allowedCredentialIds` only see
@@ -53,7 +55,7 @@ Failed login lockout: 5 consecutive failures lock login for 5 minutes
 
 | Status | Codes |
 | --- | --- |
-| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `invalid_metric`, `invalid_token`, `invalid_share`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload` |
+| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `invalid_metric`, `invalid_token`, `invalid_share`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload`, `weak_password` |
 | 401 | `unauthorized`, `invalid_credentials`, `invalid_token` |
 | 403 | `insufficient_scope`, `account_forbidden` |
 | 404 | `not_found`, `session_not_found` |
@@ -106,6 +108,28 @@ and `Set-Cookie`. Errors: `409 setup_required`, `401 invalid_credentials`,
 ### `POST /api/auth/logout`
 
 Clears the cookie and returns `{"ok":true}`.
+
+### `POST /api/v1/auth/password` (admin session)
+
+Rotates the admin password. Requires a valid `mytoken_session` cookie — this
+route lives under `/api/v1` because it goes through the same admin-session
+middleware as the other management endpoints.
+
+Body:
+
+```json
+{"currentPassword":"old secret","newPassword":"new secret"}
+```
+
+`currentPassword` is verified with the login rules, including the 5-failure
+lockout. `newPassword` must be 8–72 bytes and different from the current
+password. On success every previously issued session cookie is invalidated,
+a fresh cookie is set for the caller, and the response matches login:
+`{"authenticated":true,"needsSetup":false}`.
+
+Errors: `401 invalid_credentials`, `400 weak_password`, `400 invalid_json`,
+`409 setup_required`, `429 locked` (with `Retry-After`), `401 unauthorized`
+when no session cookie is present.
 
 ## Read endpoints
 

@@ -46,6 +46,7 @@ import {
   mockBackupBlob,
   mockBackupDryRun,
   mockBackupImport,
+  mockChangePassword,
   mockLogin,
   mockRefresh,
   mockSaveSettings,
@@ -245,6 +246,23 @@ export const api = {
     const raw = await requestJson<unknown>('/api/auth/setup', {
       method: 'POST',
       body: { password },
+      skipUnauthorizedEvent: true,
+    })
+    const session = normalizeSession(raw)
+    return { ...session, authenticated: true }
+  },
+
+  /**
+   * Rotates the admin password from a signed-in session. The backend invalidates
+   * every other session and sets a fresh cookie for this one; success returns
+   * the same session shape as login. A wrong current password is a 401, but it
+   * must not sign the user out, so the global unauthorized event is skipped.
+   */
+  async changePassword(currentPassword: string, newPassword: string): Promise<SessionInfo> {
+    if (MOCK_MODE) return mockChangePassword(currentPassword, newPassword)
+    const raw = await requestJson<unknown>('/api/v1/auth/password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
       skipUnauthorizedEvent: true,
     })
     const session = normalizeSession(raw)
