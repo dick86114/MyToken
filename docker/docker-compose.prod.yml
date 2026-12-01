@@ -1,0 +1,39 @@
+# 生产服务器部署模板：拉取 Docker Hub 上已发布的镜像，不在服务器本地构建。
+# 用法见 README「服务器部署」：填写 .env 后执行
+#   docker compose -f docker-compose.prod.yml up -d
+services:
+  mytoken:
+    # 完整镜像名由 .env 的 MYTOKEN_IMAGE 指定，推荐固定版本号而非 latest：
+    #   MYTOKEN_IMAGE=<DOCKERHUB_USERNAME>/mytoken:<版本号>
+    image: ${MYTOKEN_IMAGE:-mytoken:latest}
+    container_name: mytoken
+    restart: unless-stopped
+    ports:
+      # 只绑定回环地址，由本机 Caddy/Nginx 反向代理对外提供 HTTPS。
+      - "127.0.0.1:8080:8080"
+    environment:
+      TZ: Asia/Shanghai
+      # 32-byte hex/base64 key. 留空则首次启动时生成 /data/master.key；
+      # 必须与 data/ 一起备份，丢失后已存凭证无法解密。
+      MYTOKEN_MASTER_KEY: "${MYTOKEN_MASTER_KEY}"
+      # 留空则使用首次访问的「初始化管理员密码」流程。
+      MYTOKEN_ADMIN_PASSWORD: "${MYTOKEN_ADMIN_PASSWORD:-}"
+      MYTOKEN_REFRESH_COOLDOWN_SEC: "30"
+      MYTOKEN_SYNC_WORKERS: "4"
+      # 云主机保持 false：拒绝 Adapter 访问 RFC1918 / Docker 内网与元数据地址。
+      MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "false"
+      MYTOKEN_DATA_DIR: "/data"
+      PORT: "8080"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      # distroless has no wget/curl; the binary probes /healthz itself.
+      test: ["CMD", "/mytoken-server", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

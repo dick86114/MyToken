@@ -3,7 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ghcr.io/dick86114/mytoken:latest
+    # 本地开发构建产物名；服务器部署请使用 docker-compose.prod.yml。
+    image: mytoken:dev
     container_name: mytoken
     restart: unless-stopped
     ports:

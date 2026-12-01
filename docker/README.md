@@ -18,7 +18,9 @@ MyToken 生态的 7×24 自托管服务端：单容器同时提供内嵌 Web 看
 ```text
 docker/
 ├── Dockerfile              # node 构建前端 → golang 构建二进制 → distroless 运行
-├── docker-compose.yml      # /data 卷、环境变量模板、健康检查
+├── docker-compose.yml      # 本地开发：构建镜像、/data 卷、健康检查
+├── docker-compose.prod.yml # 服务器部署：拉取 Docker Hub 镜像、仅绑定 127.0.0.1
+├── .env.example            # 本地开发环境变量模板
 ├── .dockerignore
 ├── backend/
 │   ├── go.mod              # module github.com/mytoken/server (Go 1.23)
@@ -186,6 +188,95 @@ docker pull <DOCKERHUB_USERNAME>/mytoken:latest
 
 > 由其他 workflow 使用 `GITHUB_TOKEN` 创建的 tag（例如现有 macOS 发布流程）不会
 > 再次触发本工作流；遇到这种情况请用 `workflow_dispatch` 手动发布。
+
+## 服务器部署
+
+面向 7×24 运行的 Linux 服务器：直接拉取 Docker Hub 上已发布的镜像，不在服务器
+本地构建。`docker-compose.prod.yml` 只把端口绑定到 `127.0.0.1:8080`，由本机
+反向代理（Caddy/Nginx）对外提供 HTTPS，不直接暴露公网。
+
+前置条件：
+
+- Docker 24+ 与 Compose v2（`docker compose version` 验证）；
+- 镜像仓库为 private 时先 `docker login`（Docker Hub 账号 + Access Token，需有
+  该仓库的读取权限）；
+- 反向代理已放行 80/443 端口。
+
+### 目录与 .env
+
+在服务器上准备部署目录，`docker-compose.prod.yml` 从仓库 `docker/` 复制：
+
+```text
+~/mytoken/
+├── docker-compose.prod.yml
+├── .env            # 权限建议 600，绝不提交到仓库
+└── data/           # 首次启动后自动生成（SQLite + master.key）
+```
+
+`.env` 示例（占位符替换为真实值，不要写进仓库、工单或聊天记录）：
+
+```bash
+# 完整镜像名：<DOCKERHUB_USERNAME>/mytoken:<版本号>
+# 推荐固定版本号，升级/回滚只需改这一行；latest 仅用于尝鲜。
+MYTOKEN_IMAGE=<DOCKERHUB_USERNAME>/mytoken:6.3.3
+
+# 32 字节主密钥，生成一次后保持不变；必须与 data/ 一起备份。
+# 生成命令：openssl rand -hex 32
+MYTOKEN_MASTER_KEY=<openssl rand -hex 32 的输出>
+
+# 管理员密码（至少 8 字符）。留空则使用首次访问的初始化流程。
+MYTOKEN_ADMIN_PASSWORD=<强口令>
+```
+
+### 启动
+
+```bash
+cd ~/mytoken
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml logs -f mytoken
+```
+
+首次访问 `http://127.0.0.1:8080`（或已配好的域名）完成初始化，并在导入页上传
+Mac 端导出的 `ConfigurationBackupV1` 备份。导入后调度器按各账户的
+`refreshIntervalSec` 开始采集，也可调用 `POST /api/v1/refresh` 立即触发。
+
+> 端口绑定在回环地址，无法直接用 `http://<公网IP>:8080` 访问。请先按下一节配置
+> 反向代理，或临时使用 SSH 隧道：`ssh -L 8080:127.0.0.1:8080 <server>`。
+
+### 反向代理与 HTTPS
+
+公网部署必须在前面放一层 HTTPS 反向代理。Caddy 示例（`/etc/caddy/Caddyfile`）：
+
+```caddyfile
+mytoken.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+重载 Caddy 后会自动申请并续期证书。云主机上 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM`
+保持 `false`（生产模板已固定），以拒绝 Adapter 访问内网与云元数据地址；只有
+上游 New API 等实例确实位于同一内网时，才在 `.env` 或 compose 中改为 `true`。
+
+### 升级与回滚
+
+修改 `.env` 中的 `MYTOKEN_IMAGE` 版本号，然后执行：
+
+```bash
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+```
+
+回滚同理：把版本号改回旧版本，再执行同样两条命令。SQLite 数据保存在
+`./data`，镜像替换不影响数据；重启期间看板会短暂不可用。
+
+### 备份
+
+`./data` 下的 SQLite（`mytoken.db` 及 `-wal`/`-shm`）与 `master.key` **必须
+一起备份**：凭证以 AES-256-GCM 密文存入数据库，丢失 `master.key`（或在 `.env`
+中更换了 `MYTOKEN_MASTER_KEY`）会导致已存密钥永久不可读。建议定期把二者放入
+同一个加密归档；在线备份可用 `sqlite3 mytoken.db ".backup backup.db"` 保证
+一致性。恢复时把 `data/` 与 `master.key` 一并放回原位置再启动容器。
 
 ## 已实现（后端）
 
