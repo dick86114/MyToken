@@ -52,6 +52,7 @@ struct PopoverMaterialFill: View {
     let family: AppThemeFamily
     let palette: AppThemePalette
     var glassBackdrop: PopoverGlassBackdrop = .none
+    var liquidGlassLightPoint: UnitPoint? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -75,6 +76,15 @@ struct PopoverMaterialFill: View {
                 dark: colorScheme == .dark,
                 backdrop: reduceTransparency ? .none : glassBackdrop,
                 reduceTransparency: reduceTransparency
+            )
+        case .liquidGlass:
+            PopoverLiquidGlassSurface(
+                palette: palette,
+                family: family,
+                dark: colorScheme == .dark,
+                backdrop: reduceTransparency ? .none : glassBackdrop,
+                reduceTransparency: reduceTransparency,
+                externalLightPoint: liquidGlassLightPoint
             )
         }
     }
@@ -529,6 +539,444 @@ private struct PopoverGlassRim: View {
                 ),
                 lineWidth: 2.4
             )
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 极透液态玻璃（方案 A：macOS 26/27 Clear）
+
+private struct PopoverLiquidGlassSurface: View {
+    let palette: AppThemePalette
+    let family: AppThemeFamily
+    let dark: Bool
+    let backdrop: PopoverGlassBackdrop
+    let reduceTransparency: Bool
+    var externalLightPoint: UnitPoint? = nil
+
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var context: PopoverGlassScreenContext?
+    @State private var desktopVisible = true
+    @State private var rendered: RenderedLiquidGlass?
+    @State private var pointerLightPoint = PopoverLiquidGlassRimOverlay.defaultLightPoint
+
+    private struct RenderedLiquidGlass {
+        let key: PopoverGlassWallpaperKey
+        let image: NSImage
+    }
+
+    private var activeLightPoint: UnitPoint {
+        if reduceMotion {
+            return PopoverLiquidGlassRimOverlay.defaultLightPoint
+        }
+        return externalLightPoint ?? pointerLightPoint
+    }
+
+    var body: some View {
+        let tintOpacity = PopoverLiquidGlassStyle.tintOpacity(dark: dark)
+        if reduceTransparency {
+            palette.wash.verticalGradient
+                .opacity(PopoverGlassStyle.reduceTransparencyOpacity)
+        } else if backdrop == .system {
+            GeometryReader { geometry in
+                systemLiquidGlass(size: geometry.size, tintOpacity: tintOpacity)
+            }
+        } else {
+            ZStack {
+                palette.wash.verticalGradient
+                    .opacity(tintOpacity)
+                PopoverLiquidGlassRimOverlay(dark: dark, lightPoint: activeLightPoint)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func systemLiquidGlass(size: CGSize, tintOpacity: Double) -> some View {
+        let scale = min(max(context?.backingScale ?? displayScale, 1), 2)
+        let key = context.map {
+            PopoverGlassWallpaperKey(
+                context: $0,
+                pointSize: size,
+                scale: scale,
+                family: family,
+                dark: dark
+            )
+        }
+        let cached = key.flatMap { PopoverLiquidGlassImageCache.shared.image(for: $0) }
+        let image = desktopVisible
+            ? (cached ?? (rendered?.key == key ? rendered?.image : nil))
+            : nil
+
+        ZStack {
+            if image == nil {
+                fallbackClearGlass(tintOpacity: tintOpacity)
+            }
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: size.width, height: size.height)
+            }
+            PopoverLiquidGlassRimOverlay(dark: dark, lightPoint: activeLightPoint)
+        }
+        .background {
+            PopoverGlassWindowProbe { newContext in
+                if newContext != context {
+                    context = newContext
+                }
+            }
+            if !reduceMotion, externalLightPoint == nil {
+                PopoverLiquidGlassPointerTracker(
+                    onMove: { point in
+                        pointerLightPoint = point
+                    },
+                    onExit: {
+                        withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
+                            pointerLightPoint = PopoverLiquidGlassRimOverlay.defaultLightPoint
+                        }
+                    }
+                )
+            }
+        }
+        .task(id: key) {
+            guard let key, let context, context.wallpaperURL != nil else { return }
+            guard PopoverGlassDesktopProbe.isDesktopVisible(behind: context.contentFrame) else {
+                desktopVisible = false
+                rendered = nil
+                return
+            }
+            desktopVisible = true
+            guard cached == nil else { return }
+            rendered = nil
+            let generated = await Task.detached(priority: .userInitiated) {
+                PopoverLiquidGlassWallpaperRenderer.makeImage(for: key, palette: palette)
+            }.value
+            guard let generated, !Task.isCancelled else { return }
+            let image = NSImage(cgImage: generated, size: size)
+            PopoverLiquidGlassImageCache.shared.store(image, for: key)
+            rendered = RenderedLiquidGlass(key: key, image: image)
+        }
+    }
+
+    @ViewBuilder
+    private func fallbackClearGlass(tintOpacity: Double) -> some View {
+        if #available(macOS 26.0, *) {
+            let baseColor = palette.wash.stops.first?.color ?? palette.solid
+            let tintColor = NSColor(
+                srgbRed: baseColor.red,
+                green: baseColor.green,
+                blue: baseColor.blue,
+                alpha: tintOpacity
+            )
+            PopoverNativeClearGlassBackground(tintColor: tintColor)
+        } else {
+            ZStack {
+                PopoverTransparentVisualEffectBackground()
+                palette.wash.verticalGradient
+                    .opacity(tintOpacity)
+            }
+        }
+    }
+}
+
+@available(macOS 26.0, *)
+private struct PopoverNativeClearGlassBackground: NSViewRepresentable {
+    let tintColor: NSColor
+
+    func makeNSView(context: Context) -> PopoverClearGlassHostView {
+        let view = PopoverClearGlassHostView()
+        view.style = .clear
+        view.tintColor = tintColor
+        view.cornerRadius = PopoverVisualPolicy.cornerRadius(for: .outer)
+        if #available(macOS 27.0, *) {
+            view.effectIsInteractive = true
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: PopoverClearGlassHostView, context: Context) {
+        nsView.style = .clear
+        nsView.tintColor = tintColor
+        nsView.cornerRadius = PopoverVisualPolicy.cornerRadius(for: .outer)
+        if #available(macOS 27.0, *) {
+            nsView.effectIsInteractive = true
+        }
+        nsView.applyClearStyleToPopoverFrame()
+    }
+
+    static func dismantleNSView(_ nsView: PopoverClearGlassHostView, coordinator: ()) {
+        nsView.restorePopoverFrameGlassStyle()
+    }
+}
+
+@available(macOS 26.0, *)
+private final class PopoverClearGlassHostView: NSGlassEffectView {
+    private struct SavedFrameGlassState {
+        let view: NSGlassEffectView
+        let style: NSGlassEffectView.Style
+        let tintColor: NSColor?
+        let isInteractive: Bool?
+    }
+
+    private var savedFrameStyles: [ObjectIdentifier: SavedFrameGlassState] = [:]
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            restorePopoverFrameGlassStyle()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyClearStyleToPopoverFrame()
+    }
+
+    func applyClearStyleToPopoverFrame() {
+        guard let frameRoot = window?.contentView?.superview else {
+            isHidden = false
+            return
+        }
+        let frameGlassViews = descendantGlassViews(in: frameRoot).filter { $0 !== self }
+        for glassView in frameGlassViews {
+            let key = ObjectIdentifier(glassView)
+            if savedFrameStyles[key] == nil {
+                let interactive: Bool?
+                if #available(macOS 27.0, *) {
+                    interactive = glassView.effectIsInteractive
+                } else {
+                    interactive = nil
+                }
+                savedFrameStyles[key] = SavedFrameGlassState(
+                    view: glassView,
+                    style: glassView.style,
+                    tintColor: glassView.tintColor,
+                    isInteractive: interactive
+                )
+            }
+            if glassView.style != .clear {
+                glassView.style = .clear
+            }
+            glassView.tintColor = tintColor
+            if #available(macOS 27.0, *) {
+                glassView.effectIsInteractive = true
+            }
+        }
+        // 外框已有 NSGlassEffectView 时隐藏宿主视图，避免弹窗内容与外框叠加两次系统模糊。
+        isHidden = !frameGlassViews.isEmpty
+    }
+
+    func restorePopoverFrameGlassStyle() {
+        for entry in savedFrameStyles.values {
+            entry.view.style = entry.style
+            entry.view.tintColor = entry.tintColor
+            if #available(macOS 27.0, *), let isInteractive = entry.isInteractive {
+                entry.view.effectIsInteractive = isInteractive
+            }
+        }
+        savedFrameStyles.removeAll()
+        isHidden = false
+    }
+
+    private func descendantGlassViews(in root: NSView) -> [NSGlassEffectView] {
+        var result: [NSGlassEffectView] = []
+        if let glass = root as? NSGlassEffectView {
+            result.append(glass)
+        }
+        for subview in root.subviews {
+            result.append(contentsOf: descendantGlassViews(in: subview))
+        }
+        return result
+    }
+}
+
+/// 零空闲功耗、零点击拦截的鼠标位置探针，用于驱动极透液态玻璃的边缘跟随光效。
+private struct PopoverLiquidGlassPointerTracker: NSViewRepresentable {
+    let onMove: (UnitPoint) -> Void
+    let onExit: () -> Void
+
+    func makeNSView(context: Context) -> PopoverLiquidGlassPointerTrackerView {
+        let view = PopoverLiquidGlassPointerTrackerView()
+        view.onMove = onMove
+        view.onExit = onExit
+        return view
+    }
+
+    func updateNSView(_ nsView: PopoverLiquidGlassPointerTrackerView, context: Context) {
+        nsView.onMove = onMove
+        nsView.onExit = onExit
+        nsView.installMonitorIfNeeded()
+    }
+
+    static func dismantleNSView(_ nsView: PopoverLiquidGlassPointerTrackerView, coordinator: ()) {
+        nsView.stop()
+    }
+}
+
+private final class PopoverLiquidGlassPointerTrackerView: NSView {
+    var onMove: ((UnitPoint) -> Void)?
+    var onExit: (() -> Void)?
+    nonisolated(unsafe) private var eventMonitor: Any?
+    private var trackingArea: NSTrackingArea?
+
+    deinit {
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+        }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            removeMonitor()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        installMonitorIfNeeded()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onExit?()
+    }
+
+    func installMonitorIfNeeded() {
+        guard window != nil, eventMonitor == nil else { return }
+        eventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDragged]
+        ) { [weak self] event in
+            self?.handlePointerEvent(event)
+            return event
+        }
+    }
+
+    func stop() {
+        removeMonitor()
+        onMove = nil
+        onExit = nil
+    }
+
+    private func removeMonitor() {
+        if let eventMonitor {
+            NSEvent.removeMonitor(eventMonitor)
+            self.eventMonitor = nil
+        }
+    }
+
+    private func handlePointerEvent(_ event: NSEvent) {
+        guard let window, event.window === window else { return }
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        let localPoint = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(localPoint) else { return }
+        let unitX = min(max(localPoint.x / bounds.width, 0), 1)
+        // AppKit 默认左下为原点，SwiftUI UnitPoint 左上为原点。
+        let unitY = min(max(1 - localPoint.y / bounds.height, 0), 1)
+        onMove?(UnitPoint(x: unitX, y: unitY))
+    }
+}
+
+/// 方案 A 的动态液态镜面高光：随鼠标移动的表面微光、双向液态边缘高光与内侧折射辉光。
+struct PopoverLiquidGlassRimOverlay: View {
+    static let defaultLightPoint = UnitPoint(x: 0.22, y: 0.14)
+
+    let dark: Bool
+    var cornerRadius: CGFloat = PopoverVisualPolicy.cornerRadius(for: .outer)
+    var lightPoint: UnitPoint = PopoverLiquidGlassRimOverlay.defaultLightPoint
+
+    var body: some View {
+        GeometryReader { geometry in
+            let radius = min(
+                cornerRadius,
+                min(geometry.size.width, geometry.size.height) / 2
+            )
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            let maxDimension = max(1, max(geometry.size.width, geometry.size.height))
+            let oppositePoint = UnitPoint(x: 1 - lightPoint.x, y: 1 - lightPoint.y)
+
+            ZStack {
+                shape.fill(
+                    RadialGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(dark ? 0.09 : 0.15), location: 0),
+                            .init(color: .clear, location: 1)
+                        ],
+                        center: lightPoint,
+                        startRadius: 0,
+                        endRadius: maxDimension * 0.62
+                    )
+                )
+
+                shape.strokeBorder(
+                    Color.white.opacity(dark ? 0.22 : 0.44),
+                    lineWidth: 1
+                )
+
+                shape.strokeBorder(
+                    RadialGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(dark ? 0.86 : 1.0), location: 0),
+                            .init(color: Color.white.opacity(dark ? 0.30 : 0.56), location: 0.48),
+                            .init(color: .clear, location: 1)
+                        ],
+                        center: lightPoint,
+                        startRadius: 0,
+                        endRadius: maxDimension * 0.48
+                    ),
+                    lineWidth: 2.0
+                )
+
+                shape.strokeBorder(
+                    RadialGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(dark ? 0.32 : 0.54), location: 0),
+                            .init(color: .clear, location: 1)
+                        ],
+                        center: oppositePoint,
+                        startRadius: 0,
+                        endRadius: maxDimension * 0.34
+                    ),
+                    lineWidth: 1.4
+                )
+
+                RoundedRectangle(cornerRadius: max(0, radius - 2.5), style: .continuous)
+                    .strokeBorder(
+                        RadialGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(dark ? 0.30 : 0.52), location: 0),
+                                .init(color: Color.white.opacity(dark ? 0.08 : 0.16), location: 0.55),
+                                .init(color: .clear, location: 1)
+                            ],
+                            center: lightPoint,
+                            startRadius: 0,
+                            endRadius: maxDimension * 0.52
+                        ),
+                        lineWidth: 3.6
+                    )
+                    .padding(2.5)
+                    .blur(radius: 1.3)
+                    .clipShape(shape)
+            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

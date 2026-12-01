@@ -251,6 +251,8 @@ private struct ThemeMaterialThumbnail: View {
                 ZStack(alignment: .top) {
                     if decoration == .glass {
                         glassBackdrop
+                    } else if decoration == .liquidGlass {
+                        liquidGlassBackdrop
                     }
 
                     PopoverMaterialFill(
@@ -290,7 +292,7 @@ private struct ThemeMaterialThumbnail: View {
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
-    /// 缩略图里没有真实桌面，给玻璃一张中性蓝色底板示意壁纸透出。
+    /// 缩略图里没有真实桌面，给毛玻璃一张中性蓝色底板示意壁纸透出。
     private var glassBackdrop: some View {
         LinearGradient(
             colors: colorScheme == .dark
@@ -307,8 +309,72 @@ private struct ThemeMaterialThumbnail: View {
         )
     }
 
+    /// 极透液态玻璃缩略图底板：高对比彩带直接透出，与毛玻璃明确拉开层次。
+    private var liquidGlassBackdrop: some View {
+        let dark = colorScheme == .dark
+        return ZStack {
+            LinearGradient(
+                colors: dark
+                    ? [
+                        Color(red: 0.08, green: 0.16, blue: 0.34),
+                        Color(red: 0.26, green: 0.14, blue: 0.38),
+                        Color(red: 0.08, green: 0.30, blue: 0.36)
+                    ]
+                    : [
+                        Color(red: 0.22, green: 0.74, blue: 0.97),
+                        Color(red: 0.96, green: 0.45, blue: 0.71),
+                        Color(red: 0.99, green: 0.88, blue: 0.28)
+                    ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Canvas { context, size in
+                let stripeColors: [Color] = dark
+                    ? [
+                        Color(red: 0.22, green: 0.74, blue: 0.97).opacity(0.62),
+                        Color(red: 0.96, green: 0.45, blue: 0.71).opacity(0.54),
+                        Color(red: 0.20, green: 0.83, blue: 0.60).opacity(0.52)
+                    ]
+                    : [
+                        Color(red: 0.22, green: 0.74, blue: 0.97).opacity(0.88),
+                        Color(red: 0.96, green: 0.45, blue: 0.71).opacity(0.82),
+                        Color(red: 0.99, green: 0.88, blue: 0.28).opacity(0.86)
+                    ]
+                let step: CGFloat = 12
+                let span = size.width + size.height
+                var x: CGFloat = -size.height
+                var index = 0
+                while x < span {
+                    var path = Path()
+                    path.move(to: CGPoint(x: x, y: size.height))
+                    path.addLine(to: CGPoint(x: x + size.height, y: 0))
+                    path.addLine(to: CGPoint(x: x + size.height + 6, y: 0))
+                    path.addLine(to: CGPoint(x: x + 6, y: size.height))
+                    path.closeSubpath()
+                    context.fill(path, with: .color(stripeColors[index % stripeColors.count]))
+                    x += step
+                    index += 1
+                }
+            }
+        }
+    }
+
     private func miniPopover(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let dark = colorScheme == .dark
+        let isLiquidGlass = decoration == .liquidGlass
+        let cardFill = isLiquidGlass
+            ? (dark ? Color(red: 0.07, green: 0.09, blue: 0.13) : Color.white)
+                .opacity(dark ? 0.34 : 0.38)
+            : CompactPopoverPalette.surface(.card, colorScheme)
+        let cardStroke = isLiquidGlass
+            ? Color.white.opacity(dark ? 0.36 : 0.85)
+            : CompactPopoverPalette.cardStroke(colorScheme)
+        let pillFill = isLiquidGlass
+            ? Color.white.opacity(dark ? 0.35 : 0.65)
+            : palette.pill.color
+
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 2.5) {
                 Circle()
                     .fill(accent)
@@ -318,7 +384,7 @@ private struct ThemeMaterialThumbnail: View {
                     .foregroundStyle(palette.ink.color)
                 Spacer(minLength: 0)
                 Capsule()
-                    .fill(palette.pill.color)
+                    .fill(pillFill)
                     .frame(width: 12, height: 4)
             }
             .padding(.horizontal, 4)
@@ -327,13 +393,10 @@ private struct ThemeMaterialThumbnail: View {
             Spacer(minLength: 0)
 
             RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                .fill(CompactPopoverPalette.surface(.card, colorScheme))
+                .fill(cardFill)
                 .overlay {
                     RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                        .strokeBorder(
-                            CompactPopoverPalette.cardStroke(colorScheme),
-                            lineWidth: 0.8
-                        )
+                        .strokeBorder(cardStroke, lineWidth: 0.8)
                 }
                 .frame(height: 14)
                 .padding(.horizontal, 4)

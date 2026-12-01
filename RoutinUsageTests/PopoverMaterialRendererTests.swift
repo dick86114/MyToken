@@ -85,6 +85,14 @@ final class PopoverMaterialRendererTests: XCTestCase {
                 scale: 2
             )
         )
+        XCTAssertNil(
+            PopoverMaterialRenderer.image(
+                material: .liquidGlass,
+                palette: palette,
+                pointSize: size,
+                scale: 2
+            )
+        )
 
         for material in [AppDecoration.paper, .metal, .crease] {
             let image = try XCTUnwrap(
@@ -295,6 +303,41 @@ final class PopoverMaterialRendererTests: XCTestCase {
     }
 
     @MainActor
+    func test极透液态玻璃底图从壁纸生成并输出设备像素尺寸() throws {
+        let wallpaperURL = try makeWallpaperFile(width: 320, height: 200)
+        defer { try? FileManager.default.removeItem(at: wallpaperURL) }
+
+        let context = PopoverGlassScreenContext(
+            screenFrame: CGRect(x: 0, y: 0, width: 1600, height: 1000),
+            contentFrame: CGRect(x: 1100, y: 700, width: 400, height: 200),
+            backingScale: 2,
+            wallpaperURL: wallpaperURL,
+            wallpaperModified: 0
+        )
+        let key = PopoverGlassWallpaperKey(
+            context: context,
+            pointSize: CGSize(width: 400, height: 200),
+            scale: 2,
+            family: .fjord,
+            dark: false
+        )
+        let image = try XCTUnwrap(
+            PopoverLiquidGlassWallpaperRenderer.makeImage(
+                for: key,
+                palette: AppThemeFamily.fjord.palette(dark: false)
+            )
+        )
+
+        XCTAssertEqual(image.width, 800)
+        XCTAssertEqual(image.height, 400)
+
+        let cache = PopoverLiquidGlassImageCache.shared
+        XCTAssertNil(cache.image(for: key))
+        cache.store(NSImage(cgImage: image, size: NSSize(width: 400, height: 200)), for: key)
+        XCTAssertNotNil(cache.image(for: key))
+    }
+
+    @MainActor
     func test玻璃底图缓存按壁纸与弹窗frame区分() {
         let cache = PopoverGlassImageCache.shared
         let wallpaper = URL(fileURLWithPath: "/tmp/mytoken-glass-cache-test.png")
@@ -406,6 +449,33 @@ final class PopoverMaterialRendererTests: XCTestCase {
             0.9
         )
         XCTAssertEqual(PopoverGlassStyle.cornerRadius, 17)
+    }
+
+    func test极透液态玻璃样式与折射参数() {
+        XCTAssertEqual(PopoverLiquidGlassStyle.cornerRadius, 20)
+        XCTAssertEqual(PopoverLiquidGlassStyle.cardCornerRadius, 15)
+        XCTAssertEqual(PopoverLiquidGlassStyle.edgeWidth, 26)
+        XCTAssertEqual(PopoverLiquidGlassStyle.blurRadiusPoints, 2.0, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.refractionPixels, 28, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.chromaticDispersion, 0.30, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.tintOpacity(dark: false), 0.08, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.tintOpacity(dark: true), 0.13, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.cardOpacity(dark: false), 0.54, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.cardOpacity(dark: true), 0.48, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.metricTileOpacity(dark: false), 0.52, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.metricTileOpacity(dark: true), 0.48, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.pillOpacity(dark: false), 0.36, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.pillOpacity(dark: true), 0.14, accuracy: 0.0001)
+        XCTAssertEqual(PopoverLiquidGlassStyle.refractionOffset(rim: 0, scale: 2), 0)
+        XCTAssertEqual(
+            PopoverLiquidGlassStyle.refractionOffset(rim: 1, scale: 2),
+            56,
+            accuracy: 0.0001
+        )
+        XCTAssertLessThan(
+            PopoverLiquidGlassStyle.refractionOffset(rim: 0.5, scale: 2),
+            PopoverLiquidGlassStyle.refractionOffset(rim: 1, scale: 2)
+        )
     }
 
     @MainActor

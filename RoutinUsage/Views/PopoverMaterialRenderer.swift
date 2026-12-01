@@ -127,7 +127,7 @@ enum PopoverMaterialRenderer {
                             foldLight += (lit - 0.82 * shadow) * taper * taper * fold.weight
                         }
                         shade = foldLight * 24 + sample(broad, x: x, y: y) * 4 + grit * 2.8
-                    case .none, .glass:
+                    case .none, .glass, .liquidGlass:
                         shade = 0
                     }
 
@@ -406,4 +406,35 @@ enum PopoverGlassStyle {
 
     /// 系统「降低透明度」时玻璃退回近乎纯色的 wash。
     static let reduceTransparencyOpacity: Double = 0.985
+}
+
+/// 极透液态玻璃（方案 C：极透外壳 + 轻透浮卡）光学参数。
+enum PopoverLiquidGlassStyle {
+    static let cornerRadius: CGFloat = 20
+    static let cardCornerRadius: CGFloat = 15
+    static let edgeWidth: CGFloat = 26
+    static let blurRadiusPoints: CGFloat = 2.0
+    static let refractionPixels: Double = 28
+    static let chromaticDispersion: Double = 0.30
+
+    static func tintOpacity(dark: Bool) -> Double {
+        dark ? 0.13 : 0.08
+    }
+
+    static func cardOpacity(dark: Bool) -> Double {
+        dark ? 0.48 : 0.54
+    }
+
+    static func metricTileOpacity(dark: Bool) -> Double {
+        dark ? 0.48 : 0.52
+    }
+
+    static func pillOpacity(dark: Bool) -> Double {
+        dark ? 0.14 : 0.36
+    }
+
+    static func refractionOffset(rim: Double, scale: CGFloat) -> Double {
+        let clamped = min(max(rim, 0), 1)
+        return refractionPixels * Double(scale) * pow(clamped, 1.95)
+    }
 }

@@ -48,6 +48,12 @@ struct ProviderFilterMenu: View {
     @State private var isHovered = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appThemeFamily) private var themeFamily
+    @Environment(\.appDecoration) private var appDecoration
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var usesLiquidGlass: Bool {
+        appDecoration == .liquidGlass && !reduceTransparency
+    }
 
     private var selectedTitle: String {
         if let selection {
@@ -104,15 +110,38 @@ struct ProviderFilterMenu: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button), style: .continuous)
-                .strokeBorder(band.stroke, lineWidth: 1)
+                .strokeBorder(
+                    usesLiquidGlass
+                        ? Color.white.opacity(colorScheme == .dark ? 0.32 : 0.78)
+                        : band.stroke,
+                    lineWidth: 1
+                )
                 .allowsHitTesting(false)
         }
         .onHover { isHovered = $0 }
     }
 
+    @ViewBuilder
     private func chipBackground(band: PopoverBandStyle) -> some View {
-        RoundedRectangle(cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button), style: .continuous)
-            .fill(isHovered ? band.ink.opacity(0.14) : band.pill)
+        let shape = RoundedRectangle(cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button), style: .continuous)
+        if usesLiquidGlass {
+            let dark = colorScheme == .dark
+            let baseAlpha = PopoverLiquidGlassStyle.pillOpacity(dark: dark)
+            let tintOpacity = isHovered ? baseAlpha + 0.10 : baseAlpha
+            let tint = Color.white.opacity(tintOpacity)
+            if #available(macOS 26.0, *) {
+                shape
+                    .fill(Color.clear)
+                    .glassEffect(.clear.tint(tint).interactive(), in: shape)
+            } else {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(tint)
+                }
+            }
+        } else {
+            shape.fill(isHovered ? band.ink.opacity(0.14) : band.pill)
+        }
     }
 }
 

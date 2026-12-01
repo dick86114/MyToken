@@ -316,6 +316,12 @@ struct CompactMetricGaugeTile: View {
     let now: Date
     let style: CompactGaugeStyle
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appDecoration) private var appDecoration
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var usesLiquidGlass: Bool {
+        appDecoration == .liquidGlass && !reduceTransparency
+    }
 
     var body: some View {
         let tone = CompactUsageCardPresentation.gaugeTone(
@@ -335,13 +341,19 @@ struct CompactMetricGaugeTile: View {
                 style: .continuous
             )
             .fill(CompactPopoverPalette.surface(.metric, colorScheme))
+            .opacity(usesLiquidGlass ? PopoverLiquidGlassStyle.metricTileOpacity(dark: colorScheme == .dark) : 1)
         }
         .overlay {
             RoundedRectangle(
                 cornerRadius: CompactPopoverMetrics.metricCornerRadius,
                 style: .continuous
             )
-            .strokeBorder(CompactPopoverPalette.cardStroke(colorScheme).opacity(0.72), lineWidth: 1)
+            .strokeBorder(
+                usesLiquidGlass
+                    ? Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55)
+                    : CompactPopoverPalette.cardStroke(colorScheme).opacity(0.72),
+                lineWidth: usesLiquidGlass ? 0.8 : 1
+            )
             .allowsHitTesting(false)
         }
         .accessibilityElement(children: .ignore)
@@ -398,6 +410,12 @@ struct CompactValueTile: View {
     let metric: NormalizedUsageMetric
     let valueText: String
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appDecoration) private var appDecoration
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var usesLiquidGlass: Bool {
+        appDecoration == .liquidGlass && !reduceTransparency
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -421,13 +439,19 @@ struct CompactValueTile: View {
                 style: .continuous
             )
             .fill(CompactPopoverPalette.surface(.metric, colorScheme))
+            .opacity(usesLiquidGlass ? PopoverLiquidGlassStyle.metricTileOpacity(dark: colorScheme == .dark) : 1)
         }
         .overlay {
             RoundedRectangle(
                 cornerRadius: CompactPopoverMetrics.metricCornerRadius,
                 style: .continuous
             )
-            .strokeBorder(CompactPopoverPalette.cardStroke(colorScheme).opacity(0.72), lineWidth: 1)
+            .strokeBorder(
+                usesLiquidGlass
+                    ? Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55)
+                    : CompactPopoverPalette.cardStroke(colorScheme).opacity(0.72),
+                lineWidth: usesLiquidGlass ? 0.8 : 1
+            )
             .allowsHitTesting(false)
         }
         .accessibilityElement(children: .ignore)

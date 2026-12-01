@@ -385,15 +385,16 @@ final class AppThemeTests: XCTestCase {
         )
         XCTAssertEqual(
             AppDecoration.allCases.map(\.displayName),
-            ["纯色", "棉纸", "拉丝铝", "液态玻璃", "纸张褶皱"]
+            ["纯色", "棉纸", "拉丝铝", "毛玻璃", "液态玻璃", "纸张褶皱"]
         )
         XCTAssertEqual(
             AppDecoration.allCases.map(\.rawValue),
-            ["none", "paper", "metal", "glass", "crease"]
+            ["none", "paper", "metal", "glass", "liquidGlass", "crease"]
         )
         XCTAssertEqual(AppDecoration.none.caption, "不添加纹理，只保留主题渐变")
         XCTAssertFalse(AppDecoration.none.usesTexture)
         XCTAssertFalse(AppDecoration.glass.usesTexture)
+        XCTAssertFalse(AppDecoration.liquidGlass.usesTexture)
         XCTAssertTrue(AppDecoration.paper.usesTexture)
         XCTAssertTrue(AppDecoration.metal.usesTexture)
         XCTAssertTrue(AppDecoration.crease.usesTexture)

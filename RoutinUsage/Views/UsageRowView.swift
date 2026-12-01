@@ -336,29 +336,50 @@ private struct ProviderWebsiteLink: View {
 
 private struct UsageCardChrome: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appDecoration) private var appDecoration
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     let state: KeyUsageState
     let isExpired: Bool
 
+    private var usesLiquidGlassCard: Bool {
+        appDecoration == .liquidGlass && !reduceTransparency
+    }
+
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PopoverVisualPolicy.cornerRadius(for: .outer), style: .continuous)
+        let shape = RoundedRectangle(
+            cornerRadius: usesLiquidGlassCard
+                ? PopoverLiquidGlassStyle.cardCornerRadius
+                : PopoverVisualPolicy.cornerRadius(for: .outer),
+            style: .continuous
+        )
         let material = PopoverVisualPolicy.material(for: .card)
         let highlight = CompactPopoverPalette.cardStroke(colorScheme)
 
         Group {
-            switch material {
-            case .solid:
-                content.background {
-                    shape.fill(CompactPopoverPalette.surface(.card, colorScheme))
+            if usesLiquidGlassCard {
+                liquidGlassBackground(content: content, shape: shape)
+            } else {
+                switch material {
+                case .solid:
+                    content.background {
+                        shape.fill(CompactPopoverPalette.surface(.card, colorScheme))
+                    }
+                case .windowGlass, .modalGlass:
+                    content.background(shape.fill(CompactPopoverPalette.surface(.card, colorScheme)))
                 }
-            case .windowGlass, .modalGlass:
-                content.background(shape.fill(CompactPopoverPalette.surface(.card, colorScheme)))
             }
         }
         .overlay {
-            shape
-                .strokeBorder(highlight, lineWidth: 1)
-                .allowsHitTesting(false)
+            if usesLiquidGlassCard {
+                shape
+                    .strokeBorder(liquidGlassCardBorder, lineWidth: 1)
+                    .allowsHitTesting(false)
+            } else {
+                shape
+                    .strokeBorder(highlight, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
         }
         .overlay {
             if state.isRefreshing {
@@ -370,6 +391,50 @@ private struct UsageCardChrome: ViewModifier {
         }
         .saturation(state.configuration.isEnabled ? 1 : 0)
         .opacity(isExpired ? 0.45 : 1)
+    }
+
+    @ViewBuilder
+    private func liquidGlassBackground(content: Content, shape: RoundedRectangle) -> some View {
+        let dark = colorScheme == .dark
+        let cardTint = (dark
+            ? Color(red: 16.0 / 255, green: 20.0 / 255, blue: 28.0 / 255)
+            : Color.white
+        ).opacity(PopoverLiquidGlassStyle.cardOpacity(dark: dark))
+
+        content.background {
+            ZStack {
+                shape.fill(.thinMaterial)
+                shape.fill(cardTint)
+                VStack(spacing: 0) {
+                    Rectangle()
+                        .fill(Color.white.opacity(dark ? 0.20 : 0.92))
+                        .frame(height: 1)
+                    Spacer(minLength: 0)
+                }
+            }
+            .clipShape(shape)
+            .shadow(
+                color: (dark
+                    ? Color.black
+                    : Color(red: 15.0 / 255, green: 23.0 / 255, blue: 42.0 / 255)
+                ).opacity(dark ? 0.20 : 0.08),
+                radius: dark ? 10 : 8,
+                y: 4
+            )
+        }
+    }
+
+    private var liquidGlassCardBorder: LinearGradient {
+        let dark = colorScheme == .dark
+        return LinearGradient(
+            stops: [
+                .init(color: Color.white.opacity(dark ? 0.34 : 0.86), location: 0),
+                .init(color: Color.white.opacity(dark ? 0.18 : 0.58), location: 0.5),
+                .init(color: Color.white.opacity(dark ? 0.26 : 0.76), location: 1)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
     }
 }
 

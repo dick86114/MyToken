@@ -83,7 +83,7 @@ private struct ThemePopoverBackgroundModifier: ViewModifier {
                     )
                     .ignoresSafeArea()
                 }
-        } else if material == .glass {
+        } else if material == .glass || material == .liquidGlass {
             content
                 .background {
                     PopoverMaterialFill(

@@ -48,19 +48,23 @@ struct ThemePreviewPanel: View {
         let palette = settings.appTheme.palette(dark: dark)
 
         return ZStack {
-            LinearGradient(
-                colors: dark
-                    ? [
-                        Color(red: 0.13, green: 0.15, blue: 0.19),
-                        Color(red: 0.055, green: 0.07, blue: 0.09)
-                    ]
-                    : [
-                        Color(red: 0.86, green: 0.90, blue: 0.95),
-                        Color(red: 0.83, green: 0.87, blue: 0.92)
-                    ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            if settings.headerDecoration == .liquidGlass {
+                liquidGlassDesktopBackdrop(dark: dark)
+            } else {
+                LinearGradient(
+                    colors: dark
+                        ? [
+                            Color(red: 0.13, green: 0.15, blue: 0.19),
+                            Color(red: 0.055, green: 0.07, blue: 0.09)
+                        ]
+                        : [
+                            Color(red: 0.86, green: 0.90, blue: 0.95),
+                            Color(red: 0.83, green: 0.87, blue: 0.92)
+                        ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            }
 
             ThemePopoverPreview(settings: settings, palette: palette)
                 .frame(width: 276)
@@ -74,6 +78,55 @@ struct ThemePreviewPanel: View {
         }
         .accessibilityHidden(true)
     }
+
+    /// 极透液态玻璃预览底板：高辨识流体色块与斜向彩带，让实时预览直接呈现透出与高光层次。
+    private func liquidGlassDesktopBackdrop(dark: Bool) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: dark
+                    ? [
+                        Color(red: 0.04, green: 0.09, blue: 0.20),
+                        Color(red: 0.10, green: 0.12, blue: 0.26),
+                        Color(red: 0.15, green: 0.07, blue: 0.22)
+                    ]
+                    : [
+                        Color(red: 0.80, green: 0.90, blue: 1.00),
+                        Color(red: 0.91, green: 0.87, blue: 1.00),
+                        Color(red: 1.00, green: 0.85, blue: 0.93)
+                    ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Circle()
+                .fill(Color(red: 0.23, green: 0.51, blue: 0.96).opacity(dark ? 0.55 : 0.45))
+                .frame(width: 170, height: 170)
+                .offset(x: -75, y: -70)
+                .blur(radius: 18)
+
+            Circle()
+                .fill(Color(red: 0.93, green: 0.28, blue: 0.60).opacity(dark ? 0.48 : 0.40))
+                .frame(width: 160, height: 160)
+                .offset(x: 85, y: -55)
+                .blur(radius: 18)
+
+            Circle()
+                .fill(Color(red: 0.08, green: 0.72, blue: 0.65).opacity(dark ? 0.45 : 0.36))
+                .frame(width: 180, height: 180)
+                .offset(x: 45, y: 95)
+                .blur(radius: 20)
+
+            Circle()
+                .fill(Color(red: 0.22, green: 0.74, blue: 0.97).opacity(dark ? 0.82 : 0.74))
+                .frame(width: 46, height: 46)
+                .offset(x: -94, y: -82)
+
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color(red: 0.96, green: 0.45, blue: 0.71).opacity(dark ? 0.78 : 0.70))
+                .frame(width: 48, height: 48)
+                .offset(x: 92, y: 84)
+        }
+    }
 }
 
 /// 轻量弹窗仿真：复用真实主题 token、背景材质与聚焦环，不依赖真实用量数据。
@@ -82,6 +135,9 @@ struct ThemePopoverPreview: View {
     let palette: AppThemePalette
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var previewLightPoint = PopoverLiquidGlassRimOverlay.defaultLightPoint
+    @State private var previewSize: CGSize = .zero
 
     var body: some View {
         VStack(spacing: 0) {
@@ -98,18 +154,45 @@ struct ThemePopoverPreview: View {
         }
         .background {
             ZStack {
-                if settings.headerDecoration != .glass {
+                if settings.headerDecoration != .glass && settings.headerDecoration != .liquidGlass {
                     Rectangle().fill(.regularMaterial)
                 }
                 PopoverMaterialFill(
                     material: settings.headerDecoration,
                     family: settings.appTheme,
-                    palette: palette
+                    palette: palette,
+                    liquidGlassLightPoint: isLiquidGlass ? previewLightPoint : nil
                 )
-                .opacity(settings.headerDecoration == .glass ? 1 : 0.82)
+                .opacity(
+                    settings.headerDecoration == .glass || settings.headerDecoration == .liquidGlass
+                        ? 1
+                        : 0.82
+                )
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear { previewSize = geometry.size }
+                        .onChange(of: geometry.size) { _, newSize in
+                            previewSize = newSize
+                        }
+                }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            guard isLiquidGlass, !reduceMotion else { return }
+            switch phase {
+            case .active(let location):
+                guard previewSize.width > 1, previewSize.height > 1 else { return }
+                let x = min(max(location.x / previewSize.width, 0), 1)
+                let y = min(max(location.y / previewSize.height, 0), 1)
+                previewLightPoint = UnitPoint(x: x, y: y)
+            case .ended:
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
+                    previewLightPoint = PopoverLiquidGlassRimOverlay.defaultLightPoint
+                }
+            }
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(
@@ -179,7 +262,12 @@ struct ThemePopoverPreview: View {
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
                 .background {
-                    Capsule().fill(band.pill)
+                    Capsule().fill(pillFill)
+                }
+                .overlay {
+                    if isLiquidGlass {
+                        Capsule().strokeBorder(pillStroke, lineWidth: 0.8)
+                    }
                 }
             }
         }
@@ -194,7 +282,12 @@ struct ThemePopoverPreview: View {
             .foregroundStyle(band.ink)
             .frame(width: 14, height: 14)
             .background {
-                Circle().fill(band.pill)
+                Circle().fill(pillFill)
+            }
+            .overlay {
+                if isLiquidGlass {
+                    Circle().strokeBorder(pillStroke, lineWidth: 0.8)
+                }
             }
     }
 
@@ -234,12 +327,10 @@ struct ThemePopoverPreview: View {
         }
         .padding(7)
         .background {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(cardSurface)
+            previewCardFill(shape: RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(cardBorder, lineWidth: 1)
+            previewCardBorder(shape: RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
         }
     }
 
@@ -264,11 +355,16 @@ struct ThemePopoverPreview: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(CompactPopoverPalette.surface(.metric, colorScheme))
+                .fill(metricTileSurface)
         }
         .overlay {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(cardBorder.opacity(0.7), lineWidth: 0.8)
+                .strokeBorder(
+                    isLiquidGlass
+                        ? Color.white.opacity(colorScheme == .dark ? 0.14 : 0.55)
+                        : cardBorder.opacity(0.7),
+                    lineWidth: 0.8
+                )
         }
     }
 
@@ -335,12 +431,10 @@ struct ThemePopoverPreview: View {
         }
         .padding(7)
         .background {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(cardSurface)
+            previewCardFill(shape: RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(cardBorder, lineWidth: 1)
+            previewCardBorder(shape: RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous))
         }
     }
 
@@ -373,11 +467,89 @@ struct ThemePopoverPreview: View {
         }
     }
 
+    private var isLiquidGlass: Bool {
+        settings.headerDecoration == .liquidGlass
+    }
+
+    private var cardCornerRadius: CGFloat {
+        isLiquidGlass ? 10 : 9
+    }
+
+    private var pillFill: Color {
+        guard isLiquidGlass else { return band.pill }
+        let dark = colorScheme == .dark
+        return Color.white.opacity(PopoverLiquidGlassStyle.pillOpacity(dark: dark))
+    }
+
+    private var pillStroke: Color {
+        Color.white.opacity(colorScheme == .dark ? 0.32 : 0.78)
+    }
+
+    private var metricTileSurface: Color {
+        let base = CompactPopoverPalette.surface(.metric, colorScheme)
+        guard isLiquidGlass else { return base }
+        return base.opacity(PopoverLiquidGlassStyle.metricTileOpacity(dark: colorScheme == .dark))
+    }
+
     private var cardSurface: Color {
-        CompactPopoverPalette.surface(.card, colorScheme)
+        guard isLiquidGlass else {
+            return CompactPopoverPalette.surface(.card, colorScheme)
+        }
+        let dark = colorScheme == .dark
+        return (dark
+            ? Color(red: 16.0 / 255, green: 20.0 / 255, blue: 28.0 / 255)
+            : Color.white
+        ).opacity(PopoverLiquidGlassStyle.cardOpacity(dark: dark))
     }
 
     private var cardBorder: Color {
-        CompactPopoverPalette.cardStroke(colorScheme)
+        guard isLiquidGlass else {
+            return CompactPopoverPalette.cardStroke(colorScheme)
+        }
+        return Color.white.opacity(colorScheme == .dark ? 0.28 : 0.80)
+    }
+
+    private var liquidGlassPreviewBorder: LinearGradient {
+        let dark = colorScheme == .dark
+        return LinearGradient(
+            stops: [
+                .init(color: Color.white.opacity(dark ? 0.34 : 0.86), location: 0),
+                .init(color: Color.white.opacity(dark ? 0.18 : 0.58), location: 0.5),
+                .init(color: Color.white.opacity(dark ? 0.26 : 0.76), location: 1)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    @ViewBuilder
+    private func previewCardFill(shape: RoundedRectangle) -> some View {
+        if isLiquidGlass {
+            let dark = colorScheme == .dark
+            ZStack {
+                shape.fill(.thinMaterial)
+                shape.fill(cardSurface)
+            }
+            .clipShape(shape)
+            .shadow(
+                color: (dark
+                    ? Color.black
+                    : Color(red: 15.0 / 255, green: 23.0 / 255, blue: 42.0 / 255)
+                ).opacity(dark ? 0.20 : 0.08),
+                radius: 6,
+                y: 3
+            )
+        } else {
+            shape.fill(cardSurface)
+        }
+    }
+
+    @ViewBuilder
+    private func previewCardBorder(shape: RoundedRectangle) -> some View {
+        if isLiquidGlass {
+            shape.strokeBorder(liquidGlassPreviewBorder, lineWidth: 0.9)
+        } else {
+            shape.strokeBorder(cardBorder, lineWidth: 1)
+        }
     }
 }

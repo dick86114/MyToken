@@ -6,6 +6,8 @@ struct UsageCardDensitySegmentedControl: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appThemeFamily) private var themeFamily
+    @Environment(\.appDecoration) private var appDecoration
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragTranslation: CGFloat = 0
     @State private var isDragging = false
@@ -127,8 +129,30 @@ struct UsageCardDensitySegmentedControl: View {
     @ViewBuilder
     private var trackBackground: some View {
         let shape = Capsule(style: .continuous)
+        let usesLiquidGlass = appDecoration == .liquidGlass && !reduceTransparency
+        let dark = colorScheme == .dark
 
-        if #available(macOS 26.0, *) {
+        if usesLiquidGlass {
+            let tint = Color.white.opacity(PopoverLiquidGlassStyle.pillOpacity(dark: dark))
+            let strokeColor = Color.white.opacity(dark ? 0.32 : 0.78)
+            if #available(macOS 26.0, *) {
+                shape
+                    .fill(Color.clear)
+                    .glassEffect(.clear.tint(tint).interactive(), in: shape)
+                    .overlay {
+                        shape.strokeBorder(strokeColor, lineWidth: 0.9)
+                    }
+            } else {
+                shape
+                    .fill(.ultraThinMaterial)
+                    .overlay {
+                        shape.fill(tint)
+                    }
+                    .overlay {
+                        shape.strokeBorder(strokeColor, lineWidth: 0.9)
+                    }
+            }
+        } else if #available(macOS 26.0, *) {
             shape
                 .fill(band.pill)
                 .glassEffect(

@@ -210,7 +210,7 @@ enum PopoverGlassWallpaperRenderer {
         )
     }
 
-    private static func drawCroppedWallpaper(
+    fileprivate static func drawCroppedWallpaper(
         _ wallpaper: CGImage,
         crop: CGRect,
         pixelWidth: Int,
@@ -256,7 +256,7 @@ enum PopoverGlassWallpaperRenderer {
         return drew ? pixels : nil
     }
 
-    private static func blur(
+    fileprivate static func blur(
         pixels: inout [UInt8],
         pixelWidth: Int,
         pixelHeight: Int,
@@ -473,16 +473,16 @@ enum PopoverGlassWallpaperRenderer {
     }
 
     @inline(__always)
-    private static func clamp(_ value: Int, upper: Int) -> Int {
+    fileprivate static func clamp(_ value: Int, upper: Int) -> Int {
         min(max(value, 0), upper)
     }
 
     @inline(__always)
-    private static func channel(_ value: Float) -> UInt8 {
+    fileprivate static func channel(_ value: Float) -> UInt8 {
         UInt8(Int(min(255, max(0, value.rounded()))))
     }
 
-    private static let ciContext = CIContext(options: [.cacheIntermediates: false])
+    fileprivate static let ciContext = CIContext(options: [.cacheIntermediates: false])
 }
 
 /// 壁纸原图解码缓存。键包含文件路径与修改时间，换壁纸后自动失效。
@@ -519,5 +519,305 @@ final class PopoverGlassWallpaperSource: @unchecked Sendable {
         }
         cache.setObject(Box(image), forKey: key)
         return image
+    }
+}
+
+@MainActor
+final class PopoverLiquidGlassImageCache {
+    static let shared = PopoverLiquidGlassImageCache()
+
+    private var images: [PopoverGlassWallpaperKey: NSImage] = [:]
+    private var order: [PopoverGlassWallpaperKey] = []
+    private let limit = 8
+
+    func image(for key: PopoverGlassWallpaperKey) -> NSImage? {
+        images[key]
+    }
+
+    func store(_ image: NSImage, for key: PopoverGlassWallpaperKey) {
+        if images[key] == nil {
+            order.append(key)
+        }
+        images[key] = image
+        while order.count > limit {
+            images[order.removeFirst()] = nil
+        }
+    }
+}
+
+/// 方案 A（macOS 26/27 Clear）极透液态玻璃壁纸渲染器：
+/// 1.5pt 微模糊、26pt 凸边棱镜折射与 RGB 色散、1.18x 色彩增强，以及均匀极淡主题染色。
+enum PopoverLiquidGlassWallpaperRenderer {
+    static func makeImage(
+        for key: PopoverGlassWallpaperKey,
+        palette: AppThemePalette
+    ) -> CGImage? {
+        guard !key.wallpaperPath.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: key.wallpaperPath)
+        guard let wallpaper = PopoverGlassWallpaperSource.shared.image(
+            url: url,
+            modified: key.wallpaperModified
+        ) else {
+            return nil
+        }
+
+        return render(
+            wallpaper: wallpaper,
+            palette: palette,
+            dark: key.dark,
+            screenFrame: key.screenFrame,
+            contentFrame: key.contentFrame,
+            pointSize: key.pointSize,
+            scale: CGFloat(key.scale)
+        )
+    }
+
+    private static func render(
+        wallpaper: CGImage,
+        palette: AppThemePalette,
+        dark: Bool,
+        screenFrame: CGRect,
+        contentFrame: CGRect,
+        pointSize: CGSize,
+        scale: CGFloat
+    ) -> CGImage? {
+        let resolvedScale = min(max(scale, 1), 2)
+        let pixelWidth = max(1, Int((pointSize.width * resolvedScale).rounded()))
+        let pixelHeight = max(1, Int((pointSize.height * resolvedScale).rounded()))
+        guard pointSize.width > 1, pointSize.height > 1 else { return nil }
+
+        let crop = PopoverGlassWallpaperRenderer.wallpaperCropRect(
+            screenFrame: screenFrame,
+            contentFrame: contentFrame,
+            imageSize: CGSize(width: wallpaper.width, height: wallpaper.height)
+        )
+        guard crop.width > 0, crop.height > 0 else { return nil }
+
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard var basePixels = PopoverGlassWallpaperRenderer.drawCroppedWallpaper(
+            wallpaper,
+            crop: crop,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            colorSpace: colorSpace
+        ) else {
+            return nil
+        }
+
+        guard let blurred = PopoverGlassWallpaperRenderer.blur(
+            pixels: &basePixels,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            radius: Double(PopoverLiquidGlassStyle.blurRadiusPoints * resolvedScale),
+            colorSpace: colorSpace
+        ) else {
+            return nil
+        }
+
+        return compose(
+            wallpaper: blurred,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            scale: resolvedScale,
+            palette: palette,
+            dark: dark,
+            colorSpace: colorSpace
+        )
+    }
+
+    private static func compose(
+        wallpaper: CGImage,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        scale: CGFloat,
+        palette: AppThemePalette,
+        dark: Bool,
+        colorSpace: CGColorSpace
+    ) -> CGImage? {
+        var source = [UInt8](repeating: 0, count: pixelWidth * pixelHeight * 4)
+        let drew = source.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress,
+                width: pixelWidth,
+                height: pixelHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: pixelWidth * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return false
+            }
+            context.draw(
+                wallpaper,
+                in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
+            )
+            return true
+        }
+        guard drew else { return nil }
+
+        let wash = palette.wash.stops.map { stop in
+            (
+                location: Double(stop.location),
+                red: Float(stop.color.red * 255),
+                green: Float(stop.color.green * 255),
+                blue: Float(stop.color.blue * 255)
+            )
+        }
+        guard wash.count >= 2 else { return nil }
+
+        var washR = [Float](repeating: 0, count: pixelHeight)
+        var washG = [Float](repeating: 0, count: pixelHeight)
+        var washB = [Float](repeating: 0, count: pixelHeight)
+        var stopIndex = 0
+        for y in 0..<pixelHeight {
+            let position = Double(y) / Double(max(1, pixelHeight - 1))
+            while stopIndex < wash.count - 2, position > wash[stopIndex + 1].location {
+                stopIndex += 1
+            }
+            let first = wash[stopIndex]
+            let last = wash[stopIndex + 1]
+            let mix = (position - first.location) / (last.location - first.location)
+            washR[y] = first.red + (last.red - first.red) * Float(mix)
+            washG[y] = first.green + (last.green - first.green) * Float(mix)
+            washB[y] = first.blue + (last.blue - first.blue) * Float(mix)
+        }
+
+        let tint = Float(PopoverLiquidGlassStyle.tintOpacity(dark: dark))
+        let inverse = 1 - tint
+        let corner = Float(PopoverLiquidGlassStyle.cornerRadius * scale)
+        let edgeWidth = Float(PopoverLiquidGlassStyle.edgeWidth * scale)
+        let refraction = Float(PopoverLiquidGlassStyle.refractionOffset(rim: 1, scale: scale))
+        let dispersionScale = Float(PopoverLiquidGlassStyle.chromaticDispersion) * 5.5 * Float(scale)
+        let halfWidth = Float(pixelWidth) * 0.5
+        let halfHeight = Float(pixelHeight) * 0.5
+        let width = pixelWidth
+        let saturationBoost: Float = 1.18
+
+        var output = [UInt8](repeating: 255, count: pixelWidth * pixelHeight * 4)
+        source.withUnsafeBufferPointer { sourceBuffer in
+            output.withUnsafeMutableBufferPointer { outputBuffer in
+                guard let sourceBase = sourceBuffer.baseAddress,
+                      let outputBase = outputBuffer.baseAddress
+                else {
+                    return
+                }
+                DispatchQueue.concurrentPerform(iterations: pixelHeight) { y in
+                    let wR = washR[y]
+                    let wG = washG[y]
+                    let wB = washB[y]
+                    let rowOffset = y * width * 4
+
+                    for x in 0..<width {
+                        let rx = Float(x) - halfWidth
+                        let ry = Float(y) - halfHeight
+                        let horizontal = abs(rx) - halfWidth + corner
+                        let vertical = abs(ry) - halfHeight + corner
+                        let maxHV = max(horizontal, vertical)
+                        let cx = max(0, horizontal)
+                        let cy = max(0, vertical)
+
+                        let distance: Float
+                        var nx: Float = 0
+                        var ny: Float = 0
+                        if cx > 0 || cy > 0 {
+                            let cornerDistance = sqrtf(cx * cx + cy * cy)
+                            if cornerDistance > 0 {
+                                nx = (rx < 0 ? -1 : (rx > 0 ? 1 : 0)) * cx / cornerDistance
+                                ny = (ry < 0 ? -1 : (ry > 0 ? 1 : 0)) * cy / cornerDistance
+                            }
+                            distance = corner - cornerDistance - min(0, maxHV)
+                        } else {
+                            if horizontal > vertical {
+                                nx = rx < 0 ? -1 : 1
+                            } else {
+                                ny = ry < 0 ? -1 : 1
+                            }
+                            distance = corner - maxHV
+                        }
+
+                        let rim = max(0, 1 - max(0, distance) / edgeWidth)
+                        let baseX = Float(x) - rx * 0.018
+                        let baseY = Float(y) - ry * 0.018
+
+                        var red: Float
+                        var green: Float
+                        var blue: Float
+                        if rim > 0 {
+                            let offset = refraction * powf(rim, 1.95)
+                            let disp = dispersionScale * powf(rim, 2.3)
+
+                            let rX = PopoverGlassWallpaperRenderer.clamp(
+                                Int((baseX - nx * (offset + disp)).rounded()),
+                                upper: width - 1
+                            )
+                            let rY = PopoverGlassWallpaperRenderer.clamp(
+                                Int((baseY - ny * (offset + disp)).rounded()),
+                                upper: pixelHeight - 1
+                            )
+                            let gX = PopoverGlassWallpaperRenderer.clamp(
+                                Int((baseX - nx * offset).rounded()),
+                                upper: width - 1
+                            )
+                            let gY = PopoverGlassWallpaperRenderer.clamp(
+                                Int((baseY - ny * offset).rounded()),
+                                upper: pixelHeight - 1
+                            )
+                            let bOffset = max(0, offset - disp)
+                            let bX = PopoverGlassWallpaperRenderer.clamp(
+                                Int((baseX - nx * bOffset).rounded()),
+                                upper: width - 1
+                            )
+                            let bY = PopoverGlassWallpaperRenderer.clamp(
+                                Int((baseY - ny * bOffset).rounded()),
+                                upper: pixelHeight - 1
+                            )
+
+                            red = Float(sourceBase[rY * width * 4 + rX * 4])
+                            green = Float(sourceBase[gY * width * 4 + gX * 4 + 1])
+                            blue = Float(sourceBase[bY * width * 4 + bX * 4 + 2])
+                        } else {
+                            let sampleX = PopoverGlassWallpaperRenderer.clamp(
+                                Int(baseX.rounded()),
+                                upper: width - 1
+                            )
+                            let sampleY = PopoverGlassWallpaperRenderer.clamp(
+                                Int(baseY.rounded()),
+                                upper: pixelHeight - 1
+                            )
+                            let sourceIndex = sampleY * width * 4 + sampleX * 4
+                            red = Float(sourceBase[sourceIndex])
+                            green = Float(sourceBase[sourceIndex + 1])
+                            blue = Float(sourceBase[sourceIndex + 2])
+                        }
+
+                        let luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+                        red = min(255, max(0, luma + (red - luma) * saturationBoost))
+                        green = min(255, max(0, luma + (green - luma) * saturationBoost))
+                        blue = min(255, max(0, luma + (blue - luma) * saturationBoost))
+
+                        let index = rowOffset + x * 4
+                        outputBase[index] = PopoverGlassWallpaperRenderer.channel(red * inverse + wR * tint)
+                        outputBase[index + 1] = PopoverGlassWallpaperRenderer.channel(green * inverse + wG * tint)
+                        outputBase[index + 2] = PopoverGlassWallpaperRenderer.channel(blue * inverse + wB * tint)
+                        outputBase[index + 3] = 255
+                    }
+                }
+            }
+        }
+
+        guard let provider = CGDataProvider(data: Data(output) as CFData) else { return nil }
+        return CGImage(
+            width: pixelWidth,
+            height: pixelHeight,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: pixelWidth * 4,
+            space: colorSpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
     }
 }

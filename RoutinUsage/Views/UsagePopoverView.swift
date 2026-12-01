@@ -7,6 +7,7 @@ struct UsagePopoverView: View {
     typealias CheckForUpdates = @MainActor () async -> Void
     typealias ShowVersionDetails = @MainActor () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @Bindable var store: UsageStore
     @Bindable var settings: AppSettings
@@ -332,15 +333,29 @@ private extension UsagePopoverView {
 
     @ViewBuilder
     private var densityListContent: some View {
+        let usesLiquidGlass = settings.headerDecoration == .liquidGlass && !reduceTransparency
+        if usesLiquidGlass {
+            densityGrid(spacing: 9)
+        } else {
+            LazyVGrid(columns: [GridItem(.flexible())], spacing: 7) {
+                densityCards
+            }
+        }
+    }
+
+    private func densityGrid(spacing: CGFloat) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible())], spacing: spacing) {
+            densityCards
+        }
+    }
+
+    @ViewBuilder
+    private var densityCards: some View {
         switch settings.usageCardDensity {
         case .compact:
-            LazyVGrid(columns: [GridItem(.flexible())], spacing: 7) {
-                compactCardViews
-            }
+            compactCardViews
         case .full:
-            LazyVGrid(columns: [GridItem(.flexible())], spacing: 7) {
-                fullCardViews
-            }
+            fullCardViews
         }
     }
 
@@ -552,10 +567,17 @@ private extension UsagePopoverView {
     }
 
     var bottomBar: some View {
-        VStack(spacing: 0) {
+        let usesLiquidGlass = settings.headerDecoration == .liquidGlass && !reduceTransparency
+        let dark = colorScheme == .dark
+
+        return VStack(spacing: 0) {
             Rectangle()
-            .fill(CompactPopoverPalette.cardStroke(colorScheme).opacity(0.72))
-            .frame(height: 1)
+                .fill(
+                    usesLiquidGlass
+                        ? Color.white.opacity(dark ? 0.16 : 0.55)
+                        : CompactPopoverPalette.cardStroke(colorScheme).opacity(0.72)
+                )
+                .frame(height: 1)
 
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
@@ -633,6 +655,14 @@ private extension UsagePopoverView {
             }
             .padding(.horizontal, 15)
             .frame(height: 48)
+        }
+        .background {
+            if usesLiquidGlass {
+                (dark
+                    ? Color(red: 15.0 / 255, green: 23.0 / 255, blue: 42.0 / 255)
+                    : Color.white
+                ).opacity(0.12)
+            }
         }
     }
 
@@ -1115,6 +1145,12 @@ private struct GlassIconButton<Label: View>: View {
     @State private var isPressed = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appThemeFamily) private var themeFamily
+    @Environment(\.appDecoration) private var appDecoration
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var usesLiquidGlass: Bool {
+        appDecoration == .liquidGlass && !reduceTransparency
+    }
 
     var body: some View {
         let band = themeFamily.bandStyle(dark: colorScheme == .dark)
@@ -1125,12 +1161,16 @@ private struct GlassIconButton<Label: View>: View {
                 .foregroundStyle(band.ink)
                 .frame(width: 28, height: 28)
                 .background {
-                    Circle()
-                        .fill(isPressed ? band.ink.opacity(0.18) : isHovered ? band.ink.opacity(0.13) : band.pill)
+                    buttonBackground(band: band)
                 }
                 .overlay {
                     Circle()
-                        .strokeBorder(band.stroke, lineWidth: 1)
+                        .strokeBorder(
+                            usesLiquidGlass
+                                ? Color.white.opacity(colorScheme == .dark ? 0.32 : 0.78)
+                                : band.stroke,
+                            lineWidth: 1
+                        )
                 }
                 .contentShape(Circle())
         }
@@ -1143,5 +1183,29 @@ private struct GlassIconButton<Label: View>: View {
         .animation(.easeInOut(duration: 0.15), value: isHovered)
         .onHover { isHovered = $0 }
         .help(help)
+    }
+
+    @ViewBuilder
+    private func buttonBackground(band: PopoverBandStyle) -> some View {
+        let shape = Circle()
+        if usesLiquidGlass {
+            let dark = colorScheme == .dark
+            let baseAlpha = PopoverLiquidGlassStyle.pillOpacity(dark: dark)
+            let alpha = isPressed ? baseAlpha + 0.14 : (isHovered ? baseAlpha + 0.08 : baseAlpha)
+            let tint = Color.white.opacity(alpha)
+            if #available(macOS 26.0, *) {
+                shape
+                    .fill(Color.clear)
+                    .glassEffect(.clear.tint(tint).interactive(), in: shape)
+            } else {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(tint)
+                }
+            }
+        } else {
+            shape
+                .fill(isPressed ? band.ink.opacity(0.18) : isHovered ? band.ink.opacity(0.13) : band.pill)
+        }
     }
 }

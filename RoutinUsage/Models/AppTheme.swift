@@ -107,6 +107,7 @@ enum AppDecoration: String, Codable, CaseIterable, Identifiable, Sendable {
     case paper
     case metal
     case glass
+    case liquidGlass
     case crease
 
     var id: String { rawValue }
@@ -116,7 +117,8 @@ enum AppDecoration: String, Codable, CaseIterable, Identifiable, Sendable {
         case .none: return "纯色"
         case .paper: return "棉纸"
         case .metal: return "拉丝铝"
-        case .glass: return "液态玻璃"
+        case .glass: return "毛玻璃"
+        case .liquidGlass: return "液态玻璃"
         case .crease: return "纸张褶皱"
         }
     }
@@ -127,6 +129,7 @@ enum AppDecoration: String, Codable, CaseIterable, Identifiable, Sendable {
         case .paper: return "短纤维散在整个底面，带一点纸浆压纹"
         case .metal: return "细密横向发丝纹贯穿弹窗两侧和卡片间隙"
         case .glass: return "透出桌面壁纸的颜色和轮廓，圆角处轻微折光"
+        case .liquidGlass: return "高通透水滴玻璃，清晰透出桌面并带圆角折光与镜面高光"
         case .crease: return "舒展的折痕，一侧受光，一侧落下柔影"
         }
     }
@@ -135,7 +138,7 @@ enum AppDecoration: String, Codable, CaseIterable, Identifiable, Sendable {
     var usesTexture: Bool {
         switch self {
         case .paper, .metal, .crease: return true
-        case .none, .glass: return false
+        case .none, .glass, .liquidGlass: return false
         }
     }
 

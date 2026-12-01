@@ -72,7 +72,7 @@ final class ThemeSettingsViewTests: XCTestCase {
         )
         let section = source[sectionStart.lowerBound..<sectionEnd.lowerBound]
 
-        XCTAssertEqual(AppDecoration.allCases.count, 5)
+        XCTAssertEqual(AppDecoration.allCases.count, 6)
         XCTAssertTrue(section.contains("HStack(spacing: 8)"))
         XCTAssertTrue(section.contains("ForEach(AppDecoration.allCases)"))
         XCTAssertTrue(section.contains("ThemeMaterialThumbnail("))
@@ -150,8 +150,15 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(source.contains("desktopImageURL(for: screen)"))
         XCTAssertTrue(source.contains("PopoverGlassDesktopProbe.isDesktopVisible"))
         XCTAssertTrue(source.contains("PopoverGlassEdgeOverlay"))
+        XCTAssertTrue(source.contains("PopoverLiquidGlassSurface"))
+        XCTAssertTrue(source.contains("NSGlassEffectView"))
+        XCTAssertTrue(source.contains(".clear"))
+        XCTAssertTrue(source.contains("PopoverLiquidGlassRimOverlay"))
+        XCTAssertTrue(source.contains("PopoverLiquidGlassPointerTracker"))
+        XCTAssertTrue(source.contains("PopoverLiquidGlassWallpaperRenderer"))
 
         XCTAssertTrue(glassRenderer.contains("final class PopoverGlassImageCache"))
+        XCTAssertTrue(glassRenderer.contains("enum PopoverLiquidGlassWallpaperRenderer"))
         XCTAssertFalse(glassRenderer.contains("desktopImageURL"))
         XCTAssertTrue(glassRenderer.contains("CIGaussianBlur"))
         XCTAssertTrue(glassRenderer.contains("wallpaperCropRect"))
