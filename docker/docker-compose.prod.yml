@@ -8,6 +8,10 @@ services:
     image: ${MYTOKEN_IMAGE:-mytoken:latest}
     container_name: mytoken
     restart: unless-stopped
+    # 先由 mytoken-init 修正 ./data 属主，成功后才启动，避免 SQLITE_CANTOPEN(14)。
+    depends_on:
+      mytoken-init:
+        condition: service_completed_successfully
     ports:
       # 只绑定回环地址，由本机 Caddy/Nginx 反向代理对外提供 HTTPS。
       - "127.0.0.1:8080:8080"
@@ -37,3 +41,17 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+
+  # 一次性 init 容器：Docker 首次创建 ./data 时属主为 root，而主服务以 distroless
+  # nonroot（UID/GID 65532）运行，无法写入时 SQLite 会报 SQLITE_CANTOPEN（错误码
+  # 14，ping sqlite: unable to open database file）。这里以 root 修正属主后立即
+  # 退出；命令幂等，只在首次部署或 data/ 重建后实际改动文件，之后每次启动只是
+  # 一次瞬时的 chown，不会常驻。
+  mytoken-init:
+    image: busybox:1.36
+    container_name: mytoken-init
+    command: ["sh", "-c", "mkdir -p /data && chown -R 65532:65532 /data"]
+    user: "0:0"
+    volumes:
+      - ./data:/data
+    restart: "no"

@@ -213,7 +213,7 @@ docker pull <DOCKERHUB_USERNAME>/mytoken:latest
 ~/mytoken/
 ├── docker-compose.prod.yml
 ├── .env            # 权限建议 600，绝不提交到仓库
-└── data/           # 首次启动后自动生成（SQLite + master.key）
+└── data/           # 首次启动时自动创建并修正属主（SQLite + master.key）
 ```
 
 `.env` 示例（占位符替换为真实值，不要写进仓库、工单或聊天记录）：
@@ -230,6 +230,32 @@ MYTOKEN_MASTER_KEY=<openssl rand -hex 32 的输出>
 # 管理员密码（至少 8 字符）。留空则使用首次访问的初始化流程。
 MYTOKEN_ADMIN_PASSWORD=<强口令>
 ```
+
+### 数据卷权限
+
+`./data` 由 Docker 在首次启动时以 root 身份创建。镜像基于 distroless nonroot，
+容器内进程以 UID/GID `65532` 运行，对 root 属主的目录没有写权限，SQLite 会以
+`SQLITE_CANTOPEN`（错误码 14，日志通常表现为 `ping sqlite: unable to open
+database file`）启动失败。
+
+`docker-compose.prod.yml` 已内置一次性 init 服务 `mytoken-init`（`busybox`，以
+root 运行）：主服务通过 `depends_on` 的 `service_completed_successfully` 条件，
+等待它执行完 `chown -R 65532:65532 /data` 后再启动。该命令幂等，只在首次部署或
+`data/` 重建后实际改动文件，之后每次启动只是一次瞬时 chown 后立即退出，服务
+不会常驻。
+
+如需手动兜底（例如手动 `docker run`、不使用 Compose 或 init 被跳过），执行：
+
+```bash
+mkdir -p data
+sudo chown -R 65532:65532 data
+```
+
+SELinux 主机（CentOS/RHEL/Fedora 等）还需要给绑定挂载加 `:Z` 标签，否则容器
+仍然无法写入：把卷改为 `./data:/data:Z`。替代方案各有取舍：named volume（如
+`mytoken-data:/data`）省去宿主目录的权限管理，但备份与迁移要改用
+`docker volume` 命令，属主仍取决于卷的初始化方式；让容器以 root 运行最省事，
+但削弱了 distroless nonroot 的隔离收益。生产环境推荐保持默认的 init + 65532。
 
 ### 启动
 
