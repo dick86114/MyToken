@@ -15,6 +15,17 @@ import type {
   SummaryBalance,
   SummaryKpis,
   SummaryResponse,
+  TrendAccount,
+  TrendAnomaly,
+  TrendCompareRow,
+  TrendDailyBurn,
+  TrendEta,
+  TrendMetric,
+  TrendPoint,
+  TrendRange,
+  TrendReferenceLine,
+  TrendsResponse,
+  TrendUptime,
   UsageMetric,
 } from './types'
 import { toneForPercent } from '../components/FocusRingGauge'
@@ -518,4 +529,178 @@ export function normalizeSession(raw: unknown): SessionInfo {
 
 export function normalizeBackupMode(value: unknown): BackupMode {
   return value === 'overwrite' ? 'overwrite' : 'merge'
+}
+
+export function normalizeTrendRange(value: unknown): TrendRange {
+  return value === '7d' || value === '30d' || value === '90d' ? value : '24h'
+}
+
+function normalizeTrendAccount(raw: unknown): TrendAccount | null {
+  if (!isRecord(raw)) return null
+  const id = pickString(raw, ['id', 'credentialId', 'credential_id'])
+  if (!id) return null
+  return {
+    id,
+    name: pickString(raw, ['name', 'displayName', 'display_name']) ?? id.slice(0, 8),
+    providerId: pickString(raw, ['providerId', 'provider_id', 'provider']) ?? 'unknown',
+    healthStatus: normalizeHealth(pickString(raw, ['healthStatus', 'health_status', 'status'])),
+    kind: pickString(raw, ['kind']) ?? '',
+  }
+}
+
+function normalizeTrendMetric(raw: unknown): TrendMetric | null {
+  if (!isRecord(raw)) return null
+  const id = pickString(raw, ['id', 'metricId', 'metric_id'])
+  if (!id) return null
+  return {
+    id,
+    label: pickString(raw, ['label', 'name']) ?? id,
+    semantic: pickString(raw, ['semantic', 'metricType', 'metric_type']) ?? 'usedQuota',
+    usedPercent: pickNumber(raw, ['usedPercent', 'used_percent', 'percent']),
+    balanceValue: pickNumber(raw, ['balanceValue', 'balance_value', 'balance']),
+    value: pickNumber(raw, ['value', 'rawValue', 'raw_value']),
+    currency: pickString(raw, ['currency', 'unit']) ?? '',
+    resetAt: pickNumber(raw, ['resetAt', 'reset_at', 'resetsAt', 'resets_at']),
+  }
+}
+
+function normalizeTrendPoints(raw: unknown): TrendPoint[] {
+  const parsed = parseMaybeJson(raw)
+  if (!Array.isArray(parsed)) return []
+  const points: TrendPoint[] = []
+  for (const entry of parsed) {
+    if (!isRecord(entry)) continue
+    const t = pickNumber(entry, ['t', 'timestamp', 'sampledAt', 'sampled_at', 'time'])
+    if (t === null) continue
+    points.push({
+      t,
+      percent: pickNumber(entry, ['percent', 'usedPercent', 'used_percent']),
+      minPercent: pickNumber(entry, ['minPercent', 'min_percent']),
+      maxPercent: pickNumber(entry, ['maxPercent', 'max_percent']),
+      balance: pickNumber(entry, ['balance', 'balanceValue', 'balance_value', 'closeBalance', 'close_balance']),
+      minBalance: pickNumber(entry, ['minBalance', 'min_balance']),
+      maxBalance: pickNumber(entry, ['maxBalance', 'max_balance']),
+      count: pickNumber(entry, ['count', 'samples', 'sampleCount', 'sample_count']) ?? 0,
+    })
+  }
+  return points.sort((a, b) => a.t - b.t)
+}
+
+function normalizeReferenceLines(raw: unknown): TrendReferenceLine[] {
+  const parsed = parseMaybeJson(raw)
+  if (!Array.isArray(parsed)) return []
+  return parsed.flatMap((entry) => {
+    if (!isRecord(entry)) return []
+    const value = pickNumber(entry, ['value', 'threshold', 'percent'])
+    if (value === null) return []
+    return [{ value, label: pickString(entry, ['label', 'name']) ?? `${value}%` }]
+  })
+}
+
+function normalizeTrendEta(raw: unknown): TrendEta | null {
+  if (!isRecord(raw)) return null
+  return {
+    dailyBurn: pickNumber(raw, ['dailyBurn', 'daily_burn']) ?? 0,
+    estimatedRemainingDays: pickNumber(raw, [
+      'estimatedRemainingDays',
+      'estimated_remaining_days',
+      'etaDays',
+    ]),
+    currentBalance: pickNumber(raw, ['currentBalance', 'current_balance', 'balance']),
+    currency: pickString(raw, ['currency', 'unit']) ?? '',
+    rechargeDelta7d: pickNumber(raw, ['rechargeDelta7d', 'recharge_delta_7d']) ?? 0,
+    consumed7d: pickNumber(raw, ['consumed7d', 'consumed_7d']) ?? 0,
+  }
+}
+
+function normalizeDailyBurn(raw: unknown): TrendDailyBurn[] {
+  const parsed = parseMaybeJson(raw)
+  if (!Array.isArray(parsed)) return []
+  return parsed.flatMap((entry) => {
+    if (!isRecord(entry)) return []
+    const dayStart = pickNumber(entry, ['dayStart', 'day_start', 't'])
+    if (dayStart === null) return []
+    return [{
+      dayStart,
+      consumed: pickNumber(entry, ['consumed', 'consumedAmount', 'consumed_amount']) ?? 0,
+      recharge: pickNumber(entry, ['recharge', 'rechargeDelta', 'recharge_delta']) ?? 0,
+    }]
+  })
+}
+
+function normalizeTrendUptime(raw: unknown): TrendUptime {
+  const source = isRecord(raw) ? raw : {}
+  const rawRatio = pickNumber(source, ['ratio', 'uptime', 'uptime24h'])
+  return {
+    ratio: rawRatio === null ? null : rawRatio > 1 ? rawRatio / 100 : rawRatio,
+    successes: pickNumber(source, ['successes', 'success']) ?? 0,
+    attempts: pickNumber(source, ['attempts', 'total']) ?? 0,
+    windowHours: pickNumber(source, ['windowHours', 'window_hours']) ?? 24,
+  }
+}
+
+function normalizeTrendAnomalies(raw: unknown): TrendAnomaly[] {
+  const parsed = parseMaybeJson(raw)
+  if (!Array.isArray(parsed)) return []
+  return parsed.flatMap((entry) => {
+    if (!isRecord(entry)) return []
+    const at = pickNumber(entry, ['at', 'createdAt', 'created_at'])
+    if (at === null) return []
+    return [{
+      at,
+      status: pickString(entry, ['status', 'reason']) ?? 'error',
+      httpStatus: pickNumber(entry, ['httpStatus', 'http_status']),
+    }]
+  })
+}
+
+function normalizeCompareRows(raw: unknown): TrendCompareRow[] {
+  const parsed = parseMaybeJson(raw)
+  if (!Array.isArray(parsed)) return []
+  return parsed.flatMap((entry) => {
+    if (!isRecord(entry)) return []
+    const accountId = pickString(entry, ['accountId', 'account_id', 'id'])
+    if (!accountId) return []
+    return [{
+      accountId,
+      name: pickString(entry, ['name', 'displayName', 'display_name']) ?? accountId.slice(0, 8),
+      providerId: pickString(entry, ['providerId', 'provider_id', 'provider']) ?? 'unknown',
+      healthStatus: normalizeHealth(pickString(entry, ['healthStatus', 'health_status', 'status'])),
+      metricId: pickString(entry, ['metricId', 'metric_id']) ?? '',
+      metricLabel: pickString(entry, ['metricLabel', 'metric_label', 'label']) ?? '',
+      semantic: pickString(entry, ['semantic', 'metricType']) ?? 'usedQuota',
+      percent: pickNumber(entry, ['percent', 'usedPercent', 'used_percent']),
+      balance: pickNumber(entry, ['balance', 'balanceValue', 'balance_value']),
+      currency: pickString(entry, ['currency', 'unit']) ?? '',
+      uptime24h: pickNumber(entry, ['uptime24h', 'uptime_24h', 'ratio']),
+    }]
+  })
+}
+
+/** Accepts the GET /api/v1/trends contract (camel or snake case fields). */
+export function normalizeTrends(raw: unknown): TrendsResponse {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const points = normalizeTrendPoints(pick(payload, ['points', 'series']))
+  const compareRows = normalizeCompareRows(pick(payload, ['compareRows', 'compare_rows']))
+  const emptyValue = pickBoolean(payload, ['empty'])
+  return {
+    account: normalizeTrendAccount(pick(payload, ['account'])),
+    metric: normalizeTrendMetric(pick(payload, ['metric'])),
+    range: normalizeTrendRange(pick(payload, ['range'])),
+    from: pickNumber(payload, ['from', 'fromAt', 'from_at']) ?? 0,
+    to: pickNumber(payload, ['to', 'toAt', 'to_at']) ?? 0,
+    bucketSec: pickNumber(payload, ['bucketSec', 'bucket_sec']) ?? 0,
+    points,
+    dataSource: pickString(payload, ['dataSource', 'data_source']) ?? '',
+    referenceLines: normalizeReferenceLines(pick(payload, ['referenceLines', 'reference_lines'])),
+    hitCount: pickNumber(payload, ['hitCount', 'hit_count']) ?? 0,
+    hitWindowDays: pickNumber(payload, ['hitWindowDays', 'hit_window_days']) ?? 7,
+    eta: normalizeTrendEta(pick(payload, ['eta'])),
+    dailyBurn: normalizeDailyBurn(pick(payload, ['dailyBurn', 'daily_burn'])),
+    uptime: normalizeTrendUptime(pick(payload, ['uptime'])),
+    anomalies: normalizeTrendAnomalies(pick(payload, ['anomalies'])),
+    compareRows,
+    empty: emptyValue ?? (points.length === 0 && compareRows.length === 0),
+  }
 }

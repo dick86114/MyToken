@@ -8,6 +8,8 @@ import type {
   RefreshResponse,
   SessionInfo,
   SummaryResponse,
+  TrendQuery,
+  TrendsResponse,
 } from './types'
 import { ApiError } from './errors'
 import {
@@ -19,6 +21,7 @@ import {
   normalizeSession,
   normalizeSettings,
   normalizeSummary,
+  normalizeTrends,
 } from './normalize'
 import {
   MOCK_MODE,
@@ -31,6 +34,8 @@ import {
   mockSaveSettings,
   mockSession,
   mockSummary,
+  mockTrends,
+  mockTrendsCsv,
 } from './mock'
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '')
@@ -143,6 +148,32 @@ function downloadFilename(response: Response, mode: BackupExportMode): string {
   return `mytoken-backup-${mode}-${date}.json`
 }
 
+/** Builds the trends query string; exported for tests. */
+export function buildTrendQueryString(query: TrendQuery): string {
+  const search = new URLSearchParams()
+  if (query.accountId) search.set('account_id', query.accountId)
+  search.set('range', query.range)
+  if (query.metricId) search.set('metric_id', query.metricId)
+  if (query.compare) search.set('compare', '1')
+  return search.toString()
+}
+
+function trendCsvFilename(response: Response, range: string): string {
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
+  if (encoded?.[1]) {
+    try {
+      return decodeURIComponent(encoded[1])
+    } catch {
+      return encoded[1]
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(disposition)
+  if (plain?.[1]) return plain[1]
+  const date = new Date().toISOString().slice(0, 10).replaceAll('-', '')
+  return `mytoken-trends-${range}-${date}.csv`
+}
+
 export const api = {
   isMock: MOCK_MODE,
 
@@ -195,6 +226,32 @@ export const api = {
     const account = normalizeAccountDetail(raw)
     if (!account) throw new ApiError(404, 'account_not_found')
     return account
+  },
+
+  async getTrends(query: TrendQuery, signal?: AbortSignal): Promise<TrendsResponse> {
+    if (MOCK_MODE) return mockTrends(query)
+    const raw = await requestJson<unknown>(`/api/v1/trends?${buildTrendQueryString(query)}`, {
+      signal,
+    })
+    return normalizeTrends(raw)
+  },
+
+  /**
+   * Downloads the selected account's downsampled series as CSV. Mock mode
+   * builds the same file locally.
+   */
+  async exportTrendsCsv(query: TrendQuery): Promise<{ blob: Blob; filename: string }> {
+    if (MOCK_MODE) return mockTrendsCsv(query)
+    const response = await fetch(apiUrl(`/api/v1/trends/export.csv?${buildTrendQueryString(query)}`), {
+      credentials: 'include',
+      headers: { Accept: 'text/csv' },
+    })
+    if (!response.ok) {
+      const error = await toApiError(response)
+      if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+      throw error
+    }
+    return { blob: await response.blob(), filename: trendCsvFilename(response, query.range) }
   },
 
   async refresh(accountId?: string): Promise<RefreshResponse> {

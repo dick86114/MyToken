@@ -693,3 +693,53 @@ func TestScheduledSkipsCredentialDuringBackoff(t *testing.T) {
 		t.Fatalf("credential after backoff fetched %d times, want 1", calls)
 	}
 }
+
+func TestSuccessfulRefreshPersistsUsageSamples(t *testing.T) {
+	harness := newSchedulerHarness(t, time.Minute, 1)
+	credential := harness.insertCredential("acct-samples-ok", 300)
+	ctx := context.Background()
+
+	result := harness.engine.TriggerRefresh(ctx, RefreshRequest{CredentialID: credential.ID, TriggerType: "manual"})
+	if !result.Accepted {
+		t.Fatalf("TriggerRefresh = %+v, want accepted", result)
+	}
+	harness.waitIdle()
+
+	samples, err := harness.store.ListRawSamples(ctx, credential.ID, "fiveHour", 0, harness.clock.Now().Unix()+60)
+	if err != nil {
+		t.Fatalf("ListRawSamples: %v", err)
+	}
+	if len(samples) != 1 {
+		t.Fatalf("samples = %d, want 1", len(samples))
+	}
+	sample := samples[0]
+	if sample.Semantic != string(model.SemanticUsedQuota) || sample.UsedPercent == nil || *sample.UsedPercent != 10 {
+		t.Fatalf("sample = %+v, want usedQuota 10%%", sample)
+	}
+	if sample.SampledAt != harness.clock.Now().Unix() {
+		t.Fatalf("sampledAt = %d, want %d", sample.SampledAt, harness.clock.Now().Unix())
+	}
+}
+
+func TestFailedRefreshDoesNotPersistUsageSamples(t *testing.T) {
+	harness := newSchedulerHarness(t, 0, 1)
+	credential := harness.insertCredential("acct-samples-fail", 300)
+	harness.provider.behavior = func(call int) (model.Snapshot, error) {
+		return model.Snapshot{}, model.Unavailable(500, "boom")
+	}
+	ctx := context.Background()
+
+	result := harness.engine.TriggerRefresh(ctx, RefreshRequest{CredentialID: credential.ID, TriggerType: "manual"})
+	if !result.Accepted {
+		t.Fatalf("TriggerRefresh = %+v, want accepted", result)
+	}
+	harness.waitIdle()
+
+	samples, err := harness.store.ListRawSamples(ctx, credential.ID, "fiveHour", 0, harness.clock.Now().Unix()+60)
+	if err != nil {
+		t.Fatalf("ListRawSamples: %v", err)
+	}
+	if len(samples) != 0 {
+		t.Fatalf("samples = %d, want 0 after a failed refresh", len(samples))
+	}
+}

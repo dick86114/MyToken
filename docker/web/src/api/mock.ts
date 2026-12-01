@@ -9,11 +9,20 @@ import type {
   RefreshResponse,
   SessionInfo,
   SummaryResponse,
+  TrendCompareRow,
+  TrendDailyBurn,
+  TrendEta,
+  TrendMetric,
+  TrendPoint,
+  TrendQuery,
+  TrendRange,
+  TrendsResponse,
   UsageMetric,
 } from './types'
 import { ApiError } from './errors'
 import { normalizeSettings } from './normalize'
 import { isDensity, isAppearance, isThemeId } from '../theme/palettes'
+import { toMillis } from '../utils/time'
 
 /**
  * Development-only fixtures. Every name, key suffix and number below is
@@ -409,4 +418,347 @@ export function mockSaveSettings(raw: unknown): AppSettings {
     // Mock mode still works in-memory when storage is blocked.
   }
   return next
+}
+
+const TREND_RANGE_SECONDS: Record<TrendRange, number> = {
+  '24h': 24 * 3600,
+  '7d': 7 * 24 * 3600,
+  '30d': 30 * 24 * 3600,
+  '90d': 90 * 24 * 3600,
+}
+
+const TREND_BUCKET_SECONDS: Record<TrendRange, number> = {
+  '24h': 300,
+  '7d': 3600,
+  '30d': 6 * 3600,
+  '90d': 24 * 3600,
+}
+
+function hashString(value: string): number {
+  let hash = 2166136261
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
+}
+
+function trendAccount(account: AccountSummary) {
+  return {
+    id: account.id,
+    name: account.name,
+    providerId: account.providerId,
+    healthStatus: account.healthStatus,
+    kind: account.kind,
+  }
+}
+
+function mockPrimaryTrendMetric(account: AccountSummary): TrendMetric | null {
+  const percentMetric = account.metrics.find(
+    (metric) => metric.percent !== null && metric.percent !== undefined,
+  )
+  if (percentMetric) {
+    const resetMillis = toMillis(percentMetric.resetAt ?? null)
+    return {
+      id: percentMetric.id,
+      label: percentMetric.label,
+      semantic: 'usedQuota',
+      usedPercent: percentMetric.percent ?? null,
+      balanceValue: null,
+      value: null,
+      currency: '',
+      resetAt: resetMillis === null ? null : Math.floor(resetMillis / 1000),
+    }
+  }
+  if (account.balance) {
+    return {
+      id: 'balance',
+      label: '余额',
+      semantic: 'balance',
+      usedPercent: null,
+      balanceValue: account.balance.amount,
+      value: null,
+      currency: account.balance.currency,
+      resetAt: null,
+    }
+  }
+  const valueMetric = account.metrics.find(
+    (metric) => metric.value !== null && metric.value !== undefined,
+  )
+  if (valueMetric) {
+    return {
+      id: valueMetric.id,
+      label: valueMetric.label,
+      semantic: 'value',
+      usedPercent: null,
+      balanceValue: null,
+      value: typeof valueMetric.value === 'number' ? valueMetric.value : null,
+      currency: valueMetric.currency ?? '',
+      resetAt: null,
+    }
+  }
+  return null
+}
+
+function mockCompareRows(): TrendCompareRow[] {
+  const rows: TrendCompareRow[] = []
+  for (const account of buildAccounts()) {
+    const metric = mockPrimaryTrendMetric(account)
+    if (!metric || (metric.semantic !== 'usedQuota' && metric.semantic !== 'balance')) continue
+    rows.push({
+      accountId: account.id,
+      name: account.name,
+      providerId: account.providerId,
+      healthStatus: account.healthStatus,
+      metricId: metric.id,
+      metricLabel: metric.label,
+      semantic: metric.semantic,
+      percent: metric.usedPercent,
+      balance: metric.balanceValue,
+      currency: metric.currency,
+      uptime24h: typeof account.uptime24h === 'number' ? account.uptime24h / 100 : null,
+    })
+  }
+  return rows
+}
+
+function mockPercentPoints(
+  accountId: string,
+  metric: TrendMetric,
+  from: number,
+  to: number,
+  bucket: number,
+): TrendPoint[] {
+  const seed = hashString(accountId + metric.id)
+  const cycle = metric.id === 'weekly' ? 7 * 86400 : 5 * 3600
+  const count = Math.max(2, Math.min(240, Math.round((to - from) / bucket)))
+  const points: TrendPoint[] = []
+  for (let index = 0; index < count; index += 1) {
+    const t = from + index * bucket
+    const phase = ((t + (seed % cycle)) % cycle) / cycle
+    const wave = Math.sin((index + (seed % 31)) * 0.55) * 1.9
+    const percent = Math.min(99.4, Math.max(1.5, 3 + phase * 94 + wave))
+    points.push({
+      t,
+      percent,
+      minPercent: Math.max(0, percent - 2.6),
+      maxPercent: Math.min(100, percent + 2.6),
+      balance: null,
+      minBalance: null,
+      maxBalance: null,
+      count: metric.id === 'weekly' ? 12 : 4,
+    })
+  }
+  return points
+}
+
+interface MockBalanceSeries {
+  points: TrendPoint[]
+  dailyBurn: TrendDailyBurn[]
+  eta: TrendEta
+  currentBalance: number
+}
+
+function mockBalanceSeries(
+  accountId: string,
+  currency: string,
+  from: number,
+  to: number,
+  bucket: number,
+): MockBalanceSeries {
+  const seed = hashString(accountId)
+  const count = Math.max(2, Math.min(240, Math.round((to - from) / bucket)))
+  const span = Math.max(1, to - from)
+  const rechargeAt = from + span * 0.58
+  const ratePerDay = 4.2
+  const daily = new Map<number, TrendDailyBurn>()
+  const firstDay = Math.floor(from / 86400)
+  const lastDay = Math.floor(to / 86400)
+  for (let day = firstDay; day <= lastDay; day += 1) {
+    daily.set(day, { dayStart: day * 86400, consumed: 0, recharge: 0 })
+  }
+
+  let balance = 126.5
+  let recharged = false
+  const points: TrendPoint[] = []
+  for (let index = 0; index < count; index += 1) {
+    const t = from + index * bucket
+    const day = Math.floor(t / 86400)
+    const entry = daily.get(day)
+    const decline = ratePerDay * (bucket / 86400) * (1 + 0.25 * Math.sin((index + (seed % 13)) * 0.4))
+    balance -= decline
+    if (entry) entry.consumed += decline
+    if (!recharged && t >= rechargeAt) {
+      balance += 50
+      recharged = true
+      if (entry) entry.recharge += 50
+    }
+    points.push({
+      t,
+      percent: null,
+      minPercent: null,
+      maxPercent: null,
+      balance,
+      minBalance: balance,
+      maxBalance: balance,
+      count: 1,
+    })
+  }
+
+  const dailyBurn = Array.from(daily.values()).sort((a, b) => a.dayStart - b.dayStart)
+  return {
+    points,
+    dailyBurn,
+    currentBalance: balance,
+    eta: {
+      dailyBurn: ratePerDay,
+      estimatedRemainingDays: Math.max(0, Math.floor(balance / ratePerDay)),
+      currentBalance: balance,
+      currency,
+      rechargeDelta7d: recharged ? 50 : 0,
+      consumed7d: ratePerDay * 7,
+    },
+  }
+}
+
+function mockUptime(account: AccountSummary) {
+  const ratio =
+    typeof account.uptime24h === 'number' ? Math.max(0, Math.min(1, account.uptime24h / 100)) : 0.998
+  const attempts = 2500
+  return {
+    ratio,
+    successes: Math.round(attempts * ratio),
+    attempts,
+    windowHours: 24,
+  }
+}
+
+export function mockTrends(query: TrendQuery): TrendsResponse {
+  const nowSec = Math.floor(now() / 1000)
+  const span = TREND_RANGE_SECONDS[query.range]
+  const bucket = TREND_BUCKET_SECONDS[query.range]
+  const from = nowSec - span
+  const to = nowSec
+  const compareRows = mockCompareRows()
+  const base = {
+    range: query.range,
+    from,
+    to,
+    bucketSec: bucket,
+    dataSource: 'raw',
+    hitCount: 0,
+    hitWindowDays: 7,
+    eta: null,
+    dailyBurn: [],
+    anomalies: [],
+    referenceLines: [],
+  }
+
+  if (!query.accountId) {
+    return {
+      ...base,
+      account: null,
+      metric: null,
+      points: [],
+      uptime: { ratio: null, successes: 0, attempts: 0, windowHours: 24 },
+      compareRows,
+      empty: compareRows.length === 0,
+    }
+  }
+
+  const account = buildAccounts().find((entry) => entry.id === query.accountId)
+  if (!account) throw new ApiError(404, 'account_not_found')
+  const metric = mockPrimaryTrendMetric(account)
+  if (!metric) {
+    return {
+      ...base,
+      account: trendAccount(account),
+      metric: null,
+      points: [],
+      uptime: mockUptime(account),
+      compareRows: query.compare ? compareRows : [],
+      empty: true,
+    }
+  }
+
+  const anomalies = [
+    {
+      at: to - 3 * 3600,
+      status: account.healthStatus === 'stale' ? 'rate_limited' : 'error',
+      httpStatus: account.healthStatus === 'stale' ? 429 : 502,
+    },
+  ]
+
+  if (metric.semantic === 'balance') {
+    const series = mockBalanceSeries(account.id, metric.currency, from, to, bucket)
+    const balanceMetric = { ...metric, balanceValue: series.currentBalance }
+    return {
+      ...base,
+      account: trendAccount(account),
+      metric: balanceMetric,
+      points: series.points,
+      eta: series.eta,
+      dailyBurn: series.dailyBurn,
+      uptime: mockUptime(account),
+      anomalies,
+      compareRows: query.compare ? compareRows : [],
+      empty: false,
+    }
+  }
+
+  const points = mockPercentPoints(account.id, metric, from, to, bucket)
+  const latestPercent = points[points.length - 1]?.percent ?? metric.usedPercent
+  return {
+    ...base,
+    account: trendAccount(account),
+    metric: { ...metric, usedPercent: latestPercent },
+    points,
+    referenceLines: [
+      { value: 80, label: '80%' },
+      { value: 95, label: '95%' },
+    ],
+    hitCount: metric.id === 'weekly' ? 1 : 2,
+    uptime: mockUptime(account),
+    anomalies,
+    compareRows: query.compare ? compareRows : [],
+    empty: false,
+  }
+}
+
+function csvCell(value: string): string {
+  if (/^[=+\-@\t\r]/.test(value)) return `'${value}`
+  if (/[",\n]/.test(value)) return `"${value.replaceAll('"', '""')}"`
+  return value
+}
+
+export function mockTrendsCsv(query: TrendQuery): { blob: Blob; filename: string } {
+  const response = mockTrends(query)
+  const header =
+    'time,unix_time,account_id,account_name,provider_id,metric_id,metric_label,semantic,used_percent,min_percent,max_percent,balance,min_balance,max_balance,samples'
+  const rows = response.points.map((point) =>
+    [
+      new Date(point.t * 1000).toISOString(),
+      String(point.t),
+      response.account?.id ?? '',
+      response.account?.name ?? '',
+      response.account?.providerId ?? '',
+      response.metric?.id ?? '',
+      response.metric?.label ?? '',
+      response.metric?.semantic ?? '',
+      point.percent === null ? '' : String(point.percent),
+      point.minPercent === null ? '' : String(point.minPercent),
+      point.maxPercent === null ? '' : String(point.maxPercent),
+      point.balance === null ? '' : String(point.balance),
+      point.minBalance === null ? '' : String(point.minBalance),
+      point.maxBalance === null ? '' : String(point.maxBalance),
+      String(point.count),
+    ]
+      .map(csvCell)
+      .join(','),
+  )
+  const date = new Date().toISOString().slice(0, 10).replaceAll('-', '')
+  return {
+    blob: new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' }),
+    filename: `mytoken-trends-${query.range}-${date}.csv`,
+  }
 }

@@ -71,6 +71,108 @@ func (s *Store) CacheHitStats(ctx context.Context, dayStart int64) (hits, upstre
 	return hits, upstreamCalls, nil
 }
 
+// UptimeStat counts real upstream attempts and successes inside a window.
+// Cooldown-skipped rows are excluded because they never contacted a provider.
+type UptimeStat struct {
+	Successes int64
+	Attempts  int64
+}
+
+// Ratio returns successes/attempts in 0..1, or nil when nothing was attempted.
+func (u UptimeStat) Ratio() *float64 {
+	if u.Attempts <= 0 {
+		return nil
+	}
+	ratio := float64(u.Successes) / float64(u.Attempts)
+	return &ratio
+}
+
+// UptimeStats returns the 24h availability numerator/denominator for one
+// credential.
+func (s *Store) UptimeStats(ctx context.Context, credentialID string, since int64) (UptimeStat, error) {
+	var stat UptimeStat
+	if err := s.db.QueryRowContext(ctx, `SELECT
+		COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
+		COUNT(*)
+		FROM sync_audit_logs
+		WHERE credential_id = ? AND created_at >= ? AND status <> 'skipped_cooldown'`,
+		credentialID, since,
+	).Scan(&stat.Successes, &stat.Attempts); err != nil {
+		return UptimeStat{}, fmt.Errorf("read uptime stats: %w", err)
+	}
+	return stat, nil
+}
+
+// ListUptimeStats returns availability for every credential with attempts.
+func (s *Store) ListUptimeStats(ctx context.Context, since int64) (map[string]UptimeStat, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT credential_id,
+		COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
+		COUNT(*)
+		FROM sync_audit_logs
+		WHERE created_at >= ? AND status <> 'skipped_cooldown'
+		GROUP BY credential_id`, since)
+	if err != nil {
+		return nil, fmt.Errorf("list uptime stats: %w", err)
+	}
+	defer rows.Close()
+
+	stats := make(map[string]UptimeStat)
+	for rows.Next() {
+		var credentialID string
+		var stat UptimeStat
+		if err := rows.Scan(&credentialID, &stat.Successes, &stat.Attempts); err != nil {
+			return nil, fmt.Errorf("scan uptime stat: %w", err)
+		}
+		stats[credentialID] = stat
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate uptime stats: %w", err)
+	}
+	return stats, nil
+}
+
+// RecentAnomalies returns recent non-ok attempts, newest first.
+func (s *Store) RecentAnomalies(ctx context.Context, credentialID string, since int64, limit int) ([]SyncAuditLog, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 5
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, credential_id, trigger_type, status, http_status, duration_ms, created_at
+		FROM sync_audit_logs
+		WHERE credential_id = ? AND created_at >= ?
+			AND status <> 'ok' AND status <> 'skipped_cooldown'
+		ORDER BY created_at DESC, id DESC LIMIT ?`, credentialID, since, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list recent anomalies: %w", err)
+	}
+	defer rows.Close()
+
+	anomalies := make([]SyncAuditLog, 0)
+	for rows.Next() {
+		var entry SyncAuditLog
+		var httpStatus sql.NullInt64
+		if err := rows.Scan(
+			&entry.ID,
+			&entry.CredentialID,
+			&entry.TriggerType,
+			&entry.Status,
+			&httpStatus,
+			&entry.DurationMS,
+			&entry.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan anomaly: %w", err)
+		}
+		if httpStatus.Valid {
+			value := int(httpStatus.Int64)
+			entry.HTTPStatus = &value
+		}
+		anomalies = append(anomalies, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate anomalies: %w", err)
+	}
+	return anomalies, nil
+}
+
 // ListSyncAuditLogs returns recent audit rows, optionally filtered by
 // credential, newest first.
 func (s *Store) ListSyncAuditLogs(ctx context.Context, credentialID string, limit int) ([]SyncAuditLog, error) {

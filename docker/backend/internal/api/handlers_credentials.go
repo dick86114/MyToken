@@ -280,6 +280,9 @@ func (s *Server) handleTestCredential(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not store snapshot")
 			return
 		}
+		if err := s.store.InsertUsageSamples(r.Context(), credential.ID, snapshot.Metrics, snapshot.FetchedAt); err != nil {
+			slog.Warn("store test usage samples failed", "error", mtcrypto.Scrub(err.Error()))
+		}
 		// A successful manual verification is the documented recovery path for
 		// the 401/403 circuit breaker and any stale 429 backoff.
 		now := time.Now().Unix()

@@ -395,6 +395,9 @@ func (e *Engine) fetchAndStore(ctx context.Context, credential model.Credential,
 		e.hub.PublishSyncStatus(credential.ID, "error", "snapshot_store_failed")
 		return err
 	}
+	if err := e.store.InsertUsageSamples(ctx, credential.ID, snapshot.Metrics, snapshot.FetchedAt); err != nil {
+		slog.Warn("scheduler persist usage samples failed", "error", mtcrypto.Scrub(err.Error()))
+	}
 	if err := e.store.ClearCredentialCooldown(ctx, credential.ID, e.now().Unix()); err != nil && !errors.Is(err, model.ErrCredentialNotFound) {
 		slog.Warn("scheduler clear cooldown failed", "error", mtcrypto.Scrub(err.Error()))
 	}

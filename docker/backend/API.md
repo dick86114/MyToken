@@ -6,8 +6,8 @@ seconds. Secrets are never returned in plaintext; only `keySuffix` and
 `maskedSecret` are exposed.
 
 This document is the contract implemented by `docker/backend`. It covers the
-Phase 1 surface; MCP, Prometheus, trends, alerts, shares and LAN transfer are
-later phases and are not served yet.
+Phase 1 surface plus the Phase 2 trends API; MCP, Prometheus, alerts, shares and
+LAN transfer are later phases and are not served yet.
 
 ## Authentication
 
@@ -40,7 +40,7 @@ Failed login lockout: 5 consecutive failures lock login for 5 minutes
 
 | Status | Codes |
 | --- | --- |
-| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload` |
+| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `invalid_metric`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload` |
 | 401 | `unauthorized`, `invalid_credentials` |
 | 404 | `not_found` |
 | 409 | `setup_required`, `already_initialized` |
@@ -210,6 +210,132 @@ data: {"type":"alert_fired","data":{...},"at":...}
 
 `alert_fired` is reserved for the Phase 3 alert engine. `snapshot_updated` is
 emitted by successful connection tests (and later by the scheduler).
+
+## Trends
+
+History is populated only by successful collections: every metric of a stored
+snapshot is appended to `usage_samples_raw` (raw retention 7 days); failures
+write no sample. A maintenance job runs at **00:15 local time** and backfills on
+startup. It aggregates every closed day into `usage_rollups_hourly` (90-day
+retention) and `usage_rollups_daily` (365 days), applies retention (raw 7 days,
+hourly 90 days, daily 365 days, `sync_audit_logs` 14 days) and truncates the WAL.
+Day/hour buckets use the process timezone (`TZ`), so a `Asia/Shanghai` server
+gets local midnights. Rollups are idempotent upserts; already-rolled days are
+skipped via their watermark.
+
+Trend reads never contact an upstream provider. They read raw samples for the
+trailing 7 days and rollups for older closed days; today is always appended
+from raw so the right edge of a long range is not stale.
+
+### `GET /api/v1/trends`
+
+Query parameters:
+
+| Name | Values | Notes |
+| --- | --- | --- |
+| `account_id` | credential UUID | Optional. Without it the response is the cross-provider comparison (`compareRows`) only. `accountId` is accepted as an alias. |
+| `range` | `24h` (default), `7d`, `30d`, `90d` | Invalid values return `400 invalid_request`. |
+| `metric_id` | metric ID | Optional. Defaults to the account's primary gauge (first `usedQuota`), then balance, then numeric value. `metricId` is accepted as an alias. |
+| `compare` | `1` / `true` | Adds `compareRows` for every account. |
+
+```json
+{
+  "account": {
+    "id": "a1b2c3d4-1111-4000-8000-000000000001",
+    "name": "GLM Coding",
+    "providerId": "glm",
+    "healthStatus": "warning",
+    "kind": "periodic"
+  },
+  "metric": {
+    "id": "fiveHour",
+    "label": "5 小时",
+    "semantic": "usedQuota",
+    "usedPercent": 96,
+    "balanceValue": null,
+    "value": null,
+    "currency": "",
+    "resetAt": 1796100000
+  },
+  "range": "24h",
+  "from": 1796000000,
+  "to": 1796086400,
+  "bucketSec": 300,
+  "points": [
+    {"t": 1796000100, "percent": 50, "minPercent": 50, "maxPercent": 50,
+     "balance": null, "minBalance": null, "maxBalance": null, "count": 1},
+    {"t": 1796001900, "percent": 95.5, "minPercent": 94, "maxPercent": 97,
+     "balance": null, "minBalance": null, "maxBalance": null, "count": 4}
+  ],
+  "dataSource": "raw",
+  "referenceLines": [{"value": 80, "label": "80%"}, {"value": 95, "label": "95%"}],
+  "hitCount": 1,
+  "hitWindowDays": 7,
+  "eta": null,
+  "dailyBurn": [],
+  "uptime": {"ratio": 0.997, "successes": 332, "attempts": 333, "windowHours": 24},
+  "anomalies": [{"at": 1796080000, "status": "rate_limited", "httpStatus": 429}],
+  "compareRows": [
+    {"accountId": "...", "name": "DeepSeek", "providerId": "deepseek",
+     "healthStatus": "normal", "metricId": "balance", "metricLabel": "余额",
+     "semantic": "balance", "percent": null, "balance": 42.5,
+     "currency": "CNY", "uptime24h": 1}
+  ],
+  "empty": false
+}
+```
+
+Contract notes:
+
+- `points[]` are downsampled buckets. `percent` is the bucket average,
+  `minPercent`/`maxPercent` the envelope. `balance` is the bucket's closing
+  balance, `minBalance`/`maxBalance` the envelope. `count` is the number of raw
+  samples (or summed hourly sample counts) behind the point. Arrays are always
+  present; an account without history returns `points: []` and `empty: true`.
+- Bucket widths: `24h` → 300 s, `7d` → 3600 s, `30d` → 21600 s, `90d` → 86400 s.
+  `dataSource` is `raw | hourly | daily | mixed` and reports which tables fed the
+  series.
+- `referenceLines` is `[80, 95]` for `usedQuota` metrics and `[]` otherwise.
+- `hitCount` counts the **trailing 7 days** of cycle-limit crossings, deduplicated
+  by `(credential_id, metric_id, reset_at)`: the first sample at or above 95%
+  after a sample below 95% in the same reset cycle counts once. It is `0` for
+  balance metrics.
+- `eta` is present only for `balance` metrics:
+  - Adjacent balance samples form a series; `Δ > max(1.0, 5% of previous)`
+    is treated as a recharge, added to `rechargeDelta7d`, and never counted as
+    consumption.
+  - `dailyBurn = 0.65 × (mean of the latest 3 local days' consumption) +
+    0.35 × (mean of the 4 days before that)`.
+  - `estimatedRemainingDays = floor(currentBalance / dailyBurn)` when
+    `dailyBurn > 0.01`, otherwise `null`. `currentBalance` falls back to the
+    latest raw sample when the snapshot has no balance.
+- `dailyBurn[]` is one net-consumption bar per local day in the requested range:
+  `{"dayStart": 1795996800, "consumed": 12.4, "recharge": 100}`.
+- `uptime` is `ok / attempts` over the last 24 h from `sync_audit_logs`;
+  `skipped_cooldown` rows are excluded because they never reach a provider.
+  `ratio` is `null` when there were no attempts. `anomalies[]` lists up to five
+  non-ok attempts in the same window.
+- `compareRows[]` uses each account's primary metric. `percent` is set for
+  `usedQuota`, `balance` for `balance`; `uptime24h` is `null` without attempts.
+- `404 not_found` for an unknown account, `400 invalid_metric` when an explicit
+  `metric_id` has neither a snapshot metric nor stored samples.
+
+### `GET /api/v1/trends/export.csv`
+
+Same query parameters (`account_id` required) and the same downsampled series.
+Returns `text/csv; charset=utf-8` with
+`Content-Disposition: attachment; filename="mytoken-trends-<range>-<YYYYMMDD>.csv"`.
+
+Columns:
+
+```
+time,unix_time,account_id,account_name,provider_id,metric_id,metric_label,semantic,
+used_percent,min_percent,max_percent,balance,min_balance,max_balance,samples
+```
+
+`time` is RFC3339 in the server timezone; missing numeric values are empty.
+Cells beginning with `= + - @` are prefixed with `'` to prevent spreadsheet
+formula injection. An account with no history returns the header row only.
 
 ## Refresh
 
@@ -433,7 +559,7 @@ JSON 404. `GET /embed` and `GET /share/:token` are client-side routes in Phase 1
 ## Not implemented yet
 
 These are reserved by the spec for later phases and currently return 404:
-`/mcp`, `/metrics`, `/api/v1/trends*`, `/api/v1/alerts/*`, `/api/v1/tokens`,
+`/mcp`, `/metrics`, `/api/v1/alerts/*`, `/api/v1/tokens`,
 `/api/v1/shares`, `/api/v1/transfer/pull`, `/embed` server behavior,
 `/share/:token` server behavior and `/badge/*.svg`.
 

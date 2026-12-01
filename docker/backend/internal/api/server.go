@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/mytoken/server/internal/analytics"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/scheduler"
@@ -26,6 +27,7 @@ type Deps struct {
 	Scheduler scheduler.Scheduler
 	Hub       *scheduler.Hub
 	Transfer  *transfer.Service
+	Analytics *analytics.Service
 	Static    http.Handler
 	StartedAt time.Time
 }
@@ -39,6 +41,7 @@ type Server struct {
 	scheduler scheduler.Scheduler
 	hub       *scheduler.Hub
 	transfer  *transfer.Service
+	analytics *analytics.Service
 	static    http.Handler
 	startedAt time.Time
 }
@@ -66,6 +69,13 @@ func New(deps Deps) (*Server, error) {
 	if deps.StartedAt.IsZero() {
 		deps.StartedAt = time.Now()
 	}
+	if deps.Analytics == nil {
+		service, err := analytics.New(analytics.Options{Store: deps.Store})
+		if err != nil {
+			return nil, err
+		}
+		deps.Analytics = service
+	}
 	return &Server{
 		store:     deps.Store,
 		cipher:    deps.Cipher,
@@ -74,6 +84,7 @@ func New(deps Deps) (*Server, error) {
 		scheduler: deps.Scheduler,
 		hub:       deps.Hub,
 		transfer:  deps.Transfer,
+		analytics: deps.Analytics,
 		static:    deps.Static,
 		startedAt: deps.StartedAt,
 	}, nil
@@ -99,6 +110,8 @@ func (s *Server) Router() http.Handler {
 			router.Get("/summary", s.handleSummary)
 			router.Get("/accounts", s.handleAccounts)
 			router.Get("/accounts/{id}", s.handleAccount)
+			router.Get("/trends", s.handleTrends)
+			router.Get("/trends/export.csv", s.handleTrendsExportCSV)
 			router.Get("/events", s.handleEvents)
 		})
 		router.Group(func(router chi.Router) {

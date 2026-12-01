@@ -138,3 +138,109 @@ export interface AppSettings {
   appearance: Appearance
   density: CardDensity
 }
+
+export type TrendRange = '24h' | '7d' | '30d' | '90d'
+
+export interface TrendPoint {
+  t: number
+  percent: number | null
+  minPercent: number | null
+  maxPercent: number | null
+  balance: number | null
+  minBalance: number | null
+  maxBalance: number | null
+  count: number
+}
+
+export interface TrendReferenceLine {
+  value: number
+  label: string
+}
+
+export interface TrendEta {
+  dailyBurn: number
+  estimatedRemainingDays: number | null
+  currentBalance: number | null
+  currency: string
+  rechargeDelta7d: number
+  consumed7d: number
+}
+
+export interface TrendDailyBurn {
+  dayStart: number
+  consumed: number
+  recharge: number
+}
+
+export interface TrendUptime {
+  ratio: number | null
+  successes: number
+  attempts: number
+  windowHours: number
+}
+
+export interface TrendAnomaly {
+  at: number
+  status: string
+  httpStatus: number | null
+}
+
+export interface TrendCompareRow {
+  accountId: string
+  name: string
+  providerId: string
+  healthStatus: HealthStatus
+  metricId: string
+  metricLabel: string
+  semantic: MetricSemantic
+  percent: number | null
+  balance: number | null
+  currency: string
+  uptime24h: number | null
+}
+
+export interface TrendAccount {
+  id: string
+  name: string
+  providerId: string
+  healthStatus: HealthStatus
+  kind: string
+}
+
+export interface TrendMetric {
+  id: string
+  label: string
+  semantic: MetricSemantic
+  usedPercent: number | null
+  balanceValue: number | null
+  value: number | null
+  currency: string
+  resetAt: number | null
+}
+
+export interface TrendsResponse {
+  account: TrendAccount | null
+  metric: TrendMetric | null
+  range: TrendRange
+  from: number
+  to: number
+  bucketSec: number
+  points: TrendPoint[]
+  dataSource: string
+  referenceLines: TrendReferenceLine[]
+  hitCount: number
+  hitWindowDays: number
+  eta: TrendEta | null
+  dailyBurn: TrendDailyBurn[]
+  uptime: TrendUptime
+  anomalies: TrendAnomaly[]
+  compareRows: TrendCompareRow[]
+  empty: boolean
+}
+
+export interface TrendQuery {
+  accountId?: string
+  range: TrendRange
+  metricId?: string
+  compare?: boolean
+}

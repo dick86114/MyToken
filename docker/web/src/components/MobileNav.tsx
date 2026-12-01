@@ -12,7 +12,7 @@ interface MobileNavItem {
 
 const ITEMS: MobileNavItem[] = [
   { label: '总览', shortLabel: '总览', icon: 'dashboard', route: 'dashboard' },
-  { label: '趋势', shortLabel: '趋势', icon: 'trends', phase: 'Phase 2' },
+  { label: '趋势', shortLabel: '趋势', icon: 'trends', route: 'trends' },
   { label: 'MCP & API', shortLabel: 'MCP', icon: 'mcp', phase: 'Phase 2' },
   { label: '迁移', shortLabel: '迁移', icon: 'migration', route: 'migration' },
   { label: '设置', shortLabel: '设置', icon: 'settings', route: 'settings' },

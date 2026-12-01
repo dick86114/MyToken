@@ -19,6 +19,7 @@ import (
 	"time"
 
 	assets "github.com/mytoken/server"
+	"github.com/mytoken/server/internal/analytics"
 	"github.com/mytoken/server/internal/api"
 	"github.com/mytoken/server/internal/config"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
@@ -105,6 +106,10 @@ func run() error {
 		return err
 	}
 	transferService := transfer.NewService(store, cipher)
+	analyticsService, err := analytics.New(analytics.Options{Store: store})
+	if err != nil {
+		return err
+	}
 
 	dist, err := fs.Sub(assets.DistFS, "dist")
 	if err != nil {
@@ -118,6 +123,7 @@ func run() error {
 		Scheduler: refreshScheduler,
 		Hub:       hub,
 		Transfer:  transferService,
+		Analytics: analyticsService,
 		Static:    web.New(dist),
 	})
 	if err != nil {
@@ -127,6 +133,9 @@ func run() error {
 		return err
 	}
 	defer refreshScheduler.Stop(context.Background())
+
+	analyticsService.Start(ctx)
+	defer analyticsService.Stop()
 
 	httpServer := &http.Server{
 		Addr:              ":" + strconv.Itoa(cfg.Port),
