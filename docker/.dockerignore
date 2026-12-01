@@ -1,0 +1,23 @@
+# Build context is this directory (docker/).
+.git
+.gitignore
+.DS_Store
+**/.DS_Store
+
+# Local runtime data must never enter the image.
+data
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/master.key
+
+# Node / Vite outputs are rebuilt inside the web stage.
+web/node_modules
+web/dist
+web/.vite
+web/npm-debug.log*
+backend/dist
+
+# Go build cache / local binaries.
+backend/bin
+backend/.cache

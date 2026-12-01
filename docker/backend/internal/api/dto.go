@@ -1,0 +1,98 @@
+package api
+
+import "github.com/mytoken/server/internal/model"
+
+// SummaryMetric intentionally reuses the normalized metric JSON contract:
+// id/label/semantic/usedPercent/balanceValue/value/currency/resetAt.
+type SummaryMetric = model.NormalizedUsageMetric
+
+// SummaryAccount is the locked dashboard DTO. Keys must not be renamed.
+type SummaryAccount struct {
+	ID                string             `json:"id"`
+	Name              string             `json:"name"`
+	ProviderID        string             `json:"providerId"`
+	CredentialKind    string             `json:"credentialKind"`
+	Enabled           bool               `json:"enabled"`
+	KeySuffix         string             `json:"keySuffix"`
+	HealthStatus      model.HealthStatus `json:"healthStatus"`
+	Kind              model.SnapshotKind `json:"kind"`
+	PlanName          string             `json:"planName"`
+	StatusText        string             `json:"statusText"`
+	BillingMode       string             `json:"billingMode"`
+	SubscriptionEndAt *int64             `json:"subscriptionEndAt"`
+	FetchedAt         int64              `json:"fetchedAt"`
+	LastError         string             `json:"lastError"`
+	Metrics           []SummaryMetric    `json:"metrics"`
+}
+
+// SummaryKPIs is the dashboard headline count.
+type SummaryKPIs struct {
+	Total    int `json:"total"`
+	Enabled  int `json:"enabled"`
+	Warning  int `json:"warning"`
+	Critical int `json:"critical"`
+	Stale    int `json:"stale"`
+}
+
+// SummarySettings carries the web UI preferences mapped from a macOS backup.
+type SummarySettings struct {
+	Theme      string `json:"theme"`
+	Appearance string `json:"appearance"`
+	Density    string `json:"density"`
+}
+
+// SummaryResponse is the locked GET /api/v1/summary contract.
+type SummaryResponse struct {
+	Accounts    []SummaryAccount `json:"accounts"`
+	KPIs        SummaryKPIs      `json:"kpis"`
+	Settings    SummarySettings  `json:"settings"`
+	RefreshedAt int64            `json:"refreshedAt"`
+}
+
+// CredentialDTO is the admin credential view (never contains plaintext).
+type CredentialDTO struct {
+	ID                 string            `json:"id"`
+	Name               string            `json:"name"`
+	ProviderID         string            `json:"providerId"`
+	CredentialKind     string            `json:"credentialKind"`
+	KeySuffix          string            `json:"keySuffix"`
+	MaskedSecret       string            `json:"maskedSecret"`
+	Metadata           map[string]string `json:"metadata"`
+	SortOrder          int               `json:"sortOrder"`
+	Enabled            bool              `json:"enabled"`
+	AutoPaused         bool              `json:"autoPaused"`
+	PauseReason        string            `json:"pauseReason"`
+	RefreshIntervalSec int               `json:"refreshIntervalSec"`
+	CreatedAt          int64             `json:"createdAt"`
+	UpdatedAt          int64             `json:"updatedAt"`
+}
+
+func credentialDTO(credential model.Credential) CredentialDTO {
+	metadata := credential.Metadata
+	if metadata == nil {
+		metadata = map[string]string{}
+	}
+	return CredentialDTO{
+		ID:                 credential.ID,
+		Name:               credential.Name,
+		ProviderID:         credential.ProviderID,
+		CredentialKind:     credential.CredentialKind,
+		KeySuffix:          credential.KeySuffix(),
+		MaskedSecret:       credential.SecretMasked,
+		Metadata:           metadata,
+		SortOrder:          credential.SortOrder,
+		Enabled:            credential.Enabled,
+		AutoPaused:         credential.AutoPaused,
+		PauseReason:        credential.PauseReason,
+		RefreshIntervalSec: credential.RefreshIntervalSec,
+		CreatedAt:          credential.CreatedAt,
+		UpdatedAt:          credential.UpdatedAt,
+	}
+}
+
+// HealthResponse is the Docker HEALTHCHECK contract.
+type HealthResponse struct {
+	Status    string `json:"status"`
+	DB        string `json:"db"`
+	UptimeSec int64  `json:"uptimeSec"`
+}

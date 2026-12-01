@@ -1,0 +1,178 @@
+// Command mytoken-server is the MyToken Docker backend. It serves the embedded
+// SPA, the REST API and the SSE stream, and owns the local SQLite cache. Phase 1
+// ships the no-op scheduler; Phase B replaces it with the vendor adapters.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	assets "github.com/mytoken/server"
+	"github.com/mytoken/server/internal/api"
+	"github.com/mytoken/server/internal/config"
+	mtcrypto "github.com/mytoken/server/internal/crypto"
+	"github.com/mytoken/server/internal/providers"
+	"github.com/mytoken/server/internal/scheduler"
+	"github.com/mytoken/server/internal/storage"
+	"github.com/mytoken/server/internal/transfer"
+	"github.com/mytoken/server/internal/web"
+)
+
+var version = "dev"
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(mtcrypto.NewScrubWriter(os.Stderr), &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	})))
+	if len(os.Args) > 1 && os.Args[1] == "-healthcheck" {
+		os.Exit(runHealthcheck())
+	}
+	if err := run(); err != nil {
+		slog.Error("server exited", "error", mtcrypto.Scrub(err.Error()))
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	slog.Info("starting MyToken server",
+		"version", version,
+		"port", cfg.Port,
+		"dataDir", cfg.DataDir,
+		"syncWorkers", cfg.SyncWorkers,
+		"refreshCooldownSec", int(cfg.RefreshCooldown/time.Second),
+		"allowPrivateUpstream", cfg.AllowPrivateUpstream,
+	)
+	if cfg.MasterKeyGenerated() {
+		slog.Warn("master key was generated; back it up now. The key value is never written to logs.",
+			"path", cfg.MasterKeyPath)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	store, err := storage.Open(ctx, filepath.Join(cfg.DataDir, "mytoken.db"))
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	if mode, err := store.JournalMode(ctx); err == nil {
+		slog.Info("sqlite ready", "journalMode", mode, "path", filepath.Join(cfg.DataDir, "mytoken.db"))
+	}
+
+	cipher, err := mtcrypto.NewCipher(cfg.MasterKey)
+	if err != nil {
+		return err
+	}
+	auth, err := api.NewAuth(store, cfg.MasterKey, cfg.AdminPassword)
+	if err != nil {
+		return err
+	}
+	if !auth.HasPassword() {
+		slog.Warn("admin password is not configured; the first browser visit will request setup")
+	}
+
+	registry := providers.NewRegistry()
+	if err := providers.RegisterDefaults(registry); err != nil {
+		return err
+	}
+	hub := scheduler.NewHub()
+	refreshScheduler := scheduler.NewNoop(hub, cfg.RefreshCooldown)
+	transferService := transfer.NewService(store, cipher)
+
+	dist, err := fs.Sub(assets.DistFS, "dist")
+	if err != nil {
+		return fmt.Errorf("open embedded frontend: %w", err)
+	}
+	server, err := api.New(api.Deps{
+		Store:     store,
+		Cipher:    cipher,
+		Auth:      auth,
+		Registry:  registry,
+		Scheduler: refreshScheduler,
+		Hub:       hub,
+		Transfer:  transferService,
+		Static:    web.New(dist),
+	})
+	if err != nil {
+		return err
+	}
+	if err := refreshScheduler.Start(ctx); err != nil {
+		return err
+	}
+	defer refreshScheduler.Stop(context.Background())
+
+	httpServer := &http.Server{
+		Addr:              ":" + strconv.Itoa(cfg.Port),
+		Handler:           server.Router(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		// WriteTimeout is intentionally unset: SSE connections are long-lived.
+	}
+	serverErrors := make(chan error, 1)
+	go func() {
+		slog.Info("http server listening", "addr", httpServer.Addr)
+		serverErrors <- httpServer.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serverErrors:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		slog.Info("shutdown signal received")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		slog.Warn("http shutdown did not complete cleanly", "error", mtcrypto.Scrub(err.Error()))
+	}
+	return nil
+}
+
+// runHealthcheck implements the distroless-compatible `-healthcheck` command.
+func runHealthcheck() int {
+	port := 8080
+	if raw := os.Getenv("PORT"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 && parsed <= 65535 {
+			port = parsed
+		}
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	url := fmt.Sprintf("http://127.0.0.1:%d/healthz", port)
+	response, err := client.Get(url)
+	if err != nil {
+		return 1
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return 1
+	}
+	var health struct {
+		Status string `json:"status"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&health); err != nil {
+		return 1
+	}
+	if health.Status != "ok" {
+		return 1
+	}
+	return 0
+}

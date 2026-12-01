@@ -1,0 +1,37 @@
+services:
+  mytoken:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ghcr.io/dick86114/mytoken:latest
+    container_name: mytoken
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Asia/Shanghai
+      # 32-byte hex/base64 key. Leave empty to generate /data/master.key on
+      # first start (back it up; losing it makes stored secrets unreadable).
+      MYTOKEN_MASTER_KEY: "${MYTOKEN_MASTER_KEY:-}"
+      # Leave empty to use the first-visit "set admin password" flow.
+      MYTOKEN_ADMIN_PASSWORD: "${MYTOKEN_ADMIN_PASSWORD:-}"
+      MYTOKEN_REFRESH_COOLDOWN_SEC: "30"
+      MYTOKEN_SYNC_WORKERS: "4"
+      # Compose default allows same-host / LAN New API instances. Set false on
+      # a cloud host to enforce the SSRF guard.
+      MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "true"
+      MYTOKEN_DATA_DIR: "/data"
+      PORT: "8080"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      # distroless has no wget/curl; the binary probes /healthz itself.
+      test: ["CMD", "/mytoken-server", "-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

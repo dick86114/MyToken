@@ -1,0 +1,190 @@
+# MyToken Docker 版
+
+MyToken 生态的 7×24 自托管服务端：单容器同时提供内嵌 Web 看板、REST API、SSE
+实时推送与本地 SQLite 缓存。本目录当前交付 **Phase 1 后端内核**；8 家供应商
+Adapter 与真实采集调度器属于 Phase B，接口与装配点已经预留。
+
+- 后端：Go 1.23、chi v5、`modernc.org/sqlite`（纯 Go，`CGO_ENABLED=0`）
+- 前端：`docker/web`（React + Vite）构建产物内嵌进 Go 二进制（`embed.FS`）
+- 运行镜像：`gcr.io/distroless/static-debian12:nonroot`，UID `65532`
+- API 契约与 DTO：[backend/API.md](backend/API.md)
+
+> 仓库尚未声明开源许可证。本目录代码与镜像产物受仓库既有条款约束，请勿自行
+> 发布或再分发。永远不要把真实密钥、Token、Cookie 或本地 `data/` 目录提交到
+> 仓库。
+
+## 目录
+
+```text
+docker/
+├── Dockerfile              # node 构建前端 → golang 构建二进制 → distroless 运行
+├── docker-compose.yml      # /data 卷、环境变量模板、健康检查
+├── .dockerignore
+├── backend/
+│   ├── go.mod              # module github.com/mytoken/server (Go 1.23)
+│   ├── cmd/mytoken-server/ # 入口、优雅退出、-healthcheck 子命令
+│   ├── web_embed.go        # //go:embed all:dist（dist/index.html 为占位页）
+│   ├── internal/           # config crypto storage model providers scheduler transfer api web
+│   ├── API.md
+│   └── Makefile
+└── web/                    # 前端 worker 负责，本目录不包含其源码
+```
+
+## 快速开始（Docker Compose）
+
+前置条件：Docker 20.10+（Compose v2），以及 `docker/web` 已由前端工作流提供
+（本仓库后端分支单独构建会因为缺少 `web/` 而失败，这是预期的跨 worker 依赖）。
+
+```bash
+cd docker
+
+# 推荐自己生成并妥善保管 32 字节主密钥；也可留空让容器自动生成 /data/master.key
+export MYTOKEN_MASTER_KEY="$(openssl rand -hex 32)"
+export MYTOKEN_ADMIN_PASSWORD='请替换为强口令'
+
+docker compose up -d --build
+docker compose logs -f mytoken
+```
+
+打开 `http://<NAS-IP>:8080`：
+
+- 设置了 `MYTOKEN_ADMIN_PASSWORD`：直接用该口令登录。
+- 未设置：首次访问进入「初始化管理员密码」流程（`POST /api/auth/setup`）。
+
+`MYTOKEN_MASTER_KEY` 未设置时，首次启动会在 `/data/master.key` 生成随机密钥
+（权限 `0600`）并在日志中提醒备份；**密钥值永远不会写入日志**。丢失该文件
+（或更换环境变量主密钥）会导致已加密的凭证无法解密。
+
+### 数据卷权限
+
+容器以 `65532:65532`（distroless nonroot）运行。如果绑定挂载的 `./data`
+无法写入，先修正属主：
+
+```bash
+mkdir -p data
+sudo chown -R 65532:65532 data
+```
+
+数据目录内容：
+
+| 文件 | 说明 |
+| --- | --- |
+| `mytoken.db` (+ `-wal`/`-shm`) | SQLite（WAL 模式），含凭证密文、最新快照、设置与审计 |
+| `master.key` | 自动生成的主密钥（仅在使用环境变量失败时）；不要提交或外传 |
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `MYTOKEN_MASTER_KEY` | 空 | 32 字节主密钥，Hex 或 Base64；空则读取/生成 `/data/master.key` |
+| `MYTOKEN_ADMIN_PASSWORD` | 空 | 管理员密码（至少 8 字符）。非空时启动时写入/更新 bcrypt 哈希；空则首访初始化 |
+| `MYTOKEN_REFRESH_COOLDOWN_SEC` | `30` | 手动刷新全局/单账户冷却秒数，`0` 表示关闭 |
+| `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8`（Phase B 调度器使用） |
+| `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 访问 RFC1918 / Docker 内网（Compose 模板默认 `true`） |
+| `MYTOKEN_DATA_DIR` | `/data` | SQLite 与主密钥所在目录 |
+| `PORT` | `8080` | HTTP 监听端口 |
+
+环境变量非法（如主密钥长度错误、worker 超范围）时进程拒绝启动，错误信息不会
+回显密钥内容。
+
+## 本地开发与测试
+
+```bash
+cd docker/backend
+CGO_ENABLED=0 go build ./...        # 纯 Go 静态构建
+CGO_ENABLED=0 go test ./...         # 全部单元测试
+go vet ./...
+make build                          # 输出 backend/bin/mytoken-server
+```
+
+测试覆盖：主密钥解析/生成与权限、AES-256-GCM 往返与篡改检测、日志脱敏、SQLite
+WAL/Schema 迁移、凭证与快照 CRUD、`ConfigurationBackupV1` 解析/预检/合并/覆盖/
+完整与脱敏导出及 Swift 必需字段、管理员初始化/登录/5 次失败锁定、30 秒刷新冷却、
+`/healthz`、空库 summary、API Token scope、SSE 初始帧、静态 SPA fallback。
+
+本地直接运行（不构建前端时使用占位 `dist/index.html`）：
+
+```bash
+MYTOKEN_DATA_DIR="$(mktemp -d)" \
+MYTOKEN_MASTER_KEY="$(openssl rand -hex 32)" \
+MYTOKEN_ADMIN_PASSWORD='local-dev-password' \
+PORT=8080 go run ./cmd/mytoken-server
+```
+
+## Docker 构建
+
+构建上下文是 `docker/` 目录：
+
+```bash
+cd docker
+docker build -t mytoken:dev .
+# 多架构
+docker buildx build --platform linux/amd64,linux/arm64 -t mytoken:dev .
+```
+
+三个阶段：
+
+1. `node:22-alpine`：构建 `web/`，要求 Vite 输出到 `backend/dist`（工程规范锁定）；
+2. `golang:1.23-alpine`：`CGO_ENABLED=0` 静态编译，`-trimpath -ldflags "-s -w"`；
+3. `gcr.io/distroless/static-debian12:nonroot`：只含二进制，非 root、无 shell。
+
+distroless 没有 `wget`/`curl`，因此健康检查使用二进制自带的子命令：
+
+```bash
+/mytoken-server -healthcheck   # GET http://127.0.0.1:$PORT/healthz，成功退出 0
+```
+
+`docker-compose.yml` 已将 `HEALTHCHECK` 指向该命令（30s 间隔、5s 超时、3 次
+重试、10s start period）。
+
+## 已实现（Phase 1 后端）
+
+- 配置加载、主密钥环境变量/文件回退与 `0600` 自动生成；
+- HKDF-SHA256 派生 + AES-256-GCM 凭证加解密，`sk-****xxxx` 脱敏，API Token
+  SHA-256，全局日志脱敏；
+- SQLite WAL + `busy_timeout=5000` + `foreign_keys=ON`，规范 §5.2 全部表与
+  `schema_migrations`；
+- 管理员初始化/登录/退出/会话，bcrypt、5 次失败锁 5 分钟、HMAC Cookie
+  （HttpOnly + SameSite=Lax，改密后旧会话失效）；
+- `ConfigurationBackupV1` 导入预检（added/updated/conflicts）、merge/overwrite、
+  7 套主题与密度/阈值/排序/单账户偏好映射、完整与脱敏导出；
+- 只读缓存 API：`/healthz`、`/api/v1/summary`、`/accounts`、`/accounts/:id`、
+  SSE `/api/v1/events`；
+- 凭证 CRUD 与 `POST /credentials/:id/test`；Adapter 未注册时明确返回
+  `not_configured`；
+- `POST /api/v1/refresh` 的 30 秒冷却与 SSE `sync_status`，绝不触发上游；
+- 静态资源服务与 SPA fallback。
+
+## Phase B / 后续阶段边界
+
+- `internal/model.Provider` 是唯一的 Adapter 扩展点：实现 `ID()` 与
+  `Fetch(ctx, cred, secret)`，在 `internal/providers.RegisterDefaults` 注册即可；
+- `internal/scheduler.Scheduler` 定义 `Start/Stop/TriggerRefresh/SnapshotUpdated`
+  与预留的 `Singleflight` 接口；当前 `NoopScheduler` 只处理冷却与事件；
+- 未实现（按规范属于后续阶段）：8 家 Adapter、真实采集调度、429 退避/401 熔断、
+  历史趋势与 rollup、MCP、Prometheus、告警渠道、`/embed`/`/share`/`/badge`、
+  X25519 局域网迁移、API Token 管理 UI。
+
+## 安全说明
+
+- 凭证只以 AES-256-GCM 密文进入 SQLite；任何常规读接口只返回 `keySuffix` /
+  `maskedSecret`。完整导出包含明文密钥，请按机密文件处理。
+- 所有日志经全局 `LogScrubber`：`Authorization`、`Cookie`、`X-Api-Key`、
+  `SecretAccessKey`、URL query token，以及 `sk-`/`tp-`/`rt-`/`oc-`/`mt_`/`plan-`
+  前缀均被遮蔽。
+- 登录失败锁定与 `HttpOnly; SameSite=Lax` Cookie 降低爆破/CSRF 面；公网部署请在
+  前方放置 Nginx/Caddy/Cloudflare Tunnel 并启用 HTTPS。
+- `MYTOKEN_ALLOW_PRIVATE_UPSTREAM=false` 时 Adapter 必须拒绝私网与
+  `169.254.0.0/16` 元数据地址；Compose 模板为 NAS 互访默认开启，云主机请关闭。
+- 未声明开源许可证前，请不要公开推送镜像或源码。
+
+## 常见问题
+
+- **容器反复重启 / 健康检查失败**：`docker compose logs mytoken`；健康检查可用
+  `docker exec mytoken /mytoken-server -healthcheck` 手动验证。
+- **忘记管理员密码**：设置 `MYTOKEN_ADMIN_PASSWORD` 后重启容器；启动时会更新
+  bcrypt 哈希（旧会话自动失效）。
+- **导入备份后看不到数据**：看板上限只读缓存，导入后需等 Phase B 调度器采集
+  或调用 `POST /api/v1/refresh`（Phase 1 不会访问上游）。
+- **主密钥丢失**：已加密凭证无法恢复，只能重新录入；请从备份恢复
+  `master.key` 或环境变量。

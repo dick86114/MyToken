@@ -1,0 +1,380 @@
+# MyToken Docker Backend · REST API (Phase 1)
+
+Base URL: `http://<host>:8080`. All request and response bodies are JSON
+(`application/json; charset=utf-8`) unless stated otherwise. Timestamps are Unix
+seconds. Secrets are never returned in plaintext; only `keySuffix` and
+`maskedSecret` are exposed.
+
+This document is the contract implemented by `docker/backend`. It covers the
+Phase 1 surface; MCP, Prometheus, trends, alerts, shares and LAN transfer are
+later phases and are not served yet.
+
+## Authentication
+
+Two mechanisms exist:
+
+1. **Admin session cookie** — obtained from `POST /api/auth/setup` or
+   `POST /api/auth/login`. Cookie name `mytoken_session`, `HttpOnly`,
+   `SameSite=Lax`, path `/`, lifetime 7 days. Its HMAC is derived from the
+   master key; changing the password invalidates all sessions.
+2. **Bearer API token** — `Authorization: Bearer mt_...`. Tokens are stored as
+   SHA-256 hashes in `api_tokens`. Phase 1 validates rows created by later
+   phases:
+   - `read` scope: `GET /api/v1/summary`, `/accounts`, `/accounts/:id`,
+     `/api/v1/events`.
+   - `refresh` scope: `POST /api/v1/refresh`.
+   - Admin endpoints (`/credentials`, `/backup/*`) accept **only** the session
+     cookie.
+
+`GET /api/v1/events` also accepts `?token=mt_...` because `EventSource` cannot
+set headers. Do not put tokens in URLs anywhere else.
+
+Failed login lockout: 5 consecutive failures lock login for 5 minutes
+(`429`, `Retry-After` header). A successful login resets the counter.
+
+## Errors
+
+```json
+{"error":{"code":"invalid_credential","message":"secret is required"}}
+```
+
+| Status | Codes |
+| --- | --- |
+| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload` |
+| 401 | `unauthorized`, `invalid_credentials` |
+| 404 | `not_found` |
+| 409 | `setup_required`, `already_initialized` |
+| 413 | `backup_too_large` |
+| 429 | `locked` |
+| 500 | `internal_error`, `credential_error`, `session_error`, `login_failed` |
+
+Error messages never contain credential material; provider errors pass through
+the global log scrubber before being displayed.
+
+## Health
+
+### `GET /healthz` (public)
+
+```json
+{"status":"ok","db":"wal","uptimeSec":123}
+```
+
+- `db` is the live SQLite `PRAGMA journal_mode`, normally `wal`.
+- Returns `503` with `{"status":"degraded","db":"unavailable","uptimeSec":...}`
+  when SQLite cannot be queried.
+- Container healthcheck: `/mytoken-server -healthcheck` (the distroless image
+  has no shell tools).
+
+## Auth endpoints
+
+### `GET /api/auth/session`
+
+```json
+{"authenticated":true,"needsSetup":false}
+```
+
+`needsSetup` is `true` when no password is stored and
+`MYTOKEN_ADMIN_PASSWORD` was not supplied.
+
+### `POST /api/auth/setup`
+
+First-run only. Body `{"password":"..."}` (8–72 bytes). Creates the admin
+password, issues a session cookie, returns
+`{"authenticated":true,"needsSetup":false}`. Subsequent calls return `409
+already_initialized`.
+
+### `POST /api/auth/login`
+
+Body `{"password":"..."}`. Returns `{"authenticated":true,"needsSetup":false}`
+and `Set-Cookie`. Errors: `409 setup_required`, `401 invalid_credentials`,
+`429 locked` (with `Retry-After`).
+
+### `POST /api/auth/logout`
+
+Clears the cookie and returns `{"ok":true}`.
+
+## Read endpoints
+
+Read paths never contact an upstream provider; they serve SQLite only.
+
+### `GET /api/v1/summary`
+
+Locked dashboard DTO. Keys must not be renamed; extra keys may be added later.
+
+```json
+{
+  "accounts": [
+    {
+      "id": "a1b2c3d4-1111-4000-8000-000000000001",
+      "name": "GLM Coding",
+      "providerId": "glm",
+      "credentialKind": "apiKey",
+      "enabled": true,
+      "keySuffix": "9f2a",
+      "healthStatus": "normal",
+      "kind": "periodic",
+      "planName": "Coding Plan",
+      "statusText": "active",
+      "billingMode": "subscription",
+      "subscriptionEndAt": 1800000000,
+      "fetchedAt": 1796090000,
+      "lastError": "",
+      "metrics": [
+        {
+          "id": "fiveHour",
+          "label": "5 小时",
+          "semantic": "usedQuota",
+          "usedPercent": 32.5,
+          "balanceValue": null,
+          "value": null,
+          "currency": "",
+          "resetAt": 1796100000
+        }
+      ]
+    }
+  ],
+  "kpis": {"total": 1, "enabled": 1, "warning": 0, "critical": 0, "stale": 0},
+  "settings": {"theme": "fjord", "appearance": "dark", "density": "compact"},
+  "refreshedAt": 1796090000
+}
+```
+
+Contract notes:
+
+- `healthStatus`: `normal | warning | critical | stale | auth_failed`.
+- `kind`: `periodic | balance | tokenPack`; `""` when no snapshot exists.
+- `metrics[].semantic`: `usedQuota | balance | value | status`. Numeric metric
+  fields are `null` when the provider does not report them; the keys are
+  always present.
+- Accounts without a successful snapshot are returned with `healthStatus:
+  "stale"`, `fetchedAt: 0`, empty strings, `subscriptionEndAt: null` and
+  `metrics: []`. Data is never fabricated.
+- `kpis.total` counts every stored account; `enabled` counts enabled accounts;
+  `warning`/`critical`/`stale` count by current health status.
+- `settings` defaults: `theme=default`, `appearance=system`, `density=full`.
+  Valid themes: `default`, `amber`, `obsidian`, `fjord`, `celadon`, `sand`,
+  `iris`.
+- `refreshedAt` is the newest `fetchedAt` across accounts (`0` when none).
+
+### `GET /api/v1/accounts`
+
+```json
+{"accounts":[ ...same account DTO as summary... ]}
+```
+
+### `GET /api/v1/accounts/{id}`
+
+Returns one account DTO directly. `404 {"error":{"code":"not_found",...}}` when
+the credential does not exist. May return a stale account DTO when no snapshot
+exists.
+
+### `GET /api/v1/events` (SSE)
+
+`Content-Type: text/event-stream`, `retry: 3000`, heartbeat comment `: ping`
+every 15 seconds. Each message has an `event:` name and a JSON `data:` payload
+that includes `type` and `at`:
+
+```
+event: ready
+data: {"type":"ready","data":{"serverTime":1796090000},"at":1796090000}
+
+event: snapshot_updated
+data: {"type":"snapshot_updated","data":{"credentialId":"...","snapshot":{...}},"at":...}
+
+event: sync_status
+data: {"type":"sync_status","data":{"credentialId":"","status":"accepted","reason":"refresh_accepted"},"at":...}
+
+event: alert_fired
+data: {"type":"alert_fired","data":{...},"at":...}
+```
+
+`alert_fired` is reserved for the Phase 3 alert engine. `snapshot_updated` is
+emitted by successful connection tests (and later by the scheduler).
+
+## Refresh
+
+### `POST /api/v1/refresh`
+
+Body optional: `{"credentialId":"..."}` or the alias `{"accountId":"..."}`.
+Omit both for a full refresh. Requires session or `refresh` token.
+
+```json
+{"accepted":true,"reason":"accepted","cooldownRemainingSeconds":0}
+{"accepted":false,"reason":"cooldown_active","cooldownRemainingSeconds":27}
+```
+
+- The first accepted call starts a global 30s cooldown
+  (`MYTOKEN_REFRESH_COOLDOWN_SEC`, `0` disables it); account-scoped calls also
+  start that account's cooldown.
+- During cooldown the response is `accepted:false` with the remaining seconds
+  and **no upstream request is made**.
+- Phase 1 uses the no-op scheduler: an accepted request never contacts a
+  provider. Phase B swaps the scheduler implementation behind the same
+  contract.
+
+## Credentials (admin session only)
+
+Credential secrets are encrypted with AES-256-GCM before insertion; responses
+expose `keySuffix` (last 4 characters) and `maskedSecret` (e.g.
+`sk-****9f2a`) only.
+
+### `GET /api/v1/credentials`
+
+```json
+{"credentials":[
+  {
+    "id":"...","name":"GLM","providerId":"glm","credentialKind":"apiKey",
+    "keySuffix":"9f2a","maskedSecret":"sk-****9f2a",
+    "metadata":{"baseURL":"https://glm.example.com"},
+    "sortOrder":0,"enabled":true,"autoPaused":false,"pauseReason":"",
+    "refreshIntervalSec":300,"createdAt":1796090000,"updatedAt":1796090000
+  }
+]}
+```
+
+### `GET /api/v1/credentials/{id}`
+
+One credential DTO, or `404 not_found`.
+
+### `POST /api/v1/credentials`
+
+```json
+{
+  "name": "GLM Coding",
+  "providerId": "glm",
+  "credentialKind": "apiKey",
+  "secret": "sk-...",
+  "metadata": {"baseURL": "https://glm.example.com"},
+  "sortOrder": 0,
+  "enabled": true,
+  "refreshIntervalSec": 300
+}
+```
+
+- `providerId` must be one of `routin`, `deepseek`, `glm`, `volcengine`,
+  `newAPI`, `commandCode`, `xiaomi`, `opencode`.
+- `credentialKind` must be `bearerAPIKey`, `apiKey` or `accessKeyPair`.
+- `metadata` keys are restricted to `accessKeyID`, `balanceWarningThreshold`,
+  `baseURL`, `region`, `planType`, `usageKind`, `userID`, `websiteURL`.
+- `routin` secrets must start with `plan-` and have at least 4 more characters.
+- `refreshIntervalSec` must be 60–86400; defaults to 300 (900 for
+  `deepseek`/`xiaomi`/`commandCode`).
+- Provider-specific requirements: `newAPI` needs `baseURL` + positive `userID`;
+  `volcengine` needs `accessKeyID`, `region`, `planType` (`agent|coding`).
+- Returns `201` with the credential DTO.
+
+### `PUT /api/v1/credentials/{id}`
+
+Partial update; every field from create is optional. An omitted or empty
+`secret` keeps the stored secret (and its pause/cooldown state). Providing a new
+secret clears `autoPaused`, `pauseReason`, `cooldownUntil` and
+`consecutiveRateLimits`. Returns `200` with the DTO.
+
+### `DELETE /api/v1/credentials/{id}`
+
+`204` on success; cached snapshots cascade. `404` when absent.
+
+### `POST /api/v1/credentials/{id}/test`
+
+Calls the provider adapter from the registry (never the scheduler). Always
+returns `200` for a provider outcome; the result is in `status`:
+
+```json
+{"status":"ok","snapshot":{ ...normalized snapshot... }}
+{"status":"not_configured","providerId":"glm","message":"provider adapter is not configured yet"}
+{"status":"unauthorized","message":"...","retryAfterSeconds":0}
+{"status":"rate_limited","message":"...","retryAfterSeconds":120}
+{"status":"provider_unavailable","message":"..."}
+{"status":"error","message":"..."}
+```
+
+- Phase 1 registers **no adapters**, so this returns `not_configured` instead of
+  fabricating data. Phase B adapters plug into `model.Registry`.
+- A successful test persists the snapshot, appends a `validate` sync-audit row
+  and broadcasts `snapshot_updated`.
+- `unauthorized` (provider 401/403) sets `autoPaused=1` with a pause reason.
+- Provider messages are scrubbed before reaching the client.
+
+## Backup import / export (admin session only)
+
+Compatible with the macOS `ConfigurationBackupV1` JSON produced by
+`ConfigurationBackupService`.
+
+### `POST /api/v1/backup/import?dryRun=true|false&mode=merge|overwrite`
+
+Body: raw `application/json`, or `multipart/form-data` with file field `file`.
+Maximum 10 MiB.
+
+Validation:
+
+- `schemaVersion` must be `1`.
+- Credential UUIDs must be unique and valid; names non-empty and not starting
+  with `plan-`; provider/credential kind supported; secrets non-empty (Routin:
+  `plan-` prefix).
+- `metadata` is filtered to the eight allowed keys; provider-specific metadata
+  rules apply.
+- Settings enums (`appTheme` 7 IDs, `appearance`, `usageCardDensity`,
+  thresholds, display order, credential usage preferences) are validated.
+
+Dry run returns the preview without writing anything:
+
+```json
+{
+  "dryRun": true,
+  "mode": "merge",
+  "added":   [{"id":"...","name":"...","providerId":"glm","credentialKind":"apiKey","keySuffix":"9f2a","sortOrder":0,"enabled":true}],
+  "updated": [],
+  "conflicts": [{"id":"...","name":"...","providerId":"deepseek","credentialKind":"apiKey","keySuffix":"ffff","sortOrder":0,"enabled":true,"reason":"existing credential uses provider glm"}],
+  "settings": {
+    "theme":"fjord","appearance":"dark","density":"compact","refreshMinutes":15,
+    "thresholds":{"low":75,"high":90},
+    "displayOrder":{"menuBarCredentialIDs":["..."],"popoverCredentialIDs":["..."]}
+  },
+  "warnings": ["credential ...: ignored metadata keys: unknownKey"]
+}
+```
+
+With `dryRun=false` (default) the same preview is returned after applying:
+
+- `merge`: insert new IDs, update existing same-provider IDs, keep Docker-only
+  credentials, skip conflicts (existing UUID with a different provider).
+- `overwrite`: delete all existing credentials first, then insert the file.
+- Secrets are encrypted with AES-256-GCM; settings are mapped to the web UI
+  (`ui.theme`, `ui.appearance`, `ui.density`), thresholds, display order and
+  per-credential usage preferences. The raw settings object is preserved for a
+  lossless export.
+
+The two-step UI flow is: call with `dryRun=true`, show the preview, then call
+again without `dryRun`.
+
+### `GET /api/v1/backup/export?mode=full|masked`
+
+Returns a downloadable `ConfigurationBackupV1` document
+(`Content-Disposition: attachment`).
+
+- `full` (default) includes decrypted secrets so the file can be imported by the
+  macOS app. Handle it as a secret; PRD re-authentication before download is a
+  later enhancement.
+- `masked` keeps the same structure with `secret: ""` for safe inspection. It
+  is **not** importable.
+
+Exports are decodable by the macOS `ConfigurationBackupV1` decoder: ISO-8601
+`exportedAt`, complete settings (including `menuBarColorRules`, display order
+and credential usage preferences), UUID strings and the eight metadata keys.
+
+## Static frontend
+
+Any non-`/api/*` path is served from the embedded Vite build in
+`docker/backend/dist`; unknown extension-less paths fall back to `index.html`
+(SPA history mode). Missing assets return 404; unknown `/api/*` paths return a
+JSON 404. `GET /embed` and `GET /share/:token` are client-side routes in Phase 1.
+
+## Not implemented in Phase 1
+
+These are reserved by the spec for later phases and currently return 404:
+`/mcp`, `/metrics`, `/api/v1/trends*`, `/api/v1/alerts/*`, `/api/v1/tokens`,
+`/api/v1/shares`, `/api/v1/transfer/pull`, `/embed` server behavior,
+`/share/:token` server behavior and `/badge/*.svg`.
+
+Provider adapters and the real scheduler are Phase B and behind the
+`model.Provider` / `scheduler.Scheduler` interfaces already wired in `main`.

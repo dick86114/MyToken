@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-11-30T08:15:00Z",
+  "settings": {
+    "refreshMinutes": 15,
+    "displayDimension": "fiveHour",
+    "usageCardDensity": "compact",
+    "appearance": "dark",
+    "appTheme": "fjord",
+    "ringStyle": "focus",
+    "headerDecoration": "paper",
+    "progressStyle": "line",
+    "menuBarStyle": "percent",
+    "notificationsEnabled": true,
+    "thresholds": { "low": 75, "high": 90 },
+    "menuBarColorRules": {
+      "warningThreshold": 80,
+      "criticalThreshold": 95,
+      "normalColor": { "red": 0.2, "green": 0.78, "blue": 0.35, "alpha": 1 },
+      "warningColor": { "red": 1, "green": 0.62, "blue": 0.04, "alpha": 1 },
+      "criticalColor": { "red": 1, "green": 0.27, "blue": 0.23, "alpha": 1 }
+    },
+    "launchAtLogin": false,
+    "updateChannel": "direct",
+    "updateCDNBase": "https://ghfast.top",
+    "displayOrder": {
+      "menuBarCredentialIDs": ["A1B2C3D4-1111-4000-8000-000000000001"],
+      "popoverCredentialIDs": ["A1B2C3D4-1111-4000-8000-000000000001", "A1B2C3D4-2222-4000-8000-000000000002"]
+    },
+    "credentialUsagePreferences": {
+      "A1B2C3D4-1111-4000-8000-000000000001": {
+        "menuBarMetricID": "fiveHour",
+        "menuBarStyle": "progressBar",
+        "menuBarStyleAutoSwitchCompleted": false,
+        "notificationsEnabled": true,
+        "alertRules": []
+      }
+    }
+  },
+  "credentials": [
+    {
+      "id": "A1B2C3D4-1111-4000-8000-000000000001",
+      "name": "GLM 测试号",
+      "secret": "sk-fakefakefakefake9f2a",
+      "sortOrder": 0,
+      "isEnabled": true,
+      "providerID": "glm",
+      "credentialKind": "apiKey",
+      "metadata": { "baseURL": "https://glm.example.invalid", "unknownKey": "drop-me" }
+    },
+    {
+      "id": "A1B2C3D4-2222-4000-8000-000000000002",
+      "name": "Routin 测试号",
+      "secret": "plan-fakefakefakefake4c81",
+      "sortOrder": 1,
+      "isEnabled": true,
+      "providerID": "routin",
+      "credentialKind": "bearerAPIKey",
+      "metadata": { "usageKind": "tokenPack" }
+    }
+  ]
+}
