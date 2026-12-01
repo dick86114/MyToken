@@ -1,7 +1,11 @@
 # Provider response fixtures
 
-These fixtures are the cross-platform golden samples for the eight provider
-adapters. Each file contains one or more cases:
+These fixtures are the Docker-only golden samples for the eight provider
+adapters in `docker/backend/internal/providers`. They live under `testdata/`
+so the Phase 1 hard constraint (all new code and test assets inside `docker/`)
+holds; the shared cross-platform contracts remain
+`shared/provider-contracts/` and `shared/fixtures/usage/`. Each file contains
+one or more cases:
 
 ```json
 {

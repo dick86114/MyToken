@@ -72,10 +72,10 @@ type fixtureMetric struct {
 	ResetAt      *int64   `json:"resetAt"`
 }
 
-// fixtureResponsesDir resolves the repository-level shared fixture directory.
+// fixtureResponsesDir resolves the Docker-only provider response fixtures.
 func fixtureResponsesDir(t *testing.T) string {
 	t.Helper()
-	dir := filepath.Join("..", "..", "..", "..", "shared", "fixtures", "provider-responses")
+	dir := filepath.Join("..", "..", "testdata", "provider-responses")
 	if _, err := os.Stat(dir); err != nil {
 		t.Fatalf("provider response fixtures not found at %s: %v", dir, err)
 	}
