@@ -20,6 +20,8 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/mytoken/server/internal/alerts"
+	"github.com/mytoken/server/internal/analytics"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/scheduler"
@@ -31,17 +33,18 @@ import (
 const testPassword = "correct-horse"
 
 type testEnv struct {
-	t        *testing.T
-	store    *storage.Store
-	cipher   *mtcrypto.Cipher
-	auth     *Auth
-	registry *model.Registry
-	hub      *scheduler.Hub
-	sched    *scheduler.NoopScheduler
-	transfer *transfer.Service
-	handler  http.Handler
-	now      time.Time
-	cookie   *http.Cookie
+	t           *testing.T
+	store       *storage.Store
+	cipher      *mtcrypto.Cipher
+	auth        *Auth
+	registry    *model.Registry
+	hub         *scheduler.Hub
+	sched       *scheduler.NoopScheduler
+	transfer    *transfer.Service
+	alertEngine *alerts.Engine
+	handler     http.Handler
+	now         time.Time
+	cookie      *http.Cookie
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -83,6 +86,26 @@ func newTestEnvWithOptions(t *testing.T, metricsEnabled, metricsPublic bool) *te
 	env.sched = scheduler.NewNoop(env.hub, 30*time.Second)
 	env.sched.SetClock(func() time.Time { return env.now })
 	env.transfer = transfer.NewService(store, cipher)
+	analyticsService, err := analytics.New(analytics.Options{Store: store})
+	if err != nil {
+		t.Fatalf("analytics.New: %v", err)
+	}
+	alertCipher, err := mtcrypto.NewCipherWithInfo(key, mtcrypto.AlertConfigKeyInfo)
+	if err != nil {
+		t.Fatalf("NewCipherWithInfo: %v", err)
+	}
+	alertEngine, err := alerts.New(alerts.Options{
+		Store:     store,
+		Cipher:    alertCipher,
+		Publisher: env.hub,
+		ETA:       analyticsService,
+		Now:       func() time.Time { return env.now },
+		Location:  time.UTC,
+	})
+	if err != nil {
+		t.Fatalf("alerts.New: %v", err)
+	}
+	env.alertEngine = alertEngine
 	server, err := New(Deps{
 		Store:     store,
 		Cipher:    cipher,
@@ -91,6 +114,7 @@ func newTestEnvWithOptions(t *testing.T, metricsEnabled, metricsPublic bool) *te
 		Scheduler: env.sched,
 		Hub:       env.hub,
 		Transfer:  env.transfer,
+		Alerts:    env.alertEngine,
 		Static: web.New(fstest.MapFS{
 			"index.html": &fstest.MapFile{Data: []byte("<html>my-token-app</html>")},
 		}),

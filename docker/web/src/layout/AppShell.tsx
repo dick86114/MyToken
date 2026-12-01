@@ -3,6 +3,7 @@ import { Sidebar } from '../components/Sidebar'
 import { StatusBar } from '../components/StatusBar'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import type { Route } from '../hooks/useHashRoute'
+import { AlertsPage } from '../pages/alerts/AlertsPage'
 import { DashboardPage } from '../pages/DashboardPage'
 import { McpPage } from '../pages/mcp/McpPage'
 import { MigrationPage } from '../pages/MigrationPage'
@@ -30,6 +31,8 @@ export function AppShell({ route }: { route: Route }) {
               <TrendsPage />
             ) : route === 'mcp' ? (
               <McpPage />
+            ) : route === 'alerts' ? (
+              <AlertsPage />
             ) : route === 'migration' ? (
               <MigrationPage />
             ) : route === 'settings' ? (

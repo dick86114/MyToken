@@ -8,6 +8,8 @@ import (
 	"math"
 	"sync/atomic"
 	"time"
+
+	"github.com/mytoken/server/internal/model"
 )
 
 // RefreshRequest identifies what the caller wants refreshed. An empty
@@ -22,6 +24,14 @@ type RefreshResult struct {
 	Accepted                 bool   `json:"accepted"`
 	Reason                   string `json:"reason"`
 	CooldownRemainingSeconds int    `json:"cooldownRemainingSeconds"`
+}
+
+// AlertSink receives collection outcomes so the alert engine can evaluate
+// rules immediately after a snapshot or a failure. alerts.Engine implements it;
+// a nil sink disables evaluation without touching collection.
+type AlertSink interface {
+	SnapshotEvaluated(ctx context.Context, credential model.Credential, snapshot model.Snapshot)
+	RefreshFailed(ctx context.Context, credential model.Credential, kind string, consecutiveRateLimits, httpStatus int)
 }
 
 // Scheduler is the only component allowed to call provider adapters.

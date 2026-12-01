@@ -270,3 +270,108 @@ export interface TrendQuery {
   metricId?: string
   compare?: boolean
 }
+
+export type AlertChannelType =
+  | 'feishu'
+  | 'wecom'
+  | 'dingtalk'
+  | 'telegram'
+  | 'bark'
+  | 'slack'
+  | 'discord'
+  | 'webhook'
+  | 'smtp'
+
+export type AlertRuleType =
+  | 'quota_percent'
+  | 'balance_below'
+  | 'reset_warning'
+  | 'plan_expiry'
+  | 'auth_failed'
+  | 'rate_limit_streak'
+
+export type AlertSeverity = 'warning' | 'critical' | 'info' | string
+export type AlertDeliveryStatus = 'sent' | 'suppressed' | 'failed' | string
+
+export interface AlertChannel {
+  id: string
+  type: AlertChannelType
+  name: string
+  enabled: boolean
+  target: string
+  config: Record<string, unknown>
+  createdAt: number
+  updatedAt: number
+}
+
+export interface AlertChannelInput {
+  type: AlertChannelType
+  name: string
+  enabled: boolean
+  config: Record<string, unknown>
+}
+
+export interface AlertThreshold {
+  warning?: number
+  critical?: number
+  metricOverrides?: Record<string, { warning?: number; critical?: number }>
+  notifyRecovery?: boolean
+  minBalance?: number
+  currency?: string
+  etaDays?: number
+  minutesBefore?: number
+  minPercent?: number
+  warningDays?: number
+  criticalHours?: number
+  streak?: number
+}
+
+export interface AlertQuietHours {
+  enabled: boolean
+  start: string
+  end: string
+  allowCritical?: boolean
+}
+
+export interface AlertRule {
+  id: string
+  credentialId: string | null
+  credentialName?: string
+  ruleType: AlertRuleType
+  threshold: AlertThreshold
+  cooldownSec: number
+  quietHours: AlertQuietHours
+  enabled: boolean
+}
+
+export interface AlertRuleInput {
+  credentialId: string | null
+  ruleType: AlertRuleType
+  threshold: AlertThreshold
+  cooldownSec: number
+  quietHours: AlertQuietHours
+  enabled: boolean
+}
+
+export interface AlertChannelDelivery {
+  id?: string
+  name?: string
+  type: string
+  status: AlertDeliveryStatus
+  error?: string
+}
+
+export interface AlertHistoryEntry {
+  id: number
+  ruleId: string
+  credentialId: string
+  credentialName?: string
+  ruleType?: AlertRuleType
+  metricId: string
+  cycleKey: string
+  severity: AlertSeverity
+  message: string
+  channels: AlertChannelDelivery[]
+  status: AlertDeliveryStatus
+  firedAt: number
+}

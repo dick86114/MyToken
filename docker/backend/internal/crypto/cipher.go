@@ -21,6 +21,9 @@ const (
 	SessionKeyInfo = "mytoken-session-v1"
 	// APIKeyInfo is reserved for API token helpers.
 	APIKeyInfo = "mytoken-api-v1"
+	// AlertConfigKeyInfo is the HKDF info string for notification channel
+	// configuration (webhook URLs, bot tokens and SMTP passwords).
+	AlertConfigKeyInfo = "mytoken-alerts-v1"
 
 	keyBytes = 32
 )
@@ -46,7 +49,14 @@ type Cipher struct {
 
 // NewCipher builds the credential cipher from the 32-byte master key.
 func NewCipher(masterKey []byte) (*Cipher, error) {
-	key, err := DeriveKey(masterKey, CredentialKeyInfo)
+	return NewCipherWithInfo(masterKey, CredentialKeyInfo)
+}
+
+// NewCipherWithInfo builds a purpose-bound AES-256-GCM cipher. Distinct HKDF
+// info strings keep credential secrets and alert channel configuration under
+// separate keys.
+func NewCipherWithInfo(masterKey []byte, info string) (*Cipher, error) {
+	key, err := DeriveKey(masterKey, info)
 	if err != nil {
 		return nil, err
 	}

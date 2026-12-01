@@ -117,6 +117,7 @@ type schedulerHarness struct {
 	provider *fakeSchedulerProvider
 	clock    *testClock
 	engine   *Engine
+	sink     *recordingAlertSink
 }
 
 func newSchedulerHarness(t *testing.T, cooldown time.Duration, workers int) *schedulerHarness {
@@ -138,11 +139,13 @@ func newSchedulerHarness(t *testing.T, cooldown time.Duration, workers int) *sch
 	}
 	hub := NewHub()
 	clock := newTestClock()
+	sink := &recordingAlertSink{}
 	engine, err := New(Options{
 		Store:        store,
 		Registry:     registry,
 		Hub:          hub,
 		Decrypt:      cipher.DecryptString,
+		Alerts:       sink,
 		Workers:      workers,
 		Cooldown:     cooldown,
 		Now:          clock.Now,
@@ -165,6 +168,7 @@ func newSchedulerHarness(t *testing.T, cooldown time.Duration, workers int) *sch
 		provider: provider,
 		clock:    clock,
 		engine:   engine,
+		sink:     sink,
 	}
 }
 

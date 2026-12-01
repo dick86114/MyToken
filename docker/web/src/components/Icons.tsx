@@ -4,6 +4,7 @@ export type IconName =
   | 'dashboard'
   | 'trends'
   | 'mcp'
+  | 'alerts'
   | 'migration'
   | 'settings'
   | 'refresh'
@@ -35,6 +36,12 @@ const PATHS: Record<IconName, ReactNode> = {
       <circle cx="12" cy="6.5" r="2.5" />
       <circle cx="12" cy="17.5" r="2.5" />
       <path d="M4 6.5h5.5M14.5 6.5H20M4 17.5h5.5M14.5 17.5H20" />
+    </>
+  ),
+  alerts: (
+    <>
+      <path d="M6 9.5a6 6 0 0 1 12 0c0 4 1.4 5.6 2.4 6.6H3.6C4.6 15.1 6 13.5 6 9.5Z" />
+      <path d="M10 19.2a2.2 2.2 0 0 0 4 0" />
     </>
   ),
   migration: (

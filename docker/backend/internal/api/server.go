@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/mytoken/server/internal/alerts"
 	"github.com/mytoken/server/internal/analytics"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/model"
@@ -30,6 +31,7 @@ type Deps struct {
 	Hub       *scheduler.Hub
 	Transfer  *transfer.Service
 	Analytics *analytics.Service
+	Alerts    *alerts.Engine
 	Static    http.Handler
 	StartedAt time.Time
 	// Now is injectable for deterministic tests; production defaults to time.Now.
@@ -50,6 +52,7 @@ type Server struct {
 	hub            *scheduler.Hub
 	transfer       *transfer.Service
 	analytics      *analytics.Service
+	alerts         *alerts.Engine
 	static         http.Handler
 	startedAt      time.Time
 	now            func() time.Time
@@ -111,6 +114,7 @@ func New(deps Deps) (*Server, error) {
 		hub:            deps.Hub,
 		transfer:       deps.Transfer,
 		analytics:      deps.Analytics,
+		alerts:         deps.Alerts,
 		static:         deps.Static,
 		startedAt:      deps.StartedAt,
 		now:            deps.Now,
@@ -171,6 +175,19 @@ func (s *Server) Router() http.Handler {
 			router.Get("/tokens", s.handleListTokens)
 			router.Post("/tokens", s.handleCreateToken)
 			router.Delete("/tokens/{id}", s.handleRevokeToken)
+			if s.alerts != nil {
+				router.Get("/alerts/channels", s.handleListAlertChannels)
+				router.Post("/alerts/channels", s.handleCreateAlertChannel)
+				router.Get("/alerts/channels/{id}", s.handleGetAlertChannel)
+				router.Put("/alerts/channels/{id}", s.handleUpdateAlertChannel)
+				router.Delete("/alerts/channels/{id}", s.handleDeleteAlertChannel)
+				router.Post("/alerts/channels/{id}/test", s.handleTestAlertChannel)
+				router.Get("/alerts/rules", s.handleListAlertRules)
+				router.Post("/alerts/rules", s.handleCreateAlertRule)
+				router.Put("/alerts/rules/{id}", s.handleUpdateAlertRule)
+				router.Delete("/alerts/rules/{id}", s.handleDeleteAlertRule)
+				router.Get("/alerts/history", s.handleAlertHistory)
+			}
 		})
 	})
 

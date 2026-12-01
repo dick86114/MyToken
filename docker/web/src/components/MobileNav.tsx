@@ -14,6 +14,7 @@ const ITEMS: MobileNavItem[] = [
   { label: '总览', shortLabel: '总览', icon: 'dashboard', route: 'dashboard' },
   { label: '趋势', shortLabel: '趋势', icon: 'trends', route: 'trends' },
   { label: 'MCP & API', shortLabel: 'MCP', icon: 'mcp', route: 'mcp' },
+  { label: '告警', shortLabel: '告警', icon: 'alerts', route: 'alerts' },
   { label: '迁移', shortLabel: '迁移', icon: 'migration', route: 'migration' },
   { label: '设置', shortLabel: '设置', icon: 'settings', route: 'settings' },
 ]
@@ -25,7 +26,7 @@ export function MobileNav() {
   return (
     <nav
       aria-label="快捷导航"
-      className="grid grid-cols-5 gap-1 border-t border-line px-2 py-1.5"
+      className="grid grid-cols-6 gap-1 border-t border-line px-2 py-1.5"
       style={{ background: palette.sidebar }}
     >
       {ITEMS.map((item) => {
