@@ -1,7 +1,7 @@
 # Phase 3 · 嵌入 / 只读分享 / SVG 徽章交付报告
 
 - 分支：`dick86114/docker-phase3-embed`（基于 `dick86114/docker-phase2-e2e` 顶端 `c13decac`）
-- 实现提交：本报告所在提交的父提交（`git log -2` 可查；报告另以 `docs(docker)` 提交补充提交号）
+- 实现提交：`f7b662f1` — `feat(docker): 新增嵌入页、只读分享与 SVG 徽章`
 - 范围：仅 `docker/`、`docs/docker/`；未修改 `RoutinUsage/`、`android/`，未 push、未创建 PR。
 - 后端：Go 1.27 / chi v5 / modernc SQLite（`CGO_ENABLED=0`）；前端：React 18 + Vite 5。
 
@@ -80,10 +80,11 @@
 | `gofmt -l .` | 无输出 |
 | `CGO_ENABLED=0 go build ./...` | 通过 |
 | `CGO_ENABLED=0 go vet ./...` | 通过 |
-| `CGO_ENABLED=0 go test ./... -race -count=1` | **280 tests / 10 packages，0 fail** |
+| `CGO_ENABLED=0 go test ./... -race -count=1` | **280 个测试（10 个含测试的包）全部通过，0 fail** |
 | `pnpm lint`（`tsc --noEmit`） | 通过 |
 | `pnpm test`（vitest） | **85 tests / 12 files，0 fail** |
 | `pnpm build` | 通过（JS 271.68 kB / gzip 83.02 kB；CSS 17.75 kB / gzip 4.57 kB） |
+| Playwright 实机交互（Chrome headless） | 复制 iframe、创建分享并复制、复制徽章地址均成功写入剪贴板；撤销后列表 2→1 且一次性链接消失 |
 
 关键新增测试：
 
@@ -126,7 +127,7 @@
 | badge hideBalance / 无敏感数据 / XML 转义 | 通过 | 单测：`已隐藏`、无账户名、`<script>` 转义 |
 | 匿名接口限流 | 通过 | 单测第 3 次 429；实机第 121 次 429（`Retry-After: 37`） |
 | 只读缓存、零上游 | 通过 | fake provider 调用计数 0（1000 REST/MCP + 150 匿名读） |
-| 前端嵌入页表单/预览/复制测试 | 通过 | 6 个前端用例 |
+| 前端嵌入页表单/预览/复制测试 | 通过 | 6 个前端用例；另以 Playwright 实际点击三个复制按钮、创建/撤销分享并校验剪贴板内容 |
 | `go test -race` / build / vet / pnpm lint/test/build | 通过 | 见 §4 |
 
 ## 7. 风险与限制
@@ -144,6 +145,7 @@
 11. **截图数据为注入分支**：8 个账户与快照直接写入临时 SQLite，未经过真实上游；截图中的分享列表无 token。e2e 分享 token 与临时数据库均已丢弃。
 12. **服务端壳的主题闪烁**：`index.html` 现有首屏背景脚本会先读 localStorage；嵌入页注入的是规范化主题，React 挂载后会立即覆盖，透明背景在脚本执行前存在极短白色闪烁窗口。
 13. **未实现范围**：按任务约定未实现 alerts / LAN transfer；未在 Android/macOS 端添加对应入口。
+14. **`docker/README.md` 功能清单仍为 Phase 1 文案**（Phase 2 已存在同类滞后，例如仍把趋势/MCP/Token UI 列为未实现）；本轮未改动 README，`backend/API.md` 与各 Phase 报告为准。
 
 ## 8. 复现要点
 
