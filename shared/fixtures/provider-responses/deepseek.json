@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "providerId": "deepseek",
+  "cases": [
+    {
+      "name": "balance",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-deepseek-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/user/balance",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "Bearer sk-test-deepseek-0001"
+          },
+          "body": {
+            "is_available": true,
+            "balance_infos": [
+              {
+                "currency": "CNY",
+                "total_balance": "110.50",
+                "granted_balance": "10.50",
+                "topped_up_balance": "100.00"
+              }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/models",
+          "status": 200,
+          "body": {
+            "object": "list",
+            "data": [
+              { "id": "deepseek-chat", "object": "model" },
+              { "id": "deepseek-reasoner", "object": "model" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "API 余额",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": ["deepseek-chat", "deepseek-reasoner"],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "balance",
+            "label": "余额",
+            "semantic": "balance",
+            "balanceValue": 110.5,
+            "currency": "CNY"
+          },
+          {
+            "id": "grantedBalance",
+            "label": "赠金余额",
+            "semantic": "value",
+            "value": 10.5,
+            "currency": "CNY"
+          },
+          {
+            "id": "toppedUpBalance",
+            "label": "充值余额",
+            "semantic": "value",
+            "value": 100,
+            "currency": "CNY"
+          },
+          {
+            "id": "availability",
+            "label": "账户状态",
+            "semantic": "status",
+            "value": 1
+          }
+        ]
+      }
+    }
+  ]
+}

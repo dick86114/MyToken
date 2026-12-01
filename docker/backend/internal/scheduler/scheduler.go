@@ -1,6 +1,6 @@
-// Package scheduler defines the refresh engine boundary. Phase 1 ships the
-// no-op implementation; Phase B replaces it with the 4-worker jittered queue,
-// singleflight coalescing, 429 backoff and 401 circuit breaker.
+// Package scheduler defines the refresh engine boundary. Engine is the real
+// implementation (worker pool, jittered collection, singleflight coalescing,
+// 429 backoff and 401 circuit breaker); NoopScheduler remains as a test double.
 package scheduler
 
 import (

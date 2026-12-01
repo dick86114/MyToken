@@ -297,6 +297,44 @@ func (s *Store) SetCredentialPaused(ctx context.Context, id string, paused bool,
 	return nil
 }
 
+// SetCredentialCooldown persists a 429 backoff deadline and the consecutive
+// rate-limit counter. During the window neither scheduled nor manual refreshes
+// may contact the provider.
+func (s *Store) SetCredentialCooldown(ctx context.Context, id string, until int64, consecutive int, updatedAt int64) error {
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE credentials SET cooldown_until = ?, consecutive_rate_limits = ?, updated_at = ? WHERE id = ?`,
+		until, consecutive, updatedAt, id)
+	if err != nil {
+		return fmt.Errorf("set credential cooldown: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("set credential cooldown rows: %w", err)
+	}
+	if affected == 0 {
+		return model.ErrCredentialNotFound
+	}
+	return nil
+}
+
+// ClearCredentialCooldown resets the 429 backoff after a successful refresh.
+func (s *Store) ClearCredentialCooldown(ctx context.Context, id string, updatedAt int64) error {
+	result, err := s.db.ExecContext(ctx,
+		`UPDATE credentials SET cooldown_until = NULL, consecutive_rate_limits = 0, updated_at = ? WHERE id = ?`,
+		updatedAt, id)
+	if err != nil {
+		return fmt.Errorf("clear credential cooldown: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("clear credential cooldown rows: %w", err)
+	}
+	if affected == 0 {
+		return model.ErrCredentialNotFound
+	}
+	return nil
+}
+
 func optionalInt64(value *int64) any {
 	if value == nil {
 		return nil

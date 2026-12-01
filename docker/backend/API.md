@@ -208,9 +208,19 @@ Omit both for a full refresh. Requires session or `refresh` token.
   start that account's cooldown.
 - During cooldown the response is `accepted:false` with the remaining seconds
   and **no upstream request is made**.
-- Phase 1 uses the no-op scheduler: an accepted request never contacts a
-  provider. Phase B swaps the scheduler implementation behind the same
-  contract.
+- An accepted request is queued to the real scheduler and runs asynchronously.
+  The scheduler uses a fixed worker pool (`MYTOKEN_SYNC_WORKERS`, `1..8`,
+  default `4`) and coalesces concurrent triggers for the same credential into a
+  single upstream request group. Scheduled collection applies ±10% jitter and
+  honors each credential's `refreshIntervalSec`.
+- A `429` stores a per-credential `cooldownUntil` (the `Retry-After` header when
+  present, otherwise 2m → 5m → 15m → 30m), marks the cached snapshot `stale`
+  and keeps its last successful metrics. A `401`/`403` sets `autoPaused=1`,
+  records `pauseReason` and stops automatic scheduling. Refreshes during either
+  state return `accepted:false` (with `reason` `cooldown_active` or
+  `auto_paused`) without contacting the provider.
+- Success writes `latest_snapshots` plus a `sync_audit_logs` row and broadcasts
+  `snapshot_updated` / `sync_status` over SSE.
 
 ## Credentials (admin session only)
 
@@ -288,10 +298,12 @@ returns `200` for a provider outcome; the result is in `status`:
 {"status":"error","message":"..."}
 ```
 
-- Phase 1 registers **no adapters**, so this returns `not_configured` instead of
-  fabricating data. Phase B adapters plug into `model.Registry`.
-- A successful test persists the snapshot, appends a `validate` sync-audit row
-  and broadcasts `snapshot_updated`.
+- All eight provider adapters are registered at startup, so `not_configured`
+  is only returned for an unknown provider ID. The endpoint uses the same
+  adapter as the scheduler but is independent of its cooldown.
+- A successful test persists the snapshot, appends a `validate` sync-audit row,
+  clears `autoPaused`/`pauseReason` and any 429 `cooldownUntil` (the documented
+  manual recovery path), and broadcasts `snapshot_updated`.
 - `unauthorized` (provider 401/403) sets `autoPaused=1` with a pause reason.
 - Provider messages are scrubbed before reaching the client.
 
@@ -369,12 +381,12 @@ Any non-`/api/*` path is served from the embedded Vite build in
 (SPA history mode). Missing assets return 404; unknown `/api/*` paths return a
 JSON 404. `GET /embed` and `GET /share/:token` are client-side routes in Phase 1.
 
-## Not implemented in Phase 1
+## Not implemented yet
 
 These are reserved by the spec for later phases and currently return 404:
 `/mcp`, `/metrics`, `/api/v1/trends*`, `/api/v1/alerts/*`, `/api/v1/tokens`,
 `/api/v1/shares`, `/api/v1/transfer/pull`, `/embed` server behavior,
 `/share/:token` server behavior and `/badge/*.svg`.
 
-Provider adapters and the real scheduler are Phase B and behind the
-`model.Provider` / `scheduler.Scheduler` interfaces already wired in `main`.
+Provider adapters and the real scheduler are implemented behind the
+`model.Provider` / `scheduler.Scheduler` interfaces wired in `main`.

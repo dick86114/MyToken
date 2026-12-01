@@ -1,8 +1,8 @@
 # MyToken Docker 版
 
 MyToken 生态的 7×24 自托管服务端：单容器同时提供内嵌 Web 看板、REST API、SSE
-实时推送与本地 SQLite 缓存。本目录当前交付 **Phase 1 后端内核**；8 家供应商
-Adapter 与真实采集调度器属于 Phase B，接口与装配点已经预留。
+实时推送与本地 SQLite 缓存。当前后端已包含 8 家供应商 Adapter 与真实采集调度器：
+所有上游请求只由调度器或凭证连接测试发起，Web/API/SSE 读取路径只访问本地缓存。
 
 - 后端：Go 1.23、chi v5、`modernc.org/sqlite`（纯 Go，`CGO_ENABLED=0`）
 - 前端：`docker/web`（React + Vite）构建产物内嵌进 Go 二进制（`embed.FS`）
@@ -79,7 +79,7 @@ sudo chown -R 65532:65532 data
 | `MYTOKEN_MASTER_KEY` | 空 | 32 字节主密钥，Hex 或 Base64；空则读取/生成 `/data/master.key` |
 | `MYTOKEN_ADMIN_PASSWORD` | 空 | 管理员密码（至少 8 字符）。非空时启动时写入/更新 bcrypt 哈希；空则首访初始化 |
 | `MYTOKEN_REFRESH_COOLDOWN_SEC` | `30` | 手动刷新全局/单账户冷却秒数，`0` 表示关闭 |
-| `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8`（Phase B 调度器使用） |
+| `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
 | `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 访问 RFC1918 / Docker 内网（Compose 模板默认 `true`） |
 | `MYTOKEN_DATA_DIR` | `/data` | SQLite 与主密钥所在目录 |
 | `PORT` | `8080` | HTTP 监听端口 |
@@ -137,7 +137,7 @@ distroless 没有 `wget`/`curl`，因此健康检查使用二进制自带的子�
 `docker-compose.yml` 已将 `HEALTHCHECK` 指向该命令（30s 间隔、5s 超时、3 次
 重试、10s start period）。
 
-## 已实现（Phase 1 后端）
+## 已实现（后端）
 
 - 配置加载、主密钥环境变量/文件回退与 `0600` 自动生成；
 - HKDF-SHA256 派生 + AES-256-GCM 凭证加解密，`sk-****xxxx` 脱敏，API Token
@@ -150,20 +150,28 @@ distroless 没有 `wget`/`curl`，因此健康检查使用二进制自带的子�
   7 套主题与密度/阈值/排序/单账户偏好映射、完整与脱敏导出；
 - 只读缓存 API：`/healthz`、`/api/v1/summary`、`/accounts`、`/accounts/:id`、
   SSE `/api/v1/events`；
-- 凭证 CRUD 与 `POST /credentials/:id/test`；Adapter 未注册时明确返回
-  `not_configured`；
-- `POST /api/v1/refresh` 的 30 秒冷却与 SSE `sync_status`，绝不触发上游；
+- 8 家供应商 Adapter（routin、deepseek、glm、volcengine、newAPI、
+  commandCode、xiaomi、opencode），含火山方舟 HMAC-SHA256 签名、15s 超时
+  （CommandCode `/subscriptions` 30s）与 401/403、429、5xx 统一错误映射；
+- 凭证 CRUD 与 `POST /credentials/:id/test`；连接测试走真实 Adapter，成功写入
+  快照并广播 SSE，失败信息经脱敏返回；
+- 真实采集调度器：全局 `1..8` Worker（默认 4）、单凭证 singleflight、定时采集
+  ±10% jitter、按凭证 `refreshIntervalSec` 覆盖、429 尊重 `Retry-After` 或
+  2m→5m→15m→30m 指数退避并保留上次成功快照、401/403 立即 `autoPaused`；
+- `POST /api/v1/refresh` 的 30 秒全局/单账户冷却、异步采集与 SSE
+  `snapshot_updated`/`sync_status`；冷却或退避期间绝不穿透上游；
+- 读路径（Web/API/SSE）严格只读 SQLite 与最新快照缓存；
 - 静态资源服务与 SPA fallback。
 
-## Phase B / 后续阶段边界
+## Adapter 与调度器扩展点
 
 - `internal/model.Provider` 是唯一的 Adapter 扩展点：实现 `ID()` 与
-  `Fetch(ctx, cred, secret)`，在 `internal/providers.RegisterDefaults` 注册即可；
-- `internal/scheduler.Scheduler` 定义 `Start/Stop/TriggerRefresh/SnapshotUpdated`
-  与预留的 `Singleflight` 接口；当前 `NoopScheduler` 只处理冷却与事件；
-- 未实现（按规范属于后续阶段）：8 家 Adapter、真实采集调度、429 退避/401 熔断、
-  历史趋势与 rollup、MCP、Prometheus、告警渠道、`/embed`/`/share`/`/badge`、
-  X25519 局域网迁移、API Token 管理 UI。
+  `Fetch(ctx, cred, secret)`，在 `internal/providers.RegisterDefaultsWithDependencies`
+  注册即可；
+- `internal/scheduler.Engine` 实现 `Start/Stop/TriggerRefresh/SnapshotUpdated`；
+  `NoopScheduler` 仅保留给单元测试；
+- 未实现（按规范属于后续阶段）：历史趋势与 rollup、MCP、Prometheus、告警渠道、
+  `/embed`/`/share`/`/badge`、X25519 局域网迁移、API Token 管理 UI。
 
 ## 安全说明
 
@@ -184,7 +192,8 @@ distroless 没有 `wget`/`curl`，因此健康检查使用二进制自带的子�
   `docker exec mytoken /mytoken-server -healthcheck` 手动验证。
 - **忘记管理员密码**：设置 `MYTOKEN_ADMIN_PASSWORD` 后重启容器；启动时会更新
   bcrypt 哈希（旧会话自动失效）。
-- **导入备份后看不到数据**：看板上限只读缓存，导入后需等 Phase B 调度器采集
-  或调用 `POST /api/v1/refresh`（Phase 1 不会访问上游）。
+- **导入备份后看不到数据**：看板只读缓存，导入后需等调度器按
+  `refreshIntervalSec` 采集，或调用 `POST /api/v1/refresh` 立即触发（受 30 秒
+  冷却限制）。
 - **主密钥丢失**：已加密凭证无法恢复，只能重新录入；请从备份恢复
   `master.key` 或环境变量。

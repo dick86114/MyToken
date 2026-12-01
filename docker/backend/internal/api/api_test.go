@@ -458,6 +458,17 @@ func TestCredentialTestScrubsErrorsAndPausesOnUnauthorized(t *testing.T) {
 	if !stored.AutoPaused || stored.PauseReason == "" {
 		t.Fatalf("credential was not auto-paused: %+v", stored)
 	}
+
+	provider.setError(nil)
+	verified := env.do(http.MethodPost, "/api/v1/credentials/"+credential.ID+"/test", nil, cookie)
+	result = decodeResponse[map[string]any](t, verified)
+	if result["status"] != "ok" {
+		t.Fatalf("successful verification = %v", result)
+	}
+	stored = decodeResponse[CredentialDTO](t, env.do(http.MethodGet, "/api/v1/credentials/"+credential.ID, nil, cookie))
+	if stored.AutoPaused || stored.PauseReason != "" {
+		t.Fatalf("successful verification did not resume the credential: %+v", stored)
+	}
 }
 
 func TestSummaryEmptyDatabase(t *testing.T) {

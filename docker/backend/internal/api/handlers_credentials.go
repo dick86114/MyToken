@@ -252,7 +252,9 @@ func (s *Server) handleTestCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	// CommandCode /subscriptions gets 30s; keep the endpoint above that so the
+	// adapter's own timeout wins.
+	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
 	started := time.Now()
 	snapshot, fetchErr := provider.Fetch(ctx, *credential, secret)
@@ -277,6 +279,15 @@ func (s *Server) handleTestCredential(w http.ResponseWriter, r *http.Request) {
 			slog.Error("store test snapshot failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not store snapshot")
 			return
+		}
+		// A successful manual verification is the documented recovery path for
+		// the 401/403 circuit breaker and any stale 429 backoff.
+		now := time.Now().Unix()
+		if err := s.store.SetCredentialPaused(r.Context(), credential.ID, false, "", now); err != nil {
+			slog.Warn("clear credential pause failed", "error", mtcrypto.Scrub(err.Error()))
+		}
+		if err := s.store.ClearCredentialCooldown(r.Context(), credential.ID, now); err != nil {
+			slog.Warn("clear credential backoff failed", "error", mtcrypto.Scrub(err.Error()))
 		}
 		audit.Status = "ok"
 		s.appendAudit(r.Context(), audit)

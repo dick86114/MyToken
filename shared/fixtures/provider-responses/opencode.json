@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "providerId": "opencode",
+  "cases": [
+    {
+      "name": "goSubscription",
+      "credential": {
+        "credentialKind": "bearerAPIKey",
+        "secret": "sk-test-opencode-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/api/go/status",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "Bearer sk-test-opencode-0001"
+          },
+          "body": {
+            "subscriberUserId": "user_1",
+            "product": "go",
+            "renewalProduct": "go",
+            "cancelAtPeriodEnd": false,
+            "renewalPending": false,
+            "renewalAuthorizationRequired": false,
+            "access": {
+              "startsAt": "2026-11-01T00:00:00Z",
+              "endsAt": "2026-12-01T00:00:00Z",
+              "meters": {
+                "fiveHour": {
+                  "startsAt": "2026-11-30T20:00:00Z",
+                  "resetsAt": "2026-12-01T01:00:00Z",
+                  "limitMicroCents": "500000000",
+                  "usedMicroCents": "125000000"
+                },
+                "week": {
+                  "startsAt": "2026-11-27T00:00:00Z",
+                  "resetsAt": "2026-12-04T00:00:00Z",
+                  "limitMicroCents": 2000000000,
+                  "usedMicroCents": "500000000"
+                },
+                "month": {
+                  "startsAt": "2026-11-01T00:00:00Z",
+                  "resetsAt": "2026-12-31T00:00:00Z",
+                  "limitMicroCents": "10000000000",
+                  "usedMicroCents": 2500000000
+                }
+              }
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "OpenCode Go",
+        "statusText": "正常续费",
+        "billingMode": "自动续费",
+        "subscriptionEndAt": 1796083200,
+        "allowedModels": [],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "fiveHour",
+            "label": "5 小时",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "currency": "$",
+            "resetAt": 1796086800
+          },
+          {
+            "id": "weekly",
+            "label": "周",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "currency": "$",
+            "resetAt": 1796342400
+          },
+          {
+            "id": "monthly",
+            "label": "月",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "currency": "$",
+            "resetAt": 1798675200
+          }
+        ]
+      }
+    }
+  ]
+}

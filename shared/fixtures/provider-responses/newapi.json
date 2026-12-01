@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "providerId": "newAPI",
+  "cases": [
+    {
+      "name": "selfHosted",
+      "credential": {
+        "credentialKind": "bearerAPIKey",
+        "secret": "sk-test-newapi-0001",
+        "metadata": {
+          "baseURL": "${BASE_URL}",
+          "userID": "7"
+        }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/api/status",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "Bearer sk-test-newapi-0001",
+            "New-Api-User": "7"
+          },
+          "body": {
+            "success": true,
+            "data": {
+              "quota_per_unit": "500000",
+              "quota_display_type": "USD",
+              "usd_exchange_rate": "1"
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/user/self",
+          "status": 200,
+          "body": {
+            "success": true,
+            "data": {
+              "quota": "5000000",
+              "used_quota": "2500000",
+              "request_count": 321,
+              "group": "default"
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/data/self",
+          "status": 200,
+          "body": {
+            "success": true,
+            "data": [
+              {
+                "token_used": 1000,
+                "count": 10,
+                "quota": 500000
+              }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/log/self/stat",
+          "status": 200,
+          "body": {
+            "success": true,
+            "data": {
+              "quota": 500000,
+              "rpm": 12,
+              "tpm": 3456
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "New API · default",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "quota-progress",
+            "label": "账户额度",
+            "semantic": "usedQuota",
+            "usedPercent": 33.33333333333333,
+            "currency": "$"
+          },
+          {
+            "id": "today-token",
+            "label": "今日 Token",
+            "semantic": "value",
+            "value": 1000
+          },
+          {
+            "id": "one-day-token",
+            "label": "近 24 小时 Token",
+            "semantic": "value",
+            "value": 1000
+          },
+          {
+            "id": "seven-day-token",
+            "label": "近 7 天 Token",
+            "semantic": "value",
+            "value": 1000
+          },
+          {
+            "id": "thirty-day-token",
+            "label": "近 30 天 Token",
+            "semantic": "value",
+            "value": 1000
+          },
+          {
+            "id": "today-token-cost",
+            "label": "今日消费",
+            "semantic": "value",
+            "value": 1,
+            "currency": "$"
+          },
+          {
+            "id": "one-day-token-cost",
+            "label": "近 24 小时消费",
+            "semantic": "value",
+            "value": 1,
+            "currency": "$"
+          },
+          {
+            "id": "seven-day-token-cost",
+            "label": "近 7 天消费",
+            "semantic": "value",
+            "value": 1,
+            "currency": "$"
+          },
+          {
+            "id": "thirty-day-token-cost",
+            "label": "近 30 天消费",
+            "semantic": "value",
+            "value": 1,
+            "currency": "$"
+          },
+          {
+            "id": "rpm",
+            "label": "近 60 秒 RPM",
+            "semantic": "value",
+            "value": 12
+          },
+          {
+            "id": "tpm",
+            "label": "近 60 秒 TPM",
+            "semantic": "value",
+            "value": 3456
+          },
+          {
+            "id": "request-count",
+            "label": "账户累计请求",
+            "semantic": "value",
+            "value": 321
+          }
+        ]
+      }
+    }
+  ]
+}

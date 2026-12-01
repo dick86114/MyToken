@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "providerId": "glm",
+  "cases": [
+    {
+      "name": "codingPlan",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-glm-0001",
+        "metadata": { "baseURL": "${BASE_URL}" }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/api/monitor/usage/quota/limit",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "sk-test-glm-0001",
+            "Accept-Language": "en-US,en"
+          },
+          "body": {
+            "code": 200,
+            "data": {
+              "limits": [
+                {
+                  "type": "TOKENS_LIMIT",
+                  "unit": 3,
+                  "percentage": 42.5,
+                  "nextResetTime": 1796100000000
+                },
+                {
+                  "type": "TOKENS_LIMIT",
+                  "unit": 6,
+                  "percentage": "66",
+                  "nextResetTime": 1796342400000
+                },
+                {
+                  "type": "TIME_LIMIT",
+                  "percentage": 20,
+                  "usage": 100,
+                  "currentValue": 20,
+                  "remaining": 80,
+                  "nextResetTime": 1796100000000
+                }
+              ]
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/monitor/usage/model-usage",
+          "status": 200,
+          "body": {
+            "data": {
+              "totalUsage": {
+                "totalModelCallCount": 1234
+              }
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/monitor/credit-usage/activity",
+          "status": 200,
+          "body": {
+            "data": {
+              "summary": {
+                "totalTokens": 9876543,
+                "peakDailyTokens": 456789,
+                "totalUsageDurationMs": 3600000,
+                "currentStreakDays": 7,
+                "longestStreakDays": 30
+              }
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/coding/paas/v4/models",
+          "status": 200,
+          "body": {
+            "data": [
+              { "id": "glm-4.6" },
+              { "id": "glm-4.5-air" }
+            ]
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/biz/customer-package-reset/list",
+          "status": 200,
+          "body": {
+            "data": {
+              "fiveHourResets": [
+                { "available": true, "expireTime": "2026-12-01 12:00:00" }
+              ],
+              "weekResets": []
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "Coding Plan",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": ["glm-4.6", "glm-4.5-air"],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "five-hour",
+            "label": "5 小时用量",
+            "semantic": "usedQuota",
+            "usedPercent": 42.5,
+            "resetAt": 1796100000
+          },
+          {
+            "id": "weekly",
+            "label": "每周用量",
+            "semantic": "usedQuota",
+            "usedPercent": 66,
+            "resetAt": 1796342400
+          },
+          {
+            "id": "model-calls",
+            "label": "模型调用量",
+            "semantic": "value",
+            "value": 1234
+          },
+          {
+            "id": "zcode-mcp",
+            "label": "MCP 调用量",
+            "semantic": "usedQuota",
+            "usedPercent": 20,
+            "resetAt": 1796100000
+          },
+          {
+            "id": "activity-total-tokens",
+            "label": "累计 Token 数",
+            "semantic": "value",
+            "value": 9876543
+          },
+          {
+            "id": "activity-peak-tokens",
+            "label": "峰值 Token 数",
+            "semantic": "value",
+            "value": 456789
+          },
+          {
+            "id": "activity-usage-duration",
+            "label": "累计使用时长",
+            "semantic": "value",
+            "value": 3600000
+          },
+          {
+            "id": "activity-current-streak",
+            "label": "当前连续天数",
+            "semantic": "value",
+            "value": 7
+          },
+          {
+            "id": "activity-longest-streak",
+            "label": "最长连续天数",
+            "semantic": "value",
+            "value": 30
+          }
+        ]
+      }
+    }
+  ]
+}

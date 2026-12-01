@@ -1,0 +1,164 @@
+{
+  "schemaVersion": 1,
+  "providerId": "commandCode",
+  "cases": [
+    {
+      "name": "goSubscription",
+      "credential": {
+        "credentialKind": "bearerAPIKey",
+        "secret": "sk-test-commandcode-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/alpha/whoami",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "Bearer sk-test-commandcode-0001"
+          },
+          "body": {
+            "user": { "id": "user_1", "userName": "tester" },
+            "org": { "id": "org_1", "login": "acme" }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/alpha/billing/credits",
+          "status": 200,
+          "body": {
+            "credits": {
+              "planId": "individual-go",
+              "monthlyCredits": "3.5",
+              "purchasedCredits": "2",
+              "freeCredits": "1"
+            },
+            "windowLimits": {
+              "limited": true,
+              "fiveHour": {
+                "used": "1.25",
+                "cap": "5",
+                "resetAt": 1796101200000
+              },
+              "weekly": {
+                "used": "4",
+                "cap": "10",
+                "resetAt": 1796342400000
+              }
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/alpha/billing/subscriptions",
+          "status": 200,
+          "timeoutSeconds": 30,
+          "body": {
+            "data": {
+              "planId": "individual-go",
+              "status": "active",
+              "currentPeriodStart": "2026-11-01T00:00:00Z",
+              "currentPeriodEnd": "2026-12-01T00:00:00Z"
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/alpha/usage/summary",
+          "status": 200,
+          "body": {
+            "totalCost": "4.5",
+            "totalCount": 42
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/provider/v1/models",
+          "status": 200,
+          "body": {
+            "data": [
+              { "id": "command-code-1" },
+              { "id": "command-code-2" }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "Go",
+        "statusText": "有效",
+        "billingMode": "active",
+        "subscriptionEndAt": 1796083200,
+        "allowedModels": ["command-code-1", "command-code-2"],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "credit-progress",
+            "label": "月",
+            "semantic": "usedQuota",
+            "usedPercent": 50,
+            "currency": "$",
+            "resetAt": 1796083200
+          },
+          {
+            "id": "credit-balance",
+            "label": "剩余额度",
+            "semantic": "value",
+            "value": 6.5,
+            "currency": "$"
+          },
+          {
+            "id": "monthly-remaining",
+            "label": "月度剩余",
+            "semantic": "value",
+            "value": 3.5,
+            "currency": "$"
+          },
+          {
+            "id": "purchased-remaining",
+            "label": "购买剩余",
+            "semantic": "value",
+            "value": 2,
+            "currency": "$"
+          },
+          {
+            "id": "free-remaining",
+            "label": "赠送剩余",
+            "semantic": "value",
+            "value": 1,
+            "currency": "$"
+          },
+          {
+            "id": "period-spent",
+            "label": "本周期消费",
+            "semantic": "value",
+            "value": 4.5,
+            "currency": "$"
+          },
+          {
+            "id": "request-count",
+            "label": "累计请求",
+            "semantic": "value",
+            "value": 42
+          },
+          {
+            "id": "five-hour",
+            "label": "5 小时",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "currency": "$",
+            "resetAt": 1796101200
+          },
+          {
+            "id": "weekly",
+            "label": "周",
+            "semantic": "usedQuota",
+            "usedPercent": 40,
+            "currency": "$",
+            "resetAt": 1796342400
+          }
+        ]
+      }
+    }
+  ]
+}

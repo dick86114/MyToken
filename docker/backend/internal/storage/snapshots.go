@@ -107,6 +107,22 @@ func scanSnapshot(row rowScanner) (*model.Snapshot, error) {
 	return &snapshot, nil
 }
 
+// MarkSnapshotHealth changes only the health/last-error columns so a failed
+// refresh (429/401/timeout) keeps the last successful metrics and fetchedAt.
+// A credential without a snapshot is a no-op.
+func (s *Store) MarkSnapshotHealth(ctx context.Context, credentialID string, health model.HealthStatus, lastError string) error {
+	var errorValue any
+	if lastError != "" {
+		errorValue = lastError
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE latest_snapshots SET health_status = ?, last_error = ? WHERE credential_id = ?`,
+		string(health), errorValue, credentialID); err != nil {
+		return fmt.Errorf("mark snapshot health: %w", err)
+	}
+	return nil
+}
+
 // GetLatestSnapshot returns the cached snapshot for one credential.
 func (s *Store) GetLatestSnapshot(ctx context.Context, credentialID string) (*model.Snapshot, error) {
 	row := s.db.QueryRowContext(ctx, snapshotSelect+` WHERE credential_id = ?`, credentialID)

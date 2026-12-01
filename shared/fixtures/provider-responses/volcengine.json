@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "providerId": "volcengine",
+  "cases": [
+    {
+      "name": "codingPlan",
+      "credential": {
+        "credentialKind": "accessKeyPair",
+        "secret": "test-secret-access-key-0001",
+        "metadata": {
+          "accessKeyID": "AKLTtestaccesskey0001",
+          "region": "cn-beijing",
+          "planType": "coding"
+        }
+      },
+      "responses": [
+        {
+          "method": "POST",
+          "path": "/",
+          "matchQuery": { "Action": "GetPersonalPlan", "Version": "2024-01-01" },
+          "status": 200,
+          "expectHeaderPrefixes": {
+            "Authorization": "HMAC-SHA256 Credential=AKLTtestaccesskey0001/",
+            "X-Date": "",
+            "X-Content-Sha256": ""
+          },
+          "body": {
+            "Result": {
+              "PlanType": "CodingPlan",
+              "Status": "active",
+              "AutoRenew": true,
+              "StartTime": "2026-11-01T00:00:00Z",
+              "EndTime": "2026-12-01T00:00:00Z"
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/",
+          "matchQuery": { "Action": "GetCodingPlanUsage", "Version": "2024-01-01" },
+          "status": 200,
+          "body": {
+            "Result": {
+              "PlanType": "CodingPlan",
+              "AFPFiveHour": {
+                "Quota": "1000",
+                "Used": "250",
+                "ResetTime": 1796101200000
+              },
+              "AFPWeekly": {
+                "Quota": 5000,
+                "Used": 1250,
+                "ResetTime": 1796342400000
+              },
+              "AFPMonthly": {
+                "Quota": "20000",
+                "Used": "5000",
+                "ResetTime": 1798675200000
+              },
+              "QuotaUsage": []
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/",
+          "matchQuery": { "Action": "ListArkCodingPlanModel", "Version": "2024-01-01" },
+          "status": 200,
+          "body": {
+            "Result": {
+              "Datas": [
+                { "ModelID": "doubao-seed-1.6" },
+                { "ModelID": "doubao-seed-code" }
+              ]
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "CodingPlan Plan",
+        "statusText": "active",
+        "billingMode": "自动续费",
+        "subscriptionEndAt": 1796083200,
+        "allowedModels": ["doubao-seed-1.6", "doubao-seed-code"],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "fiveHour",
+            "label": "近 5 小时用量",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "resetAt": 1796101200
+          },
+          {
+            "id": "weekly",
+            "label": "近一周用量",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "resetAt": 1796342400
+          },
+          {
+            "id": "monthly",
+            "label": "近一月用量",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "resetAt": 1798675200
+          }
+        ]
+      }
+    }
+  ]
+}

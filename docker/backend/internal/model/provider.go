@@ -30,6 +30,7 @@ const (
 	ErrorUnauthorized        ErrorKind = "unauthorized"
 	ErrorRateLimited         ErrorKind = "rate_limited"
 	ErrorProviderUnavailable ErrorKind = "provider_unavailable"
+	ErrorInvalidCredential   ErrorKind = "invalid_credential"
 )
 
 // ProviderError carries a normalized upstream failure. Message must already be
@@ -63,6 +64,12 @@ func Unavailable(statusCode int, message string) *ProviderError {
 	return &ProviderError{Kind: ErrorProviderUnavailable, StatusCode: statusCode, Message: message}
 }
 
+// InvalidCredential builds a typed local-configuration failure. It means the
+// stored metadata cannot address the provider; no upstream request was made.
+func InvalidCredential(message string) *ProviderError {
+	return &ProviderError{Kind: ErrorInvalidCredential, Message: message}
+}
+
 // KindOf extracts the normalized kind from an error chain.
 func KindOf(err error) (ErrorKind, bool) {
 	var providerErr *ProviderError
@@ -72,9 +79,9 @@ func KindOf(err error) (ErrorKind, bool) {
 	return "", false
 }
 
-// Registry maps provider IDs to adapters. It is safe for concurrent use. Phase 1
-// deliberately registers no adapters: /test reports not_configured instead of
-// fabricating data.
+// Registry maps provider IDs to adapters. It is safe for concurrent use. The
+// eight Phase B adapters register at startup; an unknown ID still reports
+// not_configured instead of fabricating data.
 type Registry struct {
 	mu        sync.RWMutex
 	providers map[string]Provider

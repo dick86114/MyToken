@@ -1,6 +1,6 @@
-// Package providers is the Phase B integration point for the eight vendor
-// adapters. Phase 1 ships an empty registry on purpose: the API reports
-// "not_configured" instead of fabricating readings.
+// Package providers implements the eight vendor adapters from spec §3.1. Every
+// adapter normalizes one upstream reading into model.Snapshot; only the
+// scheduler and the credential-test endpoint may call them.
 package providers
 
 import "github.com/mytoken/server/internal/model"
@@ -8,11 +8,30 @@ import "github.com/mytoken/server/internal/model"
 // NewRegistry returns the registry wired into the HTTP test endpoint.
 func NewRegistry() *model.Registry { return model.NewRegistry() }
 
-// RegisterDefaults is where Phase B adapters (routin, deepseek, glm,
-// volcengine, newAPI, commandCode, xiaomi, opencode) will be registered. Each
-// adapter only needs to implement model.Provider.
+// RegisterDefaults registers all eight Phase B adapters with production
+// endpoints and the default HTTP client.
 func RegisterDefaults(registry *model.Registry) error {
-	_ = registry
+	return RegisterDefaultsWithDependencies(registry, Dependencies{})
+}
+
+// RegisterDefaultsWithDependencies is RegisterDefaults with an injected client
+// (tests and MYTOKEN_ALLOW_PRIVATE_UPSTREAM).
+func RegisterDefaultsWithDependencies(registry *model.Registry, dependencies Dependencies) error {
+	adapters := []model.Provider{
+		NewRoutin(dependencies),
+		NewDeepSeek(dependencies),
+		NewGLM(dependencies),
+		NewVolcengine(dependencies),
+		NewNewAPI(dependencies),
+		NewCommandCode(dependencies),
+		NewXiaomi(dependencies),
+		NewOpenCode(dependencies),
+	}
+	for _, adapter := range adapters {
+		if err := registry.Register(adapter); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

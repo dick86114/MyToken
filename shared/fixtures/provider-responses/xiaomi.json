@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "providerId": "xiaomi",
+  "cases": [
+    {
+      "name": "apiUsage",
+      "credential": {
+        "credentialKind": "bearerAPIKey",
+        "secret": "sk-test-xiaomi-0001",
+        "metadata": {
+          "usageKind": "api"
+        }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/platform/balance",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "Bearer sk-test-xiaomi-0001"
+          },
+          "body": {
+            "data": {
+              "is_available": true,
+              "balance_infos": [
+                {
+                  "currency": "CNY",
+                  "cash_balance": "50.00",
+                  "gift_balance": "5.00",
+                  "total_available": "55.00"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/platform/usage/daily",
+          "status": 200,
+          "body": {
+            "data": [
+              {
+                "consumed_amount": "12.5",
+                "input_cache_hit_tokens": 100,
+                "input_cache_miss_tokens": 200,
+                "output_tokens": 300,
+                "total_tokens": 600
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "API 按量",
+        "statusText": "可用",
+        "billingMode": "按量计费",
+        "allowedModels": [
+          "mimo-v2.5-pro",
+          "mimo-v2.5",
+          "mimo-v2.5-asr",
+          "mimo-v2.5-tts",
+          "mimo-v2.5-tts-voicedesign",
+          "mimo-v2.5-tts-voiceclone"
+        ],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "account-balance",
+            "label": "账户余额",
+            "semantic": "balance",
+            "balanceValue": 55,
+            "currency": "CNY"
+          },
+          {
+            "id": "cash-balance",
+            "label": "现金余额",
+            "semantic": "value",
+            "value": 50,
+            "currency": "CNY"
+          },
+          {
+            "id": "gift-balance",
+            "label": "赠送余额",
+            "semantic": "value",
+            "value": 5,
+            "currency": "CNY"
+          },
+          {
+            "id": "total-consumption",
+            "label": "近 31 天消费",
+            "semantic": "value",
+            "value": 12.5,
+            "currency": "CNY"
+          },
+          {
+            "id": "total-tokens",
+            "label": "近 31 天消耗",
+            "semantic": "value",
+            "value": 600
+          },
+          {
+            "id": "input-tokens",
+            "label": "未命中缓存",
+            "semantic": "value",
+            "value": 200
+          },
+          {
+            "id": "output-tokens",
+            "label": "输出",
+            "semantic": "value",
+            "value": 300
+          },
+          {
+            "id": "cache-tokens",
+            "label": "命中缓存",
+            "semantic": "value",
+            "value": 100
+          }
+        ]
+      }
+    },
+    {
+      "name": "tokenPlan",
+      "credential": {
+        "credentialKind": "bearerAPIKey",
+        "secret": "tp-test-xiaomi-0001",
+        "metadata": {
+          "usageKind": "plan"
+        }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/platform/token_plan",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "Bearer tp-test-xiaomi-0001"
+          },
+          "body": {
+            "data": {
+              "quota": {
+                "total_credits": "1000000",
+                "used_credits": "250000",
+                "remaining_credits": "750000"
+              },
+              "period": {
+                "start_at": "2026-11-01T00:00:00Z",
+                "end_at": "2099-01-01T00:00:00Z"
+              },
+              "auto_renew": true,
+              "plan_code": "mimo_pro_month"
+            }
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "Mimo Pro 月度套餐",
+        "statusText": "有效",
+        "billingMode": "自动续费",
+        "subscriptionEndAt": 4070908800,
+        "allowedModels": [
+          "mimo-v2.5-pro",
+          "mimo-v2.5",
+          "mimo-v2.5-asr",
+          "mimo-v2.5-tts",
+          "mimo-v2.5-tts-voicedesign",
+          "mimo-v2.5-tts-voiceclone"
+        ],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "plan-total",
+            "label": "套餐总量",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "resetAt": 4070908800
+          },
+          {
+            "id": "plan-status",
+            "label": "订阅状态",
+            "semantic": "status",
+            "value": 1
+          }
+        ]
+      }
+    }
+  ]
+}

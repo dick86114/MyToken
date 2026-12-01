@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "providerId": "routin",
+  "cases": [
+    {
+      "name": "periodic",
+      "credential": {
+        "credentialKind": "bearerAPIKey",
+        "secret": "plan-test-routin-0001",
+        "metadata": { "usageKind": "periodic" }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/plan/v1/usage",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "Bearer plan-test-routin-0001",
+            "Accept": "application/json"
+          },
+          "body": {
+            "subscriptionId": "sub_routin_1",
+            "planId": "pro",
+            "planName": "Routin Pro",
+            "type": 1,
+            "status": 1,
+            "startAt": "2026-11-01T00:00:00Z",
+            "endAt": "2026-12-01T00:00:00Z",
+            "dailyLimitUsd": 20,
+            "weeklyLimitUsd": "100",
+            "dailyUsedUsd": "5",
+            "weeklyUsedUsd": 25,
+            "dailyRemainingUsd": "15",
+            "weeklyRemainingUsd": 75,
+            "dayWindowEndAt": "2026-12-01T05:00:00Z",
+            "weekWindowEndAt": "2026-12-04T00:00:00Z",
+            "totalTokens": null,
+            "consumedTokens": null,
+            "remainingTokens": null,
+            "allowedModels": ["routin-large", "routin-mini"]
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "Routin Pro",
+        "statusText": "",
+        "billingMode": "",
+        "subscriptionEndAt": 1796083200,
+        "allowedModels": ["routin-large", "routin-mini"],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "fiveHour",
+            "label": "5 小时",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "currency": "USD",
+            "resetAt": 1796101200
+          },
+          {
+            "id": "weekly",
+            "label": "周",
+            "semantic": "usedQuota",
+            "usedPercent": 25,
+            "currency": "USD",
+            "resetAt": 1796342400
+          }
+        ]
+      }
+    },
+    {
+      "name": "tokenPack",
+      "credential": {
+        "credentialKind": "bearerAPIKey",
+        "secret": "plan-test-routin-0002",
+        "metadata": { "usageKind": "tokenPack" }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/plan/v1/usage",
+          "status": 200,
+          "body": {
+            "planName": "Token Pack",
+            "type": 2,
+            "status": 1,
+            "totalTokens": "1000000",
+            "consumedTokens": 250000,
+            "remainingTokens": "750000",
+            "allowedModels": []
+          }
+        }
+      ],
+      "expected": {
+        "kind": "tokenPack",
+        "planName": "Token Pack",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "token",
+            "label": "Token",
+            "semantic": "usedQuota",
+            "usedPercent": 25
+          }
+        ]
+      }
+    }
+  ]
+}

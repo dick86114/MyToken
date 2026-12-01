@@ -1,6 +1,6 @@
 // Command mytoken-server is the MyToken Docker backend. It serves the embedded
-// SPA, the REST API and the SSE stream, and owns the local SQLite cache. Phase 1
-// ships the no-op scheduler; Phase B replaces it with the vendor adapters.
+// SPA, the REST API and the SSE stream, and owns the local SQLite cache. The
+// real scheduler owns every upstream request; read paths only touch SQLite.
 package main
 
 import (
@@ -87,11 +87,23 @@ func run() error {
 	}
 
 	registry := providers.NewRegistry()
-	if err := providers.RegisterDefaults(registry); err != nil {
+	if err := providers.RegisterDefaultsWithDependencies(registry, providers.Dependencies{
+		AllowPrivateUpstream: cfg.AllowPrivateUpstream,
+	}); err != nil {
 		return err
 	}
 	hub := scheduler.NewHub()
-	refreshScheduler := scheduler.NewNoop(hub, cfg.RefreshCooldown)
+	refreshScheduler, err := scheduler.New(scheduler.Options{
+		Store:    store,
+		Registry: registry,
+		Hub:      hub,
+		Decrypt:  cipher.DecryptString,
+		Workers:  cfg.SyncWorkers,
+		Cooldown: cfg.RefreshCooldown,
+	})
+	if err != nil {
+		return err
+	}
 	transferService := transfer.NewService(store, cipher)
 
 	dist, err := fs.Sub(assets.DistFS, "dist")
