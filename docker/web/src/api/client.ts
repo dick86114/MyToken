@@ -15,6 +15,9 @@ import type {
   CreateShareResult,
   CreateTokenInput,
   CreateTokenResult,
+  Credential,
+  CredentialInput,
+  CredentialTestResult,
   EmbedOptions,
   RefreshResponse,
   SessionInfo,
@@ -32,6 +35,9 @@ import {
   normalizeAccountDetail,
   normalizeBackupImportResult,
   normalizeBackupPreview,
+  normalizeCredential,
+  normalizeCredentials,
+  normalizeCredentialTestResult,
   normalizeRefresh,
   normalizeSession,
   normalizeSettings,
@@ -47,6 +53,11 @@ import {
   mockBackupDryRun,
   mockBackupImport,
   mockChangePassword,
+  mockCreateCredential,
+  mockDeleteCredential,
+  mockListCredentials,
+  mockTestCredential,
+  mockUpdateCredential,
   mockLogin,
   mockRefresh,
   mockSaveSettings,
@@ -351,6 +362,56 @@ export const api = {
       body: accountId ? { accountId } : {},
     })
     return normalizeRefresh(raw)
+  },
+
+  async listCredentials(): Promise<Credential[]> {
+    if (MOCK_MODE) return mockListCredentials()
+    const raw = await requestJson<unknown>('/api/v1/credentials')
+    return normalizeCredentials(raw)
+  },
+
+  async createCredential(input: CredentialInput): Promise<Credential> {
+    if (MOCK_MODE) return mockCreateCredential(input)
+    const raw = await requestJson<unknown>('/api/v1/credentials', {
+      method: 'POST',
+      body: input,
+    })
+    const credential = normalizeCredential(raw)
+    if (!credential) throw new ApiError(500, 'invalid credential response')
+    return credential
+  },
+
+  async updateCredential(
+    id: string,
+    input: Partial<CredentialInput>,
+  ): Promise<Credential> {
+    if (MOCK_MODE) return mockUpdateCredential(id, input)
+    const raw = await requestJson<unknown>(`/api/v1/credentials/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: input,
+    })
+    const credential = normalizeCredential(raw)
+    if (!credential) throw new ApiError(500, 'invalid credential response')
+    return credential
+  },
+
+  async deleteCredential(id: string): Promise<void> {
+    if (MOCK_MODE) {
+      mockDeleteCredential(id)
+      return
+    }
+    await requestJson<unknown>(`/api/v1/credentials/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  },
+
+  async testCredential(id: string): Promise<CredentialTestResult> {
+    if (MOCK_MODE) return mockTestCredential(id)
+    const raw = await requestJson<unknown>(
+      `/api/v1/credentials/${encodeURIComponent(id)}/test`,
+      { method: 'POST' },
+    )
+    return normalizeCredentialTestResult(raw)
   },
 
   async backupDryRun(backup: unknown): Promise<BackupPreview> {

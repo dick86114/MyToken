@@ -102,3 +102,65 @@ describe('changePassword', () => {
     })
   })
 })
+
+describe('credential API client', () => {
+  const DTO = {
+    id: 'cred-1',
+    name: 'GLM 主号',
+    providerId: 'glm',
+    credentialKind: 'apiKey',
+    keySuffix: '9f2a',
+    maskedSecret: 'sk-****9f2a',
+    metadata: {},
+    sortOrder: 0,
+    enabled: true,
+    autoPaused: false,
+    pauseReason: '',
+    refreshIntervalSec: 300,
+    createdAt: 1796090000,
+    updatedAt: 1796090000,
+  }
+
+  it('lists, creates, updates, deletes and tests credentials', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ credentials: [DTO] }, 200))
+      .mockResolvedValueOnce(jsonResponse(DTO, 201))
+      .mockResolvedValueOnce(jsonResponse({ ...DTO, name: 'GLM 改名' }, 200))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ status: 'ok' }, 200))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(api.listCredentials()).resolves.toMatchObject([
+      { id: 'cred-1', maskedSecret: 'sk-****9f2a' },
+    ])
+
+    await api.createCredential({
+      name: 'GLM 主号',
+      providerId: 'glm',
+      credentialKind: 'apiKey',
+      secret: 'sk-fakefakefakefake9f2a',
+      metadata: {},
+      refreshIntervalSec: 300,
+      enabled: true,
+    })
+
+    await api.updateCredential('cred-1', { name: 'GLM 改名' })
+    await api.deleteCredential('cred-1')
+    await expect(api.testCredential('cred-1')).resolves.toMatchObject({ status: 'ok' })
+
+    expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method ?? 'GET'])).toEqual([
+      ['/api/v1/credentials', 'GET'],
+      ['/api/v1/credentials', 'POST'],
+      ['/api/v1/credentials/cred-1', 'PUT'],
+      ['/api/v1/credentials/cred-1', 'DELETE'],
+      ['/api/v1/credentials/cred-1/test', 'POST'],
+    ])
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toMatchObject({
+      name: 'GLM 主号',
+      providerId: 'glm',
+      secret: 'sk-fakefakefakefake9f2a',
+    })
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body as string)).toEqual({ name: 'GLM 改名' })
+  })
+})
