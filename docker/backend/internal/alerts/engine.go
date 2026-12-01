@@ -228,6 +228,10 @@ func (e *Engine) quotaItems(
 		}
 		cycleKey := quotaCycleKey(metric.ResetAt, now, e.loc)
 		if severity != "" {
+			label := metricLabel(metric)
+			if !strings.HasSuffix(label, "量") && !strings.HasSuffix(label, "额度") {
+				label += " 用量"
+			}
 			items = append(items, pendingAlert{
 				rule:     rule.record,
 				quiet:    rule.quiet,
@@ -235,7 +239,7 @@ func (e *Engine) quotaItems(
 				metricID: metric.ID,
 				severity: severity,
 				cycleKey: cycleKey,
-				line:     fmt.Sprintf("%s 用量 %s%%（%s）", metricLabel(metric), percentText(percent), severityLabel(severity)),
+				line:     fmt.Sprintf("%s %s%%（%s）", label, percentText(percent), severityLabel(severity)),
 			})
 		}
 		if percent <= RecoveryPercent && rule.threshold.NotifyRecovery {
@@ -286,7 +290,7 @@ func (e *Engine) balanceItems(
 			if currency != "" {
 				currencySuffix = " " + currency
 			}
-			reasons = append(reasons, fmt.Sprintf("余额 %s%s 低于 %s", amountText(balance), currencySuffix, amountText(*rule.threshold.MinBalance)))
+			reasons = append(reasons, fmt.Sprintf("%s%s 低于 %s", amountText(balance), currencySuffix, amountText(*rule.threshold.MinBalance)))
 		}
 		if rule.threshold.ETADays != nil && e.eta != nil {
 			eta, err := e.eta.BalanceETA(ctx, credential.ID, metric.ID, metric.Currency, metric.BalanceValue, now)
