@@ -26,6 +26,10 @@ import type {
   TrendReferenceLine,
   TrendsResponse,
   TrendUptime,
+  TransferImportAction,
+  TransferPullCredential,
+  TransferPullPreview,
+  TransferPullResult,
   UsageMetric,
 } from './types'
 import { toneForPercent } from '../components/FocusRingGauge'
@@ -491,6 +495,66 @@ export function normalizeBackupImportResult(raw: unknown): BackupImportResult {
     updated,
     conflicts,
     settings: settings && Object.keys(settings).length > 0 ? settings : undefined,
+  }
+}
+
+function normalizeTransferAction(value: unknown): TransferImportAction {
+  return value === 'add' || value === 'update' || value === 'conflict' || value === 'skip'
+    ? value
+    : 'skip'
+}
+
+function normalizeTransferCredential(value: unknown): TransferPullCredential {
+  const record = isRecord(value) ? value : {}
+  return {
+    credentialId: pickString(record, ['credentialId', 'credential_id', 'id']) ?? '',
+    name: pickString(record, ['name']) ?? '',
+    providerId: pickString(record, ['providerId', 'provider_id']) ?? '',
+    credentialKind: pickString(record, ['credentialKind', 'credential_kind']) ?? '',
+    action: normalizeTransferAction(pick(record, ['action'])),
+    reason: pickString(record, ['reason']),
+  }
+}
+
+export function normalizeTransferPullPreview(raw: unknown): TransferPullPreview {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const summarySource = pick(payload, ['summary'])
+  const summary = isRecord(summarySource) ? summarySource : {}
+  const credentialsRaw = pick(summary, ['credentials'])
+  const credentials = Array.isArray(credentialsRaw)
+    ? credentialsRaw.map(normalizeTransferCredential)
+    : []
+  return {
+    sessionId: pickString(payload, ['sessionId', 'session_id', 'sessionID']) ?? '',
+    confirmCode: pickString(payload, ['confirmCode', 'confirm_code']) ?? '',
+    expiresAt: pickString(payload, ['expiresAt', 'expires_at']) ?? '',
+    summary: {
+      total: pickNumber(summary, ['total']) ?? credentials.length,
+      importable: pickNumber(summary, ['importable']) ?? credentials.length,
+      added: pickNumber(summary, ['added']) ?? 0,
+      updated: pickNumber(summary, ['updated']) ?? 0,
+      conflicts: pickNumber(summary, ['conflicts']) ?? 0,
+      skipped: pickNumber(summary, ['skipped']) ?? 0,
+      skippedWithoutSecret: pickNumber(summary, ['skippedWithoutSecret', 'skipped_without_secret']) ?? 0,
+      credentials,
+    },
+  }
+}
+
+export function normalizeTransferPullResult(raw: unknown): TransferPullResult {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const added = pickNumber(payload, ['added']) ?? 0
+  const updated = pickNumber(payload, ['updated']) ?? 0
+  return {
+    imported: pickNumber(payload, ['imported']) ?? added + updated,
+    added,
+    updated,
+    conflicts: pickNumber(payload, ['conflicts']) ?? 0,
+    skipped: pickNumber(payload, ['skipped']) ?? 0,
+    skippedWithoutSecret:
+      pickNumber(payload, ['skippedWithoutSecret', 'skipped_without_secret']) ?? 0,
   }
 }
 

@@ -133,6 +133,44 @@ export interface BackupImportResult {
   settings?: Partial<AppSettings>
 }
 
+export type TransferImportAction = 'add' | 'update' | 'conflict' | 'skip'
+
+export interface TransferPullCredential {
+  credentialId: string
+  name: string
+  providerId: string
+  credentialKind: string
+  action: TransferImportAction
+  reason?: string | null
+}
+
+export interface TransferPullSummary {
+  total: number
+  importable: number
+  added: number
+  updated: number
+  conflicts: number
+  skipped: number
+  skippedWithoutSecret: number
+  credentials: TransferPullCredential[]
+}
+
+export interface TransferPullPreview {
+  sessionId: string
+  confirmCode: string
+  expiresAt: string
+  summary: TransferPullSummary
+}
+
+export interface TransferPullResult {
+  imported: number
+  added: number
+  updated: number
+  conflicts: number
+  skipped: number
+  skippedWithoutSecret: number
+}
+
 export type TokenScope = 'read' | 'mcp' | 'embed' | 'metrics' | 'refresh'
 
 export interface ApiToken {

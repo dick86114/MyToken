@@ -24,6 +24,8 @@ import type {
   TrendQuery,
   TrendRange,
   TrendsResponse,
+  TransferPullPreview,
+  TransferPullResult,
   UsageMetric,
 } from './types'
 import { ApiError } from './errors'
@@ -376,6 +378,73 @@ export function mockBackupBlob(mode: BackupExportMode): Blob {
     })),
   }
   return new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+}
+
+function mockTransferConfirmCode(uri: string): string {
+  try {
+    const parsed = new URL(uri)
+    const code = parsed.searchParams.get('code')
+    if (!code) throw new Error('missing code')
+    return code
+  } catch {
+    throw new ApiError(400, 'invalid_uri')
+  }
+}
+
+export function mockTransferPullPreview(uri: string): TransferPullPreview {
+  const confirmCode = mockTransferConfirmCode(uri)
+  return {
+    sessionId: '5E7B0A62-9C1F-4E3A-8D2B-1F6C4A9E7D30',
+    confirmCode,
+    expiresAt: isoIn(300),
+    summary: {
+      total: 4,
+      importable: 3,
+      added: 2,
+      updated: 1,
+      conflicts: 0,
+      skipped: 1,
+      skippedWithoutSecret: 1,
+      credentials: [
+        {
+          credentialId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+          name: 'DeepSeek 主号',
+          providerId: 'deepseek',
+          credentialKind: 'bearerAPIKey',
+          action: 'add',
+        },
+        {
+          credentialId: 'b1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+          name: 'GLM 编码套餐',
+          providerId: 'glm',
+          credentialKind: 'apiKey',
+          action: 'update',
+        },
+        {
+          credentialId: 'c1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+          name: '火山方舟',
+          providerId: 'volcengine',
+          credentialKind: 'accessKeyPair',
+          action: 'add',
+        },
+        {
+          credentialId: 'd1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+          name: '小米 MiMo',
+          providerId: 'xiaomi',
+          credentialKind: 'apiKey',
+          action: 'skip',
+          reason: 'no_secret',
+        },
+      ],
+    },
+  }
+}
+
+export function mockTransferPullConfirm(uri: string, confirmCode: string): TransferPullResult {
+  if (confirmCode !== mockTransferConfirmCode(uri)) {
+    throw new ApiError(409, 'code_mismatch')
+  }
+  return { imported: 3, added: 2, updated: 1, conflicts: 0, skipped: 1, skippedWithoutSecret: 1 }
 }
 
 const defaultSettings: AppSettings = { theme: 'default', appearance: 'system', density: 'full' }

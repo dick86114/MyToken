@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useReducer, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { api } from '../api/client'
 import { isRecord } from '../api/normalize'
 import { providerLabel } from '../api/providers'
@@ -8,6 +8,9 @@ import type {
   BackupMode,
   BackupPreview,
   BackupPreviewEntry,
+  TransferImportAction,
+  TransferPullPreview,
+  TransferPullResult,
 } from '../api/types'
 import { Icon } from '../components/Icons'
 import { ProviderBadge } from '../components/ProviderBadge'
@@ -16,6 +19,14 @@ import { useSummary } from '../data/SummaryProvider'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
 import { healthColor } from '../utils/health'
+import {
+  describeTransferPullError,
+  initialTransferPullState,
+  parseTransferUriInput,
+  transferActionLabel,
+  transferPullReducer,
+  transferSkipReasonLabel,
+} from '../utils/transferPull'
 
 type Phase = 'idle' | 'previewing' | 'importing' | 'done'
 
@@ -168,6 +179,213 @@ function PreviewGroup({
   )
 }
 
+function actionColor(action: TransferImportAction, accent: string, sub: string): string {
+  switch (action) {
+    case 'add':
+      return '#2F9E78'
+    case 'update':
+      return accent
+    case 'conflict':
+      return '#E15B5B'
+    case 'skip':
+      return sub
+  }
+}
+
+function PullResult({ result }: { result: TransferPullResult }) {
+  const { palette } = useTheme()
+  return (
+    <div
+      className="rounded-xl border border-line p-3 text-xs"
+      style={{ borderColor: palette.accent, background: palette.tile }}
+    >
+      <div className="font-semibold" style={{ color: palette.ink }}>
+        已导入 {result.imported} 个凭证
+      </div>
+      <div className="mt-0.5 font-mono tabular-nums" style={{ color: palette.sub }}>
+        新增 {result.added} · 更新 {result.updated} · 冲突 {result.conflicts} · 跳过{' '}
+        {result.skipped}
+      </div>
+    </div>
+  )
+}
+
+function PullPreview({
+  preview,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  preview: TransferPullPreview
+  busy: boolean
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  const { palette } = useTheme()
+  const summary = preview.summary
+  return (
+    <div className="space-y-3">
+      <div
+        className="flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2"
+        style={{ background: palette.tile }}
+      >
+        <span className="text-xs" style={{ color: palette.sub }}>
+          确认码
+        </span>
+        <span
+          aria-label="确认码"
+          className="font-mono text-2xl font-semibold tabular-nums"
+          style={{ color: palette.ink, letterSpacing: '0.3em' }}
+        >
+          {preview.confirmCode}
+        </span>
+      </div>
+
+      <div className="space-y-1">
+        <div className="text-xs font-semibold" style={{ color: palette.ink }}>
+          {summary.total} 个凭证 · 新增 {summary.added} · 更新 {summary.updated} · 冲突{' '}
+          {summary.conflicts} · 跳过 {summary.skipped}
+        </div>
+        <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
+          {summary.credentials.map((credential) => {
+            const reason = transferSkipReasonLabel(credential.reason)
+            return (
+              <div
+                key={credential.credentialId}
+                className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-line px-2 py-1 text-xs"
+                style={{ background: palette.tile }}
+              >
+                <span className="min-w-0 truncate" style={{ color: palette.ink }}>
+                  {credential.name || credential.credentialId}
+                </span>
+                <span
+                  className="shrink-0 font-mono"
+                  style={{ color: actionColor(credential.action, palette.accent, palette.sub) }}
+                >
+                  {providerLabel(credential.providerId)} · {transferActionLabel(credential.action)}
+                  {reason ? ` ${reason}` : ''}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={onConfirm}
+          disabled={busy}
+          className="rounded-xl px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          style={{ background: palette.accent }}
+        >
+          {busy ? '导入中' : '确认导入'}
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={busy}
+          className="rounded-xl px-2 py-1.5 text-xs font-medium disabled:opacity-50"
+          style={{ color: palette.sub }}
+        >
+          取消
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function LanPullCard({ onImported }: { onImported: () => void }) {
+  const { palette } = useTheme()
+  const [state, dispatch] = useReducer(transferPullReducer, initialTransferPullState)
+  const parsed = parseTransferUriInput(state.uri)
+  const busy = state.phase === 'connecting' || state.phase === 'importing'
+  const hint = state.uri.trim() !== '' && !parsed.ok ? parsed.message : ''
+
+  async function connect() {
+    if (!parsed.ok || busy) return
+    dispatch({ type: 'connect' })
+    try {
+      const preview = await api.transferPullPreview(parsed.uri)
+      dispatch({ type: 'preview', preview })
+    } catch (cause) {
+      dispatch({ type: 'fail', message: describeTransferPullError(cause) })
+    }
+  }
+
+  async function confirm() {
+    if (!parsed.ok || !state.preview || busy) return
+    dispatch({ type: 'confirm' })
+    try {
+      const result = await api.transferPullConfirm(parsed.uri, state.preview.confirmCode)
+      dispatch({ type: 'imported', result })
+      onImported()
+    } catch (cause) {
+      dispatch({ type: 'fail', message: describeTransferPullError(cause) })
+    }
+  }
+
+  return (
+    <Card title="从 Mac 局域网拉取">
+      {state.phase === 'confirm' && state.preview ? (
+        <PullPreview
+          preview={state.preview}
+          busy={busy}
+          onConfirm={() => void confirm()}
+          onCancel={() => dispatch({ type: 'reset' })}
+        />
+      ) : (
+        <div className="space-y-2">
+          <textarea
+            aria-label="Mac 迁移链接"
+            value={state.uri}
+            rows={2}
+            spellCheck={false}
+            onChange={(event) => dispatch({ type: 'edit', uri: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault()
+                void connect()
+              }
+            }}
+            placeholder="mytoken-transfer://v1?..."
+            className="w-full resize-none rounded-xl border border-line px-3 py-2 font-mono text-xs outline-none disabled:opacity-50"
+            style={{ color: palette.ink, background: palette.tile }}
+            disabled={busy}
+          />
+          {hint ? (
+            <div className="text-xs" style={{ color: '#E15B5B' }} role="alert">
+              {hint}
+            </div>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void connect()}
+              disabled={!parsed.ok || busy}
+              className="rounded-xl px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              style={{ background: palette.accent }}
+            >
+              {state.phase === 'connecting' ? '连接中' : '连接'}
+            </button>
+            {state.phase === 'done' && state.result ? (
+              <span className="text-xs" style={{ color: palette.sub }}>
+                导入完成
+              </span>
+            ) : null}
+          </div>
+          {state.result ? <PullResult result={state.result} /> : null}
+          {state.error ? (
+            <div className="break-words text-xs" style={{ color: '#E15B5B' }} role="alert">
+              {state.error}
+            </div>
+          ) : null}
+        </div>
+      )}
+    </Card>
+  )
+}
+
 export function MigrationPage() {
   const { palette, mode, applyRemoteSettings } = useTheme()
   const { summary, reload } = useSummary()
@@ -275,6 +493,8 @@ export function MigrationPage() {
 
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
           <div className="space-y-4 lg:col-span-5">
+            <LanPullCard onImported={() => void reload()} />
+
             <Card title="导入">
               <input
                 ref={fileInputRef}
