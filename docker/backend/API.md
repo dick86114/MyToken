@@ -446,6 +446,131 @@ Invalid scopes, empty names, past expiry and unknown allowed accounts return
 Revokes the token and returns `204`. `404 not_found` when the ID is unknown.
 Revocation is immediate: the next request with that token is `401`.
 
+## Alert notifications (admin session only)
+
+The Phase 3 engine evaluates rules synchronously after every successful refresh
+and after a 401/403 circuit break, a 429 backoff or a generic refresh error.
+Only cached data is read; delivery failures never fail collection. Channel
+configuration is encrypted with AES-256-GCM under a dedicated HKDF purpose key
+(`mytoken-alerts-v1`), and every response masks URLs, bot tokens and passwords.
+
+### `GET /api/v1/alerts/channels`
+
+```json
+{"channels":[
+  {
+    "id":"6f0c...","type":"feishu","name":"飞书 · 运维群","enabled":true,
+    "target":"https://open.feishu.cn/…",
+    "config":{"webhookUrl":"https://open.feishu.cn/…","secret":"••••••"},
+    "createdAt":1796080000,"updatedAt":1796080000
+  }
+]}
+```
+
+Supported `type` values and their config keys:
+
+| type | required config | optional config |
+| --- | --- | --- |
+| `feishu` | `webhookUrl` | `secret` (timestamp + HMAC-SHA256 signature) |
+| `wecom` | `webhookUrl` | — (markdown message) |
+| `dingtalk` | `webhookUrl` | `secret` (`sign` + `timestamp` query) |
+| `telegram` | `botToken`, `chatId` | — (MarkdownV2) |
+| `bark` | `url` | `level` (default `timeSensitive`), `group` |
+| `slack` | `webhookUrl` | — |
+| `discord` | `webhookUrl` | — |
+| `webhook` | `url` | `secret`, `headers` (string map) |
+| `smtp` | `host`, `from`, `to` | `port` (587), `username`, `password`, `tls` (`starttls`/`tls`/`none`) |
+
+`X-MyToken-Signature: sha256=<hex HMAC-SHA256>` is always sent by the generic
+`webhook` channel, computed over the raw JSON body with `secret`.
+
+### `POST /api/v1/alerts/channels`
+
+Body: `{"type","name","enabled","config"}`. Returns `201` with the redacted
+channel. `PUT /api/v1/alerts/channels/{id}` merges non-empty config values, so
+a form submitted without re-entering a secret keeps the stored value. `DELETE`
+returns `204`. Unknown IDs return `404`; invalid types, missing required keys,
+non-http(s) URLs and link-local targets return `400 invalid_alert`.
+
+### `POST /api/v1/alerts/channels/{id}/test`
+
+Sends a test notification to that one channel. Returns
+`{"sent":true,"channelId":"…"}` or `502 delivery_failed` with a scrubbed reason.
+
+### `GET /api/v1/alerts/rules`
+
+```json
+{"rules":[
+  {
+    "id":"b1e2...","credentialId":null,"credentialName":"",
+    "ruleType":"quota_percent",
+    "threshold":{"warning":80,"critical":95,"notifyRecovery":true},
+    "cooldownSec":3600,
+    "quietHours":{"enabled":true,"start":"23:00","end":"08:00","allowCritical":true},
+    "enabled":true
+  }
+]}
+```
+
+`POST /api/v1/alerts/rules` and `PUT /api/v1/alerts/rules/{id}` accept the same
+shape. `credentialId: null` means a global rule; a credential-specific rule
+overrides global rules of the same type. Rule types and thresholds:
+
+| ruleType | threshold fields | defaults |
+| --- | --- | --- |
+| `quota_percent` | `warning`, `critical`, `metricOverrides` (`{metricId:{warning,critical}}`), `notifyRecovery` | 80 / 95, no recovery |
+| `balance_below` | `minBalance`, `currency`, `etaDays` | `etaDays: 3` when both are omitted |
+| `reset_warning` | `minutesBefore`, `minPercent` | 60 minutes, 80% |
+| `plan_expiry` | `warningDays`, `criticalHours` | 3 days, 24 hours |
+| `auth_failed` | — | fires once per day on 401/403 |
+| `rate_limit_streak` | `streak` | 3 consecutive 429 responses |
+
+All rules accept `cooldownSec` (0–604800, default 3600), `quietHours`
+(`enabled`, `start`, `end`, `allowCritical`) and `enabled`. `DELETE` returns
+`204`.
+
+### `GET /api/v1/alerts/history?limit=200`
+
+Returns the newest delivery attempts first (at most 200 rows are retained):
+
+```json
+{"history":[
+  {
+    "id":42,"ruleId":"b1e2...","credentialId":"a1b2...",
+    "credentialName":"方舟 Coding Plan","ruleType":"quota_percent",
+    "metricId":"fiveHour","cycleKey":"1796100000",
+    "severity":"critical","message":"5 小时 用量 96%（严重）",
+    "channels":[
+      {"id":"6f0c...","name":"飞书 · 运维群","type":"feishu","status":"sent"},
+      {"id":"9d1a...","name":"企微 · 告警群","type":"wecom","status":"failed","error":"HTTP 502"}
+    ],
+    "status":"sent","firedAt":1796100000
+  }
+]}
+```
+
+`status` is `sent` (at least one channel delivered), `failed` (every channel
+failed) or `suppressed`. Suppressed rows carry one synthetic
+`{"type":"policy","status":"suppressed","error":"quiet_hours|cooldown|global_cooldown"}`
+entry instead of channel results. `limit` must be a positive integer.
+
+### Deduplication and quiet hours
+
+- Dedup key: `(credential_id, metric_id, cycle_key, severity)`, where
+  `cycle_key` is the metric's `resetAt`, `balance:<date>`, `expiry:<epoch>`,
+  `auth:<date>` or `rate:<date>`. A delivered warning blocks further warnings in
+  the cycle; a later critical is still pushed once. Recoveries use
+  `recovery:<cycle>` and require the quota rule's `notifyRecovery`.
+- Warning-level messages respect quiet hours (default `23:00–08:00`) and the
+  rule/global cooldowns (30 minutes per credential). `critical` messages bypass
+  them unless `allowCritical=false`; `auth_failed` is always critical.
+- Every successful refresh evaluates at most one combined message per credential
+  even when several metrics breach together; history still stores one row per
+  metric.
+- `alert_fired` is broadcast over `GET /api/v1/events` for `sent`, `failed` and
+  `suppressed` rows with `{id, ruleId, credentialId, metricId, severity,
+  message, status, firedAt}`.
+
 ## Prometheus metrics
 
 ### `GET /metrics`
@@ -750,10 +875,10 @@ client-side routes until Phase 3.
 
 ## Not implemented yet
 
-These remain reserved for Phase 3 and currently return 404:
-`/api/v1/alerts/*` (channels, rules and history), `/api/v1/shares`,
-`/api/v1/transfer/pull`, `/embed` server behavior, `/share/:token` server
-behavior and `/badge/*.svg`. The `embed` token scope is reserved for them.
+These remain reserved for later Phase 3 work and currently return 404:
+`/api/v1/shares`, `/api/v1/transfer/pull`, `/embed` server behavior,
+`/share/:token` server behavior and `/badge/*.svg`. The `embed` token scope is
+reserved for them.
 
 Provider adapters and the real scheduler are implemented behind the
 `model.Provider` / `scheduler.Scheduler` interfaces wired in `main`.

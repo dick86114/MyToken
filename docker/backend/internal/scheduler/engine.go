@@ -29,6 +29,7 @@ type Options struct {
 	Registry     *model.Registry
 	Hub          *Hub
 	Decrypt      func(encrypted []byte) (string, error)
+	Alerts       AlertSink
 	Workers      int
 	Cooldown     time.Duration
 	Now          func() time.Time
@@ -51,6 +52,7 @@ type Engine struct {
 	decrypt   func([]byte) (string, error)
 	workers   int
 	cooldown  *Cooldown
+	alerts    AlertSink
 	now       func() time.Time
 	jitter    func(time.Duration) time.Duration
 	pollEvery time.Duration
@@ -102,6 +104,7 @@ func New(options Options) (*Engine, error) {
 		registry:  options.Registry,
 		hub:       hub,
 		decrypt:   options.Decrypt,
+		alerts:    options.Alerts,
 		workers:   clampWorkers(options.Workers),
 		cooldown:  NewCooldown(options.Cooldown),
 		now:       now,
@@ -410,7 +413,36 @@ func (e *Engine) fetchAndStore(ctx context.Context, credential model.Credential,
 	})
 	e.hub.PublishSnapshotUpdated(snapshot)
 	e.hub.PublishSyncStatus(credential.ID, "ok", "refresh_completed")
+	e.notifySnapshot(ctx, credential, snapshot)
 	return nil
+}
+
+// notifySnapshot runs alert evaluation synchronously so a notification always
+// reflects the snapshot just stored. A panic in a notifier must never kill the
+// collection worker.
+func (e *Engine) notifySnapshot(ctx context.Context, credential model.Credential, snapshot model.Snapshot) {
+	if e.alerts == nil {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			slog.Error("scheduler alert evaluation panicked", "panic", fmt.Sprint(recovered))
+		}
+	}()
+	e.alerts.SnapshotEvaluated(ctx, credential, snapshot)
+}
+
+// notifyFailure mirrors notifySnapshot for 401/429/generic failures.
+func (e *Engine) notifyFailure(ctx context.Context, credential model.Credential, kind string, consecutiveRateLimits, httpStatus int) {
+	if e.alerts == nil {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			slog.Error("scheduler alert failure evaluation panicked", "panic", fmt.Sprint(recovered))
+		}
+	}()
+	e.alerts.RefreshFailed(ctx, credential, kind, consecutiveRateLimits, httpStatus)
 }
 
 func (e *Engine) recordFailure(
@@ -446,6 +478,7 @@ func (e *Engine) recordFailure(
 		}
 		e.markSnapshot(ctx, credential.ID, model.HealthAuthFailed, message)
 		e.hub.PublishSyncStatus(credential.ID, "unauthorized", "credential_rejected")
+		e.notifyFailure(ctx, credential, "unauthorized", 0, auditHTTPStatus(audit))
 	case typed && kind == model.ErrorRateLimited:
 		audit.Status = "rate_limited"
 		e.appendAudit(audit)
@@ -460,11 +493,20 @@ func (e *Engine) recordFailure(
 		}
 		e.markSnapshot(ctx, credential.ID, model.HealthStale, message)
 		e.hub.PublishSyncStatus(credential.ID, "rate_limited", "backoff")
+		e.notifyFailure(ctx, credential, "rate_limited", consecutive, auditHTTPStatus(audit))
 	default:
 		e.appendAudit(audit)
 		e.markSnapshot(ctx, credential.ID, model.HealthStale, message)
 		e.hub.PublishSyncStatus(credential.ID, "error", "refresh_failed")
+		e.notifyFailure(ctx, credential, "error", 0, auditHTTPStatus(audit))
 	}
+}
+
+func auditHTTPStatus(entry storage.SyncAuditLog) int {
+	if entry.HTTPStatus == nil {
+		return 0
+	}
+	return *entry.HTTPStatus
 }
 
 func (e *Engine) markSnapshot(ctx context.Context, credentialID string, health model.HealthStatus, message string) {

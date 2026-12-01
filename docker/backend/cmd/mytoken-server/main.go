@@ -19,6 +19,7 @@ import (
 	"time"
 
 	assets "github.com/mytoken/server"
+	"github.com/mytoken/server/internal/alerts"
 	"github.com/mytoken/server/internal/analytics"
 	"github.com/mytoken/server/internal/api"
 	"github.com/mytoken/server/internal/config"
@@ -96,11 +97,29 @@ func run() error {
 		return err
 	}
 	hub := scheduler.NewHub()
+	analyticsService, err := analytics.New(analytics.Options{Store: store})
+	if err != nil {
+		return err
+	}
+	alertCipher, err := mtcrypto.NewCipherWithInfo(cfg.MasterKey, mtcrypto.AlertConfigKeyInfo)
+	if err != nil {
+		return err
+	}
+	alertEngine, err := alerts.New(alerts.Options{
+		Store:     store,
+		Cipher:    alertCipher,
+		Publisher: hub,
+		ETA:       analyticsService,
+	})
+	if err != nil {
+		return err
+	}
 	refreshScheduler, err := scheduler.New(scheduler.Options{
 		Store:    store,
 		Registry: registry,
 		Hub:      hub,
 		Decrypt:  cipher.DecryptString,
+		Alerts:   alertEngine,
 		Workers:  cfg.SyncWorkers,
 		Cooldown: cfg.RefreshCooldown,
 	})
@@ -108,10 +127,6 @@ func run() error {
 		return err
 	}
 	transferService := transfer.NewService(store, cipher)
-	analyticsService, err := analytics.New(analytics.Options{Store: store})
-	if err != nil {
-		return err
-	}
 
 	dist, err := fs.Sub(assets.DistFS, "dist")
 	if err != nil {
@@ -126,6 +141,7 @@ func run() error {
 		Hub:            hub,
 		Transfer:       transferService,
 		Analytics:      analyticsService,
+		Alerts:         alertEngine,
 		Static:         web.New(dist),
 		MetricsEnabled: cfg.MetricsEnabled,
 		MetricsPublic:  cfg.MetricsPublic,
