@@ -4,6 +4,7 @@ import { StatusBar } from '../components/StatusBar'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import type { Route } from '../hooks/useHashRoute'
 import { DashboardPage } from '../pages/DashboardPage'
+import { McpPage } from '../pages/mcp/McpPage'
 import { MigrationPage } from '../pages/MigrationPage'
 import { SettingsPage } from '../pages/SettingsPage'
 import { TrendsPage } from '../pages/TrendsPage'
@@ -27,6 +28,8 @@ export function AppShell({ route }: { route: Route }) {
           <div className="min-h-0 flex-1">
             {route === 'trends' ? (
               <TrendsPage />
+            ) : route === 'mcp' ? (
+              <McpPage />
             ) : route === 'migration' ? (
               <MigrationPage />
             ) : route === 'settings' ? (

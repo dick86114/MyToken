@@ -1,11 +1,14 @@
 import type {
   AccountDetail,
   AccountSummary,
+  ApiToken,
   AppSettings,
   BackupExportMode,
   BackupImportResult,
   BackupMode,
   BackupPreview,
+  CreateTokenInput,
+  CreateTokenResult,
   RefreshResponse,
   SessionInfo,
   SummaryResponse,
@@ -760,5 +763,135 @@ export function mockTrendsCsv(query: TrendQuery): { blob: Blob; filename: string
   return {
     blob: new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' }),
     filename: `mytoken-trends-${query.range}-${date}.csv`,
+  }
+}
+
+
+const mockTokenState: ApiToken[] = [
+  {
+    id: 'mock-token-grafana',
+    name: 'Grafana',
+    prefix: 'mt_9f2a4c81',
+    scopes: ['read', 'metrics'],
+    allowedCredentialIds: [],
+    lastUsedAt: Math.floor(now() / 1000) - 480,
+    expiresAt: Math.floor(now() / 1000) + 30 * 86400,
+    revoked: false,
+    createdAt: Math.floor(now() / 1000) - 5 * 86400,
+  },
+  {
+    id: 'mock-token-claude',
+    name: 'Claude Code',
+    prefix: 'mt_7b1e0d42',
+    scopes: ['read', 'mcp', 'refresh'],
+    allowedCredentialIds: [],
+    lastUsedAt: Math.floor(now() / 1000) - 60,
+    expiresAt: null,
+    revoked: false,
+    createdAt: Math.floor(now() / 1000) - 2 * 86400,
+  },
+  {
+    id: 'mock-token-legacy',
+    name: '旧脚本',
+    prefix: 'mt_3c9d8e10',
+    scopes: ['read'],
+    allowedCredentialIds: [],
+    lastUsedAt: Math.floor(now() / 1000) - 12 * 86400,
+    expiresAt: Math.floor(now() / 1000) - 86400,
+    revoked: true,
+    createdAt: Math.floor(now() / 1000) - 40 * 86400,
+  },
+]
+
+export async function mockTokens(): Promise<ApiToken[]> {
+  return mockTokenState.map((token) => ({ ...token, scopes: [...token.scopes] }))
+}
+
+export async function mockCreateToken(input: CreateTokenInput): Promise<CreateTokenResult> {
+  const plaintext = `mt_mock_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
+  const createdAt = Math.floor(now() / 1000)
+  const token: ApiToken = {
+    id: `mock-token-${createdAt}`,
+    name: input.name,
+    prefix: plaintext.slice(0, 11),
+    scopes: [...input.scopes],
+    allowedCredentialIds: [...input.allowedCredentialIds],
+    lastUsedAt: null,
+    expiresAt:
+      input.expiresInDays === undefined ? null : createdAt + input.expiresInDays * 86400,
+    revoked: false,
+    createdAt,
+  }
+  mockTokenState.unshift(token)
+  return { token, plaintext }
+}
+
+export async function mockRevokeToken(id: string): Promise<void> {
+  const token = mockTokenState.find((candidate) => candidate.id === id)
+  if (token) token.revoked = true
+}
+
+export function mockMcpToolText(tool: string): string {
+  switch (tool) {
+    case 'get_provider_capabilities':
+      return JSON.stringify({
+        schemaVersion: 1,
+        healthThresholds: { warningUsedPercent: 80, criticalUsedPercent: 95 },
+        providers: [
+          { providerId: 'routin', capabilities: { fiveHour: true, weekly: true, balance: false } },
+          { providerId: 'deepseek', capabilities: { fiveHour: false, weekly: false, balance: true } },
+          { providerId: 'glm', capabilities: { fiveHour: true, weekly: true, balance: false } },
+        ],
+      })
+    case 'list_alerts':
+      return JSON.stringify({
+        alerts: [
+          {
+            accountId: 'A1B2C3D4-1111-4000-8000-000000000001',
+            name: 'GLM Coding 主号',
+            healthStatus: 'warning',
+            severity: 'warning',
+            message: 'cached health is warning',
+            usedPercent: 86,
+          },
+        ],
+        note: '演示数据',
+      })
+    case 'trigger_refresh':
+      return JSON.stringify({
+        accountId: '',
+        accepted: false,
+        reason: 'cooldown_active',
+        cooldownRemainingSeconds: 24,
+      })
+    case 'get_usage_trend':
+      return JSON.stringify({
+        accountId: 'A1B2C3D4-1111-4000-8000-000000000001',
+        range: '24h',
+        metricId: 'fiveHour',
+        points: [
+          { t: Math.floor(now() / 1000) - 3600, percent: 62 },
+          { t: Math.floor(now() / 1000), percent: 74 },
+        ],
+        hitCount: 1,
+        empty: false,
+      })
+    default:
+      return JSON.stringify({
+        accounts: [
+          {
+            accountId: 'A1B2C3D4-1111-4000-8000-000000000001',
+            name: 'GLM Coding 主号',
+            providerId: 'glm',
+            healthStatus: 'normal',
+            metrics: [{ id: 'fiveHour', usedPercent: 32, remainingPercent: 68 }],
+          },
+        ],
+        recommendedRoutingOrder: [
+          { accountId: 'A1B2C3D4-1111-4000-8000-000000000001', remainingPercent: 68 },
+        ],
+        cachedAt: Math.floor(now() / 1000),
+        upstreamCallsSavedToday: 128,
+      })
   }
 }

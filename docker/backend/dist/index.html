@@ -1,32 +1,34 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#F4F6FA" />
+    <meta name="description" content="MyToken 多供应商用量看板" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>MyToken</title>
-    <style>
-      :root { color-scheme: light dark; }
-      body {
-        margin: 0;
-        min-height: 100vh;
-        display: grid;
-        place-items: center;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        background: #f4f6fa;
-        color: #0f172a;
-      }
-      main { max-width: 34rem; padding: 2rem; text-align: center; }
-      code { font-size: 0.9em; }
-      @media (prefers-color-scheme: dark) {
-        body { background: #0b0f14; color: #f8fafc; }
-      }
-    </style>
+    <script>
+      // Avoid a white flash before the theme provider runs.
+      ;(function () {
+        try {
+          var appearance = localStorage.getItem('mytoken.appearance') || 'system'
+          var dark =
+            appearance === 'dark' ||
+            (appearance === 'system' &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.style.background = dark ? '#0B0F14' : '#F4F6FA'
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+        } catch (error) {
+          /* localStorage may be blocked; the default background still applies. */
+        }
+      })()
+    </script>
+    <script type="module" crossorigin src="/assets/index-DbauyM7w.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Brp1htOQ.css">
   </head>
   <body>
-    <main>
-      <h1>MyToken</h1>
-      <p>前端资源尚未构建。此文件是 Go <code>embed.FS</code> 的占位页。</p>
-      <p>运行 <code>docker/web</code> 的 Vite 构建后，产物会覆盖 <code>docker/backend/dist</code>。</p>
-    </main>
+    <div id="root"></div>
   </body>
 </html>

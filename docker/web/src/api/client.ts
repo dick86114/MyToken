@@ -1,10 +1,13 @@
 import type {
   AccountDetail,
+  ApiToken,
   AppSettings,
   BackupExportMode,
   BackupImportResult,
   BackupMode,
   BackupPreview,
+  CreateTokenInput,
+  CreateTokenResult,
   RefreshResponse,
   SessionInfo,
   SummaryResponse,
@@ -34,6 +37,9 @@ import {
   mockSaveSettings,
   mockSession,
   mockSummary,
+  mockTokens,
+  mockCreateToken,
+  mockRevokeToken,
   mockTrends,
   mockTrendsCsv,
 } from './mock'
@@ -296,6 +302,27 @@ export const api = {
       throw error
     }
     return { blob: await response.blob(), filename: downloadFilename(response, mode) }
+  },
+
+  async listTokens(): Promise<ApiToken[]> {
+    if (MOCK_MODE) return mockTokens()
+    const raw = await requestJson<{ tokens?: ApiToken[] }>('/api/v1/tokens')
+    return Array.isArray(raw.tokens) ? raw.tokens : []
+  },
+
+  async createToken(input: CreateTokenInput): Promise<CreateTokenResult> {
+    if (MOCK_MODE) return mockCreateToken(input)
+    return requestJson<CreateTokenResult>('/api/v1/tokens', {
+      method: 'POST',
+      body: input,
+    })
+  },
+
+  async revokeToken(id: string): Promise<void> {
+    if (MOCK_MODE) return mockRevokeToken(id)
+    await requestJson<unknown>(`/api/v1/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
   },
 
   /**

@@ -1,0 +1,346 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import type { ApiToken, CreateTokenInput, CreateTokenResult } from '../../api/types'
+import { useTheme } from '../../theme/ThemeProvider'
+import { copyText } from '../../utils/clipboard'
+import { SectionCard } from './Card'
+import {
+  EXPIRY_OPTIONS,
+  SCOPE_LABELS,
+  TOKEN_SCOPES,
+  buildCreateTokenInput,
+  emptyTokenForm,
+  formatTokenExpiry,
+  formatTokenLastUsed,
+  toggleAccount,
+  toggleScope,
+  type TokenFormState,
+} from './tokenForm'
+
+interface AccountOption {
+  id: string
+  name: string
+  providerId: string
+}
+
+/** One-time plaintext reveal. The value is never persisted anywhere. */
+export function TokenReveal({
+  plaintext,
+  onDone,
+}: {
+  plaintext: string
+  onDone?: () => void
+}) {
+  const { palette } = useTheme()
+  const [copied, setCopied] = useState(false)
+
+  async function copy() {
+    const ok = await copyText(plaintext)
+    setCopied(ok)
+  }
+
+  return (
+    <div
+      className="rounded-xl border p-3"
+      style={{ borderColor: palette.accent, background: `${palette.accent}0F` }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold" style={{ color: palette.ink }}>
+          Token
+        </span>
+        <span className="text-xs" style={{ color: palette.sub }}>
+          仅显示一次
+        </span>
+      </div>
+      <div
+        className="mt-2 break-all rounded-lg border border-line px-2.5 py-2 font-mono text-xs"
+        style={{ background: palette.tile, color: palette.ink }}
+      >
+        {plaintext}
+      </div>
+      <div className="mt-2 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={() => void copy()}
+          className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-semibold"
+          style={{ color: palette.ink, background: palette.card }}
+        >
+          {copied ? '已复制' : '复制'}
+        </button>
+        {onDone ? (
+          <button
+            type="button"
+            onClick={onDone}
+            className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white"
+            style={{ background: palette.accent }}
+          >
+            完成
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+function TokenRow({
+  token,
+  now,
+  onRevoke,
+}: {
+  token: ApiToken
+  now: number
+  onRevoke: (id: string) => void
+}) {
+  const { palette } = useTheme()
+  return (
+    <div className="border-t border-line py-3 first:border-t-0 first:pt-0 last:pb-0">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-xs font-semibold" style={{ color: palette.ink }}>
+              {token.name}
+            </span>
+            {token.revoked ? (
+              <span className="shrink-0 text-xs" style={{ color: '#E15B5B' }}>
+                已撤销
+              </span>
+            ) : null}
+          </div>
+          <div
+            className="mt-0.5 break-all font-mono text-xs tabular-nums"
+            style={{ color: palette.sub }}
+          >
+            {token.prefix}…
+          </div>
+          <div className="mt-1 text-xs" style={{ color: palette.sub }}>
+            {token.scopes.map((scope) => SCOPE_LABELS[scope] ?? scope).join(' · ')}
+          </div>
+          <div
+            className="mt-1 flex flex-wrap gap-x-3 font-mono text-xs tabular-nums"
+            style={{ color: palette.sub }}
+          >
+            <span>到期 {formatTokenExpiry(token.expiresAt, now)}</span>
+            <span>最近 {formatTokenLastUsed(token.lastUsedAt, now)}</span>
+          </div>
+        </div>
+        {token.revoked ? null : (
+          <button
+            type="button"
+            onClick={() => onRevoke(token.id)}
+            className="shrink-0 rounded-lg border border-line px-2 py-1 text-xs font-semibold"
+            style={{ color: '#E15B5B', background: palette.card }}
+          >
+            撤销
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function CreateTokenForm({
+  accounts,
+  busy,
+  resetKey,
+  onCreate,
+}: {
+  accounts: AccountOption[]
+  busy: boolean
+  resetKey: number
+  onCreate: (input: CreateTokenInput) => Promise<boolean>
+}) {
+  const { palette } = useTheme()
+  const [form, setForm] = useState<TokenFormState>(emptyTokenForm)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setForm(emptyTokenForm())
+    setError(null)
+  }, [resetKey])
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const validation = buildCreateTokenInput(form)
+    if (!validation.ok) {
+      setError(validation.error)
+      return
+    }
+    setError(null)
+    if (await onCreate(validation.input)) setForm(emptyTokenForm())
+  }
+
+  const inputClass = 'mt-1 w-full rounded-lg border border-line px-2.5 py-1.5 text-xs'
+  const inputStyle = { background: palette.tile, color: palette.ink }
+
+  return (
+    <form onSubmit={(event) => void submit(event)} className="space-y-3">
+      <div>
+        <label htmlFor="token-name" className="text-xs font-medium" style={{ color: palette.ink }}>
+          名称
+        </label>
+        <input
+          id="token-name"
+          value={form.name}
+          onChange={(event) => setForm({ ...form, name: event.target.value })}
+          className={inputClass}
+          style={inputStyle}
+          autoComplete="off"
+        />
+      </div>
+
+      <fieldset>
+        <legend className="text-xs font-medium" style={{ color: palette.ink }}>
+          Scope
+        </legend>
+        <div className="mt-1 grid grid-cols-2 gap-1.5">
+          {TOKEN_SCOPES.map((scope) => (
+            <label key={scope} className="flex items-center gap-2 text-xs" style={{ color: palette.ink }}>
+              <input
+                type="checkbox"
+                checked={form.scopes.includes(scope)}
+                onChange={() => setForm(toggleScope(form, scope))}
+              />
+              <span>{SCOPE_LABELS[scope]}</span>
+              <span className="font-mono" style={{ color: palette.sub }}>
+                {scope}
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <div>
+        <label htmlFor="token-expiry" className="text-xs font-medium" style={{ color: palette.ink }}>
+          有效期
+        </label>
+        <select
+          id="token-expiry"
+          value={form.expiryDays === null ? 'never' : String(form.expiryDays)}
+          onChange={(event) =>
+            setForm({
+              ...form,
+              expiryDays: event.target.value === 'never' ? null : Number(event.target.value),
+            })
+          }
+          className={inputClass}
+          style={inputStyle}
+        >
+          {EXPIRY_OPTIONS.map((option) => (
+            <option key={option.label} value={option.days === null ? 'never' : String(option.days)}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <label className="flex items-center gap-2 text-xs" style={{ color: palette.ink }}>
+        <input
+          type="checkbox"
+          checked={form.restrictAccounts}
+          onChange={() => setForm({ ...form, restrictAccounts: !form.restrictAccounts })}
+        />
+        限制账户
+      </label>
+
+      {form.restrictAccounts ? (
+        <div
+          className="max-h-32 space-y-1 overflow-y-auto rounded-lg border border-line p-2"
+          style={{ background: palette.tile }}
+        >
+          {accounts.length === 0 ? (
+            <p className="text-xs" style={{ color: palette.sub }}>
+              暂无账户
+            </p>
+          ) : (
+            accounts.map((account) => (
+              <label
+                key={account.id}
+                className="flex items-center gap-2 text-xs"
+                style={{ color: palette.ink }}
+              >
+                <input
+                  type="checkbox"
+                  checked={form.allowedCredentialIds.includes(account.id)}
+                  onChange={() => setForm(toggleAccount(form, account.id))}
+                />
+                <span className="truncate">{account.name}</span>
+                <span className="font-mono" style={{ color: palette.sub }}>
+                  {account.providerId}
+                </span>
+              </label>
+            ))
+          )}
+        </div>
+      ) : null}
+
+      {error ? (
+        <p className="text-xs" role="alert" style={{ color: '#E15B5B' }}>
+          {error}
+        </p>
+      ) : null}
+
+      <button
+        type="submit"
+        disabled={busy}
+        className="w-full rounded-xl px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+        style={{ background: palette.accent }}
+      >
+        {busy ? '创建中' : '创建 Token'}
+      </button>
+    </form>
+  )
+}
+
+export function TokenSection({
+  tokens,
+  accounts,
+  created,
+  busy,
+  error,
+  resetKey,
+  onCreate,
+  onRevoke,
+  onDismissCreated,
+  now,
+}: {
+  tokens: ApiToken[]
+  accounts: AccountOption[]
+  created: CreateTokenResult | null
+  busy: boolean
+  error: string | null
+  resetKey: number
+  onCreate: (input: CreateTokenInput) => Promise<boolean>
+  onRevoke: (id: string) => void
+  onDismissCreated: () => void
+  now: number
+}) {
+  const { palette } = useTheme()
+  return (
+    <SectionCard title="API Token">
+      {created ? <TokenReveal plaintext={created.plaintext} onDone={onDismissCreated} /> : null}
+      {error ? (
+        <p className="text-xs" role="alert" style={{ color: '#E15B5B' }}>
+          {error}
+        </p>
+      ) : null}
+      <div>
+        {tokens.length === 0 ? (
+          <p className="text-xs" style={{ color: palette.sub }}>
+            暂无 Token
+          </p>
+        ) : (
+          tokens.map((token) => (
+            <TokenRow key={token.id} token={token} now={now} onRevoke={onRevoke} />
+          ))
+        )}
+      </div>
+      <div className="border-t border-line pt-3">
+        <CreateTokenForm
+          accounts={accounts}
+          busy={busy}
+          resetKey={resetKey}
+          onCreate={onCreate}
+        />
+      </div>
+    </SectionCard>
+  )
+}

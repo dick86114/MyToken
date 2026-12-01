@@ -1,8 +1,10 @@
 # MyToken Web (Docker Edition)
 
-Phase 1 web client for the MyToken Docker service. React 18 + TypeScript + Vite +
+Phase 2 web client for the MyToken Docker service. React 18 + TypeScript + Vite +
 Tailwind CSS. The production build is written to `../backend/dist` so the Go
-server can package it with `embed.FS`.
+server can package it with `embed.FS`. Phase 2 adds the trends page and the
+`MCP & API` page (token management, MCP/REST access snippets and an online tool
+debugger).
 
 ## Commands
 
@@ -15,8 +17,8 @@ pnpm build    # tsc --noEmit + production bundle → ../backend/dist
 ```
 
 Use a real backend during development with `VITE_MOCK=0 pnpm dev` (the Vite
-server proxies `/api` and `/healthz` to `http://127.0.0.1:8080`, override with
-`VITE_DEV_API_TARGET`).
+server proxies `/api`, `/healthz`, `/metrics` and `/mcp` to
+`http://127.0.0.1:8080`, override with `VITE_DEV_API_TARGET`).
 
 Mock mode is explicit: when enabled the sidebar and status bar read 「演示数据」
 and no EventSource is opened, so the UI never implies a live connection. All
@@ -49,14 +51,32 @@ columns (`metrics_json`, `metadata_json`).
 | `POST /api/v1/backup/import?dryRun=true` | raw `ConfigurationBackupV1` JSON | `{dryRun, mode, added[], updated[], conflicts[], settings?, warnings?}` |
 | `POST /api/v1/backup/import?mode=merge\|overwrite` | same JSON | same preview after applying |
 | `GET /api/v1/backup/export?mode=full\|masked` | cookie | downloadable `ConfigurationBackupV1` |
-| `PUT /api/v1/settings` | `{theme, appearance, density}` | **not implemented in Phase 1** |
+| `PUT /api/v1/settings` | `{theme, appearance, density}` | persisted settings |
+| `GET /api/v1/tokens` | cookie | `{tokens[]}` with prefix, scopes, expiry, last use and revoked state |
+| `POST /api/v1/tokens` | `{name, scopes, expiresInDays?, allowedCredentialIds?}` | `{token, plaintext}` — plaintext shown once |
+| `DELETE /api/v1/tokens/:id` | cookie | `204`, token rejected immediately |
 
-Phase 1 settings arrive inside `GET /api/v1/summary` and are applied once when
-this browser has no stored preference. There is no settings write endpoint yet,
-so `saveSettings` targets the intended `PUT /api/v1/settings`, and the UI keeps
-a local copy when the backend answers 404, 405 or 501 (`TODO(backend)` in
-`src/api/client.ts`). All requests use the same-origin session cookie
+Settings arrive inside `GET /api/v1/summary` and are applied once when this
+browser has no stored preference. `PUT /api/v1/settings` persists a partial
+update. All requests use the same-origin session cookie
 (`credentials: include`); any 401 raises a global sign-out event.
+
+## MCP & API page
+
+`/pages/mcp` contains:
+
+- Token list and creation (scopes, expiry, optional account allowlist) plus the
+  one-time plaintext reveal and revoke action.
+- A copyable MCP client snippet for `POST /mcp` with the `Authorization` header,
+  and the REST endpoint/scope table.
+- An online tool debugger that sends one JSON-RPC `tools/call` with the pasted
+  `mt_` token and shows the raw result or JSON-RPC error. The token lives only
+  in component state; it is never written to storage or logs.
+- Mock mode returns a local JSON-RPC response so the page can be reviewed
+  without a backend.
+
+Unit tests cover the token form validation, request construction, response
+parsing, clipboard fallback and the one-time token rendering.
 
 Phase 1 does not expose a next-refresh timestamp, so the bottom "下次同步"
 countdown shows `—` against the real backend and is populated in mock/preview

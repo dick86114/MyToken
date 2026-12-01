@@ -133,6 +133,32 @@ export interface BackupImportResult {
   settings?: Partial<AppSettings>
 }
 
+export type TokenScope = 'read' | 'mcp' | 'embed' | 'metrics' | 'refresh'
+
+export interface ApiToken {
+  id: string
+  name: string
+  prefix: string
+  scopes: TokenScope[]
+  allowedCredentialIds: string[]
+  lastUsedAt: number | null
+  expiresAt: number | null
+  revoked: boolean
+  createdAt: number
+}
+
+export interface CreateTokenInput {
+  name: string
+  scopes: TokenScope[]
+  expiresInDays?: number
+  allowedCredentialIds: string[]
+}
+
+export interface CreateTokenResult {
+  token: ApiToken
+  plaintext: string
+}
+
 export interface AppSettings {
   theme: ThemeId
   appearance: Appearance
