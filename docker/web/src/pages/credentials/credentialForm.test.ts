@@ -1,0 +1,240 @@
+import { describe, expect, it } from 'vitest'
+import type { Credential } from '../../api/types'
+import {
+  REFRESH_PRESETS_MINUTES,
+  buildCredentialCreate,
+  buildCredentialUpdate,
+  changeFormProvider,
+  credentialFormFrom,
+  credentialKindForProvider,
+  emptyCredentialForm,
+  metadataFieldsFor,
+  validateCredentialForm,
+  type CredentialFormState,
+} from './credentialForm'
+
+function form(
+  providerId: string,
+  patch: Partial<CredentialFormState> = {},
+): CredentialFormState {
+  const base = emptyCredentialForm(providerId)
+  return { ...base, ...patch, metadata: { ...base.metadata, ...(patch.metadata ?? {}) } }
+}
+
+const CREDENTIAL: Credential = {
+  id: 'cred-1',
+  name: 'Routin 主号',
+  providerId: 'routin',
+  credentialKind: 'bearerAPIKey',
+  keySuffix: 'e10b',
+  maskedSecret: 'plan-****e10b',
+  metadata: { usageKind: 'tokenPack', balanceWarningThreshold: '10' },
+  sortOrder: 0,
+  enabled: true,
+  autoPaused: false,
+  pauseReason: '',
+  refreshIntervalSec: 300,
+  createdAt: 1,
+  updatedAt: 1,
+}
+
+describe('credential form provider wiring', () => {
+  it('maps each provider to its locked credential kind', () => {
+    expect(credentialKindForProvider('volcengine')).toBe('accessKeyPair')
+    expect(credentialKindForProvider('deepseek')).toBe('apiKey')
+    expect(credentialKindForProvider('glm')).toBe('apiKey')
+    expect(credentialKindForProvider('routin')).toBe('bearerAPIKey')
+    expect(credentialKindForProvider('newAPI')).toBe('bearerAPIKey')
+  })
+
+  it('shows only the provider-specific metadata fields', () => {
+    expect(metadataFieldsFor('glm')).toEqual([])
+    expect(metadataFieldsFor('opencode')).toEqual([])
+    expect(metadataFieldsFor('routin').map((field) => field.key)).toEqual(['usageKind'])
+    expect(metadataFieldsFor('xiaomi').map((field) => field.key)).toEqual(['usageKind'])
+    expect(metadataFieldsFor('volcengine').map((field) => field.key)).toEqual([
+      'accessKeyID',
+      'region',
+      'planType',
+    ])
+    expect(metadataFieldsFor('newAPI').map((field) => field.key)).toEqual(['baseURL', 'userID'])
+  })
+
+  it('resets metadata and the default interval when the provider changes on create', () => {
+    const routing = form('volcengine', {
+      metadata: { accessKeyID: 'AK', region: 'cn-beijing', planType: 'coding' },
+      refreshMinutes: '30',
+    })
+    const next = changeFormProvider(routing, 'deepseek', 'create')
+    expect(next.metadata).toEqual({})
+    expect(next.refreshMinutes).toBe('15')
+    expect(next.providerId).toBe('deepseek')
+  })
+
+  it('keeps the chosen interval when the provider changes on edit', () => {
+    const state = form('glm', { refreshMinutes: '30' })
+    expect(changeFormProvider(state, 'newAPI', 'edit').refreshMinutes).toBe('30')
+  })
+
+  it('offers the common refresh presets in minutes', () => {
+    expect(REFRESH_PRESETS_MINUTES).toEqual([1, 5, 15, 30, 60])
+  })
+})
+
+describe('credential form validation', () => {
+  it('requires a name and a secret when creating', () => {
+    const errors = validateCredentialForm(form('glm'), 'create')
+    expect(errors.name).toBe('必填')
+    expect(errors.secret).toBe('必填')
+  })
+
+  it('does not require the secret again when editing', () => {
+    const errors = validateCredentialForm(
+      form('glm', { name: 'GLM 主号', secret: '' }),
+      'edit',
+    )
+    expect(errors.secret).toBeUndefined()
+  })
+
+  it('rejects plan- names and malformed routin secrets', () => {
+    expect(
+      validateCredentialForm(form('glm', { name: 'plan-x', secret: 'sk-12345678' }), 'create')
+        .name,
+    ).toBe('不能以 plan- 开头')
+    expect(
+      validateCredentialForm(form('routin', { name: 'RT', secret: 'sk-12345678' }), 'create')
+        .secret,
+    ).toContain('plan-')
+    expect(
+      validateCredentialForm(form('routin', { name: 'RT', secret: 'plan-abc' }), 'create')
+        .secret,
+    ).toContain('plan-')
+    expect(
+      validateCredentialForm(form('routin', { name: 'RT', secret: 'plan-abcd' }), 'create')
+        .secret,
+    ).toBeUndefined()
+  })
+
+  it('requires every volcengine metadata field and a valid plan type', () => {
+    const empty = validateCredentialForm(
+      form('volcengine', { name: '方舟', secret: 'secret' }),
+      'create',
+    )
+    expect(empty['metadata.accessKeyID']).toBe('必填')
+    expect(empty['metadata.region']).toBe('必填')
+    expect(empty['metadata.planType']).toBe('必填')
+
+    const invalidPlan = validateCredentialForm(
+      form('volcengine', {
+        name: '方舟',
+        secret: 'secret',
+        metadata: { accessKeyID: 'AK', region: 'cn-beijing', planType: 'unknown' },
+      }),
+      'create',
+    )
+    expect(invalidPlan['metadata.planType']).toBe('无效选项')
+  })
+
+  it('validates the newAPI URL and positive integer user id', () => {
+    const errors = validateCredentialForm(
+      form('newAPI', {
+        name: 'NewAPI',
+        secret: 'sk-12345678',
+        metadata: { baseURL: 'ftp://nas', userID: '0' },
+      }),
+      'create',
+    )
+    expect(errors['metadata.baseURL']).toBe('需要 http(s) URL')
+    expect(errors['metadata.userID']).toBe('需为正整数')
+
+    expect(
+      validateCredentialForm(
+        form('newAPI', {
+          name: 'NewAPI',
+          secret: 'sk-12345678',
+          metadata: { baseURL: 'https://newapi.example.com', userID: '42' },
+        }),
+        'create',
+      ),
+    ).toEqual({})
+  })
+
+  it('keeps the refresh interval inside the backend 60–86400 second range', () => {
+    const base = { name: 'GLM', secret: 'sk-12345678' }
+    expect(
+      validateCredentialForm(form('glm', { ...base, refreshMinutes: '0' }), 'create')
+        .refreshMinutes,
+    ).toBe('1–1440 分钟')
+    expect(
+      validateCredentialForm(form('glm', { ...base, refreshMinutes: '1441' }), 'create')
+        .refreshMinutes,
+    ).toBe('1–1440 分钟')
+    expect(
+      validateCredentialForm(form('glm', { ...base, refreshMinutes: '1' }), 'create')
+        .refreshMinutes,
+    ).toBeUndefined()
+  })
+})
+
+describe('credential form payloads', () => {
+  it('builds a create payload with the provider kind and refresh seconds', () => {
+    const payload = buildCredentialCreate(
+      form('volcengine', {
+        name: ' 方舟 ',
+        secret: ' secret-access-key ',
+        refreshMinutes: '15',
+        enabled: false,
+        metadata: {
+          accessKeyID: 'AKLT',
+          region: 'cn-beijing',
+          planType: 'agent',
+        },
+      }),
+    )
+    expect(payload).toMatchObject({
+      name: '方舟',
+      providerId: 'volcengine',
+      credentialKind: 'accessKeyPair',
+      secret: 'secret-access-key',
+      refreshIntervalSec: 900,
+      enabled: false,
+      metadata: { accessKeyID: 'AKLT', region: 'cn-beijing', planType: 'agent' },
+    })
+  })
+
+  it('omits an empty optional usageKind instead of sending an empty string', () => {
+    const payload = buildCredentialCreate(
+      form('xiaomi', { name: 'MiMo', secret: 'sk-12345678', metadata: { usageKind: '' } }),
+    )
+    expect(payload.metadata).toEqual({})
+  })
+
+  it('omits a blank secret on update and preserves unexposed metadata', () => {
+    const state = credentialFormFrom(CREDENTIAL)
+    expect(state.secret).toBe('')
+    const payload = buildCredentialUpdate(CREDENTIAL, state)
+    expect('secret' in payload).toBe(false)
+    expect(payload.metadata).toEqual({
+      usageKind: 'tokenPack',
+      balanceWarningThreshold: '10',
+    })
+    expect(payload.refreshIntervalSec).toBe(300)
+    expect(payload.credentialKind).toBe('bearerAPIKey')
+  })
+
+  it('sends the new secret when one is entered', () => {
+    const state = credentialFormFrom(CREDENTIAL)
+    state.secret = 'plan-newsecret9f2a'
+    const payload = buildCredentialUpdate(CREDENTIAL, state)
+    expect(payload.secret).toBe('plan-newsecret9f2a')
+  })
+
+  it('drops provider-specific metadata when the provider changes', () => {
+    const state = credentialFormFrom(CREDENTIAL)
+    state.providerId = 'glm'
+    state.metadata = {}
+    const payload = buildCredentialUpdate(CREDENTIAL, state)
+    expect(payload.metadata).toEqual({ balanceWarningThreshold: '10' })
+    expect(payload.credentialKind).toBe('apiKey')
+  })
+})

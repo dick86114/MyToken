@@ -8,6 +8,8 @@ import type {
   BackupMode,
   BackupPreview,
   BackupPreviewEntry,
+  Credential,
+  CredentialTestResult,
   HealthStatus,
   MetricTone,
   RefreshResponse,
@@ -405,6 +407,76 @@ export function normalizeSettings(raw: unknown): Partial<AppSettings> {
   if (isAppearance(normalizedAppearance)) settings.appearance = normalizedAppearance
   if (isDensity(densityCandidate)) settings.density = densityCandidate
   return settings
+}
+
+function normalizeCredentialMetadata(raw: unknown): Record<string, string> {
+  const value = parseMaybeJson(raw)
+  if (!isRecord(value)) return {}
+  const metadata: Record<string, string> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string') metadata[key] = entry
+    else if (typeof entry === 'number' && Number.isFinite(entry)) metadata[key] = String(entry)
+    else if (typeof entry === 'boolean') metadata[key] = String(entry)
+  }
+  return metadata
+}
+
+/** One admin credential DTO; null when the payload has no usable id. */
+export function normalizeCredential(raw: unknown): Credential | null {
+  if (!isRecord(raw)) return null
+  const id = pickString(raw, ['id', 'credentialId', 'credential_id'])
+  if (!id) return null
+  return {
+    id,
+    name: pickString(raw, ['name']) ?? id,
+    providerId: pickString(raw, ['providerId', 'provider_id', 'providerID']) ?? '',
+    credentialKind: pickString(raw, ['credentialKind', 'credential_kind']) ?? '',
+    keySuffix: pickString(raw, ['keySuffix', 'key_suffix']) ?? '',
+    maskedSecret: pickString(raw, [
+      'maskedSecret',
+      'masked_secret',
+      'secretMasked',
+      'secret_masked',
+    ]) ?? '',
+    metadata: normalizeCredentialMetadata(raw.metadata),
+    sortOrder: pickNumber(raw, ['sortOrder', 'sort_order']) ?? 0,
+    enabled: pickBoolean(raw, ['enabled', 'isEnabled', 'is_enabled']) ?? true,
+    autoPaused: pickBoolean(raw, ['autoPaused', 'auto_paused']) ?? false,
+    pauseReason: pickString(raw, ['pauseReason', 'pause_reason']) ?? '',
+    refreshIntervalSec: pickNumber(raw, ['refreshIntervalSec', 'refresh_interval_sec']) ?? 300,
+    createdAt: pickNumber(raw, ['createdAt', 'created_at']) ?? 0,
+    updatedAt: pickNumber(raw, ['updatedAt', 'updated_at']) ?? 0,
+  }
+}
+
+/** GET /api/v1/credentials response, ordered like the backend list. */
+export function normalizeCredentials(raw: unknown): Credential[] {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const listRaw =
+    parseMaybeJson(pick(payload, ['credentials', 'items']) ?? pick(root, ['credentials', 'items'])) ??
+    (Array.isArray(raw) ? raw : undefined)
+  if (!Array.isArray(listRaw)) return []
+  return listRaw
+    .map(normalizeCredential)
+    .filter((credential): credential is Credential => credential !== null)
+    .sort(
+      (a, b) =>
+        a.sortOrder - b.sortOrder ||
+        a.createdAt - b.createdAt ||
+        a.id.localeCompare(b.id),
+    )
+}
+
+/** POST /api/v1/credentials/{id}/test outcome. */
+export function normalizeCredentialTestResult(raw: unknown): CredentialTestResult {
+  const source = isRecord(raw) ? raw : {}
+  return {
+    status: pickString(source, ['status']) ?? 'error',
+    message: pickString(source, ['message']),
+    providerId: pickString(source, ['providerId', 'provider_id']) ?? undefined,
+    retryAfterSeconds: pickNumber(source, ['retryAfterSeconds', 'retry_after_seconds']),
+  }
 }
 
 export function normalizeAccountDetail(raw: unknown): AccountDetail | null {

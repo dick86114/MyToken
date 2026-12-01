@@ -203,6 +203,54 @@ export interface AppSettings {
   density: CardDensity
 }
 
+export type CredentialKind = 'bearerAPIKey' | 'apiKey' | 'accessKeyPair'
+
+/** Admin credential view. The plaintext secret never leaves the backend. */
+export interface Credential {
+  id: string
+  name: string
+  providerId: string
+  credentialKind: CredentialKind | string
+  keySuffix: string
+  maskedSecret: string
+  metadata: Record<string, string>
+  sortOrder: number
+  enabled: boolean
+  autoPaused: boolean
+  pauseReason: string
+  refreshIntervalSec: number
+  createdAt: number
+  updatedAt: number
+}
+
+export interface CredentialInput {
+  name: string
+  providerId: string
+  credentialKind: CredentialKind | string
+  /** Omitted or empty keeps the stored secret on update. */
+  secret?: string
+  metadata: Record<string, string>
+  sortOrder?: number
+  enabled?: boolean
+  refreshIntervalSec: number
+}
+
+export type CredentialTestStatus =
+  | 'ok'
+  | 'not_configured'
+  | 'unauthorized'
+  | 'rate_limited'
+  | 'provider_unavailable'
+  | 'error'
+  | string
+
+export interface CredentialTestResult {
+  status: CredentialTestStatus
+  message?: string | null
+  providerId?: string
+  retryAfterSeconds?: number | null
+}
+
 export type EmbedMode = 'light' | 'dark' | 'auto'
 
 /** Normalized /embed query, shared by the preview page, the standalone board

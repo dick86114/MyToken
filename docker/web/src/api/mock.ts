@@ -11,6 +11,9 @@ import type {
   CreateShareResult,
   CreateTokenInput,
   CreateTokenResult,
+  Credential,
+  CredentialInput,
+  CredentialTestResult,
   EmbedOptions,
   RefreshResponse,
   SessionInfo,
@@ -1348,4 +1351,255 @@ export async function mockAlertHistory(): Promise<AlertHistoryEntry[]> {
     ...entry,
     channels: entry.channels.map((channel) => ({ ...channel })),
   }))
+}
+
+const MOCK_SECRET_PREFIXES = ['sk-', 'tp-', 'rt-', 'oc-', 'mt_', 'plan-']
+
+/** Mirrors internal/crypto.MaskSecret so mock mode never shows a full key. */
+function maskSecret(secret: string): string {
+  const trimmed = secret.trim()
+  if (!trimmed) return ''
+  if (trimmed.length <= 8) return '****'
+  const prefix = MOCK_SECRET_PREFIXES.find((candidate) => trimmed.startsWith(candidate)) ?? ''
+  const payload = trimmed.slice(prefix.length)
+  if (payload.length <= 4) return `${prefix}****`
+  return `${prefix}****${payload.slice(-4)}`
+}
+
+function keySuffix(secret: string): string {
+  const trimmed = secret.trim()
+  return trimmed.length < 4 ? '' : trimmed.slice(-4)
+}
+
+let mockCredentialState: Credential[] | null = null
+let mockCredentialCounter = 0
+
+function seedMockCredentials(): Credential[] {
+  const stamp = Math.floor(now() / 1000)
+  return [
+    {
+      id: 'A1B2C3D4-1111-4000-8000-000000000001',
+      name: 'GLM Coding 主号',
+      providerId: 'glm',
+      credentialKind: 'apiKey',
+      keySuffix: '9f2a',
+      maskedSecret: 'sk-****9f2a',
+      metadata: {},
+      sortOrder: 0,
+      enabled: true,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 300,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 3600,
+    },
+    {
+      id: 'A1B2C3D4-2222-4000-8000-000000000002',
+      name: 'DeepSeek 生产号',
+      providerId: 'deepseek',
+      credentialKind: 'apiKey',
+      keySuffix: '4c81',
+      maskedSecret: 'sk-****4c81',
+      metadata: {},
+      sortOrder: 1,
+      enabled: false,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 900,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 7200,
+    },
+    {
+      id: 'A1B2C3D4-3333-4000-8000-000000000003',
+      name: '方舟 Coding Plan',
+      providerId: 'volcengine',
+      credentialKind: 'accessKeyPair',
+      keySuffix: 'X9Q2',
+      maskedSecret: 'AK****X9Q2',
+      metadata: { accessKeyID: 'AKLTdemo0000000000', region: 'cn-beijing', planType: 'coding' },
+      sortOrder: 2,
+      enabled: true,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 300,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 3600,
+    },
+    {
+      id: 'A1B2C3D4-4444-4000-8000-000000000004',
+      name: 'NAS NewAPI',
+      providerId: 'newAPI',
+      credentialKind: 'bearerAPIKey',
+      keySuffix: '881d',
+      maskedSecret: 'tk-****881d',
+      metadata: { baseURL: 'http://newapi:3000', userID: '1' },
+      sortOrder: 3,
+      enabled: true,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 300,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 3600,
+    },
+    {
+      id: 'A1B2C3D4-5555-4000-8000-000000000005',
+      name: 'Routin Pro 主号',
+      providerId: 'routin',
+      credentialKind: 'bearerAPIKey',
+      keySuffix: 'e10b',
+      maskedSecret: 'rt-****e10b',
+      metadata: { usageKind: 'tokenPack' },
+      sortOrder: 4,
+      enabled: true,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 300,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 3600,
+    },
+    {
+      id: 'A1B2C3D4-6666-4000-8000-000000000006',
+      name: 'MiMo Token Plan',
+      providerId: 'xiaomi',
+      credentialKind: 'bearerAPIKey',
+      keySuffix: '6a3f',
+      maskedSecret: 'tp-****6a3f',
+      metadata: { usageKind: 'plan' },
+      sortOrder: 5,
+      enabled: true,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 900,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 7200,
+    },
+    {
+      id: 'A1B2C3D4-7777-4000-8000-000000000007',
+      name: 'OpenCode Go Plus',
+      providerId: 'opencode',
+      credentialKind: 'bearerAPIKey',
+      keySuffix: '772c',
+      maskedSecret: 'oc-****772c',
+      metadata: {},
+      sortOrder: 6,
+      enabled: true,
+      autoPaused: true,
+      pauseReason: 'credential test returned unauthorized',
+      refreshIntervalSec: 300,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 1800,
+    },
+    {
+      id: 'A1B2C3D4-8888-4000-8000-000000000008',
+      name: 'CommandCode 备用',
+      providerId: 'commandCode',
+      credentialKind: 'bearerAPIKey',
+      keySuffix: '129e',
+      maskedSecret: 'cc-****129e',
+      metadata: {},
+      sortOrder: 7,
+      enabled: true,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 900,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 7200,
+    },
+  ]
+}
+
+function credentialStore(): Credential[] {
+  if (mockCredentialState === null) mockCredentialState = seedMockCredentials()
+  return mockCredentialState
+}
+
+function cloneCredential(credential: Credential): Credential {
+  return { ...credential, metadata: { ...credential.metadata } }
+}
+
+function nextMockCredentialId(): string {
+  mockCredentialCounter += 1
+  return `mock-credential-${String(mockCredentialCounter).padStart(4, '0')}`
+}
+
+export function mockListCredentials(): Credential[] {
+  return [...credentialStore()]
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    .map(cloneCredential)
+}
+
+export function mockCreateCredential(input: CredentialInput): Credential {
+  const name = input.name.trim()
+  if (!name) throw new ApiError(400, 'name must not be empty')
+  if (name.toLowerCase().startsWith('plan-')) throw new ApiError(400, 'name must not start with plan-')
+  const secret = (input.secret ?? '').trim()
+  if (!secret) throw new ApiError(400, 'secret is required')
+  if (input.providerId === 'routin' && (!secret.startsWith('plan-') || secret.length < 9)) {
+    throw new ApiError(400, 'routin secret must start with plan- and contain at least 4 more characters')
+  }
+  const store = credentialStore()
+  const stamp = Math.floor(now() / 1000)
+  const credential: Credential = {
+    id: nextMockCredentialId(),
+    name,
+    providerId: input.providerId,
+    credentialKind: input.credentialKind,
+    keySuffix: keySuffix(secret),
+    maskedSecret: maskSecret(secret),
+    metadata: { ...input.metadata },
+    sortOrder: input.sortOrder ?? store.length,
+    enabled: input.enabled ?? true,
+    autoPaused: false,
+    pauseReason: '',
+    refreshIntervalSec: input.refreshIntervalSec,
+    createdAt: stamp,
+    updatedAt: stamp,
+  }
+  store.push(credential)
+  return cloneCredential(credential)
+}
+
+export function mockUpdateCredential(
+  id: string,
+  input: Partial<CredentialInput>,
+): Credential {
+  const store = credentialStore()
+  const index = store.findIndex((credential) => credential.id === id)
+  if (index < 0) throw new ApiError(404, 'credential not found')
+  const current = store[index]
+  const next: Credential = { ...current, metadata: { ...current.metadata } }
+  if (input.name !== undefined) next.name = input.name.trim()
+  if (input.providerId !== undefined) next.providerId = input.providerId
+  if (input.credentialKind !== undefined) next.credentialKind = input.credentialKind
+  if (input.metadata !== undefined) next.metadata = { ...input.metadata }
+  if (input.sortOrder !== undefined) next.sortOrder = input.sortOrder
+  if (input.enabled !== undefined) next.enabled = input.enabled
+  if (input.refreshIntervalSec !== undefined) next.refreshIntervalSec = input.refreshIntervalSec
+  const secret = (input.secret ?? '').trim()
+  if (secret) {
+    next.maskedSecret = maskSecret(secret)
+    next.keySuffix = keySuffix(secret)
+    next.autoPaused = false
+    next.pauseReason = ''
+  }
+  next.updatedAt = Math.floor(now() / 1000)
+  store[index] = next
+  return cloneCredential(next)
+}
+
+export function mockDeleteCredential(id: string): void {
+  const store = credentialStore()
+  const index = store.findIndex((credential) => credential.id === id)
+  if (index < 0) throw new ApiError(404, 'credential not found')
+  store.splice(index, 1)
+}
+
+export async function mockTestCredential(id: string): Promise<CredentialTestResult> {
+  const credential = credentialStore().find((entry) => entry.id === id)
+  if (!credential) throw new ApiError(404, 'credential not found')
+  await new Promise((resolve) => setTimeout(resolve, 240))
+  if (credential.autoPaused) {
+    return { status: 'unauthorized', message: 'credential test returned unauthorized' }
+  }
+  return { status: 'ok' }
 }

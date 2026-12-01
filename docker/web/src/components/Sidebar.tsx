@@ -16,6 +16,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { label: '总览', icon: 'dashboard', route: 'dashboard' },
+  { label: '凭证', icon: 'key', route: 'credentials' },
   { label: '趋势', icon: 'trends', route: 'trends' },
   { label: 'MCP & API', icon: 'mcp', route: 'mcp' },
   { label: '告警', icon: 'alerts', route: 'alerts' },

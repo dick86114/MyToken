@@ -3,6 +3,9 @@ import {
   normalizeAccountDetail,
   normalizeBackupImportResult,
   normalizeBackupPreview,
+  normalizeCredential,
+  normalizeCredentials,
+  normalizeCredentialTestResult,
   normalizeRefresh,
   normalizeSession,
   normalizeSummary,
@@ -285,5 +288,64 @@ describe('LAN transfer pull responses', () => {
         credentials: [],
       },
     })
+  })
+})
+
+describe('credential normalization', () => {
+  const DTO = {
+    id: 'cred-glm',
+    name: 'GLM 主号',
+    provider_id: 'glm',
+    credential_kind: 'apiKey',
+    key_suffix: '9f2a',
+    masked_secret: 'sk-****9f2a',
+    metadata: { userID: 1, region: 'cn-beijing' },
+    sort_order: 2,
+    enabled: true,
+    auto_paused: false,
+    pause_reason: '',
+    refresh_interval_sec: 300,
+    created_at: 1796090000,
+    updated_at: 1796090100,
+  }
+
+  it('normalizes snake_case DTOs and sorts by sortOrder', () => {
+    const list = normalizeCredentials({
+      credentials: [DTO, { ...DTO, id: 'cred-first', sort_order: 0 }],
+    })
+    expect(list.map((item) => item.id)).toEqual(['cred-first', 'cred-glm'])
+    expect(list[1]).toMatchObject({
+      name: 'GLM 主号',
+      providerId: 'glm',
+      credentialKind: 'apiKey',
+      keySuffix: '9f2a',
+      maskedSecret: 'sk-****9f2a',
+      metadata: { userID: '1', region: 'cn-beijing' },
+      sortOrder: 2,
+      refreshIntervalSec: 300,
+    })
+  })
+
+  it('accepts a bare array and drops entries without an id', () => {
+    const list = normalizeCredentials([{ name: 'missing id' }, { id: 'cred-1', name: 'A' }])
+    expect(list).toHaveLength(1)
+    expect(list[0].id).toBe('cred-1')
+    expect(normalizeCredential(null)).toBeNull()
+  })
+
+  it('normalizes the connection test status and message', () => {
+    expect(normalizeCredentialTestResult({ status: 'ok' })).toEqual({
+      status: 'ok',
+      message: null,
+      providerId: undefined,
+      retryAfterSeconds: null,
+    })
+    expect(
+      normalizeCredentialTestResult({
+        status: 'rate_limited',
+        message: 'slow down',
+        retry_after_seconds: 120,
+      }),
+    ).toMatchObject({ status: 'rate_limited', message: 'slow down', retryAfterSeconds: 120 })
   })
 })

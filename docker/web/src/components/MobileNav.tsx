@@ -19,6 +19,7 @@ const ITEMS: MobileNavItem[] = [
 ]
 
 const MORE_ITEMS: MobileNavItem[] = [
+  { label: '凭证', shortLabel: '凭证', icon: 'key', route: 'credentials' },
   { label: '迁移', shortLabel: '迁移', icon: 'migration', route: 'migration' },
   { label: '设置', shortLabel: '设置', icon: 'settings', route: 'settings' },
 ]

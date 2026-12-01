@@ -331,6 +331,9 @@ docker compose -f docker-compose.prod.yml up -d
   （CommandCode `/subscriptions` 30s）与 401/403、429、5xx 统一错误映射；
 - 凭证 CRUD 与 `POST /credentials/:id/test`；连接测试走真实 Adapter，成功写入
   快照并广播 SSE，失败信息经脱敏返回；
+- Web 凭证管理页（`#/credentials`）：新增、编辑、上移/下移排序、启用/停用、
+  删除与连接测试，覆盖 8 家供应商及其专属 metadata 校验，桌面侧栏与手机
+  「更多」菜单均可进入；
 - 真实采集调度器：全局 `1..8` Worker（默认 4）、单凭证 singleflight、定时采集
   ±10% jitter、按凭证 `refreshIntervalSec` 覆盖、429 尊重 `Retry-After` 或
   2m→5m→15m→30m 指数退避并保留上次成功快照、401/403 立即 `autoPaused`；
