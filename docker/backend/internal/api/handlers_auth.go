@@ -87,6 +87,68 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true, NeedsSetup: false})
 }
 
+type changePasswordRequest struct {
+	CurrentPassword string `json:"currentPassword"`
+	NewPassword     string `json:"newPassword"`
+}
+
+// handleChangePassword rotates the admin password for a signed-in session.
+// The current password is verified through Login, so the brute-force lockout
+// applies; on success every previously issued session cookie is invalidated
+// and a fresh one is returned to keep this session signed in.
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	if !s.auth.HasPassword() {
+		writeAPIError(w, http.StatusConflict, "setup_required", "admin password has not been initialized")
+		return
+	}
+	var request changePasswordRequest
+	if err := decodeJSON(w, r, &request); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "invalid_json", `request body must be {"currentPassword":"...","newPassword":"..."}`)
+		return
+	}
+
+	err := s.auth.Login(request.CurrentPassword)
+	var locked *LockedError
+	switch {
+	case err == nil:
+	case errors.As(err, &locked):
+		retryAfter := int(math.Ceil(locked.Remaining.Seconds()))
+		if retryAfter < 1 {
+			retryAfter = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeAPIError(w, http.StatusTooManyRequests, "locked", "too many failed login attempts")
+		return
+	case errors.Is(err, ErrPasswordNotConfigured):
+		writeAPIError(w, http.StatusConflict, "setup_required", "admin password has not been initialized")
+		return
+	case errors.Is(err, ErrInvalidPassword):
+		writeAPIError(w, http.StatusUnauthorized, "invalid_credentials", "invalid password")
+		return
+	default:
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", "password change failed")
+		return
+	}
+
+	if err := ValidatePassword(request.NewPassword); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "weak_password", err.Error())
+		return
+	}
+	if request.NewPassword == request.CurrentPassword {
+		writeAPIError(w, http.StatusBadRequest, "weak_password", "new password must be different from the current password")
+		return
+	}
+	if err := s.auth.SetPassword(r.Context(), request.NewPassword); err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", "password change failed")
+		return
+	}
+	if err := setSessionCookie(w, s.auth, r.TLS != nil); err != nil {
+		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
+		return
+	}
+	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true, NeedsSetup: false})
+}
+
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	clearSessionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

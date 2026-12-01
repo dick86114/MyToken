@@ -34,7 +34,22 @@ var (
 	ErrInvalidPassword = errors.New("invalid password")
 	// ErrPasswordNotConfigured is returned before first-run setup.
 	ErrPasswordNotConfigured = errors.New("admin password is not configured")
+	// ErrPasswordTooShort is returned by ValidatePassword below the minimum.
+	ErrPasswordTooShort = errors.New("password must be at least 8 characters")
+	// ErrPasswordTooLong is returned above bcrypt's 72-byte limit.
+	ErrPasswordTooLong = errors.New("password must be at most 72 bytes")
 )
+
+// ValidatePassword enforces the shared admin password policy (8–72 bytes).
+func ValidatePassword(password string) error {
+	if len(password) < minPasswordLength {
+		return ErrPasswordTooShort
+	}
+	if len(password) > maxPasswordBytes {
+		return ErrPasswordTooLong
+	}
+	return nil
+}
 
 // LockedError reports an active brute-force lockout.
 type LockedError struct {
@@ -229,17 +244,21 @@ func (a *Auth) bootstrap(ctx context.Context, envPassword string) error {
 
 // SetPassword hashes and stores a new admin password, invalidating sessions.
 func (a *Auth) SetPassword(ctx context.Context, password string) error {
-	if len(password) < minPasswordLength {
-		return errors.New("password must be at least 8 characters")
-	}
-	if len(password) > maxPasswordBytes {
-		return errors.New("password must be at most 72 bytes")
+	if err := ValidatePassword(password); err != nil {
+		return err
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), a.bcryptCost)
 	if err != nil {
 		return err
 	}
 	version := a.now().Unix()
+	a.mu.Lock()
+	// Session payloads carry this version (seconds); force it to advance so two
+	// changes in the same second still invalidate every previously issued cookie.
+	if version <= a.passwordUpdatedAt {
+		version = a.passwordUpdatedAt + 1
+	}
+	a.mu.Unlock()
 	if err := a.store.SetJSON(ctx, adminPasswordHashKey, string(hash)); err != nil {
 		return err
 	}
