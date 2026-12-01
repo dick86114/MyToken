@@ -242,9 +242,9 @@ export const api = {
   },
 
   /**
-   * TODO(backend): Phase 1 returns settings inside GET /api/v1/summary and has
-   * no write endpoint. Keep the intended PUT surface so a later backend can
-   * implement it; the UI falls back to local storage on 404/405/501.
+   * Persists the UI preferences through PUT /api/v1/settings (admin session).
+   * Older Phase 1 builds return 404/405/501; the settings page then keeps the
+   * local preference and reports it instead of failing the edit.
    */
   async saveSettings(settings: AppSettings): Promise<void> {
     if (MOCK_MODE) {

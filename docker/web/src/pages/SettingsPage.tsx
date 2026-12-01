@@ -47,7 +47,9 @@ export function SettingsPage() {
       await api.saveSettings({ theme: themeId, appearance, density })
       setSaveState('saved')
     } catch (cause) {
-      // TODO(backend): remove this fallback once PUT /api/v1/settings ships.
+      // Backends without the settings write route (404/405/501) fall back to
+      // the preference ThemeProvider already stored locally. Other failures
+      // surface the error; the local preference stays active either way.
       if (cause instanceof ApiError && [404, 405, 501].includes(cause.status)) {
         setSaveState('local')
         return

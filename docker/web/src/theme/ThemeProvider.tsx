@@ -173,9 +173,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const applyRemoteSettings = useCallback(
     (settings: Partial<AppSettings>, options: { force?: boolean } = {}) => {
-      // Phase 1 has no settings write endpoint: once this browser has a stored
-      // preference, keep it local instead of clobbering it from the summary.
-      // A successful backup import forces the imported settings through.
+      // Once this browser has a stored preference, keep it instead of
+      // clobbering it from every summary reload (the settings page persists to
+      // both localStorage and the backend). A successful backup import forces
+      // the imported settings through.
       if (hasStoredPreferencesRef.current && !options.force) return
       hasStoredPreferencesRef.current = true
       const overrides = urlOverridesRef.current

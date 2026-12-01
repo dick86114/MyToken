@@ -492,8 +492,15 @@ func TestSummaryEmptyDatabase(t *testing.T) {
 	if len(summary.Accounts) != 0 {
 		t.Fatalf("accounts = %d", len(summary.Accounts))
 	}
-	if summary.KPIs != (SummaryKPIs{}) || summary.RefreshedAt != 0 {
+	if summary.KPIs.Total != 0 || summary.KPIs.Enabled != 0 || summary.KPIs.Warning != 0 ||
+		summary.KPIs.Critical != 0 || summary.KPIs.Stale != 0 || summary.RefreshedAt != 0 {
 		t.Fatalf("kpis = %+v refreshedAt = %d", summary.KPIs, summary.RefreshedAt)
+	}
+	if summary.KPIs.NextRefreshAt != nil {
+		t.Fatalf("nextRefreshAt = %v, want null", *summary.KPIs.NextRefreshAt)
+	}
+	if summary.KPIs.CacheHitRate == nil || *summary.KPIs.CacheHitRate != 1 {
+		t.Fatalf("cacheHitRate = %v, want 1 after the first read", summary.KPIs.CacheHitRate)
 	}
 	if summary.Settings != (SummarySettings{Theme: "default", Appearance: "system", Density: "full"}) {
 		t.Fatalf("settings = %+v", summary.Settings)
@@ -670,5 +677,19 @@ func TestEventsStreamSendsReadyEvent(t *testing.T) {
 	body := recorder.Body.String()
 	if !strings.Contains(body, "retry: 3000") || !strings.Contains(body, "event: ready") {
 		t.Fatalf("SSE body = %q", body)
+	}
+	var ready struct {
+		Type string `json:"type"`
+		At   int64  `json:"at"`
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "data: ") {
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ready); err != nil {
+				t.Fatalf("decode ready event %q: %v", line, err)
+			}
+		}
+	}
+	if ready.Type != "ready" || ready.At == 0 {
+		t.Fatalf("ready event = %+v", ready)
 	}
 }

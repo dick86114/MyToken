@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-01T04:00:00Z",
+  "settings": {
+    "refreshMinutes": 15,
+    "displayDimension": "fiveHour",
+    "usageCardDensity": "compact",
+    "appearance": "dark",
+    "appTheme": "fjord",
+    "ringStyle": "focus",
+    "headerDecoration": "paper",
+    "progressStyle": "line",
+    "menuBarStyle": "percent",
+    "notificationsEnabled": true,
+    "thresholds": { "low": 75, "high": 90 },
+    "menuBarColorRules": {
+      "warningThreshold": 80,
+      "criticalThreshold": 95,
+      "normalColor": { "red": 0.2, "green": 0.78, "blue": 0.35, "alpha": 1 },
+      "warningColor": { "red": 1, "green": 0.62, "blue": 0.04, "alpha": 1 },
+      "criticalColor": { "red": 1, "green": 0.27, "blue": 0.23, "alpha": 1 }
+    },
+    "launchAtLogin": false,
+    "updateChannel": "direct",
+    "updateCDNBase": "https://ghfast.top",
+    "displayOrder": {
+      "menuBarCredentialIDs": [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222"
+      ],
+      "popoverCredentialIDs": [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+        "44444444-4444-4444-8444-444444444444"
+      ]
+    },
+    "credentialUsagePreferences": {
+      "11111111-1111-4111-8111-111111111111": {
+        "menuBarMetricID": "five-hour",
+        "menuBarStyle": "progressBar",
+        "menuBarStyleAutoSwitchCompleted": false,
+        "notificationsEnabled": true,
+        "alertRules": []
+      }
+    }
+  },
+  "credentials": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "GLM 集成测试",
+      "secret": "sk-fake-glm-integration-9f2a",
+      "sortOrder": 0,
+      "isEnabled": true,
+      "providerID": "glm",
+      "credentialKind": "apiKey",
+      "metadata": { "baseURL": "http://127.0.0.1:18081" }
+    },
+    {
+      "id": "22222222-2222-4222-8222-222222222222",
+      "name": "New API 内网",
+      "secret": "sk-fake-newapi-integration-7c31",
+      "sortOrder": 1,
+      "isEnabled": true,
+      "providerID": "newAPI",
+      "credentialKind": "bearerAPIKey",
+      "metadata": { "baseURL": "http://127.0.0.1:18081", "userID": "1" }
+    },
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "name": "DeepSeek 余额",
+      "secret": "sk-fake-deepseek-integration-4b12",
+      "sortOrder": 2,
+      "isEnabled": false,
+      "providerID": "deepseek",
+      "credentialKind": "apiKey",
+      "metadata": { "balanceWarningThreshold": "10" }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444444",
+      "name": "Routin Token 包",
+      "secret": "plan-fake-routin-integration-4c81",
+      "sortOrder": 3,
+      "isEnabled": false,
+      "providerID": "routin",
+      "credentialKind": "bearerAPIKey",
+      "metadata": { "usageKind": "tokenPack" }
+    }
+  ]
+}

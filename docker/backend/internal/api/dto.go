@@ -7,22 +7,26 @@ import "github.com/mytoken/server/internal/model"
 type SummaryMetric = model.NormalizedUsageMetric
 
 // SummaryAccount is the locked dashboard DTO. Keys must not be renamed.
+// Metadata carries only the redacted read allowlist; accessKeyID stays on the
+// admin-only credential DTO.
 type SummaryAccount struct {
-	ID                string             `json:"id"`
-	Name              string             `json:"name"`
-	ProviderID        string             `json:"providerId"`
-	CredentialKind    string             `json:"credentialKind"`
-	Enabled           bool               `json:"enabled"`
-	KeySuffix         string             `json:"keySuffix"`
-	HealthStatus      model.HealthStatus `json:"healthStatus"`
-	Kind              model.SnapshotKind `json:"kind"`
-	PlanName          string             `json:"planName"`
-	StatusText        string             `json:"statusText"`
-	BillingMode       string             `json:"billingMode"`
-	SubscriptionEndAt *int64             `json:"subscriptionEndAt"`
-	FetchedAt         int64              `json:"fetchedAt"`
-	LastError         string             `json:"lastError"`
-	Metrics           []SummaryMetric    `json:"metrics"`
+	ID                 string             `json:"id"`
+	Name               string             `json:"name"`
+	ProviderID         string             `json:"providerId"`
+	CredentialKind     string             `json:"credentialKind"`
+	Enabled            bool               `json:"enabled"`
+	KeySuffix          string             `json:"keySuffix"`
+	HealthStatus       model.HealthStatus `json:"healthStatus"`
+	Kind               model.SnapshotKind `json:"kind"`
+	PlanName           string             `json:"planName"`
+	StatusText         string             `json:"statusText"`
+	BillingMode        string             `json:"billingMode"`
+	SubscriptionEndAt  *int64             `json:"subscriptionEndAt"`
+	FetchedAt          int64              `json:"fetchedAt"`
+	LastError          string             `json:"lastError"`
+	Metadata           map[string]string  `json:"metadata"`
+	RefreshIntervalSec int                `json:"refreshIntervalSec"`
+	Metrics            []SummaryMetric    `json:"metrics"`
 }
 
 // SummaryKPIs is the dashboard headline count.
@@ -32,6 +36,13 @@ type SummaryKPIs struct {
 	Warning  int `json:"warning"`
 	Critical int `json:"critical"`
 	Stale    int `json:"stale"`
+	// CacheHitRate is the share of today's read-path cache hits plus upstream
+	// sync attempts that were served from the local cache (0..1). Null when
+	// nothing has been recorded yet.
+	CacheHitRate *float64 `json:"cacheHitRate"`
+	// NextRefreshAt is the earliest scheduled refresh across enabled accounts
+	// with a snapshot (Unix seconds). Null when no account can be scheduled.
+	NextRefreshAt *int64 `json:"nextRefreshAt"`
 }
 
 // SummarySettings carries the web UI preferences mapped from a macOS backup.

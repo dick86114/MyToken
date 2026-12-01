@@ -25,15 +25,16 @@ docker/
 │   ├── cmd/mytoken-server/ # 入口、优雅退出、-healthcheck 子命令
 │   ├── web_embed.go        # //go:embed all:dist（dist/index.html 为占位页）
 │   ├── internal/           # config crypto storage model providers scheduler transfer api web
+│   ├── testdata/           # provider 响应夹具、备份夹具、Swift Codable 兼容脚本
 │   ├── API.md
 │   └── Makefile
-└── web/                    # 前端 worker 负责，本目录不包含其源码
+└── web/                    # React + Vite 前端源码（构建输出到 backend/dist）
 ```
 
 ## 快速开始（Docker Compose）
 
-前置条件：Docker 20.10+（Compose v2），以及 `docker/web` 已由前端工作流提供
-（本仓库后端分支单独构建会因为缺少 `web/` 而失败，这是预期的跨 worker 依赖）。
+前置条件：Docker 20.10+（Compose v2）。`docker/web` 源码随仓库提供，镜像构建
+会在 `node:22-alpine` 阶段自动执行 `pnpm install && pnpm build`。
 
 ```bash
 cd docker
@@ -90,9 +91,13 @@ sudo chown -R 65532:65532 data
 ## 本地开发与测试
 
 ```bash
-cd docker/backend
-CGO_ENABLED=0 go build ./...        # 纯 Go 静态构建
+cd docker/web
+pnpm install && pnpm build          # 输出 ../backend/dist（真实前端）
+
+cd ../backend
+CGO_ENABLED=0 go build ./...        # 纯 Go 静态构建（先构建前端才会内嵌真实页面）
 CGO_ENABLED=0 go test ./...         # 全部单元测试
+go test ./... -race                 # 竞态检测（需要 CGO）
 go vet ./...
 make build                          # 输出 backend/bin/mytoken-server
 ```
@@ -100,7 +105,13 @@ make build                          # 输出 backend/bin/mytoken-server
 测试覆盖：主密钥解析/生成与权限、AES-256-GCM 往返与篡改检测、日志脱敏、SQLite
 WAL/Schema 迁移、凭证与快照 CRUD、`ConfigurationBackupV1` 解析/预检/合并/覆盖/
 完整与脱敏导出及 Swift 必需字段、管理员初始化/登录/5 次失败锁定、30 秒刷新冷却、
-`/healthz`、空库 summary、API Token scope、SSE 初始帧、静态 SPA fallback。
+`/healthz`、空库 summary、API Token scope、SSE 初始帧、静态 SPA fallback、
+设置读写与枚举校验、summary 扩展字段（metadata 脱敏/refreshIntervalSec/
+nextRefreshAt/cacheHitRate）与缓存命中统计。
+
+8 家供应商的响应夹具位于 `backend/testdata/provider-responses/`（Docker 内测试
+专用，遵守 Phase 1「新增代码只放 docker/」约束）；跨端契约仍以
+`shared/provider-contracts/` 与 `shared/fixtures/usage/` 为准。
 
 本地直接运行（不构建前端时使用占位 `dist/index.html`）：
 
@@ -149,7 +160,11 @@ distroless 没有 `wget`/`curl`，因此健康检查使用二进制自带的子�
 - `ConfigurationBackupV1` 导入预检（added/updated/conflicts）、merge/overwrite、
   7 套主题与密度/阈值/排序/单账户偏好映射、完整与脱敏导出；
 - 只读缓存 API：`/healthz`、`/api/v1/summary`、`/accounts`、`/accounts/:id`、
-  SSE `/api/v1/events`；
+  SSE `/api/v1/events`；summary 账户含脱敏 metadata 与 `refreshIntervalSec`，
+  KPI 含 `nextRefreshAt` 与按 `cache_hit_daily`/`sync_audit_logs` 估算的
+  `cacheHitRate`（无数据时为 `null`）；
+- 设置 API：`GET/PUT /api/v1/settings`（管理员会话），持久化 `ui.theme` /
+  `ui.appearance` / `ui.density`，与备份导入导出共用同一组键；
 - 8 家供应商 Adapter（routin、deepseek、glm、volcengine、newAPI、
   commandCode、xiaomi、opencode），含火山方舟 HMAC-SHA256 签名、15s 超时
   （CommandCode `/subscriptions` 30s）与 401/403、429、5xx 统一错误映射；

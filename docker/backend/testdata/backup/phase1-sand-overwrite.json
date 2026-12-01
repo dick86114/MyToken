@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-01T04:05:00Z",
+  "settings": {
+    "refreshMinutes": 5,
+    "displayDimension": "weekly",
+    "usageCardDensity": "full",
+    "appearance": "light",
+    "appTheme": "sand",
+    "ringStyle": "focus",
+    "headerDecoration": "none",
+    "progressStyle": "segment",
+    "menuBarStyle": "aliasPercent",
+    "notificationsEnabled": true,
+    "thresholds": { "low": 80, "high": 95 },
+    "menuBarColorRules": {
+      "warningThreshold": 80,
+      "criticalThreshold": 95,
+      "normalColor": { "red": 0.2, "green": 0.78, "blue": 0.35, "alpha": 1 },
+      "warningColor": { "red": 1, "green": 0.62, "blue": 0.04, "alpha": 1 },
+      "criticalColor": { "red": 1, "green": 0.27, "blue": 0.23, "alpha": 1 }
+    },
+    "launchAtLogin": false,
+    "updateChannel": "cdn",
+    "updateCDNBase": "https://ghfast.top",
+    "displayOrder": {
+      "menuBarCredentialIDs": ["55555555-5555-4555-8555-555555555555"],
+      "popoverCredentialIDs": [
+        "55555555-5555-4555-8555-555555555555",
+        "66666666-6666-4666-8666-666666666666",
+        "77777777-7777-4777-8777-777777777777"
+      ]
+    },
+    "credentialUsagePreferences": {
+      "55555555-5555-4555-8555-555555555555": {
+        "menuBarMetricID": "weekly",
+        "menuBarStyle": "shortCodePercent",
+        "menuBarStyleAutoSwitchCompleted": true,
+        "notificationsEnabled": false,
+        "alertRules": []
+      }
+    }
+  },
+  "credentials": [
+    {
+      "id": "55555555-5555-4555-8555-555555555555",
+      "name": "GLM 覆盖号",
+      "secret": "sk-fake-glm-overwrite-1a2b",
+      "sortOrder": 0,
+      "isEnabled": true,
+      "providerID": "glm",
+      "credentialKind": "apiKey",
+      "metadata": { "baseURL": "http://127.0.0.1:18081" }
+    },
+    {
+      "id": "66666666-6666-4666-8666-666666666666",
+      "name": "Command Code",
+      "secret": "fake-commandcode-overwrite-3c4d",
+      "sortOrder": 1,
+      "isEnabled": false,
+      "providerID": "commandCode",
+      "credentialKind": "bearerAPIKey",
+      "metadata": {}
+    },
+    {
+      "id": "77777777-7777-4777-8777-777777777777",
+      "name": "小米 MiMo",
+      "secret": "sk-fake-xiaomi-overwrite-5e6f",
+      "sortOrder": 2,
+      "isEnabled": false,
+      "providerID": "xiaomi",
+      "credentialKind": "bearerAPIKey",
+      "metadata": { "usageKind": "api" }
+    }
+  ]
+}

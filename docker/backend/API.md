@@ -119,6 +119,8 @@ Locked dashboard DTO. Keys must not be renamed; extra keys may be added later.
       "subscriptionEndAt": 1800000000,
       "fetchedAt": 1796090000,
       "lastError": "",
+      "metadata": {"baseURL": "https://glm.example.com"},
+      "refreshIntervalSec": 300,
       "metrics": [
         {
           "id": "fiveHour",
@@ -133,7 +135,11 @@ Locked dashboard DTO. Keys must not be renamed; extra keys may be added later.
       ]
     }
   ],
-  "kpis": {"total": 1, "enabled": 1, "warning": 0, "critical": 0, "stale": 0},
+  "kpis": {
+    "total": 1, "enabled": 1, "warning": 0, "critical": 0, "stale": 0,
+    "cacheHitRate": 0.94,
+    "nextRefreshAt": 1796090300
+  },
   "settings": {"theme": "fjord", "appearance": "dark", "density": "compact"},
   "refreshedAt": 1796090000
 }
@@ -155,6 +161,20 @@ Contract notes:
   Valid themes: `default`, `amber`, `obsidian`, `fjord`, `celadon`, `sand`,
   `iris`.
 - `refreshedAt` is the newest `fetchedAt` across accounts (`0` when none).
+- `metadata` is the redacted read allowlist
+  (`balanceWarningThreshold`, `baseURL`, `region`, `planType`, `usageKind`,
+  `userID`, `websiteURL`). `accessKeyID` is returned only by the admin
+  credential endpoints. The object is always present, possibly `{}`.
+- `refreshIntervalSec` is the per-credential collection cadence in seconds.
+- `kpis.cacheHitRate` estimates today's read-path cache interception as
+  `hits / (hits + upstream sync attempts)` in `0..1`. Hits come from local read
+  requests recorded in `cache_hit_daily` (`rest` source); attempts are
+  `sync_audit_logs` rows that are not `skipped_cooldown`. It is `null` until at
+  least one event is recorded, so the UI renders `—` rather than a fabricated
+  value. The day boundary is UTC midnight.
+- `kpis.nextRefreshAt` is `min(fetchedAt + refreshIntervalSec)` across enabled,
+  non-paused accounts that have a snapshot (Unix seconds); `null` when no
+  account is schedulable.
 
 ### `GET /api/v1/accounts`
 
@@ -221,6 +241,35 @@ Omit both for a full refresh. Requires session or `refresh` token.
   `auto_paused`) without contacting the provider.
 - Success writes `latest_snapshots` plus a `sync_audit_logs` row and broadcasts
   `snapshot_updated` / `sync_status` over SSE.
+
+## Settings (admin session only)
+
+### `GET /api/v1/settings`
+
+Returns the effective web UI preferences, falling back to defaults when a
+stored value is absent or no longer valid:
+
+```json
+{"theme":"fjord","appearance":"dark","density":"compact"}
+```
+
+The same values are embedded in `GET /api/v1/summary` as `settings`.
+
+### `PUT /api/v1/settings`
+
+Partial update; omitted fields keep their stored value. Values are validated
+against the locked enums (`theme`: 7 IDs, `appearance`: `system|light|dark`,
+`density`: `full|compact`). Persisted to `system_settings` under `ui.theme`,
+`ui.appearance` and `ui.density` — the same keys the backup exporter reads, so
+an export after a settings change round-trips losslessly.
+
+```json
+{"theme":"sand","density":"compact"}
+```
+
+Returns `200` with the full settings object. Invalid values return `400
+invalid_settings`; an empty body returns `400 invalid_settings`. Requires the
+admin session cookie (API tokens cannot change settings).
 
 ## Credentials (admin session only)
 

@@ -38,6 +38,39 @@ func (s *Store) AppendSyncAudit(ctx context.Context, entry SyncAuditLog) (int64,
 	return id, nil
 }
 
+// IncrementCacheHit records one read served from the local cache. The
+// cache_hit_daily table feeds the dashboard cache-hit ratio.
+func (s *Store) IncrementCacheHit(ctx context.Context, source string, dayStart int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO cache_hit_daily (day_start, source, hit_count)
+		VALUES (?, ?, 1)
+		ON CONFLICT(day_start, source) DO UPDATE SET hit_count = hit_count + 1`,
+		dayStart, source)
+	if err != nil {
+		return fmt.Errorf("increment cache hit: %w", err)
+	}
+	return nil
+}
+
+// CacheHitStats returns the cache hits recorded for the given UTC day and the
+// upstream sync attempts since that day started. Cooldown-skipped audits are
+// excluded because they never contacted an upstream. A zero total means the
+// dashboard should render no cache-hit ratio rather than a fabricated one.
+func (s *Store) CacheHitStats(ctx context.Context, dayStart int64) (hits, upstreamCalls int64, err error) {
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(hit_count), 0) FROM cache_hit_daily WHERE day_start = ?`,
+		dayStart,
+	).Scan(&hits); err != nil {
+		return 0, 0, fmt.Errorf("sum cache hits: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sync_audit_logs WHERE created_at >= ? AND status <> 'skipped_cooldown'`,
+		dayStart,
+	).Scan(&upstreamCalls); err != nil {
+		return 0, 0, fmt.Errorf("count upstream calls: %w", err)
+	}
+	return hits, upstreamCalls, nil
+}
+
 // ListSyncAuditLogs returns recent audit rows, optionally filtered by
 // credential, newest first.
 func (s *Store) ListSyncAuditLogs(ctx context.Context, credentialID string, limit int) ([]SyncAuditLog, error) {

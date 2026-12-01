@@ -113,6 +113,8 @@ func (s *Server) Router() http.Handler {
 			router.Put("/credentials/{id}", s.handleUpdateCredential)
 			router.Delete("/credentials/{id}", s.handleDeleteCredential)
 			router.Post("/credentials/{id}/test", s.handleTestCredential)
+			router.Get("/settings", s.handleGetSettings)
+			router.Put("/settings", s.handleUpdateSettings)
 			router.Post("/backup/import", s.handleBackupImport)
 			router.Get("/backup/export", s.handleBackupExport)
 		})

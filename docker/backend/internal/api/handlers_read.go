@@ -39,6 +39,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
+	s.recordCacheHit(r.Context())
 	summary, err := s.buildSummary(r.Context())
 	if err != nil {
 		slog.Error("build summary failed", "error", mtcrypto.Scrub(err.Error()))
@@ -49,6 +50,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
+	s.recordCacheHit(r.Context())
 	summary, err := s.buildSummary(r.Context())
 	if err != nil {
 		slog.Error("build accounts failed", "error", mtcrypto.Scrub(err.Error()))
@@ -59,6 +61,7 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
+	s.recordCacheHit(r.Context())
 	id := chi.URLParam(r, "id")
 	credential, err := s.store.GetCredential(r.Context(), id)
 	if errors.Is(err, model.ErrCredentialNotFound) {
@@ -91,11 +94,7 @@ func (s *Server) buildSummary(ctx context.Context) (*SummaryResponse, error) {
 
 	summary := &SummaryResponse{
 		Accounts: make([]SummaryAccount, 0, len(credentials)),
-		Settings: SummarySettings{
-			Theme:      s.uiSetting(ctx, transfer.SettingUITheme, transfer.ValidThemes, "default"),
-			Appearance: s.uiSetting(ctx, transfer.SettingUIAppearance, transfer.ValidAppearances, "system"),
-			Density:    s.uiSetting(ctx, transfer.SettingUIDensity, transfer.ValidDensities, "full"),
-		},
+		Settings: s.currentSettings(ctx),
 	}
 	for _, credential := range credentials {
 		var snapshot *model.Snapshot
@@ -122,19 +121,60 @@ func (s *Server) buildSummary(ctx context.Context) (*SummaryResponse, error) {
 			summary.RefreshedAt = account.FetchedAt
 		}
 	}
+	summary.KPIs.NextRefreshAt = nextRefreshAt(credentials, snapshots)
+	if hits, upstreamCalls, err := s.store.CacheHitStats(ctx, utcDayStart(time.Now())); err != nil {
+		slog.Warn("read cache hit stats failed", "error", mtcrypto.Scrub(err.Error()))
+	} else if total := hits + upstreamCalls; total > 0 {
+		rate := float64(hits) / float64(total)
+		summary.KPIs.CacheHitRate = &rate
+	}
 	return summary, nil
+}
+
+// nextRefreshAt returns the earliest scheduled refresh across enabled accounts
+// that already have a snapshot. It mirrors the frontend's fallback derivation.
+func nextRefreshAt(credentials []model.Credential, snapshots map[string]model.Snapshot) *int64 {
+	var next *int64
+	for _, credential := range credentials {
+		if !credential.Enabled || credential.AutoPaused || credential.RefreshIntervalSec <= 0 {
+			continue
+		}
+		snapshot, ok := snapshots[credential.ID]
+		if !ok || snapshot.FetchedAt <= 0 {
+			continue
+		}
+		candidate := snapshot.FetchedAt + int64(credential.RefreshIntervalSec)
+		if next == nil || candidate < *next {
+			value := candidate
+			next = &value
+		}
+	}
+	return next
+}
+
+func (s *Server) recordCacheHit(ctx context.Context) {
+	if err := s.store.IncrementCacheHit(ctx, "rest", utcDayStart(time.Now())); err != nil {
+		slog.Warn("record read cache hit failed", "error", mtcrypto.Scrub(err.Error()))
+	}
+}
+
+func utcDayStart(at time.Time) int64 {
+	utc := at.UTC()
+	return time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC).Unix()
 }
 
 func buildAccount(credential model.Credential, snapshot *model.Snapshot) SummaryAccount {
 	account := SummaryAccount{
-		ID:             credential.ID,
-		Name:           credential.Name,
-		ProviderID:     credential.ProviderID,
-		CredentialKind: credential.CredentialKind,
-		Enabled:        credential.Enabled,
-		KeySuffix:      credential.KeySuffix(),
-		HealthStatus:   model.HealthStale,
-		Metrics:        []SummaryMetric{},
+		ID:                 credential.ID,
+		Name:               credential.Name,
+		ProviderID:         credential.ProviderID,
+		CredentialKind:     credential.CredentialKind,
+		Enabled:            credential.Enabled,
+		KeySuffix:          credential.KeySuffix(),
+		HealthStatus:       model.HealthStale,
+		Metadata:           redactedMetadata(credential.Metadata),
+		RefreshIntervalSec: credential.RefreshIntervalSec,
+		Metrics:            []SummaryMetric{},
 	}
 	if snapshot == nil {
 		return account
@@ -164,6 +204,39 @@ func (s *Server) uiSetting(ctx context.Context, key string, allowed []string, fa
 	return fallback
 }
 
+// currentSettings returns the effective web UI preferences, falling back to the
+// locked defaults when a value is absent or no longer valid.
+func (s *Server) currentSettings(ctx context.Context) SummarySettings {
+	return SummarySettings{
+		Theme:      s.uiSetting(ctx, transfer.SettingUITheme, transfer.ValidThemes, "default"),
+		Appearance: s.uiSetting(ctx, transfer.SettingUIAppearance, transfer.ValidAppearances, "system"),
+		Density:    s.uiSetting(ctx, transfer.SettingUIDensity, transfer.ValidDensities, "full"),
+	}
+}
+
+// redactedMetadataAllowlist is the read-path subset of the configuration backup
+// allowlist. accessKeyID is deliberately excluded from dashboard/read-token
+// responses and remains visible only on the admin credential DTO.
+var redactedMetadataAllowlist = []string{
+	"balanceWarningThreshold",
+	"baseURL",
+	"region",
+	"planType",
+	"usageKind",
+	"userID",
+	"websiteURL",
+}
+
+func redactedMetadata(metadata map[string]string) map[string]string {
+	redacted := make(map[string]string, len(redactedMetadataAllowlist))
+	for _, key := range redactedMetadataAllowlist {
+		if value, ok := metadata[key]; ok {
+			redacted[key] = value
+		}
+	}
+	return redacted
+}
+
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -181,7 +254,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if _, err := fmt.Fprint(w, "retry: 3000\n\n"); err != nil {
 		return
 	}
-	ready := scheduler.Event{Type: "ready", Data: map[string]any{"serverTime": time.Now().Unix()}}
+	now := time.Now()
+	ready := scheduler.Event{
+		Type: "ready",
+		Data: map[string]any{"serverTime": now.Unix()},
+		At:   now.Unix(),
+	}
 	if err := writeSSE(w, ready); err != nil {
 		return
 	}
