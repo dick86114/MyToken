@@ -681,6 +681,30 @@ private struct PopoverLiquidGlassSurface: View {
     }
 }
 
+/// `effectIsInteractive` 仅在 macOS 27 SDK 中声明，CI 仍使用 macOS 26 SDK，
+/// 编译期直接引用该成员会报错。这里通过 Objective-C 运行时按需访问：
+/// 运行在 macOS 27 时保留可交互玻璃效果，旧系统与旧 SDK 下自动跳过。
+@available(macOS 26.0, *)
+@MainActor
+private enum PopoverGlassEffectInteractivity {
+    private static var getterSelector: Selector { NSSelectorFromString("effectIsInteractive") }
+    private static var setterSelector: Selector { NSSelectorFromString("setEffectIsInteractive:") }
+
+    static func isInteractive(of view: NSGlassEffectView) -> Bool? {
+        guard view.responds(to: getterSelector) else { return nil }
+        return view.value(forKey: "effectIsInteractive") as? Bool
+    }
+
+    static func set(_ isInteractive: Bool, on view: NSGlassEffectView) {
+        guard view.responds(to: setterSelector) else { return }
+        view.setValue(isInteractive, forKey: "effectIsInteractive")
+    }
+
+    static func enable(on view: NSGlassEffectView) {
+        set(true, on: view)
+    }
+}
+
 @available(macOS 26.0, *)
 private struct PopoverNativeClearGlassBackground: NSViewRepresentable {
     let tintColor: NSColor
@@ -690,9 +714,7 @@ private struct PopoverNativeClearGlassBackground: NSViewRepresentable {
         view.style = .clear
         view.tintColor = tintColor
         view.cornerRadius = PopoverVisualPolicy.cornerRadius(for: .outer)
-        if #available(macOS 27.0, *) {
-            view.effectIsInteractive = true
-        }
+        PopoverGlassEffectInteractivity.enable(on: view)
         return view
     }
 
@@ -700,9 +722,7 @@ private struct PopoverNativeClearGlassBackground: NSViewRepresentable {
         nsView.style = .clear
         nsView.tintColor = tintColor
         nsView.cornerRadius = PopoverVisualPolicy.cornerRadius(for: .outer)
-        if #available(macOS 27.0, *) {
-            nsView.effectIsInteractive = true
-        }
+        PopoverGlassEffectInteractivity.enable(on: nsView)
         nsView.applyClearStyleToPopoverFrame()
     }
 
@@ -743,12 +763,7 @@ private final class PopoverClearGlassHostView: NSGlassEffectView {
         for glassView in frameGlassViews {
             let key = ObjectIdentifier(glassView)
             if savedFrameStyles[key] == nil {
-                let interactive: Bool?
-                if #available(macOS 27.0, *) {
-                    interactive = glassView.effectIsInteractive
-                } else {
-                    interactive = nil
-                }
+                let interactive = PopoverGlassEffectInteractivity.isInteractive(of: glassView)
                 savedFrameStyles[key] = SavedFrameGlassState(
                     view: glassView,
                     style: glassView.style,
@@ -760,9 +775,7 @@ private final class PopoverClearGlassHostView: NSGlassEffectView {
                 glassView.style = .clear
             }
             glassView.tintColor = tintColor
-            if #available(macOS 27.0, *) {
-                glassView.effectIsInteractive = true
-            }
+            PopoverGlassEffectInteractivity.enable(on: glassView)
         }
         // 外框已有 NSGlassEffectView 时隐藏宿主视图，避免弹窗内容与外框叠加两次系统模糊。
         isHidden = !frameGlassViews.isEmpty
@@ -772,8 +785,8 @@ private final class PopoverClearGlassHostView: NSGlassEffectView {
         for entry in savedFrameStyles.values {
             entry.view.style = entry.style
             entry.view.tintColor = entry.tintColor
-            if #available(macOS 27.0, *), let isInteractive = entry.isInteractive {
-                entry.view.effectIsInteractive = isInteractive
+            if let isInteractive = entry.isInteractive {
+                PopoverGlassEffectInteractivity.set(isInteractive, on: entry.view)
             }
         }
         savedFrameStyles.removeAll()
