@@ -13,6 +13,8 @@ import type {
   SummaryResponse,
   TrendQuery,
   TrendsResponse,
+  TransferPullPreview,
+  TransferPullResult,
 } from './types'
 import { ApiError } from './errors'
 import {
@@ -24,6 +26,8 @@ import {
   normalizeSession,
   normalizeSettings,
   normalizeSummary,
+  normalizeTransferPullPreview,
+  normalizeTransferPullResult,
   normalizeTrends,
 } from './normalize'
 import {
@@ -40,6 +44,8 @@ import {
   mockTokens,
   mockCreateToken,
   mockRevokeToken,
+  mockTransferPullConfirm,
+  mockTransferPullPreview,
   mockTrends,
   mockTrendsCsv,
 } from './mock'
@@ -302,6 +308,29 @@ export const api = {
       throw error
     }
     return { blob: await response.blob(), filename: downloadFilename(response, mode) }
+  },
+
+  /**
+   * Phase 1 of the LAN transfer: connects to the Mac, returns the six-digit
+   * confirmation code and the pending import summary without writing.
+   */
+  async transferPullPreview(uri: string): Promise<TransferPullPreview> {
+    if (MOCK_MODE) return mockTransferPullPreview(uri)
+    const raw = await requestJson<unknown>('/api/v1/transfer/pull', {
+      method: 'POST',
+      body: { uri },
+    })
+    return normalizeTransferPullPreview(raw)
+  },
+
+  /** Phase 2: confirms the code and imports the held package. */
+  async transferPullConfirm(uri: string, confirmCode: string): Promise<TransferPullResult> {
+    if (MOCK_MODE) return mockTransferPullConfirm(uri, confirmCode)
+    const raw = await requestJson<unknown>('/api/v1/transfer/pull', {
+      method: 'POST',
+      body: { uri, confirmCode },
+    })
+    return normalizeTransferPullResult(raw)
   },
 
   async listTokens(): Promise<ApiToken[]> {

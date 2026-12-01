@@ -6,6 +6,8 @@ import {
   normalizeRefresh,
   normalizeSession,
   normalizeSummary,
+  normalizeTransferPullPreview,
+  normalizeTransferPullResult,
 } from './normalize'
 import { formatRelativeTime, toMillis } from '../utils/time'
 
@@ -202,6 +204,86 @@ describe('migration and auth normalization', () => {
     expect(normalizeSession({ authenticated: false, needsSetup: true })).toMatchObject({
       authenticated: false,
       setupRequired: true,
+    })
+  })
+})
+
+describe('LAN transfer pull responses', () => {
+  it('normalizes the preview and its credential actions', () => {
+    const preview = normalizeTransferPullPreview({
+      sessionId: '5E7B0A62-9C1F-4E3A-8D2B-1F6C4A9E7D30',
+      confirmCode: '482193',
+      expiresAt: '2026-12-01T10:05:00Z',
+      summary: {
+        total: 2,
+        importable: 1,
+        added: 1,
+        updated: 0,
+        conflicts: 0,
+        skipped: 1,
+        skippedWithoutSecret: 1,
+        credentials: [
+          {
+            credentialId: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+            name: 'DeepSeek 主号',
+            providerId: 'deepseek',
+            credentialKind: 'bearerAPIKey',
+            action: 'add',
+          },
+          {
+            credentialId: 'b1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+            name: '小米',
+            providerId: 'xiaomi',
+            credentialKind: 'apiKey',
+            action: 'skip',
+            reason: 'no_secret',
+          },
+        ],
+      },
+    })
+    expect(preview.confirmCode).toBe('482193')
+    expect(preview.summary.skippedWithoutSecret).toBe(1)
+    expect(preview.summary.credentials[0]).toMatchObject({
+      providerId: 'deepseek',
+      action: 'add',
+    })
+    expect(preview.summary.credentials[1].reason).toBe('no_secret')
+  })
+
+  it('normalizes the confirmation result with snake_case fallbacks', () => {
+    expect(
+      normalizeTransferPullResult({
+        imported: 3,
+        added: 2,
+        updated: 1,
+        conflicts: 0,
+        skipped_without_secret: 1,
+      }),
+    ).toEqual({
+      imported: 3,
+      added: 2,
+      updated: 1,
+      conflicts: 0,
+      skipped: 0,
+      skippedWithoutSecret: 1,
+    })
+  })
+
+  it('falls back to safe defaults for an empty response', () => {
+    expect(normalizeTransferPullPreview(null)).toEqual({
+      sessionId: '',
+      confirmCode: '',
+      expiresAt: '',
+      summary: {
+        total: 0,
+        importable: 0,
+        added: 0,
+        updated: 0,
+        conflicts: 0,
+        skipped: 0,
+        skippedWithoutSecret: 0,
+        credentials: [],
+      },
     })
   })
 })
