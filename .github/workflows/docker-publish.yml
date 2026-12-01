@@ -2,6 +2,8 @@
 # 镜像名固定为 <DOCKERHUB_USERNAME>/mytoken，需要在仓库中配置两个 secrets：
 #   DOCKERHUB_USERNAME — Docker Hub 用户名
 #   DOCKERHUB_TOKEN    — Docker Hub Access Token（需要 Read & Write 权限）
+# 每个架构在对应平台的原生 runner 上构建并以 digest 推送，最后由 merge 任务
+# 合并成多架构 manifest list。
 name: 发布 Docker 镜像
 
 on:
@@ -25,12 +27,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: 构建并推送多架构镜像
+  prepare:
+    name: 计算版本与镜像标签
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      image: ${{ steps.meta.outputs.image }}
+      latest: ${{ steps.meta.outputs.latest }}
     steps:
-      - uses: actions/checkout@v4
-
       - name: 计算版本与镜像标签
         id: meta
         env:
@@ -60,20 +64,38 @@ jobs:
           fi
 
           image="${DOCKERHUB_USERNAME}/mytoken"
+          # 预发布版本（版本号含 -）只推版本 tag，不覆盖 latest。
+          latest=true
+          if [[ "${version}" == *-* ]]; then
+            latest=false
+          fi
+
           {
             echo "version=${version}"
             echo "image=${image}"
-            echo "tags<<EOF"
-            echo "${image}:${version}"
-            # 预发布版本（版本号含 -）只推版本 tag，不覆盖 latest。
-            if [[ "${version}" != *-* ]]; then
-              echo "${image}:latest"
-            fi
-            echo "EOF"
+            echo "latest=${latest}"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: 设置 QEMU（构建 arm64 镜像）
-        uses: docker/setup-qemu-action@v3
+  build:
+    name: 构建 ${{ matrix.arch }} 镜像
+    needs: prepare
+    strategy:
+      # 一个架构失败时不取消另一个，便于同时看到两边结果；merge 仍会因 needs 失败而不执行。
+      fail-fast: false
+      # 仓库为 public，两个架构都用 GitHub 托管的原生 runner（arm64 托管 runner 免费）。
+      # 如果仓库改为 private（无法使用 ubuntu-24.04-arm），可把 arm64 的 runner 改回
+      # ubuntu-latest，并在构建步骤前加回 docker/setup-qemu-action 用 QEMU 构建 arm64。
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
 
       - name: 设置 Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -85,15 +107,79 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: 构建并推送 linux/amd64、linux/arm64
+      - name: 构建并推送 ${{ matrix.platform }}
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: ./docker
           file: ./docker/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: ${{ matrix.platform }}
+          # 单架构按 digest 推送，不打 tag；最终的多架构 tag 由 merge 任务创建。
+          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
-            VERSION=${{ steps.meta.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            VERSION=${{ needs.prepare.outputs.version }}
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+      - name: 记录镜像 digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: echo "${DIGEST}" > "digest-${ARCH}.txt"
+
+      - name: 上传 digest
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digest-${{ matrix.arch }}.txt
+          retention-days: 1
+
+  merge:
+    name: 合并多架构 manifest
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: 下载各架构 digest
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - name: 设置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 创建多架构 manifest
+        env:
+          IMAGE: ${{ needs.prepare.outputs.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          LATEST: ${{ needs.prepare.outputs.latest }}
+        run: |
+          set -euo pipefail
+
+          amd64_digest="$(tr -d '[:space:]' < digests/digest-amd64.txt)"
+          arm64_digest="$(tr -d '[:space:]' < digests/digest-arm64.txt)"
+
+          for digest in "${amd64_digest}" "${arm64_digest}"; do
+            if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "非法 digest: ${digest}" >&2
+              exit 1
+            fi
+          done
+
+          args=(-t "${IMAGE}:${VERSION}")
+          if [ "${LATEST}" = "true" ]; then
+            args+=(-t "${IMAGE}:latest")
+          fi
+
+          docker buildx imagetools create \
+            "${args[@]}" \
+            "${IMAGE}@${amd64_digest}" \
+            "${IMAGE}@${arm64_digest}"

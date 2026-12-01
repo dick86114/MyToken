@@ -169,8 +169,11 @@ GitHub Actions 工作流 [`.github/workflows/docker-publish.yml`](../.github/wor
 | `v6.3.3`（正式版） | `6.3.3`、`latest` |
 | `v6.4.0-rc.1`（预发布） | `6.4.0-rc.1`（不更新 `latest`） |
 
-构建平台为 `linux/amd64` 与 `linux/arm64`（QEMU + Buildx），层缓存使用 GitHub
-Actions 缓存（`type=gha`）。
+构建平台为 `linux/amd64` 与 `linux/arm64`：两个架构分别在原生 runner
+（`ubuntu-latest` 构建 amd64、`ubuntu-24.04-arm` 构建 arm64）上并行构建并推送单架构
+镜像，再由独立的 merge 任务用 `docker buildx imagetools create` 合并成多架构
+manifest，因此不再使用 QEMU 模拟。层缓存使用 GitHub Actions 缓存（`type=gha`，
+按架构区分 scope）。
 
 首次发布前需要：
 
