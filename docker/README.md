@@ -185,8 +185,10 @@ distroless 没有 `wget`/`curl`，因此健康检查使用二进制自带的子�
   注册即可；
 - `internal/scheduler.Engine` 实现 `Start/Stop/TriggerRefresh/SnapshotUpdated`；
   `NoopScheduler` 仅保留给单元测试；
-- 未实现（按规范属于后续阶段）：历史趋势与 rollup、MCP、Prometheus、告警渠道、
-  `/embed`/`/share`/`/badge`、X25519 局域网迁移、API Token 管理 UI。
+- Phase 3 功能：历史趋势与 rollup、MCP Server 与 API Token 管理 UI、
+  Prometheus `/metrics`、九渠道告警引擎与告警管理页、匿名
+  `/embed`/`/share`/`/badge`、`mytoken-transfer://v1` 局域网拉取均已实现；
+  真实通知渠道与真实 Mac 迁移仍需在部署环境联调。
 
 ## 安全说明
 
