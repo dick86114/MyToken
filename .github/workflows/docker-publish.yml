@@ -1,0 +1,99 @@
+# 在版本标签或手动触发时，把 MyToken Docker 镜像发布到 Docker Hub。
+# 镜像名固定为 <DOCKERHUB_USERNAME>/mytoken，需要在仓库中配置两个 secrets：
+#   DOCKERHUB_USERNAME — Docker Hub 用户名
+#   DOCKERHUB_TOKEN    — Docker Hub Access Token（需要 Read & Write 权限）
+name: 发布 Docker 镜像
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布版本号（例如 6.3.3；带 - 的预发布版本不会更新 latest）'
+        required: true
+        type: string
+
+# 仅需读取仓库内容；Docker Hub 凭据由 secrets 注入，不使用 GITHUB_TOKEN 推送。
+permissions:
+  contents: read
+
+# 发布任务串行执行；已经开始的多架构构建不因新触发而取消。
+concurrency:
+  group: docker-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: 构建并推送多架构镜像
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 计算版本与镜像标签
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          # push tag 时为空；workflow_dispatch 时取手动输入的版本号。
+          VERSION_INPUT: ${{ github.event.inputs.version }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${DOCKERHUB_USERNAME}" ]; then
+            echo "缺少 DOCKERHUB_USERNAME secret，无法确定镜像名" >&2
+            exit 1
+          fi
+
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            version="${VERSION_INPUT#v}"
+          else
+            version="${REF_NAME#v}"
+          fi
+
+          # 只接受 X.Y.Z 或 X.Y.Z-预发布后缀，避免把任意输入拼进镜像 tag。
+          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "非法版本号: ${version}（期望 X.Y.Z 或 X.Y.Z-预发布后缀）" >&2
+            exit 1
+          fi
+
+          image="${DOCKERHUB_USERNAME}/mytoken"
+          {
+            echo "version=${version}"
+            echo "image=${image}"
+            echo "tags<<EOF"
+            echo "${image}:${version}"
+            # 预发布版本（版本号含 -）只推版本 tag，不覆盖 latest。
+            if [[ "${version}" != *-* ]]; then
+              echo "${image}:latest"
+            fi
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: 设置 QEMU（构建 arm64 镜像）
+        uses: docker/setup-qemu-action@v3
+
+      - name: 设置 Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: 构建并推送 linux/amd64、linux/arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: ./docker
+          file: ./docker/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

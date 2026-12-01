@@ -148,6 +148,45 @@ distroless 没有 `wget`/`curl`，因此健康检查使用二进制自带的子�
 `docker-compose.yml` 已将 `HEALTHCHECK` 指向该命令（30s 间隔、5s 超时、3 次
 重试、10s start period）。
 
+## 发布镜像
+
+GitHub Actions 工作流 [`.github/workflows/docker-publish.yml`](../.github/workflows/docker-publish.yml)
+负责把多架构镜像发布到 Docker Hub，镜像名为 `<DOCKERHUB_USERNAME>/mytoken`。
+
+触发方式：
+
+- **版本标签**：推送形如 `v6.3.3` 的 tag（匹配 `v*`）时自动构建；
+- **手动发布**：在 GitHub Actions 中运行「发布 Docker 镜像」，填写 `version`
+  （例如 `6.3.3`，可带 `v` 前缀）。手动触发时请在「Use workflow from」选择
+  与版本对应的 tag 或分支，构建内容以所选 ref 为准。
+
+标签规则：
+
+| 版本 | 推送的镜像标签 |
+| --- | --- |
+| `v6.3.3`（正式版） | `6.3.3`、`latest` |
+| `v6.4.0-rc.1`（预发布） | `6.4.0-rc.1`（不更新 `latest`） |
+
+构建平台为 `linux/amd64` 与 `linux/arm64`（QEMU + Buildx），层缓存使用 GitHub
+Actions 缓存（`type=gha`）。
+
+首次发布前需要：
+
+1. 在 Docker Hub 创建 `mytoken` 仓库（仓库尚未声明开源许可证，建议设为 private，
+   至少不要公开再分发）；
+2. 在 GitHub 仓库的 Settings → Secrets and variables → Actions 中添加：
+   - `DOCKERHUB_USERNAME`：Docker Hub 用户名；
+   - `DOCKERHUB_TOKEN`：Docker Hub Access Token，权限需包含 **Read & Write**。
+
+发布完成后可直接拉取：
+
+```bash
+docker pull <DOCKERHUB_USERNAME>/mytoken:latest
+```
+
+> 由其他 workflow 使用 `GITHUB_TOKEN` 创建的 tag（例如现有 macOS 发布流程）不会
+> 再次触发本工作流；遇到这种情况请用 `workflow_dispatch` 手动发布。
+
 ## 已实现（后端）
 
 - 配置加载、主密钥环境变量/文件回退与 `0600` 自动生成；
@@ -201,7 +240,8 @@ distroless 没有 `wget`/`curl`，因此健康检查使用二进制自带的子�
   前方放置 Nginx/Caddy/Cloudflare Tunnel 并启用 HTTPS。
 - `MYTOKEN_ALLOW_PRIVATE_UPSTREAM=false` 时 Adapter 必须拒绝私网与
   `169.254.0.0/16` 元数据地址；Compose 模板为 NAS 互访默认开启，云主机请关闭。
-- 未声明开源许可证前，请不要公开推送镜像或源码。
+- 仓库尚未声明开源许可证；Docker Hub 仓库由维护者创建并控制可见性（建议设为
+  private），未经维护者许可请勿公开再分发镜像或源码。
 
 ## 常见问题
 
