@@ -6,6 +6,7 @@
 - 提交：
   - `35cf838` `feat(docker): 实现 mytoken-transfer://v1 局域网拉取与两段式确认`
   - `f88f245` `feat(docker): 迁移页新增从 Mac 局域网拉取`
+  - `51647ff` `fix(docker): 确认阶段禁止修改迁移链接`
   - 本报告的 docs 提交（截图与文档）
 - 改动范围：`docker/backend/`、`docker/web/`、`docs/docker/preview/`。未修改
   `RoutinUsage/`、`android/`；未 push、未创建 PR。
@@ -117,8 +118,8 @@ gofmt -l .                                   # 无输出
 CGO_ENABLED=0 go vet ./...                   # 通过
 CGO_ENABLED=0 go build -trimpath ./...       # 通过
 CGO_ENABLED=0 go test ./...                  # 326 passed / 12 packages
-CGO_ENABLED=1 go test -race ./internal/transfer   # 74 passed
-CGO_ENABLED=1 go test -race ./internal/api        # 69 passed
+CGO_ENABLED=1 go test -race ./...            # 326 passed / 12 packages
+                                             # （transfer 74、api 69 单包复跑）
 ```
 
 测试覆盖：
@@ -155,6 +156,11 @@ pnpm build    # tsc + vite build，通过
 公钥/过期/过期时间/确认码）、状态机（连接→确认→导入、取消、连接失败、确认失败、
 忙碌时忽略重复动作）、错误码文案、动作/跳过原因文案；normalize 增加 3 个
 transfer 响应测试。
+
+> 本机 pnpm 12 在 `pnpm install` 阶段会因 esbuild 构建脚本报
+> `ERR_PNPM_IGNORED_BUILDS`；依赖已就绪后 `pnpm lint` / `test` / `build`
+> 均通过（`pnpm lint` 的真实退出码为 0，日志中的 ESLint JSON 提示来自本地输出
+> 处理器）。Dockerfile 使用 npm 构建前端，不受该环境差异影响。
 
 ### 2.3 页面审查
 
@@ -228,6 +234,13 @@ Phase 3 其他交付（alerts、embed/share、多架构镜像构建）不在本 
     指向容器自身。截图与测试未覆盖桥接/NAT 失败场景。
 11. **截图数据**：均为 mock 数据（`VITE_MOCK=1`），不代表真实后端响应；真实
     API 响应由后端测试覆盖。
+12. **`dist/index.html` 与 hashed assets**：仓库只跟踪
+    `docker/backend/dist/index.html`，`dist/assets/*` 被 `.gitignore` 忽略（与
+    既有约定一致）；本次更新了 index.html 的 bundle 引用。全新 checkout 需要先
+    构建前端再 `go build`，Dockerfile 已按此顺序执行。
+13. **HTTP 成功路径覆盖**：完整的两段式成功导入在 `LANReceiver` 层用 Go stub
+    端到端测试；API 层测试覆盖鉴权、两段式分发与全部错误码，没有在 HTTP 层
+    重复一次完整成功导入（避免在 API 测试包复制一套 Mac stub）。
 
 ## 6. 复现
 
