@@ -159,3 +159,32 @@ func TestLoadRejectsInvalidEnvironment(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadMetricsFlags(t *testing.T) {
+	base := map[string]string{
+		"MYTOKEN_DATA_DIR":   t.TempDir(),
+		"MYTOKEN_MASTER_KEY": testKeyHex(),
+	}
+	cfg, err := LoadFrom(envMap(base))
+	if err != nil {
+		t.Fatalf("LoadFrom defaults: %v", err)
+	}
+	if cfg.MetricsEnabled || cfg.MetricsPublic {
+		t.Fatalf("metrics must default to off: %+v", cfg)
+	}
+
+	base["MYTOKEN_METRICS_ENABLED"] = "true"
+	base["MYTOKEN_METRICS_PUBLIC"] = "1"
+	cfg, err = LoadFrom(envMap(base))
+	if err != nil {
+		t.Fatalf("LoadFrom flags: %v", err)
+	}
+	if !cfg.MetricsEnabled || !cfg.MetricsPublic {
+		t.Fatalf("metrics flags = enabled:%v public:%v", cfg.MetricsEnabled, cfg.MetricsPublic)
+	}
+
+	base["MYTOKEN_METRICS_ENABLED"] = "sometimes"
+	if _, err := LoadFrom(envMap(base)); err == nil {
+		t.Fatal("expected an error for an invalid metrics flag")
+	}
+}

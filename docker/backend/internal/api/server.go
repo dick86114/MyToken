@@ -2,7 +2,9 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -30,20 +32,41 @@ type Deps struct {
 	Analytics *analytics.Service
 	Static    http.Handler
 	StartedAt time.Time
+	// Now is injectable for deterministic tests; production defaults to time.Now.
+	Now func() time.Time
+	// MetricsEnabled exposes GET /metrics; MetricsPublic drops its auth check
+	// for trusted internal networks. Both default to false.
+	MetricsEnabled bool
+	MetricsPublic  bool
 }
 
 // Server holds the dependency set and route handlers.
 type Server struct {
-	store     *storage.Store
-	cipher    *mtcrypto.Cipher
-	auth      *Auth
-	registry  *model.Registry
-	scheduler scheduler.Scheduler
-	hub       *scheduler.Hub
-	transfer  *transfer.Service
-	analytics *analytics.Service
-	static    http.Handler
-	startedAt time.Time
+	store          *storage.Store
+	cipher         *mtcrypto.Cipher
+	auth           *Auth
+	registry       *model.Registry
+	scheduler      scheduler.Scheduler
+	hub            *scheduler.Hub
+	transfer       *transfer.Service
+	analytics      *analytics.Service
+	static         http.Handler
+	startedAt      time.Time
+	now            func() time.Time
+	metricsEnabled bool
+	metricsPublic  bool
+	mcpSessions    *mcpSessionStore
+}
+
+type principalContextKey struct{}
+
+func withTokenPrincipal(ctx context.Context, principal *TokenPrincipal) context.Context {
+	return context.WithValue(ctx, principalContextKey{}, principal)
+}
+
+func tokenPrincipalFrom(ctx context.Context) *TokenPrincipal {
+	principal, _ := ctx.Value(principalContextKey{}).(*TokenPrincipal)
+	return principal
 }
 
 // New validates and stores dependencies.
@@ -69,6 +92,9 @@ func New(deps Deps) (*Server, error) {
 	if deps.StartedAt.IsZero() {
 		deps.StartedAt = time.Now()
 	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
 	if deps.Analytics == nil {
 		service, err := analytics.New(analytics.Options{Store: deps.Store})
 		if err != nil {
@@ -77,16 +103,20 @@ func New(deps Deps) (*Server, error) {
 		deps.Analytics = service
 	}
 	return &Server{
-		store:     deps.Store,
-		cipher:    deps.Cipher,
-		auth:      deps.Auth,
-		registry:  deps.Registry,
-		scheduler: deps.Scheduler,
-		hub:       deps.Hub,
-		transfer:  deps.Transfer,
-		analytics: deps.Analytics,
-		static:    deps.Static,
-		startedAt: deps.StartedAt,
+		store:          deps.Store,
+		cipher:         deps.Cipher,
+		auth:           deps.Auth,
+		registry:       deps.Registry,
+		scheduler:      deps.Scheduler,
+		hub:            deps.Hub,
+		transfer:       deps.Transfer,
+		analytics:      deps.Analytics,
+		static:         deps.Static,
+		startedAt:      deps.StartedAt,
+		now:            deps.Now,
+		metricsEnabled: deps.MetricsEnabled,
+		metricsPublic:  deps.MetricsPublic,
+		mcpSessions:    newMCPSessionStore(),
 	}, nil
 }
 
@@ -96,6 +126,14 @@ func (s *Server) Router() http.Handler {
 	router.Use(middleware.Recoverer)
 
 	router.Get("/healthz", s.handleHealthz)
+	router.Get("/metrics", s.handleMetrics)
+
+	router.Group(func(router chi.Router) {
+		router.Use(s.requireMCPToken)
+		router.Post("/mcp", s.handleMCPPost)
+		router.Get("/mcp", s.handleMCPGet)
+		router.Delete("/mcp", s.handleMCPDelete)
+	})
 
 	router.Route("/api/auth", func(router chi.Router) {
 		router.Get("/session", s.handleSession)
@@ -106,7 +144,7 @@ func (s *Server) Router() http.Handler {
 
 	router.Route("/api/v1", func(router chi.Router) {
 		router.Group(func(router chi.Router) {
-			router.Use(s.requireRead)
+			router.Use(s.requireScope(ScopeRead))
 			router.Get("/summary", s.handleSummary)
 			router.Get("/accounts", s.handleAccounts)
 			router.Get("/accounts/{id}", s.handleAccount)
@@ -115,7 +153,7 @@ func (s *Server) Router() http.Handler {
 			router.Get("/events", s.handleEvents)
 		})
 		router.Group(func(router chi.Router) {
-			router.Use(s.requireRefresh)
+			router.Use(s.requireScope(ScopeRefresh))
 			router.Post("/refresh", s.handleRefresh)
 		})
 		router.Group(func(router chi.Router) {
@@ -130,6 +168,9 @@ func (s *Server) Router() http.Handler {
 			router.Put("/settings", s.handleUpdateSettings)
 			router.Post("/backup/import", s.handleBackupImport)
 			router.Get("/backup/export", s.handleBackupExport)
+			router.Get("/tokens", s.handleListTokens)
+			router.Post("/tokens", s.handleCreateToken)
+			router.Delete("/tokens/{id}", s.handleRevokeToken)
 		})
 	})
 
@@ -150,38 +191,37 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) requireRead(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.auth.SessionFromRequest(r) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		token := bearerToken(r)
-		if token == "" && r.URL.Path == "/api/v1/events" {
-			// EventSource cannot set headers; the SSE endpoint accepts ?token=.
-			token = r.URL.Query().Get("token")
-		}
-		if token != "" && s.auth.ValidateAPIToken(r.Context(), token, "read") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login or read token required")
-	})
-}
-
-func (s *Server) requireRefresh(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.auth.SessionFromRequest(r) {
-			next.ServeHTTP(w, r)
-			return
-		}
-		token := bearerToken(r)
-		if token != "" && s.auth.ValidateAPIToken(r.Context(), token, "refresh") {
-			next.ServeHTTP(w, r)
-			return
-		}
-		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login or refresh token required")
-	})
+// requireScope accepts the admin session or an mt_ token that carries scope.
+// Missing/invalid tokens are 401; a valid token without the scope is 403.
+func (s *Server) requireScope(scope string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if s.auth.SessionFromRequest(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			token := bearerToken(r)
+			if token == "" && r.URL.Path == "/api/v1/events" {
+				// EventSource cannot set headers; the SSE endpoint accepts ?token=.
+				token = r.URL.Query().Get("token")
+			}
+			if token == "" {
+				writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login or bearer token required")
+				return
+			}
+			principal, err := s.auth.AuthenticateToken(r.Context(), token)
+			if err != nil {
+				slog.Warn("api token rejected", "error", mtcrypto.Scrub(err.Error()))
+				writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
+				return
+			}
+			if !principal.HasScope(scope) {
+				writeAPIError(w, http.StatusForbidden, "insufficient_scope", scope+" scope required")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(withTokenPrincipal(r.Context(), principal)))
+		})
+	}
 }
 
 func bearerToken(r *http.Request) string {

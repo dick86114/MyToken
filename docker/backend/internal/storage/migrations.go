@@ -148,6 +148,12 @@ var schemaStatements = []string{
 	)`,
 }
 
+// migrationV2Statements upgrades a Phase 1 database in place. The v1 DDL stays
+// frozen so an existing /data/mytoken.db keeps its rows.
+var migrationV2Statements = []string{
+	`ALTER TABLE api_tokens ADD COLUMN allowed_credential_ids_json TEXT NOT NULL DEFAULT '[]'`,
+}
+
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -165,16 +171,31 @@ func (s *Store) migrate(ctx context.Context) error {
 		return nil
 	}
 	return s.WithTx(ctx, func(tx *Tx) error {
-		for _, statement := range schemaStatements {
-			if _, err := tx.ExecContext(ctx, statement); err != nil {
-				return fmt.Errorf("apply schema: %w", err)
+		if current < 1 {
+			for _, statement := range schemaStatements {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("apply schema: %w", err)
+				}
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+				1, "phase1_initial", time.Now().Unix(),
+			); err != nil {
+				return fmt.Errorf("record schema version 1: %w", err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
-			SchemaVersion, "phase1_initial", time.Now().Unix(),
-		); err != nil {
-			return fmt.Errorf("record schema version: %w", err)
+		if current < 2 {
+			for _, statement := range migrationV2Statements {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("apply schema v2: %w", err)
+				}
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+				2, "phase2_tokens_scopes", time.Now().Unix(),
+			); err != nil {
+				return fmt.Errorf("record schema version 2: %w", err)
+			}
 		}
 		return nil
 	})

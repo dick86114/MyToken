@@ -350,7 +350,7 @@ func TestTrendsAcceptsReadTokenButNotRefreshToken(t *testing.T) {
 	if recorder := requestWithToken(readToken); recorder.Code != http.StatusOK {
 		t.Fatalf("read token status = %d, body = %s", recorder.Code, recorder.Body.String())
 	}
-	if recorder := requestWithToken(refreshToken); recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("refresh token status = %d, want 401", recorder.Code)
+	if recorder := requestWithToken(refreshToken); recorder.Code != http.StatusForbidden {
+		t.Fatalf("refresh token status = %d, want 403", recorder.Code)
 	}
 }

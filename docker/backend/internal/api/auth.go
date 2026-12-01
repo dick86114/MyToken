@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -57,6 +56,109 @@ type Auth struct {
 	loaded            bool
 	failures          int
 	lockedUntil       time.Time
+
+	tokenUseMu sync.Mutex
+	tokenUse   map[string]int64
+}
+
+const tokenUseTouchInterval = 60 // seconds per token between last_used_at writes
+
+// ErrInvalidAPIToken is returned for unknown, revoked or expired bearer tokens.
+var ErrInvalidAPIToken = errors.New("api token is invalid")
+
+// TokenPrincipal is the authenticated identity behind an mt_ bearer token.
+type TokenPrincipal struct {
+	ID                   string
+	Name                 string
+	Scopes               []string
+	AllowedCredentialIDs []string
+}
+
+// HasScope reports whether the token carries scope.
+func (p *TokenPrincipal) HasScope(scope string) bool {
+	if p == nil {
+		return false
+	}
+	for _, granted := range p.Scopes {
+		if granted == scope {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsCredential reports whether the token may read or refresh credentialID.
+// An empty allowlist grants every credential.
+func (p *TokenPrincipal) AllowsCredential(credentialID string) bool {
+	if p == nil || len(p.AllowedCredentialIDs) == 0 {
+		return true
+	}
+	for _, allowed := range p.AllowedCredentialIDs {
+		if allowed == credentialID {
+			return true
+		}
+	}
+	return false
+}
+
+// Restricted reports whether the token is scoped to a credential subset.
+func (p *TokenPrincipal) Restricted() bool {
+	return p != nil && len(p.AllowedCredentialIDs) > 0
+}
+
+// AuthenticateToken resolves a raw mt_ token to its principal. Unknown,
+// revoked and expired tokens all return ErrInvalidAPIToken. last_used_at is
+// updated at most once per minute per token so high-frequency read loops do not
+// serialize on SQLite writes.
+func (a *Auth) AuthenticateToken(ctx context.Context, raw string) (*TokenPrincipal, error) {
+	if !strings.HasPrefix(raw, "mt_") {
+		return nil, ErrInvalidAPIToken
+	}
+	hash := mtcrypto.TokenHash(raw)
+	token, err := a.store.GetAPITokenByHash(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if token == nil || token.Revoked {
+		return nil, ErrInvalidAPIToken
+	}
+	now := a.now()
+	if token.ExpiresAt != nil && *token.ExpiresAt <= now.Unix() {
+		return nil, ErrInvalidAPIToken
+	}
+	a.markTokenUsed(token.ID, hash, now)
+	return &TokenPrincipal{
+		ID:                   token.ID,
+		Name:                 token.Name,
+		Scopes:               token.Scopes,
+		AllowedCredentialIDs: token.AllowedCredentialIDs,
+	}, nil
+}
+
+func (a *Auth) markTokenUsed(tokenID, hash string, now time.Time) {
+	nowUnix := now.Unix()
+	a.tokenUseMu.Lock()
+	if a.tokenUse == nil {
+		a.tokenUse = make(map[string]int64)
+	}
+	last, seen := a.tokenUse[tokenID]
+	if seen && nowUnix-last < tokenUseTouchInterval {
+		a.tokenUseMu.Unlock()
+		return
+	}
+	a.tokenUse[tokenID] = nowUnix
+	if len(a.tokenUse) > 4096 {
+		for id, at := range a.tokenUse {
+			if nowUnix-at > 600 {
+				delete(a.tokenUse, id)
+			}
+		}
+	}
+	a.tokenUseMu.Unlock()
+	if err := a.store.TouchAPITokenLastUsed(context.Background(), hash, nowUnix); err != nil {
+		// A missed last-used update must never fail authentication.
+		return
+	}
 }
 
 // AuthOption customizes Auth for tests.
@@ -296,45 +398,4 @@ func clearSessionCookie(w http.ResponseWriter) {
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0),
 	})
-}
-
-// ValidateAPIToken checks an mt_ token hash, revocation, expiry and scope.
-func (a *Auth) ValidateAPIToken(ctx context.Context, raw, requiredScope string) bool {
-	if !strings.HasPrefix(raw, "mt_") {
-		return false
-	}
-	hash := mtcrypto.TokenHash(raw)
-	var scopesJSON string
-	var revoked int
-	var expires sql.NullInt64
-	err := a.store.DB().QueryRowContext(ctx,
-		`SELECT scopes_json, is_revoked, expires_at FROM api_tokens WHERE token_hash = ?`, hash,
-	).Scan(&scopesJSON, &revoked, &expires)
-	if err != nil {
-		return false
-	}
-	if revoked != 0 {
-		return false
-	}
-	now := a.now().Unix()
-	if expires.Valid && expires.Int64 <= now {
-		return false
-	}
-	var scopes []string
-	if err := json.Unmarshal([]byte(scopesJSON), &scopes); err != nil {
-		return false
-	}
-	allowed := false
-	for _, scope := range scopes {
-		if scope == requiredScope {
-			allowed = true
-			break
-		}
-	}
-	if !allowed {
-		return false
-	}
-	_, _ = a.store.DB().ExecContext(ctx,
-		`UPDATE api_tokens SET last_used_at = ? WHERE token_hash = ?`, now, hash)
-	return true
 }

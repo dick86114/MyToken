@@ -95,12 +95,17 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 	accountID := trendQueryValue(r, "account_id", "accountId")
 	metricID := trendQueryValue(r, "metric_id", "metricId")
 	compare := trendFlag(r.URL.Query().Get("compare"))
-	now := time.Now()
+	now := s.now()
+	principal := tokenPrincipalFrom(r.Context())
+	if accountID != "" && !principal.AllowsCredential(accountID) {
+		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
+		return
+	}
 
 	response := newTrendsResponse(window, from, to)
 
 	if accountID == "" {
-		rows, err := s.buildTrendCompareRows(r.Context(), now)
+		rows, err := s.buildTrendCompareRows(r.Context(), now, principal)
 		if err != nil {
 			slog.Error("build trend comparison failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not build trend comparison")
@@ -122,7 +127,7 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 
 	if metric == nil {
 		if compare {
-			rows, err := s.buildTrendCompareRows(r.Context(), now)
+			rows, err := s.buildTrendCompareRows(r.Context(), now, principal)
 			if err != nil {
 				slog.Error("build trend comparison failed", "error", mtcrypto.Scrub(err.Error()))
 			} else {
@@ -173,7 +178,7 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if compare {
-		rows, err := s.buildTrendCompareRows(r.Context(), now)
+		rows, err := s.buildTrendCompareRows(r.Context(), now, principal)
 		if err != nil {
 			slog.Error("build trend comparison failed", "error", mtcrypto.Scrub(err.Error()))
 		} else {
@@ -317,7 +322,7 @@ func (s *Server) fillTrendUptime(ctx context.Context, response *TrendsResponse, 
 	}
 }
 
-func (s *Server) buildTrendCompareRows(ctx context.Context, now time.Time) ([]TrendCompareRow, error) {
+func (s *Server) buildTrendCompareRows(ctx context.Context, now time.Time, principal *TokenPrincipal) ([]TrendCompareRow, error) {
 	credentials, err := s.store.ListCredentials(ctx)
 	if err != nil {
 		return nil, err
@@ -333,6 +338,9 @@ func (s *Server) buildTrendCompareRows(ctx context.Context, now time.Time) ([]Tr
 
 	rows := make([]TrendCompareRow, 0, len(credentials))
 	for _, credential := range credentials {
+		if !principal.AllowsCredential(credential.ID) {
+			continue
+		}
 		snapshot, ok := snapshots[credential.ID]
 		if !ok {
 			continue
@@ -383,6 +391,10 @@ func (s *Server) handleTrendsExportCSV(w http.ResponseWriter, r *http.Request) {
 	accountID := trendQueryValue(r, "account_id", "accountId")
 	if accountID == "" {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "account_id is required")
+		return
+	}
+	if !tokenPrincipalFrom(r.Context()).AllowsCredential(accountID) {
+		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
 		return
 	}
 	metricID := trendQueryValue(r, "metric_id", "metricId")

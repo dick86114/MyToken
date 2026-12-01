@@ -40,7 +40,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 	s.recordCacheHit(r.Context())
-	summary, err := s.buildSummary(r.Context())
+	summary, err := s.buildSummaryFor(r.Context(), tokenPrincipalFrom(r.Context()))
 	if err != nil {
 		slog.Error("build summary failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached summary")
@@ -51,7 +51,7 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 	s.recordCacheHit(r.Context())
-	summary, err := s.buildSummary(r.Context())
+	summary, err := s.buildSummaryFor(r.Context(), tokenPrincipalFrom(r.Context()))
 	if err != nil {
 		slog.Error("build accounts failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached accounts")
@@ -63,6 +63,10 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 	s.recordCacheHit(r.Context())
 	id := chi.URLParam(r, "id")
+	if principal := tokenPrincipalFrom(r.Context()); !principal.AllowsCredential(id) {
+		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
+		return
+	}
 	credential, err := s.store.GetCredential(r.Context(), id)
 	if errors.Is(err, model.ErrCredentialNotFound) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "account not found")
@@ -83,9 +87,24 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) buildSummary(ctx context.Context) (*SummaryResponse, error) {
+	return s.buildSummaryFor(ctx, nil)
+}
+
+// buildSummaryFor filters the dashboard to the token's credential allowlist.
+// A nil principal (admin session) sees every account.
+func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal) (*SummaryResponse, error) {
 	credentials, err := s.store.ListCredentials(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if principal != nil && principal.Restricted() {
+		filtered := credentials[:0]
+		for _, credential := range credentials {
+			if principal.AllowsCredential(credential.ID) {
+				filtered = append(filtered, credential)
+			}
+		}
+		credentials = filtered
 	}
 	snapshots, err := s.store.ListLatestSnapshots(ctx)
 	if err != nil {
@@ -122,7 +141,7 @@ func (s *Server) buildSummary(ctx context.Context) (*SummaryResponse, error) {
 		}
 	}
 	summary.KPIs.NextRefreshAt = nextRefreshAt(credentials, snapshots)
-	if hits, upstreamCalls, err := s.store.CacheHitStats(ctx, utcDayStart(time.Now())); err != nil {
+	if hits, upstreamCalls, err := s.store.CacheHitStats(ctx, utcDayStart(s.now())); err != nil {
 		slog.Warn("read cache hit stats failed", "error", mtcrypto.Scrub(err.Error()))
 	} else if total := hits + upstreamCalls; total > 0 {
 		rate := float64(hits) / float64(total)
@@ -153,9 +172,7 @@ func nextRefreshAt(credentials []model.Credential, snapshots map[string]model.Sn
 }
 
 func (s *Server) recordCacheHit(ctx context.Context) {
-	if err := s.store.IncrementCacheHit(ctx, "rest", utcDayStart(time.Now())); err != nil {
-		slog.Warn("record read cache hit failed", "error", mtcrypto.Scrub(err.Error()))
-	}
+	s.recordCacheHitSource(ctx, "rest")
 }
 
 func utcDayStart(at time.Time) int64 {
@@ -243,6 +260,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "stream_unsupported", "streaming is not supported")
 		return
 	}
+	principal := tokenPrincipalFrom(r.Context())
 	events, cancel := s.scheduler.SnapshotUpdated()
 	defer cancel()
 
@@ -275,6 +293,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return
 			}
+			if !eventVisibleTo(principal, event) {
+				continue
+			}
 			if err := writeSSE(w, event); err != nil {
 				return
 			}
@@ -286,6 +307,26 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// eventVisibleTo hides account-scoped scheduler events from tokens whose
+// allowedCredentialIds do not include that account. Non-account events (ready,
+// heartbeat) stay visible; a full-refresh sync_status carries no account and is
+// hidden from restricted tokens.
+func eventVisibleTo(principal *TokenPrincipal, event scheduler.Event) bool {
+	if principal == nil || !principal.Restricted() {
+		return true
+	}
+	switch event.Type {
+	case "snapshot_updated", "sync_status", "alert_fired":
+		data, ok := event.Data.(map[string]any)
+		if !ok {
+			return false
+		}
+		credentialID, _ := data["credentialId"].(string)
+		return credentialID != "" && principal.AllowsCredential(credentialID)
+	}
+	return true
 }
 
 func writeSSE(w http.ResponseWriter, event scheduler.Event) error {

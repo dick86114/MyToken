@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "healthThresholds": {
+    "warningUsedPercent": 80,
+    "criticalUsedPercent": 95
+  },
+  "providers": [
+    { "providerId": "routin", "credentialKinds": ["bearerAPIKey"], "capabilities": { "fiveHour": true, "weekly": true, "balance": false, "remainingQuota": true, "resetTime": true } },
+    { "providerId": "deepseek", "credentialKinds": ["apiKey"], "capabilities": { "fiveHour": false, "weekly": false, "balance": true, "remainingQuota": false, "resetTime": false } },
+    { "providerId": "glm", "credentialKinds": ["apiKey"], "capabilities": { "fiveHour": true, "weekly": true, "balance": false, "remainingQuota": true, "resetTime": true } },
+    {
+      "providerId": "volcengine",
+      "credentialKinds": ["accessKeyPair"],
+      "variants": [
+        { "variantId": "agentPlan", "displayName": "Personal Agent Plan", "capabilities": { "fiveHour": true, "weekly": true, "balance": false, "remainingQuota": true, "resetTime": true } },
+        { "variantId": "codingPlan", "displayName": "Coding Plan", "capabilities": { "fiveHour": true, "weekly": true, "balance": false, "remainingQuota": true, "resetTime": true } }
+      ],
+      "capabilities": { "fiveHour": true, "weekly": true, "balance": false, "remainingQuota": true, "resetTime": true }
+    },
+    { "providerId": "newAPI", "credentialKinds": ["bearerAPIKey"], "capabilities": { "fiveHour": false, "weekly": false, "balance": true, "remainingQuota": true, "resetTime": false } },
+    { "providerId": "commandCode", "credentialKinds": ["bearerAPIKey"], "capabilities": { "fiveHour": true, "weekly": true, "balance": true, "remainingQuota": true, "resetTime": true } },
+    { "providerId": "xiaomi", "credentialKinds": ["bearerAPIKey"], "variants": [
+        { "variantId": "api", "displayName": "API 按量", "capabilities": { "fiveHour": false, "weekly": false, "balance": true, "remainingQuota": true, "resetTime": false } },
+        { "variantId": "plan", "displayName": "Token Plan", "capabilities": { "fiveHour": true, "weekly": false, "balance": false, "remainingQuota": true, "resetTime": true } }
+    ], "capabilities": { "fiveHour": true, "weekly": false, "balance": true, "remainingQuota": true, "resetTime": true } },
+    { "providerId": "opencode", "credentialKinds": ["bearerAPIKey"], "capabilities": { "fiveHour": true, "weekly": true, "balance": false, "remainingQuota": true, "resetTime": true } }
+  ]
+}

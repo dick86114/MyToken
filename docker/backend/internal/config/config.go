@@ -37,6 +37,8 @@ type Config struct {
 	RefreshCooldown      time.Duration
 	SyncWorkers          int
 	AllowPrivateUpstream bool
+	MetricsEnabled       bool
+	MetricsPublic        bool
 }
 
 // MasterKeyGenerated reports whether the key was created on this startup. The
@@ -77,12 +79,17 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		return nil, fmt.Errorf("MYTOKEN_REFRESH_COOLDOWN_SEC must be between 0 and 86400")
 	}
 
-	allowPrivate := false
-	if raw := strings.TrimSpace(getenv("MYTOKEN_ALLOW_PRIVATE_UPSTREAM")); raw != "" {
-		allowPrivate, err = strconv.ParseBool(raw)
-		if err != nil {
-			return nil, fmt.Errorf("MYTOKEN_ALLOW_PRIVATE_UPSTREAM must be a boolean")
-		}
+	allowPrivate, err := boolEnv(getenv, "MYTOKEN_ALLOW_PRIVATE_UPSTREAM", false)
+	if err != nil {
+		return nil, err
+	}
+	metricsEnabled, err := boolEnv(getenv, "MYTOKEN_METRICS_ENABLED", false)
+	if err != nil {
+		return nil, err
+	}
+	metricsPublic, err := boolEnv(getenv, "MYTOKEN_METRICS_PUBLIC", false)
+	if err != nil {
+		return nil, err
 	}
 
 	key, source, keyPath, err := resolveMasterKey(dataDir, strings.TrimSpace(getenv("MYTOKEN_MASTER_KEY")))
@@ -100,7 +107,21 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		RefreshCooldown:      time.Duration(cooldownSec) * time.Second,
 		SyncWorkers:          workers,
 		AllowPrivateUpstream: allowPrivate,
+		MetricsEnabled:       metricsEnabled,
+		MetricsPublic:        metricsPublic,
 	}, nil
+}
+
+func boolEnv(getenv func(string) string, key string, fallback bool) (bool, error) {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		return false, fmt.Errorf("%s must be a boolean", key)
+	}
+	return value, nil
 }
 
 func intEnv(getenv func(string) string, key string, fallback int) (int, error) {

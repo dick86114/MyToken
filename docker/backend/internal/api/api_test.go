@@ -46,6 +46,16 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvWithOptions(t, false, false)
+}
+
+func newTestEnvWithMetrics(t *testing.T, metricsEnabled, metricsPublic bool) *testEnv {
+	t.Helper()
+	return newTestEnvWithOptions(t, metricsEnabled, metricsPublic)
+}
+
+func newTestEnvWithOptions(t *testing.T, metricsEnabled, metricsPublic bool) *testEnv {
+	t.Helper()
 	ctx := context.Background()
 	store, err := storage.Open(ctx, filepath.Join(t.TempDir(), "api-test.db"))
 	if err != nil {
@@ -84,7 +94,10 @@ func newTestEnv(t *testing.T) *testEnv {
 		Static: web.New(fstest.MapFS{
 			"index.html": &fstest.MapFile{Data: []byte("<html>my-token-app</html>")},
 		}),
-		StartedAt: env.now,
+		StartedAt:      env.now,
+		Now:            func() time.Time { return env.now },
+		MetricsEnabled: metricsEnabled,
+		MetricsPublic:  metricsPublic,
 	})
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
@@ -560,7 +573,8 @@ func TestAPITokenScopes(t *testing.T) {
 	request.Header.Set("Authorization", "Bearer "+rawToken)
 	recorder = httptest.NewRecorder()
 	env.handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusUnauthorized {
+	// A valid token without the refresh scope is authenticated but forbidden.
+	if recorder.Code != http.StatusForbidden {
 		t.Fatalf("read token refresh = %d", recorder.Code)
 	}
 }

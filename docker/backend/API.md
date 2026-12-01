@@ -1,4 +1,4 @@
-# MyToken Docker Backend · REST API (Phase 1)
+# MyToken Docker Backend · REST API, MCP & Metrics (Phase 2)
 
 Base URL: `http://<host>:8080`. All request and response bodies are JSON
 (`application/json; charset=utf-8`) unless stated otherwise. Timestamps are Unix
@@ -6,8 +6,9 @@ seconds. Secrets are never returned in plaintext; only `keySuffix` and
 `maskedSecret` are exposed.
 
 This document is the contract implemented by `docker/backend`. It covers the
-Phase 1 surface plus the Phase 2 trends API; MCP, Prometheus, alerts, shares and
-LAN transfer are later phases and are not served yet.
+Phase 1 surface plus Phase 2 trends, API tokens/scopes, Prometheus `/metrics` and
+the MCP server at `/mcp`. Alerts history, shares and LAN transfer remain later
+phases.
 
 ## Authentication
 
@@ -17,14 +18,26 @@ Two mechanisms exist:
    `POST /api/auth/login`. Cookie name `mytoken_session`, `HttpOnly`,
    `SameSite=Lax`, path `/`, lifetime 7 days. Its HMAC is derived from the
    master key; changing the password invalidates all sessions.
-2. **Bearer API token** — `Authorization: Bearer mt_...`. Tokens are stored as
-   SHA-256 hashes in `api_tokens`. Phase 1 validates rows created by later
-   phases:
-   - `read` scope: `GET /api/v1/summary`, `/accounts`, `/accounts/:id`,
-     `/api/v1/events`.
-   - `refresh` scope: `POST /api/v1/refresh`.
-   - Admin endpoints (`/credentials`, `/backup/*`) accept **only** the session
-     cookie.
+2. **Bearer API token** — `Authorization: Bearer mt_...`, created in the admin
+   UI or with `POST /api/v1/tokens`. Only the SHA-256 hash is stored; the
+   plaintext is returned exactly once by the create response. Each token carries
+   a scope set and an optional credential allowlist:
+
+| Scope | Grants |
+| --- | --- |
+| `read` | `GET /api/v1/summary`, `/accounts`, `/accounts/{id}`, `/trends`, `/trends/export.csv`, `/events` |
+| `refresh` | `POST /api/v1/refresh` (and MCP `trigger_refresh` together with `mcp`) |
+| `mcp` | `POST/GET/DELETE /mcp` |
+| `metrics` | `GET /metrics` |
+| `embed` | Reserved for the Phase 3 `/embed` and `/share` routes |
+
+Admin endpoints (`/credentials`, `/settings`, `/backup/*`, `/tokens`) accept
+**only** the session cookie. A request without a token (or with an unknown,
+revoked or expired token) is `401`; a valid token missing the required scope is
+`403 insufficient_scope`. Tokens restricted with `allowedCredentialIds` only see
+and refresh those accounts: list responses are filtered, and direct access to
+another account is `403 account_forbidden`. A restricted token must target one
+allowed account when refreshing (a full refresh is rejected).
 
 `GET /api/v1/events` also accepts `?token=mt_...` because `EventSource` cannot
 set headers. Do not put tokens in URLs anywhere else.
@@ -40,9 +53,10 @@ Failed login lockout: 5 consecutive failures lock login for 5 minutes
 
 | Status | Codes |
 | --- | --- |
-| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `invalid_metric`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload` |
-| 401 | `unauthorized`, `invalid_credentials` |
-| 404 | `not_found` |
+| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_settings`, `invalid_metric`, `invalid_token`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload` |
+| 401 | `unauthorized`, `invalid_credentials`, `invalid_token` |
+| 403 | `insufficient_scope`, `account_forbidden` |
+| 404 | `not_found`, `session_not_found` |
 | 409 | `setup_required`, `already_initialized` |
 | 413 | `backup_too_large` |
 | 429 | `locked` |
@@ -342,7 +356,9 @@ formula injection. An account with no history returns the header row only.
 ### `POST /api/v1/refresh`
 
 Body optional: `{"credentialId":"..."}` or the alias `{"accountId":"..."}`.
-Omit both for a full refresh. Requires session or `refresh` token.
+Omit both for a full refresh. Requires the session or a `refresh`-scoped token.
+A token with `allowedCredentialIds` must name one of its allowed accounts; a
+full refresh with such a token returns `403 account_forbidden`.
 
 ```json
 {"accepted":true,"reason":"accepted","cooldownRemainingSeconds":0}
@@ -367,6 +383,178 @@ Omit both for a full refresh. Requires session or `refresh` token.
   `auto_paused`) without contacting the provider.
 - Success writes `latest_snapshots` plus a `sync_audit_logs` row and broadcasts
   `snapshot_updated` / `sync_status` over SSE.
+
+## API Tokens (admin session only)
+
+Tokens authenticate the read, refresh, metrics and MCP surfaces. The raw value
+(`mt_` + 43 base64url characters) is shown **once** in the create response and
+never again; only its SHA-256 hash is stored. `last_used_at` is written at most
+once per minute per token.
+
+### `GET /api/v1/tokens`
+
+```json
+{"tokens":[
+  {
+    "id":"9a7c...","name":"Grafana","prefix":"mt_AbCdEf12",
+    "scopes":["metrics","read"],
+    "allowedCredentialIds":["a1b2c3d4-1111-4000-8000-000000000001"],
+    "lastUsedAt":1796090000,"expiresAt":1800000000,
+    "revoked":false,"createdAt":1796080000
+  }
+]}
+```
+
+`prefix` is the first 11 characters (`mt_` + 8). Plaintext and hashes are never
+listed. Revoked tokens stay listed with `revoked: true`.
+
+### `POST /api/v1/tokens`
+
+```json
+{
+  "name": "Grafana",
+  "scopes": ["read", "metrics"],
+  "expiresInDays": 30,
+  "allowedCredentialIds": ["a1b2c3d4-1111-4000-8000-000000000001"]
+}
+```
+
+- `name`: 1–100 characters, required.
+- `scopes`: non-empty subset of `read`, `mcp`, `embed`, `metrics`, `refresh`.
+  Duplicates are removed and the stored array is sorted.
+- Expiry: `expiresAt` (Unix seconds, must be in the future) or `expiresInDays`
+  (1–3650). Omit both for a non-expiring token.
+- `allowedCredentialIds`: optional; every ID must exist. An empty array allows
+  every account.
+- `201` response:
+
+```json
+{
+  "token": { "id":"9a7c...","name":"Grafana","prefix":"mt_AbCdEf12",
+             "scopes":["metrics","read"],"allowedCredentialIds":["..."],
+             "lastUsedAt":null,"expiresAt":1800000000,
+             "revoked":false,"createdAt":1796080000 },
+  "plaintext": "mt_AbCdEf12...full-secret..."
+}
+```
+
+Invalid scopes, empty names, past expiry and unknown allowed accounts return
+`400 invalid_token`.
+
+### `DELETE /api/v1/tokens/{id}`
+
+Revokes the token and returns `204`. `404 not_found` when the ID is unknown.
+Revocation is immediate: the next request with that token is `401`.
+
+## Prometheus metrics
+
+### `GET /metrics`
+
+Disabled by default. Set `MYTOKEN_METRICS_ENABLED=true` to expose it; otherwise
+the endpoint returns `404 not_found` (JSON, never the SPA shell). When enabled,
+authentication is the admin session, a Bearer token with the `metrics` scope, or
+no auth at all when `MYTOKEN_METRICS_PUBLIC=true` (trusted/internal networks
+only). Missing/invalid credentials return `401`; a valid token without
+`metrics` returns `403 insufficient_scope`.
+
+The exposition reads `latest_snapshots` and `cache_hit_daily` only; it never
+asks the scheduler or a provider for data.
+
+```
+# TYPE mytoken_usage_percent gauge
+mytoken_usage_percent{account="GLM 主号",provider="glm",metric_id="fiveHour"} 32.5
+# TYPE mytoken_balance_amount gauge
+mytoken_balance_amount{account="DeepSeek",provider="deepseek",currency="CNY"} 42.5
+# TYPE mytoken_credential_status gauge
+mytoken_credential_status{account="GLM 主号",provider="glm"} 1
+# TYPE mytoken_last_refresh_timestamp_seconds gauge
+mytoken_last_refresh_timestamp_seconds{account="GLM 主号",provider="glm"} 1796090000
+# TYPE mytoken_cache_hits_total counter
+mytoken_cache_hits_total{source="rest"} 128
+mytoken_cache_hits_total{source="mcp"} 42
+```
+
+- `mytoken_usage_percent` covers `usedQuota` metrics with a reported percentage.
+- `mytoken_balance_amount` covers `balance` metrics; `currency` may be empty.
+- `mytoken_credential_status` is `1` for `normal`, `warning` and `critical`
+  (the account is reachable) and `0` for `stale`, `auth_failed` or no snapshot.
+- `mytoken_last_refresh_timestamp_seconds` is the cached `fetchedAt`.
+- `mytoken_cache_hits_total` sums today's read-path hits by source; the day
+  boundary is UTC midnight. Label values escape `\`, `"` and newlines.
+
+## MCP Server
+
+`/mcp` implements MCP Streamable HTTP: JSON-RPC 2.0 over `POST`, an optional
+server-to-client SSE stream over `GET`, and session termination over `DELETE`.
+A Bearer token with the `mcp` scope is mandatory (the admin cookie is not
+accepted). `trigger_refresh` additionally requires the `refresh` scope.
+
+### Transport and sessions
+
+- `POST /mcp` accepts one JSON-RPC request or notification. Batch arrays are
+  rejected with `-32600`. With `Accept: text/event-stream` the single response
+  is delivered as one `event: message` SSE frame; otherwise the response is
+  `application/json`.
+- `initialize` returns `Mcp-Session-Id` (UUID) and echoes a supported
+  `protocolVersion` (`2024-11-05`, `2025-03-26`, `2025-06-18`; default
+  `2025-03-26`). Subsequent requests may include that header; an unknown session
+  returns `404 session_not_found`. Requests without a session header are served
+  statelessly.
+- Notifications (no `id`) return `202 Accepted` with an empty body.
+- `GET /mcp` opens a `text/event-stream` that emits `retry: 3000`, an initial
+  `: connected` comment, a `: ping` comment every 15s and scheduler events as
+  `notifications/message`.
+- `DELETE /mcp` closes the session (subsequent use is `404`) and returns `204`.
+- JSON-RPC errors: `-32700` parse error, `-32600` invalid request, `-32601`
+  method not found, `-32602` invalid params/unknown tool/resource, `-32603`
+  internal error, `-32003` missing `refresh` scope (with
+  `data.status = 403` and `data.requiredScope = "refresh"`).
+
+```bash
+# Initialize and capture the session header.
+curl -sS -D - -H "Authorization: Bearer $MYTOKEN_MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' \
+  http://localhost:8080/mcp
+
+# Call a tool.
+curl -sS -H "Authorization: Bearer $MYTOKEN_MCP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Mcp-Session-Id: $SESSION_ID" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
+       "params":{"name":"get_usage_summary","arguments":{"provider":"glm"}}}' \
+  http://localhost:8080/mcp
+```
+
+Client configuration is the URL `http://<host>:8080/mcp` plus
+`Authorization: Bearer mt_...` where the token has `mcp` (and `refresh` for
+`trigger_refresh`) scopes.
+
+### Tools
+
+Every read tool answers from SQLite only and records one `mcp` cache hit. Tool
+results are returned as a JSON string in `content[0].text` and mirrored in
+`structuredContent`. `keySuffix`, `maskedSecret`, `accessKeyID`, encrypted
+secrets and metadata are never included.
+
+| Tool | Input schema | Output |
+| --- | --- | --- |
+| `get_usage_summary` | `{ provider?: string, account_id?: string }` | `accounts[]` (latest metrics with `remainingPercent`/`resetInSeconds`, health, plan, `cachedAt`), `kpis`, `recommendedRoutingOrder` (healthy accounts, highest remaining quota first, balance-only accounts after), `cachedAt`, `upstreamCallsSavedToday` |
+| `get_account_detail` | `{ account_id: string }` | One account with full metrics, `allowedModels`, `resetAt`/`resetInSeconds` per metric, `uptime24h`, `subscriptionEndAt`, `cachedAt`. Unknown account → `isError: true` |
+| `get_usage_trend` | `{ account_id: string, range?: "24h"\|"7d"\|"30d", metric_id?: string }` | `points[]` (downsampled buckets), `dataSource`, `hitCount` (trailing 7 days), `eta`/`dailyBurn` for balance metrics, `uptime`, `empty` |
+| `list_alerts` | `{ status?: "active"\|"all", limit?: number }` | `alerts[]` derived from cached `warning`/`critical`/`auth_failed` snapshots and a `note` explaining that Phase 2 does not persist alert history |
+| `get_provider_capabilities` | `{}` | The capability matrix embedded from `shared/provider-contracts/provider-capabilities.json` at build time (8 providers, credential kinds, quota/balance/reset support) |
+| `trigger_refresh` | `{ account_id?: string }` | `{ accountId, accepted, reason, cooldownRemainingSeconds }`. Requires `refresh`; the scheduler's 30s cooldown and 429 backoff still apply, so a cooled-down call returns `accepted:false`, `reason:"cooldown_active"` and makes no upstream request |
+
+### Resources
+
+| URI | Content |
+| --- | --- |
+| `mytoken://summary` | Full cached summary: accounts, KPIs, routing order, settings, `cachedAt`, `upstreamCallsSavedToday` |
+| `mytoken://alerts/active` | Active snapshot alerts with the same `note` as `list_alerts` |
+
+`resources/read` returns `contents[0].text` as `application/json`; an unknown
+URI is `-32602`.
 
 ## Settings (admin session only)
 
@@ -551,17 +739,18 @@ and credential usage preferences), UUID strings and the eight metadata keys.
 
 ## Static frontend
 
-Any non-`/api/*` path is served from the embedded Vite build in
-`docker/backend/dist`; unknown extension-less paths fall back to `index.html`
-(SPA history mode). Missing assets return 404; unknown `/api/*` paths return a
-JSON 404. `GET /embed` and `GET /share/:token` are client-side routes in Phase 1.
+Any path that is not `/api/*`, `/mcp` or `/metrics` is served from the embedded
+Vite build in `docker/backend/dist`; unknown extension-less paths fall back to
+`index.html` (SPA history mode). Missing assets return 404; unknown `/api/*`
+paths return a JSON 404. `GET /embed` and `GET /share/:token` remain
+client-side routes until Phase 3.
 
 ## Not implemented yet
 
-These are reserved by the spec for later phases and currently return 404:
-`/mcp`, `/metrics`, `/api/v1/alerts/*`, `/api/v1/tokens`,
-`/api/v1/shares`, `/api/v1/transfer/pull`, `/embed` server behavior,
-`/share/:token` server behavior and `/badge/*.svg`.
+These remain reserved for Phase 3 and currently return 404:
+`/api/v1/alerts/*` (channels, rules and history), `/api/v1/shares`,
+`/api/v1/transfer/pull`, `/embed` server behavior, `/share/:token` server
+behavior and `/badge/*.svg`. The `embed` token scope is reserved for them.
 
 Provider adapters and the real scheduler are implemented behind the
 `model.Provider` / `scheduler.Scheduler` interfaces wired in `main`.

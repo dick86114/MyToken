@@ -28,6 +28,17 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	if credentialID == "" {
 		credentialID = strings.TrimSpace(request.AccountID)
 	}
+	principal := tokenPrincipalFrom(r.Context())
+	if principal.Restricted() {
+		if credentialID == "" {
+			writeAPIError(w, http.StatusForbidden, "account_forbidden", "this token must refresh a specific allowed account")
+			return
+		}
+		if !principal.AllowsCredential(credentialID) {
+			writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to refresh this account")
+			return
+		}
+	}
 	if credentialID != "" {
 		if _, err := s.store.GetCredential(r.Context(), credentialID); err != nil {
 			if errors.Is(err, model.ErrCredentialNotFound) {

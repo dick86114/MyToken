@@ -1,0 +1,173 @@
+package api
+
+import (
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+
+	mtcrypto "github.com/mytoken/server/internal/crypto"
+	"github.com/mytoken/server/internal/model"
+)
+
+// handleMetrics renders the locked Prometheus text exposition. It reads only
+// latest_snapshots and cache_hit_daily; no scheduler or provider is involved.
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if !s.metricsEnabled {
+		writeAPIError(w, http.StatusNotFound, "not_found", "metrics are disabled; set MYTOKEN_METRICS_ENABLED=true")
+		return
+	}
+	if !s.metricsPublic && !s.auth.SessionFromRequest(r) {
+		token := bearerToken(r)
+		if token == "" {
+			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login, metrics token or MYTOKEN_METRICS_PUBLIC=true required")
+			return
+		}
+		principal, err := s.auth.AuthenticateToken(r.Context(), token)
+		if err != nil {
+			writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
+			return
+		}
+		if !principal.HasScope(ScopeMetrics) {
+			writeAPIError(w, http.StatusForbidden, "insufficient_scope", "metrics scope required")
+			return
+		}
+	}
+
+	credentials, err := s.store.ListCredentials(r.Context())
+	if err != nil {
+		slog.Error("metrics list credentials failed", "error", mtcrypto.Scrub(err.Error()))
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached metrics")
+		return
+	}
+	snapshots, err := s.store.ListLatestSnapshots(r.Context())
+	if err != nil {
+		slog.Error("metrics list snapshots failed", "error", mtcrypto.Scrub(err.Error()))
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached metrics")
+		return
+	}
+	hits, err := s.store.CacheHitTotalsBySource(r.Context(), utcDayStart(s.now()))
+	if err != nil {
+		slog.Warn("metrics read cache hits failed", "error", mtcrypto.Scrub(err.Error()))
+		hits = map[string]int64{}
+	}
+
+	sort.Slice(credentials, func(i, j int) bool {
+		if credentials[i].ProviderID != credentials[j].ProviderID {
+			return credentials[i].ProviderID < credentials[j].ProviderID
+		}
+		if credentials[i].Name != credentials[j].Name {
+			return credentials[i].Name < credentials[j].Name
+		}
+		return credentials[i].ID < credentials[j].ID
+	})
+
+	var builder strings.Builder
+	builder.WriteString("# HELP mytoken_usage_percent Current used quota percentage of the cached metric (0-100).\n")
+	builder.WriteString("# TYPE mytoken_usage_percent gauge\n")
+	for _, credential := range credentials {
+		snapshot, ok := snapshots[credential.ID]
+		if !ok {
+			continue
+		}
+		for _, metric := range snapshot.Metrics {
+			if metric.Semantic != model.SemanticUsedQuota || metric.UsedPercent == nil {
+				continue
+			}
+			fmt.Fprintf(&builder, "mytoken_usage_percent{account=\"%s\",provider=\"%s\",metric_id=\"%s\"} %s\n",
+				prometheusLabel(credential.Name),
+				prometheusLabel(credential.ProviderID),
+				prometheusLabel(metric.ID),
+				prometheusNumber(*metric.UsedPercent),
+			)
+		}
+	}
+
+	builder.WriteString("# HELP mytoken_balance_amount Current account balance in the metric currency.\n")
+	builder.WriteString("# TYPE mytoken_balance_amount gauge\n")
+	for _, credential := range credentials {
+		snapshot, ok := snapshots[credential.ID]
+		if !ok {
+			continue
+		}
+		for _, metric := range snapshot.Metrics {
+			if metric.Semantic != model.SemanticBalance || metric.BalanceValue == nil {
+				continue
+			}
+			fmt.Fprintf(&builder, "mytoken_balance_amount{account=\"%s\",provider=\"%s\",currency=\"%s\"} %s\n",
+				prometheusLabel(credential.Name),
+				prometheusLabel(credential.ProviderID),
+				prometheusLabel(metric.Currency),
+				prometheusNumber(*metric.BalanceValue),
+			)
+		}
+	}
+
+	builder.WriteString("# HELP mytoken_credential_status Cached credential health (1 healthy, 0 stale or auth failed).\n")
+	builder.WriteString("# TYPE mytoken_credential_status gauge\n")
+	for _, credential := range credentials {
+		status := 0.0
+		if snapshot, ok := snapshots[credential.ID]; ok && healthyStatus(snapshot.HealthStatus) {
+			status = 1
+		}
+		fmt.Fprintf(&builder, "mytoken_credential_status{account=\"%s\",provider=\"%s\"} %s\n",
+			prometheusLabel(credential.Name),
+			prometheusLabel(credential.ProviderID),
+			prometheusNumber(status),
+		)
+	}
+
+	builder.WriteString("# HELP mytoken_last_refresh_timestamp_seconds Unix time of the newest cached snapshot.\n")
+	builder.WriteString("# TYPE mytoken_last_refresh_timestamp_seconds gauge\n")
+	for _, credential := range credentials {
+		snapshot, ok := snapshots[credential.ID]
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(&builder, "mytoken_last_refresh_timestamp_seconds{account=\"%s\",provider=\"%s\"} %d\n",
+			prometheusLabel(credential.Name),
+			prometheusLabel(credential.ProviderID),
+			snapshot.FetchedAt,
+		)
+	}
+
+	builder.WriteString("# HELP mytoken_cache_hits_total Read-path cache hits served today, by source.\n")
+	builder.WriteString("# TYPE mytoken_cache_hits_total counter\n")
+	sources := make([]string, 0, len(hits))
+	for source := range hits {
+		sources = append(sources, source)
+	}
+	sort.Strings(sources)
+	for _, source := range sources {
+		fmt.Fprintf(&builder, "mytoken_cache_hits_total{source=\"%s\"} %d\n", prometheusLabel(source), hits[source])
+	}
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(builder.String()))
+}
+
+func healthyStatus(status model.HealthStatus) bool {
+	switch status {
+	case model.HealthNormal, model.HealthWarning, model.HealthCritical:
+		return true
+	}
+	return false
+}
+
+// prometheusLabel escapes a label value per the text exposition format.
+func prometheusLabel(value string) string {
+	replacer := strings.NewReplacer(
+		"\\", "\\\\",
+		"\n", "\\n",
+		"\"", "\\\"",
+	)
+	return replacer.Replace(value)
+}
+
+func prometheusNumber(value float64) string {
+	return strconv.FormatFloat(value, 'g', -1, 64)
+}

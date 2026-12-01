@@ -57,6 +57,8 @@ func run() error {
 		"syncWorkers", cfg.SyncWorkers,
 		"refreshCooldownSec", int(cfg.RefreshCooldown/time.Second),
 		"allowPrivateUpstream", cfg.AllowPrivateUpstream,
+		"metricsEnabled", cfg.MetricsEnabled,
+		"metricsPublic", cfg.MetricsPublic,
 	)
 	if cfg.MasterKeyGenerated() {
 		slog.Warn("master key was generated; back it up now. The key value is never written to logs.",
@@ -123,8 +125,10 @@ func run() error {
 		Scheduler: refreshScheduler,
 		Hub:       hub,
 		Transfer:  transferService,
-		Analytics: analyticsService,
-		Static:    web.New(dist),
+		Analytics:      analyticsService,
+		Static:         web.New(dist),
+		MetricsEnabled: cfg.MetricsEnabled,
+		MetricsPublic:  cfg.MetricsPublic,
 	})
 	if err != nil {
 		return err

@@ -71,6 +71,31 @@ func (s *Store) CacheHitStats(ctx context.Context, dayStart int64) (hits, upstre
 	return hits, upstreamCalls, nil
 }
 
+// CacheHitTotalsBySource sums one day's read-path cache hits per source.
+func (s *Store) CacheHitTotalsBySource(ctx context.Context, dayStart int64) (map[string]int64, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT source, SUM(hit_count) FROM cache_hit_daily WHERE day_start = ? GROUP BY source ORDER BY source`,
+		dayStart)
+	if err != nil {
+		return nil, fmt.Errorf("read cache hit totals: %w", err)
+	}
+	defer rows.Close()
+
+	totals := make(map[string]int64)
+	for rows.Next() {
+		var source string
+		var count int64
+		if err := rows.Scan(&source, &count); err != nil {
+			return nil, fmt.Errorf("scan cache hit total: %w", err)
+		}
+		totals[source] = count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate cache hit totals: %w", err)
+	}
+	return totals, nil
+}
+
 // UptimeStat counts real upstream attempts and successes inside a window.
 // Cooldown-skipped rows are excluded because they never contacted a provider.
 type UptimeStat struct {
