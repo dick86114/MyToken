@@ -32,6 +32,9 @@ type Deps struct {
 	Analytics *analytics.Service
 	Static    http.Handler
 	StartedAt time.Time
+	// LANReceiver implements the mytoken-transfer://v1 pull; when nil, one is
+	// built from Store and Cipher.
+	LANReceiver *transfer.LANReceiver
 	// Now is injectable for deterministic tests; production defaults to time.Now.
 	Now func() time.Time
 	// MetricsEnabled exposes GET /metrics; MetricsPublic drops its auth check
@@ -49,6 +52,7 @@ type Server struct {
 	scheduler      scheduler.Scheduler
 	hub            *scheduler.Hub
 	transfer       *transfer.Service
+	lanReceiver    *transfer.LANReceiver
 	analytics      *analytics.Service
 	static         http.Handler
 	startedAt      time.Time
@@ -102,6 +106,9 @@ func New(deps Deps) (*Server, error) {
 		}
 		deps.Analytics = service
 	}
+	if deps.LANReceiver == nil {
+		deps.LANReceiver = transfer.NewLANReceiver(deps.Store, deps.Cipher)
+	}
 	return &Server{
 		store:          deps.Store,
 		cipher:         deps.Cipher,
@@ -110,6 +117,7 @@ func New(deps Deps) (*Server, error) {
 		scheduler:      deps.Scheduler,
 		hub:            deps.Hub,
 		transfer:       deps.Transfer,
+		lanReceiver:    deps.LANReceiver,
 		analytics:      deps.Analytics,
 		static:         deps.Static,
 		startedAt:      deps.StartedAt,
@@ -168,6 +176,7 @@ func (s *Server) Router() http.Handler {
 			router.Put("/settings", s.handleUpdateSettings)
 			router.Post("/backup/import", s.handleBackupImport)
 			router.Get("/backup/export", s.handleBackupExport)
+			router.Post("/transfer/pull", s.handleTransferPull)
 			router.Get("/tokens", s.handleListTokens)
 			router.Post("/tokens", s.handleCreateToken)
 			router.Delete("/tokens/{id}", s.handleRevokeToken)

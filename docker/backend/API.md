@@ -31,7 +31,7 @@ Two mechanisms exist:
 | `metrics` | `GET /metrics` |
 | `embed` | Reserved for the Phase 3 `/embed` and `/share` routes |
 
-Admin endpoints (`/credentials`, `/settings`, `/backup/*`, `/tokens`) accept
+Admin endpoints (`/credentials`, `/settings`, `/backup/*`, `/transfer/*`, `/tokens`) accept
 **only** the session cookie. A request without a token (or with an unknown,
 revoked or expired token) is `401`; a valid token missing the required scope is
 `403 insufficient_scope`. Tokens restricted with `allowedCredentialIds` only see
@@ -740,6 +740,94 @@ Exports are decodable by the macOS `ConfigurationBackupV1` decoder: ISO-8601
 `exportedAt`, complete settings (including `menuBarColorRules`, display order
 and credential usage preferences), UUID strings and the eight metadata keys.
 
+## LAN transfer pull (`mytoken-transfer://v1`, admin session only)
+
+Docker acts as the receiver — the Android role on the shared wire — for the
+single-use macOS LAN transfer protocol in
+`shared/transfer-schema/wire-contract.md`. The Web「迁移」page accepts the URI
+that the Mac shows as a QR code.
+
+### Protocol
+
+- URI: `mytoken-transfer://v1?session=...&host=...&port=...&publicKey=...&expiry=...&code=...`.
+  Exactly six query keys. `session` is an uppercase hyphenated UUID; `port`
+  is 1–65535; `publicKey` is the Mac's 32-byte X25519 key in **unpadded
+  base64url**; `expiry` is ISO-8601 with fractional seconds; `code` is the
+  six-digit connection code (100000–999999). Sessions expire with `expiry`
+  (five minutes).
+- Address policy: only loopback and RFC 1918 IPv4 are dialed (`localhost`
+  allowed). Hostnames are resolved first and **every** answer must be private;
+  the validated IP is dialed directly, so DNS rebinding cannot swap in a
+  public address. Link-local/metadata (`169.254.0.0/16`), CGNAT
+  (`100.64.0.0/10`), multicast and public addresses are rejected.
+- TCP, one JSON line per message, 64 KiB line cap:
+  1. Docker → Mac `{"sessionID","connectionCode","macEphemeralPublicKey"}`
+  2. Mac → Docker `{"ok":true,"protocolVersion":1}`
+  3. Docker → Mac `{"sessionID","androidEphemeralPublicKey"}`
+  4. Mac → Docker `{"protocolVersion","sessionID","nonce","ciphertext","authenticationTag"}`
+  The Data fields in steps 1/3/4 use padded standard Base64. The field name
+  `androidEphemeralPublicKey` is the shared wire name; Docker sends its own
+  ephemeral key in that slot.
+- Key: X25519 ECDH → HKDF-SHA256 with salt = uppercase session UUID and
+  info = `mytoken-transfer/v1/hkdf-sha256`, output 32 bytes. AES-256-GCM with
+  AAD `mytoken-transfer/v1|{SESSION}`. For compatibility, a payload sealed
+  with the Docker spec's shorthand info `mytoken-transfer-v1` is also
+  accepted (AEAD authentication is unchanged).
+- Secrets live in `secretEnvelope.entries[]` as unpadded base64url. The
+  envelope's `nonce`/`ciphertext`/`tag`/`ephemeralPublicKey` are inert
+  placeholders (`AA`) validated lexically only; confidentiality comes from the
+  outer AES-GCM message.
+- The Mac sends the package immediately after the handshake and the session is
+  single-use, so phase 1 performs the complete handshake.
+
+### `POST /api/v1/transfer/pull`
+
+Phase 1 body: `{"uri":"mytoken-transfer://v1?..."}`. Connects once, decrypts
+the package in memory, **writes nothing**, and returns the code to compare with
+the Mac plus the pending summary:
+
+```json
+{
+  "sessionId": "5E7B0A62-9C1F-4E3A-8D2B-1F6C4A9E7D30",
+  "confirmCode": "482193",
+  "expiresAt": "2026-12-01T10:05:00Z",
+  "summary": {
+    "total": 4, "importable": 3, "added": 3, "updated": 0, "conflicts": 0,
+    "skipped": 1, "skippedWithoutSecret": 1,
+    "credentials": [
+      {"credentialId":"a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d","name":"DeepSeek 主号","providerId":"deepseek","credentialKind":"bearerAPIKey","action":"add"}
+    ]
+  }
+}
+```
+
+`action` is `add`, `update`, `conflict` or `skip`; `reason` is present on
+conflicts/skips (`no_secret`, `secret_kind_mismatch`, `invalid_secret`,
+`invalid_name`, `invalid_metadata`, `provider_conflict`).
+
+Phase 2 body: `{"uri":"...","confirmCode":"482193"}`. Checks the code, imports
+the held package with a merge-by-UUID upsert and returns:
+
+```json
+{"imported":3,"added":3,"updated":0,"conflicts":0,"skipped":1,"skippedWithoutSecret":1}
+```
+
+- Existing UUID + same provider → update; existing UUID + different provider →
+  conflict, never overwritten; new UUID → insert.
+- `bearerAPIKey` → `bearerToken`, `apiKey` → `apiKey`, `accessKeyPair` →
+  `secretAccessKey` (encrypted as the credential secret) plus `accessKeyID`
+  moved into metadata for the volcengine adapter.
+- Credentials without a secret entry are `skippedWithoutSecret` and never
+  written with an empty secret. Provider metadata Docker rejects is skipped as
+  `invalid_metadata`.
+- The pending package is memory-only, single-use, and expires at
+  `min(URI expiry, 5 minutes)`. It is lost on process restart. Package
+  `preferences` are validated but not applied in this phase.
+
+Errors: `invalid_json` 400, `invalid_uri` 400, `public_address_rejected` 400,
+`code_mismatch` 409, `expired` 410, `unreachable` 502, `handshake_rejected`
+502, `decrypt_failed` 422, `invalid_payload` 422.
+
 ## Static frontend
 
 Any path that is not `/api/*`, `/mcp` or `/metrics` is served from the embedded
@@ -752,8 +840,8 @@ client-side routes until Phase 3.
 
 These remain reserved for Phase 3 and currently return 404:
 `/api/v1/alerts/*` (channels, rules and history), `/api/v1/shares`,
-`/api/v1/transfer/pull`, `/embed` server behavior, `/share/:token` server
-behavior and `/badge/*.svg`. The `embed` token scope is reserved for them.
+`/embed` server behavior, `/share/:token` server behavior and `/badge/*.svg`.
+The `embed` token scope is reserved for them.
 
 Provider adapters and the real scheduler are implemented behind the
 `model.Provider` / `scheduler.Scheduler` interfaces wired in `main`.
