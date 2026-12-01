@@ -26,7 +26,7 @@
 | 嵌入 / 分享 / 徽章 e2e | **通过**：iframe 透明无边框、DOM/Network 无余额与密钥、分享创建/撤销/过期、徽章 SVG、限流 |
 | 局域网迁移 e2e | **通过（本地 Mac stub）**：两段式确认、错误码、导入脱敏；**真实 Mac 未连** |
 | Phase 1/2 回归 | **通过**：登录、summary、趋势、备份导入导出、`/metrics`、MCP tools 全部无回归 |
-| 新页面 Playwright 审查 | **通过**：**68/68 项检查**，1440 浅/深 + 390 手机，无横向溢出、无 <12px、无解释性副标题、无圆环 |
+| 新页面 Playwright 审查 | **通过**：**68/68 项检查**，1440 浅/深 + 390 手机，无横向溢出、无 <12px、无解释性副标题、无连续圆环（嵌入预览 iframe 内为产品看板自身的分段仪表盘） |
 | Docker 镜像构建 | **blocked**：本机未安装 `docker` / `buildx`，未在容器内验证 |
 
 ## 1. 集成过程
@@ -61,7 +61,20 @@ $ git merge-base --is-ancestor c13decac <branch>
 `docker/backend/internal/storage`、`internal/auth`、`main.go` 的装配没有产生语义冲突：
 告警引擎、分享存储、LAN receiver 与原有 Phase 1/2 依赖同时存在。
 
-### 1.3 导航集成
+### 1.3 集成中的修复
+
+- 告警消息原本会输出「5 小时用量 用量 86%」「余额：余额 110.5 CNY…」；集成时
+  在 `internal/alerts/engine.go` 去掉重复词。指标标签已以「量/额度」结尾时不追加
+  「用量」，其余标签仍保留「用量」以满足既有测试与可读性。这是用户可见的文案变化，
+  已由 371 个后端测试与真实二进制 e2e 覆盖。
+- `API.md` 删除三条分支各自遗留的 “Not implemented yet” 过期段落，改为集成后的真实
+  路由说明。
+- `README.md` 的「未实现」路线图更新为 Phase 3 已实现列表，并保留真实渠道/真实 Mac
+  仍需联调的说明。
+- 三条功能分支的 `docs/docker/phase3-*-report.md` 保留其交付时的分支视角；导航与
+  验证口径以本集成报告为准。
+
+### 1.4 导航集成
 
 - **桌面**：侧栏 7 项全部直达（总览、趋势、MCP & API、告警、嵌入分享、迁移、设置）。
 - **手机**：底栏保持 UI 设计稿的 5 项主功能（总览、趋势、MCP、告警、嵌入），第 6 个
@@ -140,7 +153,7 @@ $ git merge-base --is-ancestor c13decac <branch>
 | --- | --- | --- |
 | 预览 | 通过 | `total 4 / importable 3 / skippedWithoutSecret 1`，返回确认码 `482193`，不写库 |
 | 确认码错误 | 通过 | 409 `code_mismatch`，pending 保留 |
-| 确认导入 | 通过 | 导入 3 个、跳过 1 个；DB 凭证数 +3 |
+| 确认导入 | 通过 | 确认响应 `imported:3 / added:3 / skipped:1`，凭证列表中可查到 3 个新凭证 |
 | 密钥落库 | 通过 | GLM/DeepSeek 的 `keySuffix` 为 `5678/1234`，响应无明文密钥 |
 | 火山元数据 | 通过 | `accessKeyID` 写入 metadata，secret 加密 |
 | 过期 URI | 通过 | 410 `expired` |
@@ -213,7 +226,7 @@ $ git merge-base --is-ancestor c13decac <branch>
 | --- | --- | --- |
 | 三条功能分支基于 Phase 2 顶端集成 | 通过 | `merge-base` 均为 `c13decac` |
 | 告警 → 嵌入 → 迁移 顺序合并 | 通过 | 三次 merge commit |
-| 导航/路由冲突解决，桌面手机全入口可达 | 通过 | §1.3、Playwright 导航检查 |
+| 导航/路由冲突解决，桌面手机全入口可达 | 通过 | §1.4、Playwright 导航检查 |
 | 后端路由、API.md、README、storage/auth 冲突 | 通过 | §1.2、§2 |
 | 后端 CGO=0 build / vet / race test | 通过 | 371 tests / 13 packages |
 | 前端 install / lint / test / build | 通过 | 131 tests / 15 files |
