@@ -11,15 +11,20 @@ import type {
   BackupImportResult,
   BackupMode,
   BackupPreview,
+  CreateShareInput,
+  CreateShareResult,
   CreateTokenInput,
   CreateTokenResult,
+  EmbedOptions,
   RefreshResponse,
   SessionInfo,
+  ShareLink,
   SummaryResponse,
   TrendQuery,
   TrendsResponse,
 } from './types'
 import { ApiError } from './errors'
+import { buildEmbedQuery } from './embed'
 import {
   isRecord,
   normalizeAccountDetail,
@@ -43,8 +48,13 @@ import {
   mockSession,
   mockSummary,
   mockTokens,
+  mockCreateShare,
   mockCreateToken,
+  mockEmbedSummary,
+  mockRevokeShare,
   mockRevokeToken,
+  mockShares,
+  mockShareSummary,
   mockTrends,
   mockTrendsCsv,
   mockAlertChannels,
@@ -247,6 +257,41 @@ export const api = {
     const account = normalizeAccountDetail(raw)
     if (!account) throw new ApiError(404, 'account_not_found')
     return account
+  },
+
+  /** Anonymous cache-only board for the chrome-less /embed page. */
+  async getEmbedSummary(options: EmbedOptions, signal?: AbortSignal): Promise<SummaryResponse> {
+    if (MOCK_MODE) return mockEmbedSummary(options)
+    const raw = await requestJson<unknown>(`/api/v1/embed/summary?${buildEmbedQuery(options)}`, {
+      signal,
+    })
+    return normalizeSummary(raw)
+  },
+
+  /** Anonymous read-only board behind /share/<token>. */
+  async getShareSummary(token: string, signal?: AbortSignal): Promise<SummaryResponse> {
+    if (MOCK_MODE) return mockShareSummary(token)
+    const raw = await requestJson<unknown>(
+      `/api/v1/share/${encodeURIComponent(token)}/summary`,
+      { signal },
+    )
+    return normalizeSummary(raw)
+  },
+
+  async listShares(): Promise<ShareLink[]> {
+    if (MOCK_MODE) return mockShares()
+    const raw = await requestJson<{ shares?: ShareLink[] }>('/api/v1/shares')
+    return Array.isArray(raw.shares) ? raw.shares : []
+  },
+
+  async createShare(input: CreateShareInput): Promise<CreateShareResult> {
+    if (MOCK_MODE) return mockCreateShare(input)
+    return requestJson<CreateShareResult>('/api/v1/shares', { method: 'POST', body: input })
+  },
+
+  async revokeShare(id: string): Promise<void> {
+    if (MOCK_MODE) return mockRevokeShare(id)
+    await requestJson<unknown>(`/api/v1/shares/${encodeURIComponent(id)}`, { method: 'DELETE' })
   },
 
   async getTrends(query: TrendQuery, signal?: AbortSignal): Promise<TrendsResponse> {

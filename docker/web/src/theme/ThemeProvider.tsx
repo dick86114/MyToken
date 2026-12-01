@@ -121,14 +121,39 @@ export interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null)
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
+export interface ThemeProviderProps {
+  children: ReactNode
+  /** Standalone embed/share pages pin the theme from their own config. */
+  forcedTheme?: ThemeId
+  forcedMode?: 'light' | 'dark' | 'auto'
+  forcedDensity?: CardDensity
+  /** Embed/share boards must not overwrite the admin's stored preferences. */
+  persist?: boolean
+}
+
+function forcedAppearance(mode: 'light' | 'dark' | 'auto' | undefined): Appearance | undefined {
+  if (!mode) return undefined
+  return mode === 'auto' ? 'system' : mode
+}
+
+export function ThemeProvider({
+  children,
+  forcedTheme,
+  forcedMode,
+  forcedDensity,
+  persist = true,
+}: ThemeProviderProps) {
   const urlOverridesRef = useRef<UrlOverrides>(readUrlOverrides())
   const hasStoredPreferencesRef = useRef<boolean>(hasStoredPreferences())
-  const [themeId, setThemeId] = useState<ThemeId>(() => initialThemeId(urlOverridesRef.current))
-  const [appearance, setAppearance] = useState<Appearance>(() =>
-    initialAppearance(urlOverridesRef.current),
+  const [themeId, setThemeId] = useState<ThemeId>(
+    () => forcedTheme ?? initialThemeId(urlOverridesRef.current),
   )
-  const [density, setDensity] = useState<CardDensity>(() => initialDensity(urlOverridesRef.current))
+  const [appearance, setAppearance] = useState<Appearance>(
+    () => forcedAppearance(forcedMode) ?? initialAppearance(urlOverridesRef.current),
+  )
+  const [density, setDensity] = useState<CardDensity>(
+    () => forcedDensity ?? initialDensity(urlOverridesRef.current),
+  )
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(initialInspectorOpen)
   const [prefersDark, setPrefersDark] = useState<boolean>(systemPrefersDark)
 
@@ -157,17 +182,28 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [palette, themeId, mode])
 
   useEffect(() => {
-    writeStorage(STORAGE_KEYS.theme, themeId)
-  }, [themeId])
+    if (persist) writeStorage(STORAGE_KEYS.theme, themeId)
+  }, [persist, themeId])
   useEffect(() => {
-    writeStorage(STORAGE_KEYS.appearance, appearance)
-  }, [appearance])
+    if (persist) writeStorage(STORAGE_KEYS.appearance, appearance)
+  }, [persist, appearance])
   useEffect(() => {
-    writeStorage(STORAGE_KEYS.density, density)
-  }, [density])
+    if (persist) writeStorage(STORAGE_KEYS.density, density)
+  }, [persist, density])
   useEffect(() => {
-    writeStorage(STORAGE_KEYS.inspector, inspectorOpen ? '1' : '0')
-  }, [inspectorOpen])
+    if (persist) writeStorage(STORAGE_KEYS.inspector, inspectorOpen ? '1' : '0')
+  }, [persist, inspectorOpen])
+
+  useEffect(() => {
+    if (forcedTheme) setThemeId(forcedTheme)
+  }, [forcedTheme])
+  useEffect(() => {
+    const next = forcedAppearance(forcedMode)
+    if (next) setAppearance(next)
+  }, [forcedMode])
+  useEffect(() => {
+    if (forcedDensity) setDensity(forcedDensity)
+  }, [forcedDensity])
 
   const toggleInspector = useCallback(() => setInspectorOpen((open) => !open), [])
 
@@ -180,11 +216,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       if (hasStoredPreferencesRef.current && !options.force) return
       hasStoredPreferencesRef.current = true
       const overrides = urlOverridesRef.current
-      if (settings.theme && !overrides.theme) setThemeId(settings.theme)
-      if (settings.appearance && !overrides.appearance) setAppearance(settings.appearance)
-      if (settings.density && !overrides.density) setDensity(settings.density)
+      if (settings.theme && !overrides.theme && !forcedTheme) setThemeId(settings.theme)
+      if (settings.appearance && !overrides.appearance && !forcedMode) {
+        setAppearance(settings.appearance)
+      }
+      if (settings.density && !overrides.density && !forcedDensity) setDensity(settings.density)
     },
-    [],
+    [forcedTheme, forcedMode, forcedDensity],
   )
 
   const value = useMemo<ThemeContextValue>(

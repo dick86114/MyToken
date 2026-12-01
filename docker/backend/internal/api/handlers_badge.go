@@ -1,0 +1,265 @@
+package api
+
+import (
+	"fmt"
+	"html"
+	"log/slog"
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	mtcrypto "github.com/mytoken/server/internal/crypto"
+	"github.com/mytoken/server/internal/model"
+)
+
+const (
+	badgeNormalColor   = "#2F9E78"
+	badgeWarningColor  = "#D9932E"
+	badgeCriticalColor = "#E15B5B"
+	badgeStaleColor    = "#6B7280"
+)
+
+var providerDisplayNames = map[string]string{
+	"routin":      "Routin",
+	"deepseek":    "DeepSeek",
+	"glm":         "GLM",
+	"volcengine":  "火山方舟",
+	"newAPI":      "New API",
+	"commandCode": "CommandCode",
+	"xiaomi":      "小米 MiMo",
+	"opencode":    "OpenCode",
+}
+
+// handleBadge renders a shields-style SVG from the local cache. The credential
+// argument is either a credential id or the literal "summary". Only the
+// provider display name, one reading and the health colour are emitted; no
+// account name, key suffix or interface address is included.
+func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAnonymousLimit(w, r, "badge", "") {
+		return
+	}
+	name := strings.TrimSpace(chi.URLParam(r, "name"))
+	hideBalance, _ := parseQueryBool(r.URL.Query().Get("hideBalance"))
+	// chi matches the whole segment; the public contract requires the .svg
+	// suffix so a browser or Markdown renderer still sees an image path.
+	if !strings.HasSuffix(name, ".svg") {
+		http.NotFound(w, r)
+		return
+	}
+	name = strings.TrimSuffix(name, ".svg")
+	if name == "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	var label, value, color string
+	if strings.EqualFold(name, "summary") {
+		label, value, color = s.summaryBadge(r)
+	} else {
+		credential, err := s.store.GetCredential(r.Context(), name)
+		if err != nil || credential == nil {
+			if err != nil {
+				slog.Error("load badge account failed", "error", mtcrypto.Scrub(err.Error()))
+			}
+			http.NotFound(w, r)
+			return
+		}
+		snapshot, err := s.store.GetLatestSnapshot(r.Context(), credential.ID)
+		if err != nil {
+			slog.Error("load badge snapshot failed", "error", mtcrypto.Scrub(err.Error()))
+			http.NotFound(w, r)
+			return
+		}
+		label = providerBadgeLabel(credential.ProviderID)
+		value, color = credentialBadgeReading(snapshot, hideBalance)
+	}
+	s.recordCacheHitSource(r.Context(), "embed")
+
+	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=60")
+	w.Header().Set("Content-Disposition", "inline")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(renderBadgeSVG(label, value, color)))
+}
+
+func (s *Server) summaryBadge(r *http.Request) (label, value, color string) {
+	credentials, err := s.store.ListCredentials(r.Context())
+	if err != nil {
+		slog.Error("load badge summary failed", "error", mtcrypto.Scrub(err.Error()))
+		return "MyToken", "无数据", badgeStaleColor
+	}
+	snapshots, err := s.store.ListLatestSnapshots(r.Context())
+	if err != nil {
+		slog.Error("load badge snapshots failed", "error", mtcrypto.Scrub(err.Error()))
+		return "MyToken", "无数据", badgeStaleColor
+	}
+	total := 0
+	normal := 0
+	warning := 0
+	failing := 0
+	for _, credential := range credentials {
+		if !credential.Enabled {
+			continue
+		}
+		total++
+		snapshot, ok := snapshots[credential.ID]
+		if !ok {
+			failing++
+			continue
+		}
+		switch snapshot.HealthStatus {
+		case model.HealthCritical, model.HealthAuthFailed:
+			failing++
+		case model.HealthWarning:
+			warning++
+		case model.HealthStale:
+			failing++
+		default:
+			normal++
+		}
+	}
+	if total == 0 {
+		return "MyToken", "无凭证", badgeStaleColor
+	}
+	switch {
+	case failing > 0:
+		return "MyToken", fmt.Sprintf("%d 异常", failing), badgeCriticalColor
+	case warning > 0:
+		return "MyToken", fmt.Sprintf("%d 告警", warning), badgeWarningColor
+	default:
+		return "MyToken", fmt.Sprintf("%d 正常", normal), badgeNormalColor
+	}
+}
+
+func credentialBadgeReading(snapshot *model.Snapshot, hideBalance bool) (value, color string) {
+	color = badgeStaleColor
+	if snapshot == nil {
+		return "无数据", color
+	}
+	color = badgeHealthColor(snapshot.HealthStatus)
+	snapshot.Normalize()
+	for _, metric := range snapshot.Metrics {
+		if metric.UsedPercent != nil {
+			return fmt.Sprintf("%.0f%%", *metric.UsedPercent), color
+		}
+	}
+	if hideBalance {
+		return "已隐藏", color
+	}
+	for _, metric := range snapshot.Metrics {
+		if metric.Semantic == model.SemanticBalance && metric.BalanceValue != nil {
+			return badgeMoney(*metric.BalanceValue, metric.Currency), color
+		}
+	}
+	for _, metric := range snapshot.Metrics {
+		if metric.Semantic == model.SemanticValue && metric.Value != nil && strings.TrimSpace(metric.Currency) != "" {
+			return badgeMoney(*metric.Value, metric.Currency), color
+		}
+	}
+	for _, metric := range snapshot.Metrics {
+		if metric.Value != nil {
+			return formatBadgeNumber(*metric.Value), color
+		}
+	}
+	return "—", color
+}
+
+func badgeHealthColor(health model.HealthStatus) string {
+	switch health {
+	case model.HealthNormal:
+		return badgeNormalColor
+	case model.HealthWarning:
+		return badgeWarningColor
+	case model.HealthCritical, model.HealthAuthFailed:
+		return badgeCriticalColor
+	default:
+		return badgeStaleColor
+	}
+}
+
+func providerBadgeLabel(providerID string) string {
+	if name, ok := providerDisplayNames[providerID]; ok {
+		return name
+	}
+	if strings.TrimSpace(providerID) == "" {
+		return "MyToken"
+	}
+	return providerID
+}
+
+func badgeMoney(amount float64, currency string) string {
+	return badgeCurrencySymbol(currency) + strconv.FormatFloat(amount, 'f', 2, 64)
+}
+
+func badgeCurrencySymbol(currency string) string {
+	switch strings.ToUpper(strings.TrimSpace(currency)) {
+	case "CNY", "RMB":
+		return "¥"
+	case "USD":
+		return "$"
+	}
+	trimmed := strings.TrimSpace(currency)
+	if trimmed == "" {
+		return ""
+	}
+	return trimmed + " "
+}
+
+func formatBadgeNumber(value float64) string {
+	if math.Abs(value) >= 1000 {
+		return strconv.FormatFloat(value, 'f', 0, 64)
+	}
+	return strconv.FormatFloat(value, 'f', -1, 64)
+}
+
+// renderBadgeSVG builds a compact two-cell shield. Every text node is escaped:
+// provider ids are user-editable metadata in imported backups.
+func renderBadgeSVG(label, value, color string) string {
+	labelWidth := badgeTextWidth(label)
+	valueWidth := badgeTextWidth(value)
+	totalWidth := labelWidth + valueWidth
+	labelText := html.EscapeString(label)
+	valueText := html.EscapeString(value)
+	ariaLabel := html.EscapeString(label + ": " + value)
+	labelX := labelWidth / 2
+	valueX := labelWidth + valueWidth/2
+
+	var builder strings.Builder
+	fmt.Fprintf(&builder, `<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20" role="img" aria-label="%s">`, totalWidth, ariaLabel)
+	fmt.Fprintf(&builder, `<title>%s</title>`, ariaLabel)
+	builder.WriteString(`<linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient>`)
+	fmt.Fprintf(&builder, `<clipPath id="r"><rect width="%d" height="20" rx="3" fill="#fff"/></clipPath>`, totalWidth)
+	builder.WriteString(`<g clip-path="url(#r)">`)
+	fmt.Fprintf(&builder, `<rect width="%d" height="20" fill="#555"/>`, labelWidth)
+	fmt.Fprintf(&builder, `<rect x="%d" width="%d" height="20" fill="%s"/>`, labelWidth, valueWidth, html.EscapeString(color))
+	fmt.Fprintf(&builder, `<rect width="%d" height="20" fill="url(#s)"/>`, totalWidth)
+	builder.WriteString(`</g>`)
+	builder.WriteString(`<g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11">`)
+	fmt.Fprintf(&builder, `<text x="%d" y="14" fill="#010101" fill-opacity=".3">%s</text>`, labelX, labelText)
+	fmt.Fprintf(&builder, `<text x="%d" y="13">%s</text>`, labelX, labelText)
+	fmt.Fprintf(&builder, `<text x="%d" y="14" fill="#010101" fill-opacity=".3">%s</text>`, valueX, valueText)
+	fmt.Fprintf(&builder, `<text x="%d" y="13">%s</text>`, valueX, valueText)
+	builder.WriteString(`</g></svg>`)
+	return builder.String()
+}
+
+func badgeTextWidth(text string) int {
+	width := 0.0
+	for _, r := range text {
+		if r < 0x80 {
+			width += 6.6
+		} else {
+			width += 11.5
+		}
+	}
+	width = math.Ceil(width) + 12
+	if width < 32 {
+		width = 32
+	}
+	return int(width)
+}

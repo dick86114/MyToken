@@ -24,6 +24,10 @@ export default defineConfig({
         target: process.env.VITE_DEV_API_TARGET ?? 'http://127.0.0.1:8080',
         changeOrigin: true,
       },
+      '/badge': {
+        target: process.env.VITE_DEV_API_TARGET ?? 'http://127.0.0.1:8080',
+        changeOrigin: true,
+      },
       '/mcp': {
         target: process.env.VITE_DEV_API_TARGET ?? 'http://127.0.0.1:8080',
         changeOrigin: true,

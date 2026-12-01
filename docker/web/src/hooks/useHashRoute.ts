@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 
-export const ROUTES = ['dashboard', 'trends', 'mcp', 'alerts', 'migration', 'settings'] as const
+export const ROUTES = [
+  'dashboard',
+  'trends',
+  'mcp',
+  'alerts',
+  'embed',
+  'migration',
+  'settings',
+] as const
 export type Route = (typeof ROUTES)[number]
 
 export function routeFromHash(hash: string): Route {
@@ -8,6 +16,7 @@ export function routeFromHash(hash: string): Route {
   if (cleaned === 'trends') return 'trends'
   if (cleaned === 'mcp') return 'mcp'
   if (cleaned === 'alerts') return 'alerts'
+  if (cleaned === 'embed') return 'embed'
   if (cleaned === 'migration') return 'migration'
   if (cleaned === 'settings') return 'settings'
   return 'dashboard'

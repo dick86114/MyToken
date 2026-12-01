@@ -5,6 +5,7 @@ import { useMediaQuery } from '../hooks/useMediaQuery'
 import type { Route } from '../hooks/useHashRoute'
 import { AlertsPage } from '../pages/alerts/AlertsPage'
 import { DashboardPage } from '../pages/DashboardPage'
+import { EmbedPage } from '../pages/embed/EmbedPage'
 import { McpPage } from '../pages/mcp/McpPage'
 import { MigrationPage } from '../pages/MigrationPage'
 import { SettingsPage } from '../pages/SettingsPage'
@@ -33,6 +34,8 @@ export function AppShell({ route }: { route: Route }) {
               <McpPage />
             ) : route === 'alerts' ? (
               <AlertsPage />
+            ) : route === 'embed' ? (
+              <EmbedPage />
             ) : route === 'migration' ? (
               <MigrationPage />
             ) : route === 'settings' ? (

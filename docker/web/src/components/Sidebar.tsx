@@ -19,6 +19,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: '趋势', icon: 'trends', route: 'trends' },
   { label: 'MCP & API', icon: 'mcp', route: 'mcp' },
   { label: '告警', icon: 'alerts', route: 'alerts' },
+  { label: '嵌入分享', icon: 'embed', route: 'embed' },
   { label: '迁移', icon: 'migration', route: 'migration' },
   { label: '设置', icon: 'settings', route: 'settings' },
 ]

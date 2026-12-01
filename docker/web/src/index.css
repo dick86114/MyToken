@@ -152,6 +152,24 @@ option {
   }
 }
 
+/* Chrome-less embed/share board. The iframe width drives the column count so a
+   narrow widget always falls back to one column regardless of ?cols=. */
+.embed-root {
+  container-type: inline-size;
+}
+
+.embed-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--embed-cols, 2), minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@container (max-width: 520px) {
+  .embed-grid {
+    grid-template-columns: repeat(1, minmax(0, 1fr));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .live-dot,
   .animate-pulse,
