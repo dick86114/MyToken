@@ -161,6 +161,7 @@ describe('transfer pull state machine', () => {
     expect(transferPullReducer(connecting, { type: 'confirm' })).toBe(connecting)
     const preview = transferPullReducer(connecting, { type: 'preview', preview: PREVIEW })
     expect(transferPullReducer(preview, { type: 'preview', preview: PREVIEW })).toBe(preview)
+    expect(transferPullReducer(preview, { type: 'edit', uri: 'x' })).toBe(preview)
   })
 })
 

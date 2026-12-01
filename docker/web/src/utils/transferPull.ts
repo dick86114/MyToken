@@ -124,7 +124,13 @@ export function transferPullReducer(
 ): TransferPullState {
   switch (action.type) {
     case 'edit':
-      if (state.phase === 'connecting' || state.phase === 'importing') return state
+      if (
+        state.phase === 'connecting' ||
+        state.phase === 'importing' ||
+        state.phase === 'confirm'
+      ) {
+        return state
+      }
       return { phase: 'idle', uri: action.uri, preview: null, result: null, error: null }
     case 'connect':
       if (state.phase !== 'idle' && state.phase !== 'done') return state
