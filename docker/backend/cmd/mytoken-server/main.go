@@ -118,13 +118,13 @@ func run() error {
 		return fmt.Errorf("open embedded frontend: %w", err)
 	}
 	server, err := api.New(api.Deps{
-		Store:     store,
-		Cipher:    cipher,
-		Auth:      auth,
-		Registry:  registry,
-		Scheduler: refreshScheduler,
-		Hub:       hub,
-		Transfer:  transferService,
+		Store:          store,
+		Cipher:         cipher,
+		Auth:           auth,
+		Registry:       registry,
+		Scheduler:      refreshScheduler,
+		Hub:            hub,
+		Transfer:       transferService,
 		Analytics:      analyticsService,
 		Static:         web.New(dist),
 		MetricsEnabled: cfg.MetricsEnabled,
