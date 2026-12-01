@@ -1,8 +1,14 @@
+import { useEffect, useState } from 'react'
+import { useAuth } from '../auth/AuthProvider'
+import { BrandLogo } from '../components/BrandLogo'
+import { Icon } from '../components/Icons'
 import { MobileNav } from '../components/MobileNav'
-import { Sidebar } from '../components/Sidebar'
-import { StatusBar } from '../components/StatusBar'
-import { useMediaQuery } from '../hooks/useMediaQuery'
+import { navItemForRoute, Sidebar, streamLabel } from '../components/Sidebar'
+import { StatusDot } from '../components/StatusDot'
+import { TabletTopNav } from '../components/TabletTopNav'
+import { useSummary } from '../data/SummaryProvider'
 import type { Route } from '../hooks/useHashRoute'
+import { useViewportProfile } from '../hooks/useViewportProfile'
 import { AlertsPage } from '../pages/alerts/AlertsPage'
 import { CredentialsPage } from '../pages/credentials/CredentialsPage'
 import { DashboardPage } from '../pages/DashboardPage'
@@ -14,21 +20,97 @@ import { TrendsPage } from '../pages/TrendsPage'
 import { useTheme } from '../theme/ThemeProvider'
 
 export function AppShell({ route }: { route: Route }) {
-  const { palette } = useTheme()
-  const isDesktop = useMediaQuery('(min-width: 1024px)')
+  const { palette, mode, setAppearance } = useTheme()
+  const { streamStatus } = useSummary()
+  const { mock } = useAuth()
+  const profile = useViewportProfile()
+  const [desktopRailCollapsed, setDesktopRailCollapsed] = useState(false)
+  const [compactRailExpanded, setCompactRailExpanded] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
+
+  useEffect(() => {
+    setScrolled(false)
+  }, [route, profile])
+
+  useEffect(() => {
+    setCompactRailExpanded(false)
+  }, [profile])
+
+  const showSidebar = profile === '16:9' || profile === '4:3' || profile === '1:1'
+  const sidebarCollapsed =
+    profile === '16:9' ? desktopRailCollapsed : !compactRailExpanded
+  const toggleSidebar = () => {
+    if (profile === '16:9') setDesktopRailCollapsed((value) => !value)
+    else setCompactRailExpanded((value) => !value)
+  }
+
+  const currentNav = navItemForRoute(route)
+  const dotColor = mock
+    ? palette.accent
+    : streamStatus === 'open'
+      ? mode === 'dark'
+        ? '#45B48B'
+        : '#2A9D74'
+      : streamStatus === 'offline'
+        ? '#D94B4B'
+        : '#C9831B'
 
   return (
     <div
-      className="app-shell flex h-[100dvh] min-h-0 flex-col overflow-hidden"
+      data-viewport-profile={profile}
+      className={`app-shell flex h-[100dvh] min-h-0 flex-col overflow-hidden ${
+        scrolled ? 'is-scrolled' : ''
+      }`}
       style={{
-        background: `linear-gradient(180deg, ${palette.washTop} 0%, ${palette.bg} 28%, ${palette.washBot} 100%)`,
+        background: palette.bg,
         color: palette.ink,
       }}
     >
-      <div className="flex min-h-0 flex-1">
-        {isDesktop ? <Sidebar /> : null}
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1">
+      {profile === '3:4' ? <TabletTopNav /> : null}
+
+      {profile === '9:16' ? (
+        <header className="mobile-topbar relative z-30 flex h-[54px] shrink-0 items-center justify-between gap-2 border-b border-line px-3.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <BrandLogo size={24} />
+            <span className="truncate text-[15px] font-bold tracking-[-0.02em]" style={{ color: palette.ink }}>
+              {currentNav.label}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <span
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line px-2 text-xs font-medium"
+              style={{ background: palette.card, color: palette.sub }}
+            >
+              <StatusDot color={dotColor} size={7} pulse={!mock && streamStatus === 'open'} />
+              <span>{streamLabel(mock, streamStatus)}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setAppearance(mode === 'dark' ? 'light' : 'dark')}
+              aria-label={mode === 'dark' ? '切换为浅色' : '切换为深色'}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line"
+              style={{ background: palette.card, color: palette.ink }}
+            >
+              <Icon name={mode === 'dark' ? 'sun' : 'moon'} size={15} />
+            </button>
+          </div>
+        </header>
+      ) : null}
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {showSidebar ? (
+          <Sidebar collapsed={sidebarCollapsed} onToggleCollapse={toggleSidebar} />
+        ) : null}
+        <main
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          onScrollCapture={(event) => {
+            const target = event.target
+            if (target instanceof HTMLElement) {
+              setScrolled(target.scrollTop > 8)
+            }
+          }}
+        >
+          <div className="min-h-0 flex-1 overflow-hidden">
             {route === 'credentials' ? (
               <CredentialsPage />
             ) : route === 'trends' ? (
@@ -49,8 +131,8 @@ export function AppShell({ route }: { route: Route }) {
           </div>
         </main>
       </div>
-      <StatusBar />
-      {isDesktop ? null : <MobileNav />}
+
+      {profile === '9:16' ? <MobileNav /> : null}
     </div>
   )
 }

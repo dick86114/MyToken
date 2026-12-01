@@ -15,6 +15,7 @@ import type {
   CredentialInput,
   CredentialTestResult,
   EmbedOptions,
+  EmbedPolicy,
   RefreshResponse,
   SessionInfo,
   ShareLink,
@@ -273,7 +274,33 @@ export function mockSummary(): SummaryResponse {
 export function mockAccountDetail(id: string): AccountDetail {
   const account = buildAccounts().find((entry) => entry.id === id)
   if (!account) throw new ApiError(404, 'account_not_found')
-  return account
+  const nowSec = Math.floor(now() / 1000)
+  return {
+    ...account,
+    recentEvents: [
+      {
+        id: `sync-${id.slice(0, 4)}-1`,
+        kind: account.healthStatus === 'stale' ? 'rate_limited' : 'alert',
+        severity: account.healthStatus === 'critical' ? 'critical' : 'warning',
+        status: account.healthStatus === 'stale' ? 'rate_limited' : 'sent',
+        title: account.healthStatus === 'stale' ? '触发限流 (429)' : '用量波动提醒',
+        detail:
+          account.healthStatus === 'stale'
+            ? '上游返回 HTTP 429，已进入退避冷却并保留最近一次有效快照。'
+            : `${account.name} 最近同步成功，阈值处于安全监测范围。`,
+        timestamp: nowSec - 18 * 60,
+      },
+      {
+        id: `sync-${id.slice(0, 4)}-2`,
+        kind: 'alert',
+        severity: 'info',
+        status: 'sent',
+        title: '后台定时同步',
+        detail: '调度器按既定采样周期完成配额校验。',
+        timestamp: nowSec - 3 * 3600,
+      },
+    ],
+  }
 }
 
 export function mockSession(): SessionInfo {
@@ -1602,4 +1629,71 @@ export async function mockTestCredential(id: string): Promise<CredentialTestResu
     return { status: 'unauthorized', message: 'credential test returned unauthorized' }
   }
   return { status: 'ok' }
+}
+
+export function mockReorderCredentials(ids: string[]): Credential[] {
+  const store = credentialStore()
+  const byId = new Map(store.map((item) => [item.id, item]))
+  if (ids.length !== store.length || new Set(ids).size !== store.length) {
+    throw new ApiError(400, 'invalid_reorder', { code: 'invalid_reorder' })
+  }
+  const reordered = ids.map((id, index) => {
+    const found = byId.get(id)
+    if (!found) throw new ApiError(400, 'invalid_reorder', { code: 'invalid_reorder' })
+    return { ...found, sortOrder: index, updatedAt: Math.floor(now() / 1000) }
+  })
+  mockCredentialState = reordered
+  return mockListCredentials()
+}
+
+let mockEmbedPolicyState: EmbedPolicy = {
+  enabled: false,
+  requireToken: false,
+  forceHideBalance: true,
+  frameAncestors: "'self'",
+}
+
+export async function mockGetEmbedPolicy(): Promise<EmbedPolicy> {
+  return { ...mockEmbedPolicyState }
+}
+
+export async function mockUpdateEmbedPolicy(patch: Partial<EmbedPolicy>): Promise<EmbedPolicy> {
+  mockEmbedPolicyState = {
+    enabled: patch.enabled ?? mockEmbedPolicyState.enabled,
+    requireToken: patch.requireToken ?? mockEmbedPolicyState.requireToken,
+    forceHideBalance: patch.forceHideBalance ?? mockEmbedPolicyState.forceHideBalance,
+    frameAncestors:
+      patch.frameAncestors !== undefined
+        ? patch.frameAncestors.trim() || "'self'"
+        : mockEmbedPolicyState.frameAncestors,
+  }
+  return { ...mockEmbedPolicyState }
+}
+
+export function mockExportDiagnostics(): { blob: Blob; filename: string } {
+  const payload = {
+    generatedAt: Math.floor(now() / 1000),
+    version: '0.0.2-mock',
+    uptimeSeconds: 3600,
+    config: {
+      metricsEnabled: false,
+      metricsPublic: false,
+      allowPrivateUpstream: false,
+      cookieSecure: 'auto',
+      embedPolicy: mockEmbedPolicyState,
+    },
+    database: { schemaVersion: 3, journalMode: 'wal' },
+    accounts: credentialStore().map((item) => ({
+      id: item.id,
+      name: item.name,
+      providerId: item.providerId,
+      secretMasked: item.maskedSecret,
+      enabled: item.enabled,
+    })),
+  }
+  const date = new Date().toISOString().slice(0, 10).replaceAll('-', '')
+  return {
+    blob: new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
+    filename: `mytoken-diagnostics-${date}.json`,
+  }
 }

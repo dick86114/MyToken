@@ -19,6 +19,7 @@ import type {
   CredentialInput,
   CredentialTestResult,
   EmbedOptions,
+  EmbedPolicy,
   RefreshResponse,
   SessionInfo,
   ShareLink,
@@ -38,6 +39,7 @@ import {
   normalizeCredential,
   normalizeCredentials,
   normalizeCredentialTestResult,
+  normalizeEmbedPolicy,
   normalizeRefresh,
   normalizeSession,
   normalizeSettings,
@@ -58,6 +60,10 @@ import {
   mockListCredentials,
   mockTestCredential,
   mockUpdateCredential,
+  mockReorderCredentials,
+  mockGetEmbedPolicy,
+  mockUpdateEmbedPolicy,
+  mockExportDiagnostics,
   mockLogin,
   mockRefresh,
   mockSaveSettings,
@@ -412,6 +418,50 @@ export const api = {
       { method: 'POST' },
     )
     return normalizeCredentialTestResult(raw)
+  },
+
+  async reorderCredentials(ids: string[]): Promise<Credential[]> {
+    if (MOCK_MODE) return mockReorderCredentials(ids)
+    const raw = await requestJson<unknown>('/api/v1/credentials/reorder', {
+      method: 'PUT',
+      body: { ids },
+    })
+    return normalizeCredentials(raw)
+  },
+
+  async getEmbedPolicy(): Promise<EmbedPolicy> {
+    if (MOCK_MODE) return mockGetEmbedPolicy()
+    const raw = await requestJson<unknown>('/api/v1/embed/policy')
+    return normalizeEmbedPolicy(raw)
+  },
+
+  async updateEmbedPolicy(patch: Partial<EmbedPolicy>): Promise<EmbedPolicy> {
+    if (MOCK_MODE) return mockUpdateEmbedPolicy(patch)
+    const raw = await requestJson<unknown>('/api/v1/embed/policy', {
+      method: 'PUT',
+      body: patch,
+    })
+    return normalizeEmbedPolicy(raw)
+  },
+
+  async exportDiagnostics(): Promise<{ blob: Blob; filename: string }> {
+    if (MOCK_MODE) return mockExportDiagnostics()
+    const response = await fetch(apiUrl('/api/v1/diagnostics/export'), {
+      credentials: 'include',
+      headers: { Accept: 'application/json' },
+    })
+    if (!response.ok) {
+      const error = await toApiError(response)
+      if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+      throw error
+    }
+    const disposition = response.headers.get('Content-Disposition') ?? ''
+    const plain = /filename="?([^";]+)"?/i.exec(disposition)
+    const date = new Date().toISOString().slice(0, 10).replaceAll('-', '')
+    return {
+      blob: await response.blob(),
+      filename: plain?.[1] || `mytoken-diagnostics-${date}.json`,
+    }
   },
 
   async backupDryRun(backup: unknown): Promise<BackupPreview> {

@@ -1,6 +1,7 @@
 import type {
   AccountBalance,
   AccountDetail,
+  AccountEvent,
   AccountKind,
   AccountSummary,
   AppSettings,
@@ -10,6 +11,7 @@ import type {
   BackupPreviewEntry,
   Credential,
   CredentialTestResult,
+  EmbedPolicy,
   HealthStatus,
   MetricTone,
   RefreshResponse,
@@ -109,6 +111,7 @@ function normalizeHealth(value: string | null): HealthStatus {
   if (normalized === 'warning' || normalized === 'warn') return 'warning'
   if (normalized === 'critical' || normalized === 'error' || normalized === 'failed') return 'critical'
   if (normalized === 'stale' || normalized === 'cached') return 'stale'
+  if (normalized === 'disabled' || normalized === 'paused') return 'disabled'
   if (normalized === 'auth_failed' || normalized === 'authfailed' || normalized === 'unauthorized') {
     return 'auth_failed'
   }
@@ -237,9 +240,11 @@ function normalizeAccount(raw: unknown): AccountSummary | null {
   if (!id) return null
 
   const metrics = normalizeMetrics(source)
-  const healthStatus = normalizeHealth(
+  const enabled = pickBoolean(source, ['enabled', 'isEnabled', 'is_enabled']) ?? true
+  const rawHealthStatus = normalizeHealth(
     pickString(source, ['healthStatus', 'health_status', 'status', 'health']),
   )
+  const healthStatus = !enabled && rawHealthStatus === 'stale' ? 'disabled' : rawHealthStatus
   const allowedModelsRaw = parseMaybeJson(
     pick(source, ['allowedModels', 'allowed_models', 'allowedModelsJson', 'allowed_models_json']),
   )
@@ -282,6 +287,7 @@ function normalizeAccount(raw: unknown): AccountSummary | null {
     refreshIntervalSec,
     cooldownUntil: pickTimestamp(source, ['cooldownUntil', 'cooldown_until', 'backoffUntil', 'backoff_until']),
     autoPaused: pickBoolean(source, ['autoPaused', 'auto_paused']) ?? false,
+    pauseReason: pickString(source, ['pauseReason', 'pause_reason']),
     lastError: pickString(source, ['lastError', 'last_error', 'errorMessage', 'error_message']),
     uptime24h: pickNumber(source, ['uptime24h', 'uptime_24h', 'availability24h']),
     allowedModels,
@@ -291,9 +297,9 @@ function normalizeAccount(raw: unknown): AccountSummary | null {
       'expiresAt',
       'expires_at',
     ]),
-    enabled: pickBoolean(source, ['enabled', 'isEnabled', 'is_enabled']) ?? true,
+    enabled,
     sortOrder: pickNumber(source, ['sortOrder', 'sort_order']),
-    stale: pickBoolean(source, ['stale']) ?? healthStatus === 'stale',
+    stale: healthStatus === 'disabled' ? false : (pickBoolean(source, ['stale']) ?? healthStatus === 'stale'),
   }
 }
 
@@ -479,6 +485,28 @@ export function normalizeCredentialTestResult(raw: unknown): CredentialTestResul
   }
 }
 
+function normalizeAccountEvents(raw: unknown): AccountEvent[] {
+  const parsed = parseMaybeJson(raw)
+  if (!Array.isArray(parsed)) return []
+  return parsed
+    .flatMap((entry, index): AccountEvent[] => {
+      if (!isRecord(entry)) return []
+      const timestamp = pickNumber(entry, ['timestamp', 'createdAt', 'created_at', 'at']) ?? 0
+      return [
+        {
+          id: pickString(entry, ['id']) ?? `event-${index}`,
+          kind: pickString(entry, ['kind', 'type']) ?? 'error',
+          severity: pickString(entry, ['severity', 'level']) ?? 'info',
+          status: pickString(entry, ['status']) ?? '',
+          title: pickString(entry, ['title', 'name']) ?? '状态事件',
+          detail: pickString(entry, ['detail', 'message']) ?? '',
+          timestamp,
+        },
+      ]
+    })
+    .sort((a, b) => b.timestamp - a.timestamp)
+}
+
 export function normalizeAccountDetail(raw: unknown): AccountDetail | null {
   const root = isRecord(raw) ? raw : {}
   const payload = unwrapData(root)
@@ -486,7 +514,27 @@ export function normalizeAccountDetail(raw: unknown): AccountDetail | null {
     parseMaybeJson(pick(payload, ['account'])) ??
     parseMaybeJson(pick(root, ['account'])) ??
     payload
-  return normalizeAccount(accountRaw)
+  const account = normalizeAccount(accountRaw)
+  if (!account) return null
+  const rawRecord = isRecord(accountRaw) ? accountRaw : payload
+  const eventsRaw =
+    pick(rawRecord, ['recentEvents', 'recent_events']) ??
+    pick(payload, ['recentEvents', 'recent_events'])
+  return {
+    ...account,
+    recentEvents: normalizeAccountEvents(eventsRaw),
+  }
+}
+
+export function normalizeEmbedPolicy(raw: unknown): EmbedPolicy {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  return {
+    enabled: pickBoolean(payload, ['enabled']) ?? false,
+    requireToken: pickBoolean(payload, ['requireToken', 'require_token']) ?? false,
+    forceHideBalance: pickBoolean(payload, ['forceHideBalance', 'force_hide_balance']) ?? true,
+    frameAncestors: pickString(payload, ['frameAncestors', 'frame_ancestors']) ?? "'self'",
+  }
 }
 
 function normalizePreviewEntry(raw: unknown, index: number): BackupPreviewEntry {

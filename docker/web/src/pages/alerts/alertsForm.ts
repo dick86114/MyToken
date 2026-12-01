@@ -161,22 +161,38 @@ function isHTTPURL(value: string): boolean {
   }
 }
 
+export const CHANNEL_SENSITIVE_KEYS = new Set([
+  'secret',
+  'botToken',
+  'password',
+  'url',
+  'webhookUrl',
+])
+
 export interface ChannelFormErrors {
   name?: string
   [key: string]: string | undefined
 }
 
-/** Validates the channel name and each type-specific field. */
+/**
+ * Validates the channel name and each type-specific field.
+ * When `isEditing` is true, encrypted sensitive fields (`webhookUrl`/`url`/`botToken`/`secret`/`password`)
+ * left blank keep their stored server-side secret and are not flagged as required.
+ */
 export function validateChannelForm(
   type: AlertChannelType,
   name: string,
   values: ChannelFormValues,
+  isEditing = false,
 ): ChannelFormErrors {
   const errors: ChannelFormErrors = {}
   if (!name.trim()) errors.name = '必填'
   for (const field of channelFields(type)) {
     const value = (values[field.key] ?? '').trim()
     if (field.required && !value) {
+      if (isEditing && CHANNEL_SENSITIVE_KEYS.has(field.key)) {
+        continue
+      }
       errors[field.key] = '必填'
       continue
     }

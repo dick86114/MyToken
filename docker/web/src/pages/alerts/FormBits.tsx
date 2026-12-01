@@ -3,22 +3,25 @@ import { useTheme } from '../../theme/ThemeProvider'
 
 export function Field({
   label,
+  badge,
   error,
   children,
 }: {
   label: string
+  badge?: ReactNode
   error?: string
   children: ReactNode
 }) {
   const { palette } = useTheme()
   return (
     <label className="block min-w-0 space-y-1">
-      <span className="block text-xs" style={{ color: palette.sub }}>
-        {label}
+      <span className="flex items-center justify-between gap-2 text-xs" style={{ color: palette.sub }}>
+        <span>{label}</span>
+        {badge ? <span className="shrink-0">{badge}</span> : null}
       </span>
       {children}
       {error ? (
-        <span className="block text-xs" style={{ color: '#E15B5B' }}>
+        <span className="block text-xs" style={{ color: 'var(--mt-crit)' }}>
           {error}
         </span>
       ) : null}
@@ -32,21 +35,24 @@ export function TextInput({
   placeholder,
   type = 'text',
   mono = false,
+  disabled = false,
 }: {
   value: string
   onChange: (value: string) => void
   placeholder?: string
   type?: 'text' | 'password' | 'number'
   mono?: boolean
+  disabled?: boolean
 }) {
   const { palette } = useTheme()
   return (
     <input
       type={type}
       value={value}
+      disabled={disabled}
       placeholder={placeholder}
       onChange={(event) => onChange(event.target.value)}
-      className={`w-full min-w-0 rounded-lg border border-line px-2.5 py-1.5 text-xs ${
+      className={`h-9 w-full min-w-0 rounded-xl border border-line px-2.5 text-[13px] disabled:opacity-60 ${
         mono ? 'font-mono tabular-nums' : ''
       }`}
       style={{ background: palette.tile, color: palette.ink }}
@@ -58,17 +64,20 @@ export function SelectInput({
   value,
   onChange,
   options,
+  disabled = false,
 }: {
   value: string
   onChange: (value: string) => void
   options: Array<{ value: string; label: string }>
+  disabled?: boolean
 }) {
   const { palette } = useTheme()
   return (
     <select
       value={value}
+      disabled={disabled}
       onChange={(event) => onChange(event.target.value)}
-      className="w-full min-w-0 rounded-lg border border-line px-2.5 py-1.5 text-xs"
+      className="h-9 w-full min-w-0 rounded-xl border border-line px-2.5 text-[13px] disabled:cursor-not-allowed disabled:opacity-60"
       style={{ background: palette.tile, color: palette.ink }}
     >
       {options.map((option) => (
@@ -120,9 +129,9 @@ export function ActionButton({
   const { palette } = useTheme()
   const styles =
     tone === 'accent'
-      ? { background: palette.accent, color: '#FFFFFF', borderColor: palette.accent }
+      ? { background: palette.accent, color: palette.accentFg, borderColor: palette.accent }
       : tone === 'danger'
-        ? { background: palette.card, color: '#E15B5B', borderColor: palette.border }
+        ? { background: palette.card, color: 'var(--mt-crit)', borderColor: palette.border }
         : { background: palette.card, color: palette.ink, borderColor: palette.border }
   return (
     <button

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
-import type { Credential, CredentialInput } from '../../api/types'
+import type { AccountSummary, Credential, CredentialInput } from '../../api/types'
 import { useSummary } from '../../data/SummaryProvider'
 import { useTheme } from '../../theme/ThemeProvider'
 import { describeApiError } from '../../utils/errors'
@@ -11,8 +11,6 @@ import { CredentialList, type CredentialTestView } from './CredentialList'
 import {
   moveCredential,
   sortCredentials,
-  sortOrderUpdates,
-  withSortOrders,
   type MoveDirection,
 } from './credentialOrder'
 
@@ -46,6 +44,12 @@ export function CredentialsPage() {
   const fetchedAtById = useMemo(() => {
     const map: Record<string, Timestamp> = {}
     for (const account of summary?.accounts ?? []) map[account.id] = account.fetchedAt
+    return map
+  }, [summary])
+
+  const accountById = useMemo(() => {
+    const map: Record<string, AccountSummary> = {}
+    for (const account of summary?.accounts ?? []) map[account.id] = account
     return map
   }, [summary])
 
@@ -154,13 +158,8 @@ export function CredentialsPage() {
     setError(null)
     setBusy(true)
     try {
-      const updates = sortOrderUpdates(next)
-      await Promise.all(
-        updates.map((update) =>
-          api.updateCredential(update.id, { sortOrder: update.sortOrder }),
-        ),
-      )
-      setCredentials(withSortOrders(next))
+      const reordered = await api.reorderCredentials(next.map((item) => item.id))
+      setCredentials(reordered)
       void reloadSummary()
     } catch (cause) {
       setCredentials(previous)
@@ -201,11 +200,16 @@ export function CredentialsPage() {
 
   return (
     <div className="h-full min-w-0 overflow-y-auto">
-      <div className="mx-auto max-w-6xl space-y-4 p-4">
+      <div className="center-inner space-y-4 px-5 py-5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-bold tracking-tight" style={{ color: palette.ink }}>
-            凭证
-          </h2>
+          <div>
+            <h2 className="type-title" style={{ color: palette.ink }}>
+              凭证管理
+            </h2>
+            <p className="mt-0.5 text-xs" style={{ color: palette.sub }}>
+              管理 8 家供应商密钥、采样周期、原子排序与连接探测
+            </p>
+          </div>
           {!loading && credentials.length > 0 ? (
             <ActionButton tone="accent" onClick={openCreate} disabled={busy}>
               + 新增
@@ -214,7 +218,7 @@ export function CredentialsPage() {
         </div>
 
         {error ? (
-          <p className="break-words text-xs" style={{ color: '#E15B5B' }}>
+          <p className="break-words text-xs" style={{ color: 'var(--mt-crit)' }} role="alert">
             {error}
           </p>
         ) : null}
@@ -225,6 +229,7 @@ export function CredentialsPage() {
           busy={busy}
           testResults={testResults}
           fetchedAtById={fetchedAtById}
+          accountById={accountById}
           onCreate={openCreate}
           onEdit={openEdit}
           onDelete={(id) => void deleteCredential(id)}
@@ -235,6 +240,7 @@ export function CredentialsPage() {
       </div>
 
       <CredentialForm
+        key={`${editing ? 'edit' : 'create'}-${editing?.id ?? 'new'}-${formOpen}`}
         open={formOpen}
         mode={editing ? 'edit' : 'create'}
         credential={editing}

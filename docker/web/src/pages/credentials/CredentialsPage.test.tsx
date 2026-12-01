@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../../api/client'
+import type { Credential } from '../../api/types'
+import { ThemeProvider } from '../../theme/ThemeProvider'
+import { CredentialsPage } from './CredentialsPage'
+
+const reloadSummaryMock = vi.fn(async () => {})
+
+vi.mock('../../data/SummaryProvider', () => ({
+  useSummary: () => ({
+    summary: null,
+    loading: false,
+    error: null,
+    streamStatus: 'open',
+    lastEventAt: null,
+    refreshing: false,
+    refreshNotice: null,
+    cooldownSeconds: null,
+    nextRefreshAt: null,
+    nextRefreshSeconds: null,
+    reload: reloadSummaryMock,
+    refresh: vi.fn(async () => {}),
+  }),
+}))
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.restoreAllMocks()
+  reloadSummaryMock.mockClear()
+})
+
+const seedCredentials: Credential[] = [
+  {
+    id: 'cred-a',
+    name: 'DeepSeek A',
+    providerId: 'deepseek',
+    credentialKind: 'apiKey',
+    keySuffix: '1111',
+    maskedSecret: 'sk-****1111',
+    metadata: {},
+    sortOrder: 0,
+    enabled: true,
+    autoPaused: false,
+    pauseReason: '',
+    refreshIntervalSec: 900,
+    createdAt: 100,
+    updatedAt: 100,
+  },
+  {
+    id: 'cred-b',
+    name: 'New API B',
+    providerId: 'newapi',
+    credentialKind: 'apiKey',
+    keySuffix: '2222',
+    maskedSecret: 'sk-****2222',
+    metadata: { baseURL: 'https://newapi.example.com', userID: '42' },
+    sortOrder: 1,
+    enabled: true,
+    autoPaused: false,
+    pauseReason: '',
+    refreshIntervalSec: 1800,
+    createdAt: 200,
+    updatedAt: 200,
+  },
+]
+
+describe('CredentialsPage atomic reorder and edit switching', () => {
+  it('calls single atomic reorderCredentials and rolls back cleanly on failure', async () => {
+    vi.spyOn(api, 'listCredentials').mockResolvedValue(seedCredentials)
+    const reorderSpy = vi
+      .spyOn(api, 'reorderCredentials')
+      .mockResolvedValueOnce([
+        { ...seedCredentials[1], sortOrder: 0 },
+        { ...seedCredentials[0], sortOrder: 1 },
+      ])
+      .mockRejectedValueOnce(new Error('reorder failed'))
+
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <CredentialsPage />
+        </ThemeProvider>,
+      )
+    })
+
+    const downBtn = container.querySelector('button[aria-label="下移 DeepSeek A"]') as HTMLButtonElement | null
+    expect(downBtn).not.toBeNull()
+
+    await act(async () => {
+      downBtn?.click()
+    })
+
+    expect(reorderSpy).toHaveBeenCalledTimes(1)
+    expect(reorderSpy).toHaveBeenCalledWith(['cred-b', 'cred-a'])
+    expect(reloadSummaryMock).toHaveBeenCalledTimes(1)
+
+    const itemsAfterSuccess = Array.from(container.querySelectorAll('li')).map((li) => li.textContent ?? '')
+    expect(itemsAfterSuccess[0]).toContain('New API B')
+    expect(itemsAfterSuccess[1]).toContain('DeepSeek A')
+
+    const upBtn = container.querySelector('button[aria-label="上移 DeepSeek A"]') as HTMLButtonElement | null
+    expect(upBtn).not.toBeNull()
+
+    await act(async () => {
+      upBtn?.click()
+    })
+
+    expect(reorderSpy).toHaveBeenCalledTimes(2)
+    expect(reorderSpy).toHaveBeenLastCalledWith(['cred-a', 'cred-b'])
+
+    // Optimistic state must roll back when the atomic reorder call fails.
+    const itemsAfterFailure = Array.from(container.querySelectorAll('li')).map((li) => li.textContent ?? '')
+    expect(itemsAfterFailure[0]).toContain('New API B')
+    expect(itemsAfterFailure[1]).toContain('DeepSeek A')
+    expect(container.querySelector('[role="alert"]')?.textContent).toBeTruthy()
+  })
+})

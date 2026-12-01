@@ -1,7 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { ApiToken, CreateTokenInput, CreateTokenResult } from '../../api/types'
+import { Icon } from '../../components/Icons'
 import { useTheme } from '../../theme/ThemeProvider'
 import { copyText } from '../../utils/clipboard'
+import { formatAccountOptionLabel } from '../../utils/format'
 import { SectionCard } from './Card'
 import {
   EXPIRY_OPTIONS,
@@ -20,6 +22,8 @@ interface AccountOption {
   id: string
   name: string
   providerId: string
+  enabled?: boolean
+  healthStatus?: string
 }
 
 /** One-time plaintext reveal. The value is never persisted anywhere. */
@@ -41,7 +45,7 @@ export function TokenReveal({
   return (
     <div
       className="rounded-xl border p-3"
-      style={{ borderColor: palette.accent, background: `${palette.accent}0F` }}
+      style={{ borderColor: palette.accent, background: palette.accentSoft }}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold" style={{ color: palette.ink }}>
@@ -70,8 +74,8 @@ export function TokenReveal({
           <button
             type="button"
             onClick={onDone}
-            className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white"
-            style={{ background: palette.accent }}
+            className="rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+            style={{ background: palette.accent, color: palette.accentFg }}
           >
             完成
           </button>
@@ -100,7 +104,7 @@ function TokenRow({
               {token.name}
             </span>
             {token.revoked ? (
-              <span className="shrink-0 text-xs" style={{ color: '#E15B5B' }}>
+              <span className="shrink-0 text-xs" style={{ color: 'var(--mt-crit)' }}>
                 已撤销
               </span>
             ) : null}
@@ -127,7 +131,7 @@ function TokenRow({
             type="button"
             onClick={() => onRevoke(token.id)}
             className="shrink-0 rounded-lg border border-line px-2 py-1 text-xs font-semibold"
-            style={{ color: '#E15B5B', background: palette.card }}
+            style={{ color: 'var(--mt-crit)', background: palette.card }}
           >
             撤销
           </button>
@@ -206,6 +210,9 @@ function CreateTokenForm({
             </label>
           ))}
         </div>
+        <p className="mt-1 text-xs" style={{ color: palette.sub }}>
+          指标（metrics）与读取/MCP Scope 均受下方「限制账户」白名单隔离生效。
+        </p>
       </fieldset>
 
       <div>
@@ -262,10 +269,7 @@ function CreateTokenForm({
                   checked={form.allowedCredentialIds.includes(account.id)}
                   onChange={() => setForm(toggleAccount(form, account.id))}
                 />
-                <span className="truncate">{account.name}</span>
-                <span className="font-mono" style={{ color: palette.sub }}>
-                  {account.providerId}
-                </span>
+                <span className="truncate">{formatAccountOptionLabel(account)}</span>
               </label>
             ))
           )}
@@ -273,7 +277,7 @@ function CreateTokenForm({
       ) : null}
 
       {error ? (
-        <p className="text-xs" role="alert" style={{ color: '#E15B5B' }}>
+        <p className="text-xs" role="alert" style={{ color: 'var(--mt-crit)' }}>
           {error}
         </p>
       ) : null}
@@ -281,8 +285,8 @@ function CreateTokenForm({
       <button
         type="submit"
         disabled={busy}
-        className="w-full rounded-xl px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
-        style={{ background: palette.accent }}
+        className="w-full rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-50"
+        style={{ background: palette.accent, color: palette.accentFg }}
       >
         {busy ? '创建中' : '创建 Token'}
       </button>
@@ -314,25 +318,63 @@ export function TokenSection({
   now: number
 }) {
   const { palette } = useTheme()
+  const [showRevoked, setShowRevoked] = useState(false)
+
+  const activeTokens = useMemo(() => tokens.filter((token) => !token.revoked), [tokens])
+  const revokedTokens = useMemo(() => tokens.filter((token) => token.revoked), [tokens])
+
   return (
     <SectionCard title="API Token">
       {created ? <TokenReveal plaintext={created.plaintext} onDone={onDismissCreated} /> : null}
       {error ? (
-        <p className="text-xs" role="alert" style={{ color: '#E15B5B' }}>
+        <p className="text-xs" role="alert" style={{ color: 'var(--mt-crit)' }}>
           {error}
         </p>
       ) : null}
-      <div>
+      <div className="space-y-2.5">
         {tokens.length === 0 ? (
           <p className="text-xs" style={{ color: palette.sub }}>
             暂无 Token
           </p>
+        ) : activeTokens.length === 0 ? (
+          <p className="text-xs" style={{ color: palette.sub }}>
+            暂无有效 Token
+          </p>
         ) : (
-          tokens.map((token) => (
-            <TokenRow key={token.id} token={token} now={now} onRevoke={onRevoke} />
-          ))
+          <div>
+            {activeTokens.map((token) => (
+              <TokenRow key={token.id} token={token} now={now} onRevoke={onRevoke} />
+            ))}
+          </div>
         )}
+
+        {revokedTokens.length > 0 ? (
+          <div className="space-y-2 pt-1">
+            <button
+              type="button"
+              aria-expanded={showRevoked}
+              onClick={() => setShowRevoked((value) => !value)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-xs font-medium"
+              style={{ background: palette.tile, color: palette.sub }}
+            >
+              <Icon name={showRevoked ? 'chevronDown' : 'chevronRight'} size={13} />
+              <span>已撤销 Token</span>
+              <span className="font-mono tabular-nums">({revokedTokens.length})</span>
+            </button>
+            {showRevoked ? (
+              <div
+                className="rounded-xl border border-line px-3 py-2"
+                style={{ background: palette.tile }}
+              >
+                {revokedTokens.map((token) => (
+                  <TokenRow key={token.id} token={token} now={now} onRevoke={onRevoke} />
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
+
       <div className="border-t border-line pt-3">
         <CreateTokenForm
           accounts={accounts}

@@ -113,12 +113,16 @@ export function ToolDebugger({
         />
       </div>
 
+      <p className="text-xs" style={{ color: palette.sub }}>
+        list_alerts 与 mytoken://alerts/active 已对接持久化 alert_history 表并按 Token 账户白名单过滤。
+      </p>
+
       <button
         type="button"
         onClick={() => void send()}
         disabled={sending}
-        className="w-full rounded-xl px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
-        style={{ background: palette.accent }}
+        className="w-full rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-50"
+        style={{ background: palette.accent, color: palette.accentFg }}
       >
         {sending ? '发送中' : '发送'}
       </button>

@@ -163,4 +163,73 @@ describe('credential API client', () => {
     })
     expect(JSON.parse(fetchMock.mock.calls[2][1].body as string)).toEqual({ name: 'GLM 改名' })
   })
+
+  it('calls reorderCredentials, embed policy and diagnostics export endpoints', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/v1/credentials/reorder' && init?.method === 'PUT') {
+        return jsonResponse({
+          credentials: [
+            { id: 'cred-b', name: 'B', provider_id: 'deepseek', sort_order: 0 },
+            { id: 'cred-a', name: 'A', provider_id: 'glm', sort_order: 1 },
+          ],
+        }, 200)
+      }
+      if (url === '/api/v1/embed/policy' && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({
+          enabled: false,
+          require_token: false,
+          force_hide_balance: true,
+          frame_ancestors: "'self'",
+        }, 200)
+      }
+      if (url === '/api/v1/embed/policy' && init?.method === 'PUT') {
+        return jsonResponse({
+          enabled: true,
+          requireToken: true,
+          forceHideBalance: false,
+          frameAncestors: "'self' https://home.example",
+        }, 200)
+      }
+      if (url === '/api/v1/diagnostics/export') {
+        return new Response('{"version":"1.0"}', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Disposition': 'attachment; filename="mytoken-diagnostics-test.json"',
+          },
+        })
+      }
+      return jsonResponse({ error: { code: 'not_found' } }, 404)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const reordered = await api.reorderCredentials(['cred-b', 'cred-a'])
+    expect(reordered.map((item) => item.id)).toEqual(['cred-b', 'cred-a'])
+    expect(JSON.parse((fetchMock.mock.calls[0]?.[1]?.body ?? '') as string)).toEqual({
+      ids: ['cred-b', 'cred-a'],
+    })
+
+    const policy = await api.getEmbedPolicy()
+    expect(policy).toEqual({
+      enabled: false,
+      requireToken: false,
+      forceHideBalance: true,
+      frameAncestors: "'self'",
+    })
+
+    const updated = await api.updateEmbedPolicy({
+      enabled: true,
+      requireToken: true,
+      forceHideBalance: false,
+      frameAncestors: "'self' https://home.example",
+    })
+    expect(updated.enabled).toBe(true)
+    expect(updated.requireToken).toBe(true)
+    expect(updated.forceHideBalance).toBe(false)
+    expect(updated.frameAncestors).toBe("'self' https://home.example")
+
+    const exported = await api.exportDiagnostics()
+    expect(exported.filename).toBe('mytoken-diagnostics-test.json')
+    expect(await exported.blob.text()).toBe('{"version":"1.0"}')
+  })
 })

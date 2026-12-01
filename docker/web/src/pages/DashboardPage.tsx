@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { AccountSummary, SummaryBalance } from '../api/types'
 import { PROVIDER_ORDER } from '../api/providers'
 import { AccountCard } from '../components/AccountCard'
+import { Icon } from '../components/Icons'
 import { InspectorDrawer } from '../components/InspectorDrawer'
 import { InspectorPanel } from '../components/InspectorPanel'
+import { SpringBottomSheet } from '../components/SpringBottomSheet'
 import { TopBar } from '../components/TopBar'
 import { useSummary } from '../data/SummaryProvider'
-import { useMediaQuery } from '../hooks/useMediaQuery'
+import { useViewportProfile } from '../hooks/useViewportProfile'
 import { useTheme } from '../theme/ThemeProvider'
 import { formatMoney, normalizeRatioPercent } from '../utils/format'
 import { isAlerting } from '../utils/health'
@@ -17,7 +19,9 @@ const CURRENCY_ORDER = ['CNY', 'USD']
 function deriveBalances(accounts: AccountSummary[]): SummaryBalance[] {
   const totals = new Map<string, number>()
   for (const account of accounts) {
-    if (!account.balance) continue
+    if (account.enabled === false || account.healthStatus === 'disabled' || !account.balance) {
+      continue
+    }
     const currency = account.balance.currency
     totals.set(currency, (totals.get(currency) ?? 0) + account.balance.amount)
   }
@@ -54,15 +58,15 @@ function KpiTile({
   const { palette } = useTheme()
   return (
     <div
-      className="min-w-0 rounded-xl border border-line p-3"
+      className="surface-card min-w-0 rounded-2xl border border-line px-3.5 py-3"
       style={{ background: palette.card }}
     >
       <div className="truncate text-xs" style={{ color: palette.sub }}>
         {label}
       </div>
-      <div className="mt-0.5 flex items-baseline justify-between gap-1">
+      <div className="mt-0.5 flex items-baseline justify-between gap-2">
         <span
-          className="truncate font-mono text-xs font-bold tabular-nums min-[360px]:text-sm min-[400px]:text-base sm:text-lg"
+          className="truncate font-mono text-base font-bold tracking-[-0.02em] tabular-nums sm:text-[18px]"
           style={{ color: valueColor ?? palette.ink }}
         >
           {value}
@@ -76,7 +80,7 @@ function KpiTile({
 function SkeletonCards() {
   const { palette } = useTheme()
   return (
-    <div className="card-grid">
+    <div className="card-grid can-three">
       {Array.from({ length: 6 }, (_, index) => (
         <div
           key={index}
@@ -92,10 +96,12 @@ function SkeletonCards() {
 export function DashboardPage() {
   const { palette, mode, density, inspectorOpen, toggleInspector } = useTheme()
   const { summary, loading, error, reload } = useSummary()
-  const isDesktop = useMediaQuery('(min-width: 1024px)')
+  const profile = useViewportProfile()
+  const isWide16x9 = profile === '16:9'
   const [providerFilter, setProviderFilter] = useState('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [showDisabled, setShowDisabled] = useState(false)
 
   const accounts = summary?.accounts ?? []
 
@@ -117,26 +123,44 @@ export function DashboardPage() {
   useEffect(() => {
     if (accounts.length === 0) return
     if (!selectedId || !accounts.some((account) => account.id === selectedId)) {
-      setSelectedId(accounts[0].id)
+      const firstActive = accounts.find(
+        (account) => account.enabled !== false && account.healthStatus !== 'disabled',
+      )
+      setSelectedId((firstActive ?? accounts[0]).id)
     }
   }, [accounts, selectedId])
 
   useEffect(() => {
-    if (isDesktop) setDrawerOpen(false)
-  }, [isDesktop])
+    if (isWide16x9) setDrawerOpen(false)
+  }, [isWide16x9])
 
   const filteredAccounts =
     providerFilter === 'all'
       ? accounts
       : accounts.filter((account) => account.providerId === providerFilter)
+
+  const activeAccounts = filteredAccounts.filter(
+    (account) => account.enabled !== false && account.healthStatus !== 'disabled',
+  )
+  const disabledAccounts = filteredAccounts.filter(
+    (account) => account.enabled === false || account.healthStatus === 'disabled',
+  )
+
   const selectedAccount =
-    accounts.find((account) => account.id === selectedId) ?? accounts[0] ?? null
+    accounts.find((account) => account.id === selectedId) ?? activeAccounts[0] ?? accounts[0] ?? null
 
   const total = summary?.kpis.totalAccounts ?? accounts.length
   const enabled =
-    summary?.kpis.enabledAccounts ?? accounts.filter((account) => account.enabled !== false).length
+    summary?.kpis.enabledAccounts ??
+    accounts.filter((account) => account.enabled !== false && account.healthStatus !== 'disabled').length
   const alertCount =
-    summary?.kpis.alertCount ?? accounts.filter((account) => isAlerting(account.healthStatus)).length
+    summary?.kpis.alertCount ??
+    accounts.filter(
+      (account) =>
+        account.enabled !== false &&
+        account.healthStatus !== 'disabled' &&
+        isAlerting(account.healthStatus),
+    ).length
   const balances =
     summary?.kpis.balances && summary.kpis.balances.length > 0
       ? summary.kpis.balances
@@ -152,7 +176,7 @@ export function DashboardPage() {
 
   const handleSelect = (account: AccountSummary) => {
     setSelectedId(account.id)
-    if (!isDesktop) setDrawerOpen(true)
+    if (!isWide16x9) setDrawerOpen(true)
   }
 
   return (
@@ -163,25 +187,32 @@ export function DashboardPage() {
           providerIds={providerIds}
           providerFilter={providerFilter}
           onProviderFilter={setProviderFilter}
-          showInspectorToggle={isDesktop}
-          inspectorOpen={inspectorOpen}
-          onToggleInspector={toggleInspector}
+          showInspectorToggle
+          inspectorOpen={isWide16x9 ? inspectorOpen : drawerOpen}
+          onToggleInspector={() => {
+            if (isWide16x9) toggleInspector()
+            else setDrawerOpen((open) => !open)
+          }}
+          profile={profile}
         />
 
-        <div className="space-y-3.5 px-4 pb-4">
-          <div className="grid grid-cols-2 gap-2.5 min-[1400px]:grid-cols-4">
+        <div className={`center-inner space-y-4 ${profile === '9:16' ? 'px-3.5 pb-5 pt-3' : 'px-5 pb-7 pt-4'}`}>
+          <div className="grid grid-cols-2 gap-2.5 min-[760px]:grid-cols-4 min-[760px]:gap-3">
             <KpiTile
               label="监控凭证"
               value={`${enabled} / ${total}`}
               trailing={
-                <span style={{ color: alertCount > 0 ? '#D9932E' : palette.sub }}>
+                <span
+                  className="font-mono tabular-nums"
+                  style={{ color: alertCount > 0 ? 'var(--mt-warn)' : palette.sub }}
+                >
                   {alertCount} 告警
                 </span>
               }
             />
             <KpiTile label="聚合余额" value={balanceLabel} />
             <KpiTile
-              label="缓存拦截"
+              label="缓存命中"
               value={cacheHit === null ? '—' : `${cacheHit.toFixed(1)}%`}
               valueColor={palette.accent}
             />
@@ -190,7 +221,7 @@ export function DashboardPage() {
 
           {error && !summary ? (
             <div
-              className="flex flex-col items-center gap-2 rounded-2xl border border-line p-8 text-center"
+              className="surface-card flex flex-col items-center gap-2 rounded-2xl border border-line p-8 text-center"
               style={{ background: palette.card }}
             >
               <div className="text-sm font-bold" style={{ color: palette.ink }}>
@@ -202,8 +233,8 @@ export function DashboardPage() {
               <button
                 type="button"
                 onClick={() => void reload()}
-                className="mt-1 rounded-xl px-3 py-1.5 text-xs font-semibold text-white"
-                style={{ background: palette.accent }}
+                className="mt-1 rounded-xl px-3 py-1.5 text-xs font-semibold"
+                style={{ background: palette.accent, color: palette.accentFg }}
               >
                 重试
               </button>
@@ -212,42 +243,108 @@ export function DashboardPage() {
             <SkeletonCards />
           ) : filteredAccounts.length === 0 ? (
             <div
-              className="rounded-2xl border border-line p-8 text-center text-xs"
+              className="surface-card rounded-2xl border border-line p-8 text-center text-xs"
               style={{ background: palette.card, color: palette.sub }}
             >
               暂无凭证
             </div>
           ) : (
-            <div className={`card-grid ${inspectorOpen && isDesktop ? '' : 'can-three'}`}>
-              {filteredAccounts.map((account) => (
-                <AccountCard
-                  key={account.id}
-                  account={account}
-                  palette={palette}
-                  mode={mode}
-                  density={density}
-                  selected={isDesktop && selectedAccount?.id === account.id}
-                  onSelect={handleSelect}
-                />
-              ))}
+            <div className="space-y-4">
+              {activeAccounts.length > 0 ? (
+                <div className="card-grid can-three">
+                  {activeAccounts.map((account) => (
+                    <AccountCard
+                      key={account.id}
+                      account={account}
+                      palette={palette}
+                      mode={mode}
+                      density={density}
+                      selected={isWide16x9 && inspectorOpen && selectedAccount?.id === account.id}
+                      onSelect={handleSelect}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div
+                  className="surface-card rounded-2xl border border-line p-6 text-center text-xs"
+                  style={{ background: palette.card, color: palette.sub }}
+                >
+                  当前筛选下暂无启用凭证
+                </div>
+              )}
+
+              {disabledAccounts.length > 0 ? (
+                <section className="space-y-2.5">
+                  <button
+                    type="button"
+                    aria-expanded={showDisabled}
+                    onClick={() => setShowDisabled((value) => !value)}
+                    className="inline-flex items-center gap-2 rounded-xl border border-line px-3 py-1.5 text-xs font-medium transition-colors hover:bg-tile"
+                    style={{ background: palette.card, color: palette.sub }}
+                  >
+                    <Icon
+                      name={showDisabled ? 'chevronDown' : 'chevronRight'}
+                      size={14}
+                    />
+                    <span>已停用凭证</span>
+                    <span className="font-mono font-semibold tabular-nums">
+                      ({disabledAccounts.length})
+                    </span>
+                  </button>
+
+                  {showDisabled ? (
+                    <div className="card-grid can-three">
+                      {disabledAccounts.map((account) => (
+                        <AccountCard
+                          key={account.id}
+                          account={account}
+                          palette={palette}
+                          mode={mode}
+                          density={density}
+                          selected={isWide16x9 && inspectorOpen && selectedAccount?.id === account.id}
+                          onSelect={handleSelect}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                </section>
+              ) : null}
             </div>
           )}
         </div>
       </div>
 
-      {isDesktop && inspectorOpen ? (
+      {isWide16x9 && inspectorOpen ? (
         <InspectorPanel
           account={selectedAccount}
-          className="w-[300px] shrink-0 border-l"
+          className="w-[356px] shrink-0 border-l"
         />
       ) : null}
 
-      {!isDesktop ? (
-        <InspectorDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)}>
+      {profile === '9:16' ? (
+        <SpringBottomSheet
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          ariaLabel="账户详情"
+        >
           <InspectorPanel
             account={selectedAccount}
             onClose={() => setDrawerOpen(false)}
-            className="h-full"
+            translucent
+            className="min-h-0 flex-1"
+          />
+        </SpringBottomSheet>
+      ) : !isWide16x9 ? (
+        <InspectorDrawer
+          open={drawerOpen}
+          floating={profile === '1:1' || profile === '3:4'}
+          onClose={() => setDrawerOpen(false)}
+        >
+          <InspectorPanel
+            account={selectedAccount}
+            onClose={() => setDrawerOpen(false)}
+            translucent
+            className="min-h-0 flex-1"
           />
         </InspectorDrawer>
       ) : null}

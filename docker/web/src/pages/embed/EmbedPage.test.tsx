@@ -1,12 +1,19 @@
 import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_EMBED_OPTIONS } from '../../api/embed'
-import type { AccountSummary, CreateShareResult, EmbedOptions, ShareLink } from '../../api/types'
+import { DEFAULT_EMBED_OPTIONS, buildHomepageYaml, buildScriptableJs } from '../../api/embed'
+import type {
+  AccountSummary,
+  CreateShareResult,
+  EmbedOptions,
+  EmbedPolicy,
+  ShareLink,
+} from '../../api/types'
 import { ThemeProvider } from '../../theme/ThemeProvider'
 import {
   BadgeCard,
   EmbedConfigCard,
+  EmbedPolicyCard,
   ShareLinksCard,
   buildCreateShareInput,
 } from './EmbedPage'
@@ -197,5 +204,69 @@ describe('public embed board', () => {
     expect(markup).not.toContain('总览')
     expect(markup).not.toContain('MCP')
     expect(markup).not.toContain('设置')
+  })
+
+  it('renders EmbedPolicyCard states, Homepage/Scriptable snippets and provider-disambiguated badge options', () => {
+    const lockedPolicy: EmbedPolicy = {
+      enabled: false,
+      requireToken: true,
+      forceHideBalance: true,
+      frameAncestors: "'self' https://home.example",
+    }
+    const lockedMarkup = render(
+      <EmbedPolicyCard
+        policy={lockedPolicy}
+        busy={false}
+        error={null}
+        notice={null}
+        onToggleField={vi.fn()}
+        onFrameAncestorsChange={vi.fn()}
+        onSavePolicy={vi.fn()}
+      />,
+    )
+    expect(lockedMarkup).toContain('公开嵌入安全策略')
+    expect(lockedMarkup).toContain('默认安全已收敛')
+    expect(lockedMarkup).toContain('https://home.example')
+
+    const enabledMarkup = render(
+      <EmbedPolicyCard
+        policy={{ ...lockedPolicy, enabled: true }}
+        busy={false}
+        error={null}
+        notice={null}
+        onToggleField={vi.fn()}
+        onFrameAncestorsChange={vi.fn()}
+        onSavePolicy={vi.fn()}
+      />,
+    )
+    expect(enabledMarkup).toContain('公开嵌入已开启')
+
+    const yaml = buildHomepageYaml('https://token.example', options, true)
+    expect(yaml).toContain('type: customapi')
+    expect(yaml).toContain('Authorization: Bearer mt_YOUR_EMBED_TOKEN')
+
+    const js = buildScriptableJs('https://token.example', options, false)
+    expect(js).toContain('new Request("https://token.example/api/v1/embed/summary?')
+    expect(js).toContain('Script.setWidget(w)')
+
+    const badgeMarkup = render(
+      <BadgeCard
+        accounts={[
+          { id: 'c1', name: '生产主号', providerId: 'deepseek' },
+          { id: 'c2', name: '生产主号', providerId: 'newAPI' },
+        ]}
+        target="c1"
+        hideBalance
+        badgeUrl="https://token.example/badge/c1.svg?hideBalance=true"
+        copied={null}
+        embedEnabled={false}
+        onTarget={vi.fn()}
+        onHideBalance={vi.fn()}
+        onCopy={vi.fn()}
+      />,
+    )
+    expect(badgeMarkup).toContain('生产主号 · DeepSeek')
+    expect(badgeMarkup).toContain('生产主号 · New API')
+    expect(badgeMarkup).toContain('公开嵌入已关闭')
   })
 })

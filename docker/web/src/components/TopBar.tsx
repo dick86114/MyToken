@@ -1,5 +1,6 @@
 import { providerLabel } from '../api/providers'
 import { useSummary } from '../data/SummaryProvider'
+import type { ViewportProfile } from '../hooks/useViewportProfile'
 import { useTheme } from '../theme/ThemeProvider'
 import { Icon } from './Icons'
 import { Segmented } from './Segmented'
@@ -13,6 +14,7 @@ export interface TopBarProps {
   showInspectorToggle?: boolean
   inspectorOpen?: boolean
   onToggleInspector?: () => void
+  profile?: ViewportProfile
 }
 
 export function TopBar({
@@ -23,30 +25,31 @@ export function TopBar({
   showInspectorToggle = false,
   inspectorOpen = true,
   onToggleInspector,
+  profile = '16:9',
 }: TopBarProps) {
   const { palette, density, setDensity } = useTheme()
   const { refresh, refreshing, cooldownSeconds, refreshNotice } = useSummary()
   const cooling = cooldownSeconds !== null && cooldownSeconds > 0
   const disabled = refreshing || cooling
+  const isMobile = profile === '9:16'
 
-  return (
-    <header className="space-y-2.5 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-base font-bold tracking-tight" style={{ color: palette.ink }}>
-          {title}
-        </h1>
-        <div className="flex flex-wrap items-center justify-end gap-1.5">
-          {showInspectorToggle && onToggleInspector ? (
-            <button
-              type="button"
-              onClick={onToggleInspector}
-              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-line bg-card px-2.5 text-xs font-medium"
-              style={{ color: palette.ink }}
-            >
-              <Icon name={inspectorOpen ? 'chevronRight' : 'chevronLeft'} size={14} />
-              {inspectorOpen ? '收起' : '详情'}
-            </button>
-          ) : null}
+  if (isMobile) {
+    return (
+      <header className="sticky-topbar space-y-2 border-b border-line px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <select
+            aria-label="供应商筛选"
+            className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-card px-2 text-xs font-medium text-ink"
+            value={providerFilter}
+            onChange={(event) => onProviderFilter(event.target.value)}
+          >
+            <option value="all">全部供应商</option>
+            {providerIds.map((id) => (
+              <option key={id} value={id}>
+                {providerLabel(id)}
+              </option>
+            ))}
+          </select>
           <Segmented
             ariaLabel="卡片密度"
             value={density}
@@ -56,60 +59,98 @@ export function TopBar({
               { value: 'compact', label: '简洁' },
             ]}
           />
-          <ThemeControls />
           <button
             type="button"
             onClick={() => void refresh()}
             disabled={disabled}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-white transition-opacity disabled:opacity-50"
-            style={{ background: palette.accent }}
+            aria-label={refreshing ? '刷新中' : cooling ? `${cooldownSeconds}秒冷却` : '刷新'}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold tabular-nums transition-opacity disabled:opacity-50"
+            style={{ background: palette.accent, color: palette.accentFg }}
           >
             <Icon name="refresh" size={14} className={refreshing ? 'animate-spin' : undefined} />
-            {refreshing ? '刷新中' : cooling ? `${cooldownSeconds}s` : '刷新'}
+            {cooling ? `${cooldownSeconds}s` : refreshing ? '刷新中' : '刷新'}
           </button>
         </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <select
-          aria-label="供应商筛选"
-          className="h-8 rounded-lg border border-line bg-card px-2 text-xs font-medium text-ink sm:hidden"
-          value={providerFilter}
-          onChange={(event) => onProviderFilter(event.target.value)}
-        >
-          <option value="all">全部供应商</option>
-          {providerIds.map((id) => (
-            <option key={id} value={id}>
-              {providerLabel(id)}
-            </option>
-          ))}
-        </select>
-        <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
-          {['all', ...providerIds].map((id) => {
-            const active = providerFilter === id
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => onProviderFilter(id)}
-                aria-pressed={active}
-                className="rounded-full border px-2.5 py-1 text-xs font-medium transition-colors"
-                style={{
-                  background: active ? palette.accent : palette.card,
-                  color: active ? '#FFFFFF' : palette.sub,
-                  borderColor: active ? palette.accent : palette.border,
-                }}
-              >
-                {id === 'all' ? '全部' : providerLabel(id)}
-              </button>
-            )
-          })}
-        </div>
         {refreshNotice ? (
-          <span className="text-xs" style={{ color: '#E15B5B' }}>
+          <div className="text-xs" style={{ color: 'var(--mt-crit)' }}>
             {refreshNotice}
-          </span>
+          </div>
         ) : null}
+      </header>
+    )
+  }
+
+  return (
+    <header className="sticky-topbar border-b border-line px-5 py-3.5">
+      <div className="center-inner space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <h1 className="type-title" style={{ color: palette.ink }}>
+            {title}
+          </h1>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {showInspectorToggle && onToggleInspector ? (
+              <button
+                type="button"
+                onClick={onToggleInspector}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-card px-2.5 text-xs font-medium transition-colors hover:bg-tile"
+                style={{ color: palette.ink }}
+              >
+                <Icon name="inspector" size={15} />
+                <span>{inspectorOpen ? '收起' : '详情'}</span>
+              </button>
+            ) : null}
+            <Segmented
+              ariaLabel="卡片密度"
+              value={density}
+              onChange={setDensity}
+              options={[
+                { value: 'full', label: '完整' },
+                { value: 'compact', label: '简洁' },
+              ]}
+            />
+            <ThemeControls />
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              disabled={disabled}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold tabular-nums transition-opacity disabled:opacity-50"
+              style={{ background: palette.accent, color: palette.accentFg }}
+            >
+              <Icon name="refresh" size={14} className={refreshing ? 'animate-spin' : undefined} />
+              <span>{refreshing ? '刷新中' : cooling ? `${cooldownSeconds}s` : '刷新'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {['all', ...providerIds].map((id) => {
+              const active = providerFilter === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onProviderFilter(id)}
+                  aria-pressed={active}
+                  className="h-7 rounded-full border px-3 text-xs font-medium transition-colors"
+                  style={{
+                    background: active ? palette.accent : palette.card,
+                    color: active ? palette.accentFg : palette.sub,
+                    borderColor: active ? palette.accent : palette.border,
+                    fontWeight: active ? 600 : 500,
+                  }}
+                >
+                  {id === 'all' ? '全部' : providerLabel(id)}
+                </button>
+              )
+            })}
+          </div>
+          {refreshNotice ? (
+            <span className="text-xs" style={{ color: 'var(--mt-crit)' }}>
+              {refreshNotice}
+            </span>
+          ) : null}
+        </div>
       </div>
     </header>
   )

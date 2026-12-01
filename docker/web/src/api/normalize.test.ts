@@ -6,6 +6,7 @@ import {
   normalizeCredential,
   normalizeCredentials,
   normalizeCredentialTestResult,
+  normalizeEmbedPolicy,
   normalizeRefresh,
   normalizeSession,
   normalizeSummary,
@@ -347,5 +348,83 @@ describe('credential normalization', () => {
         retry_after_seconds: 120,
       }),
     ).toMatchObject({ status: 'rate_limited', message: 'slow down', retryAfterSeconds: 120 })
+  })
+
+  it('normalizes disabled accounts, pauseReason, account recentEvents and embed policy', () => {
+    const summary = normalizeSummary({
+      kpis: { total: 2, enabled: 0, warning: 0, critical: 0, stale: 0 },
+      accounts: [
+        {
+          credential_id: 'cred-disabled-direct',
+          name: '停用 A',
+          provider_id: 'glm',
+          enabled: false,
+          health_status: 'disabled',
+        },
+        {
+          credential_id: 'cred-disabled-stale',
+          name: '停用 B',
+          provider_id: 'deepseek',
+          enabled: false,
+          health_status: 'stale',
+          stale: true,
+          pause_reason: 'HTTP 401 Unauthorized',
+        },
+      ],
+    })
+    expect(summary.accounts[0]).toMatchObject({
+      id: 'cred-disabled-direct',
+      enabled: false,
+      healthStatus: 'disabled',
+      stale: false,
+    })
+    expect(summary.accounts[1]).toMatchObject({
+      id: 'cred-disabled-stale',
+      enabled: false,
+      healthStatus: 'disabled',
+      stale: false,
+      pauseReason: 'HTTP 401 Unauthorized',
+    })
+
+    const detail = normalizeAccountDetail({
+      account: {
+        id: 'cred-1',
+        name: 'OpenCode',
+        provider_id: 'opencode',
+        health_status: 'error',
+        auto_paused: true,
+        pause_reason: 'token expired',
+      },
+      recent_events: [
+        { id: 'e-old', kind: 'sync', severity: 'info', title: '同步成功', timestamp: 100 },
+        { id: 'e-new', kind: 'alert', severity: 'critical', title: '触发熔断', detail: '401', timestamp: 300 },
+      ],
+    })
+    expect(detail).toMatchObject({
+      id: 'cred-1',
+      autoPaused: true,
+      pauseReason: 'token expired',
+    })
+    expect(detail?.recentEvents?.map((item) => item.id)).toEqual(['e-new', 'e-old'])
+
+    expect(normalizeEmbedPolicy({})).toEqual({
+      enabled: false,
+      requireToken: false,
+      forceHideBalance: true,
+      frameAncestors: "'self'",
+    })
+    expect(
+      normalizeEmbedPolicy({
+        enabled: true,
+        require_token: true,
+        force_hide_balance: false,
+        frame_ancestors: "'self' https://dash.example",
+      }),
+    ).toEqual({
+      enabled: true,
+      requireToken: true,
+      forceHideBalance: false,
+      frameAncestors: "'self' https://dash.example",
+    })
   })
 })

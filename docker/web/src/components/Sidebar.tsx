@@ -1,122 +1,234 @@
 import { useAuth } from '../auth/AuthProvider'
 import { useSummary } from '../data/SummaryProvider'
-import { useHashRoute, navigateTo, type Route } from '../hooks/useHashRoute'
+import { navigateTo, useHashRoute, type Route } from '../hooks/useHashRoute'
 import { useTheme } from '../theme/ThemeProvider'
 import { normalizeRatioPercent } from '../utils/format'
+import { isAlerting } from '../utils/health'
 import { formatClock } from '../utils/time'
+import { BrandLogo } from './BrandLogo'
 import { Icon, type IconName } from './Icons'
 import { StatusDot } from './StatusDot'
 
-interface NavItem {
+export interface NavItem {
   label: string
+  shortLabel: string
   icon: IconName
-  route?: Route
-  phase?: string
+  route: Route
+  description: string
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { label: '总览', icon: 'dashboard', route: 'dashboard' },
-  { label: '凭证', icon: 'key', route: 'credentials' },
-  { label: '趋势', icon: 'trends', route: 'trends' },
-  { label: 'MCP & API', icon: 'mcp', route: 'mcp' },
-  { label: '告警', icon: 'alerts', route: 'alerts' },
-  { label: '嵌入分享', icon: 'embed', route: 'embed' },
-  { label: '迁移', icon: 'migration', route: 'migration' },
-  { label: '设置', icon: 'settings', route: 'settings' },
+export interface NavGroup {
+  id: string
+  label: string
+  items: NavItem[]
+}
+
+export const NAV_GROUPS: NavGroup[] = [
+  {
+    id: 'monitor',
+    label: '监控与洞察',
+    items: [
+      { label: '概览', shortLabel: '概览', icon: 'dashboard', route: 'dashboard', description: '实时配额与健康态势' },
+      { label: '历史趋势', shortLabel: '趋势', icon: 'trends', route: 'trends', description: '多周期用量与消耗趋势' },
+    ],
+  },
+  {
+    id: 'access',
+    label: '凭证与接入',
+    items: [
+      { label: '凭证管理', shortLabel: '凭证', icon: 'credentials', route: 'credentials', description: '新增、测连、排序与启停' },
+      { label: 'MCP & API', shortLabel: 'MCP', icon: 'mcp', route: 'mcp', description: 'Token 作用域、配置与在线调试' },
+      { label: '嵌入与分享', shortLabel: '嵌入', icon: 'embed', route: 'embed', description: '公开嵌入策略、分享链接与徽章' },
+    ],
+  },
+  {
+    id: 'system',
+    label: '自动化与系统',
+    items: [
+      { label: '告警中心', shortLabel: '告警', icon: 'alerts', route: 'alerts', description: '通知渠道、触发规则与投递记录' },
+      { label: '备份与迁移', shortLabel: '迁移', icon: 'migration', route: 'migration', description: 'Mac 局域网拉取与 JSON 备份' },
+      { label: '系统设置', shortLabel: '设置', icon: 'settings', route: 'settings', description: '主题外观、改密与诊断导出' },
+    ],
+  },
 ]
 
-function streamLabel(mock: boolean, status: string): string {
+export const ALL_NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items)
+
+export function navItemForRoute(route: Route): NavItem {
+  return ALL_NAV_ITEMS.find((item) => item.route === route) ?? ALL_NAV_ITEMS[0]
+}
+
+export function streamLabel(mock: boolean, status: string): string {
   if (mock) return '演示数据'
   if (status === 'open') return '实时连接'
   if (status === 'connecting' || status === 'reconnecting') return '连接中'
   return '未连接'
 }
 
-export function Sidebar() {
+export function Sidebar({
+  collapsed = false,
+  onToggleCollapse,
+}: {
+  collapsed?: boolean
+  onToggleCollapse?: () => void
+}) {
   const { palette, mode } = useTheme()
   const { summary, streamStatus, nextRefreshSeconds } = useSummary()
   const { mock } = useAuth()
   const route = useHashRoute()
+
+  const accounts = summary?.accounts ?? []
+  const alertCount =
+    summary?.kpis.alertCount ??
+    accounts.filter((account) => account.enabled !== false && isAlerting(account.healthStatus)).length
   const cacheHit = normalizeRatioPercent(summary?.kpis.cacheHitRate)
   const dotColor = mock
     ? palette.accent
     : streamStatus === 'open'
       ? mode === 'dark'
         ? '#45B48B'
-        : '#2F9E78'
+        : '#2A9D74'
       : streamStatus === 'offline'
-        ? '#E15B5B'
-        : '#D9932E'
+        ? '#D94B4B'
+        : '#C9831B'
 
   return (
     <aside
-      className="flex w-[180px] shrink-0 flex-col justify-between gap-4 border-r border-line p-3"
+      aria-label="桌面侧边栏"
+      data-collapsed={collapsed ? 'true' : 'false'}
+      className={`flex shrink-0 flex-col justify-between gap-3 border-r border-line transition-[width,padding] duration-300 ${
+        collapsed ? 'w-[64px] px-2 py-3.5' : 'w-[228px] px-2.5 py-3.5'
+      }`}
       style={{ background: palette.sidebar }}
     >
-      <div className="space-y-4">
-        <div className="flex items-center gap-2 px-1.5 pt-0.5">
-          <span
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold"
-            style={{ background: palette.badgeBg, color: palette.badgeFg }}
-          >
-            MT
-          </span>
-          <span className="text-sm font-bold leading-tight" style={{ color: palette.ink }}>
-            MyToken
-          </span>
+      <div className="flex min-h-0 flex-1 flex-col gap-3">
+        <div
+          className={`flex items-center ${
+            collapsed ? 'flex-col gap-2 px-0 pb-1' : 'justify-between gap-2 px-1.5 pb-1'
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <BrandLogo size={28} />
+            {collapsed ? null : (
+              <span
+                className="truncate text-[15px] font-bold tracking-[-0.02em]"
+                style={{ color: palette.ink }}
+              >
+                MyToken
+              </span>
+            )}
+          </div>
+          {onToggleCollapse ? (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
+              title={collapsed ? '展开侧栏' : '收起侧栏'}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-tile"
+              style={{ color: palette.sub }}
+            >
+              <Icon name="sidebar" size={16} />
+            </button>
+          ) : null}
         </div>
 
-        <nav className="space-y-1" aria-label="主导航">
-          {NAV_ITEMS.map((item) => {
-            const active = item.route !== undefined && item.route === route
-            const disabled = item.route === undefined
-            return (
-              <button
-                key={item.label}
-                type="button"
-                disabled={disabled}
-                title={item.phase ? `${item.phase} 提供` : undefined}
-                onClick={() => item.route && navigateTo(item.route)}
-                aria-current={active ? 'page' : undefined}
-                className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors ${
-                  disabled ? 'cursor-not-allowed opacity-40' : ''
-                }`}
-                style={{
-                  background: active ? palette.accent : 'transparent',
-                  color: active ? '#FFFFFF' : palette.ink,
-                }}
-              >
-                <Icon name={item.icon} size={15} />
-                <span className="truncate">{item.label}</span>
-              </button>
-            )
-          })}
+        <nav className="min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-0.5" aria-label="主导航">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.id} className="space-y-1">
+              {collapsed ? null : (
+                <div className="type-eyebrow truncate px-2.5 pb-0.5">{group.label}</div>
+              )}
+              <div className="space-y-0.5">
+                {group.items.map((item) => {
+                  const active = item.route === route
+                  const showAlertBadge = item.route === 'alerts' && alertCount > 0
+                  return (
+                    <button
+                      key={item.route}
+                      type="button"
+                      title={collapsed ? item.label : undefined}
+                      onClick={() => navigateTo(item.route)}
+                      aria-current={active ? 'page' : undefined}
+                      className={`relative flex items-center rounded-[10px] text-[13px] transition-colors ${
+                        collapsed
+                          ? 'mx-auto h-10 w-11 justify-center px-0'
+                          : 'h-9 w-full gap-2.5 px-2.5 text-left'
+                      }`}
+                      style={{
+                        background: active ? palette.accentSoft : 'transparent',
+                        color: active ? palette.accent : palette.sub,
+                        fontWeight: active ? 600 : 500,
+                      }}
+                    >
+                      <Icon name={item.icon} size={18} active={active} />
+                      {collapsed ? null : <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+                      {showAlertBadge && !collapsed ? (
+                        <span
+                          className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 font-mono text-xs font-semibold tabular-nums"
+                          style={{
+                            background: 'var(--mt-warn-soft)',
+                            color: 'var(--mt-warn)',
+                          }}
+                        >
+                          {alertCount}
+                        </span>
+                      ) : null}
+                      {showAlertBadge && collapsed ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full"
+                          style={{ background: 'var(--mt-warn)' }}
+                        />
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
       </div>
 
-      <div
-        className="space-y-1.5 rounded-xl border border-line p-2.5 text-xs"
-        style={{ background: palette.tile, color: palette.ink }}
-      >
-        <div className="flex items-center gap-1.5 font-semibold">
+      {collapsed ? (
+        <div
+          className="flex flex-col items-center gap-1.5 rounded-xl border border-line py-2 text-xs"
+          style={{ background: palette.tile, color: palette.ink }}
+          title={`${streamLabel(mock, streamStatus)} · 缓存命中 ${
+            cacheHit === null ? '—' : `${cacheHit.toFixed(1)}%`
+          } · 下次同步 ${formatClock(nextRefreshSeconds)}`}
+        >
           <StatusDot color={dotColor} pulse={!mock && streamStatus === 'open'} />
-          <span>{streamLabel(mock, streamStatus)}</span>
+          <span className="font-mono text-xs font-semibold tabular-nums" style={{ color: palette.sub }}>
+            {formatClock(nextRefreshSeconds)}
+          </span>
         </div>
-        <div className="space-y-1 opacity-85">
-          <div className="flex justify-between gap-2">
-            <span>缓存命中</span>
-            <span className="font-mono font-semibold tabular-nums">
-              {cacheHit === null ? '—' : `${cacheHit.toFixed(1)}%`}
+      ) : (
+        <div
+          className="space-y-1.5 rounded-xl border border-line px-3 py-2.5 text-xs"
+          style={{ background: palette.tile, color: palette.ink }}
+        >
+          <div className="flex items-center justify-between gap-2 font-semibold">
+            <span className="inline-flex items-center gap-1.5">
+              <StatusDot color={dotColor} pulse={!mock && streamStatus === 'open'} />
+              <span>{streamLabel(mock, streamStatus)}</span>
             </span>
           </div>
-          <div className="flex justify-between gap-2">
-            <span>下次同步</span>
-            <span className="font-mono font-semibold tabular-nums">
-              {formatClock(nextRefreshSeconds)}
-            </span>
+          <div className="space-y-1" style={{ color: palette.sub }}>
+            <div className="flex justify-between gap-2">
+              <span>缓存命中</span>
+              <span className="font-mono font-semibold tabular-nums" style={{ color: palette.ink }}>
+                {cacheHit === null ? '—' : `${cacheHit.toFixed(1)}%`}
+              </span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span>下次同步</span>
+              <span className="font-mono font-semibold tabular-nums" style={{ color: palette.ink }}>
+                {formatClock(nextRefreshSeconds)}
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </aside>
   )
 }

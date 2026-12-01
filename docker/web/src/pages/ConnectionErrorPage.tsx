@@ -24,8 +24,8 @@ export function ConnectionErrorPage({
         <button
           type="button"
           onClick={onRetry}
-          className="w-full rounded-xl px-3 py-2 text-xs font-semibold text-white"
-          style={{ background: palette.accent }}
+          className="w-full rounded-xl px-3 py-2 text-xs font-semibold"
+          style={{ background: palette.accent, color: palette.accentFg }}
         >
           重试
         </button>

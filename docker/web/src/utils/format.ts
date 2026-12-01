@@ -1,9 +1,16 @@
+import { providerLabel } from '../api/providers'
+import type { UsageMetric } from '../api/types'
+
 const CURRENCY_SYMBOLS: Record<string, string> = {
   CNY: '¥',
   RMB: '¥',
+  '¥': '¥',
   USD: '$',
+  '$': '$',
   EUR: '€',
+  '€': '€',
   GBP: '£',
+  '£': '£',
   JPY: 'JP¥',
   HKD: 'HK$',
 }
@@ -16,8 +23,9 @@ export function formatMoney(
   if (amount === null || amount === undefined || amount === '') return '—'
   const numeric = typeof amount === 'number' ? amount : Number(amount)
   if (!Number.isFinite(numeric)) return String(amount)
-  const code = (currency ?? 'CNY').toUpperCase()
-  const symbol = CURRENCY_SYMBOLS[code]
+  const rawCode = (currency ?? 'CNY').trim()
+  const code = rawCode.toUpperCase()
+  const symbol = CURRENCY_SYMBOLS[rawCode] ?? CURRENCY_SYMBOLS[code]
   const formatted = new Intl.NumberFormat('zh-CN', {
     minimumFractionDigits: options.trimZero ? 0 : 2,
     maximumFractionDigits: 2,
@@ -35,6 +43,83 @@ export function formatNumber(value: number | string | null | undefined): string 
 export function formatPercent(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
   return `${Math.round(value)}%`
+}
+
+/** Formats duration in milliseconds into human-readable spans (e.g. `11天 3小时`, `1h 30m`). */
+export function formatDurationMs(ms: number | string | null | undefined): string {
+  if (ms === null || ms === undefined || ms === '') return '—'
+  const numeric = typeof ms === 'number' ? ms : Number(ms)
+  if (!Number.isFinite(numeric) || numeric < 0) return String(ms)
+  if (numeric < 1000) return `${Math.round(numeric)}ms`
+  const totalSeconds = Math.floor(numeric / 1000)
+  if (totalSeconds < 60) return `${totalSeconds}s`
+  const totalMinutes = Math.floor(totalSeconds / 60)
+  if (totalMinutes < 60) return `${totalMinutes}m`
+  const totalHours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  if (totalHours < 24) {
+    return minutes > 0 ? `${totalHours}h ${minutes}m` : `${totalHours}h`
+  }
+  const days = Math.floor(totalHours / 24)
+  const hours = totalHours % 24
+  return hours > 0 ? `${days}天 ${hours}小时` : `${days}天`
+}
+
+/** Formats non-percent usage metric values cleanly with semantic units. */
+export function formatMetricValue(metric: UsageMetric): string {
+  const idLower = metric.id.toLowerCase()
+  const label = metric.label
+  const rawValue = metric.value ?? metric.balance
+
+  if (
+    idLower === 'activity-usage-duration' ||
+    idLower.includes('durationms') ||
+    idLower.includes('duration_ms') ||
+    label.includes('使用时长')
+  ) {
+    return formatDurationMs(rawValue)
+  }
+
+  if (metric.semantic === 'status' || idLower === 'plan-status' || label === '订阅状态') {
+    if (rawValue === 1 || rawValue === '1' || String(rawValue).toLowerCase() === 'active') {
+      return '有效'
+    }
+    if (rawValue === 0 || rawValue === '0' || String(rawValue).toLowerCase() === 'expired') {
+      return '已过期'
+    }
+    if (metric.detail) return metric.detail
+    if (rawValue !== null && rawValue !== undefined && rawValue !== '') return String(rawValue)
+    return '—'
+  }
+
+  if (idLower === 'activity-current-streak' || idLower === 'activity-longest-streak') {
+    if (rawValue === null || rawValue === undefined || rawValue === '') return '—'
+    return `${formatNumber(rawValue)} 天`
+  }
+
+  if (metric.currency && metric.currency.trim() !== '') {
+    if (rawValue !== null && rawValue !== undefined && rawValue !== '') {
+      const numeric = typeof rawValue === 'number' ? rawValue : Number(rawValue)
+      if (Number.isFinite(numeric)) {
+        return formatMoney(numeric, metric.currency)
+      }
+    }
+  }
+
+  if (metric.detail) return metric.detail
+  return formatNumber(rawValue)
+}
+
+/** Uniform account label for selectors/pickers so duplicate names stay distinct. */
+export function formatAccountOptionLabel(account: {
+  name: string
+  providerId: string
+  enabled?: boolean
+  healthStatus?: string
+}): string {
+  const disabled = account.enabled === false || account.healthStatus === 'disabled'
+  const base = `${account.name} · ${providerLabel(account.providerId)}`
+  return disabled ? `${base}（已停用）` : base
 }
 
 /** Cache-hit style ratio that may arrive as 0..1 or 0..100; returns 0..100. */

@@ -100,7 +100,7 @@ export function FocusRingGaugeView({
       : resolvedTone === 'critical'
         ? GAUGE_CRITICAL_COLOR
         : palette.accent
-  const tickColor = blendHex(palette.accent, palette.card, 0.42)
+  const tickColor = blendHex(palette.sub, palette.card, 0.28)
   const g = FOCUS_RING_GEOMETRY
   const hubShadowRadius = g.hubRadius - g.hairline * 0.6
   const rounded = Math.round(clamped)

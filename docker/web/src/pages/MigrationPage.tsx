@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { api } from '../api/client'
 import { isRecord } from '../api/normalize'
 import { providerLabel } from '../api/providers'
@@ -13,12 +13,10 @@ import type {
   TransferPullResult,
 } from '../api/types'
 import { Icon } from '../components/Icons'
-import { ProviderBadge } from '../components/ProviderBadge'
-import { StatusDot } from '../components/StatusDot'
 import { useSummary } from '../data/SummaryProvider'
+import { navigateTo } from '../hooks/useHashRoute'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
-import { healthColor } from '../utils/health'
 import {
   describeTransferPullError,
   initialTransferPullState,
@@ -86,13 +84,17 @@ function ConfirmDialog({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40" onClick={busy ? undefined : onCancel} aria-hidden="true" />
+      <div
+        className="absolute inset-0 bg-[var(--mt-scrim)]"
+        onClick={busy ? undefined : onCancel}
+        aria-hidden="true"
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative w-full max-w-sm rounded-2xl border border-line p-4 shadow-2xl"
-        style={{ background: palette.card, color: palette.ink }}
+        className="surface-card relative w-full max-w-sm rounded-2xl border border-line p-5"
+        style={{ background: palette.popover, color: palette.ink, boxShadow: 'var(--mt-overlay-shadow)' }}
       >
         <div className="text-sm font-bold">{title}</div>
         <p className="mt-2 text-xs leading-relaxed" style={{ color: palette.sub }}>
@@ -104,7 +106,7 @@ function ConfirmDialog({
             onClick={onCancel}
             disabled={busy}
             className="rounded-xl border border-line px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-            style={{ color: palette.ink }}
+            style={{ background: palette.card, color: palette.ink }}
           >
             取消
           </button>
@@ -112,8 +114,8 @@ function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            className="rounded-xl px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-            style={{ background: palette.accent }}
+            className="rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+            style={{ background: palette.accent, color: palette.accentFg }}
           >
             {busy ? '处理中' : confirmLabel}
           </button>
@@ -123,16 +125,23 @@ function ConfirmDialog({
   )
 }
 
-function Card({ title, children }: { title: string; children: ReactNode }) {
+function Card({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
   const { palette } = useTheme()
   return (
     <section
-      className="min-w-0 space-y-3 rounded-2xl border border-line p-4"
+      className="surface-card min-w-0 space-y-3 rounded-2xl border border-line p-4"
       style={{ background: palette.card }}
     >
-      <h3 className="text-sm font-semibold" style={{ color: palette.ink }}>
-        {title}
-      </h3>
+      <div>
+        <h3 className="type-h3" style={{ color: palette.ink }}>
+          {title}
+        </h3>
+        {subtitle ? (
+          <p className="mt-0.5 text-xs" style={{ color: palette.sub }}>
+            {subtitle}
+          </p>
+        ) : null}
+      </div>
       {children}
     </section>
   )
@@ -182,11 +191,11 @@ function PreviewGroup({
 function actionColor(action: TransferImportAction, accent: string, sub: string): string {
   switch (action) {
     case 'add':
-      return '#2F9E78'
+      return 'var(--mt-ok)'
     case 'update':
       return accent
     case 'conflict':
-      return '#E15B5B'
+      return 'var(--mt-crit)'
     case 'skip':
       return sub
   }
@@ -234,19 +243,19 @@ function PullPreview({
         </span>
         <span
           aria-label="确认码"
-          className="font-mono text-2xl font-semibold tabular-nums"
-          style={{ color: palette.ink, letterSpacing: '0.3em' }}
+          className="type-display font-mono tabular-nums"
+          style={{ color: palette.ink, letterSpacing: '0.28em' }}
         >
           {preview.confirmCode}
         </span>
       </div>
 
       <div className="space-y-1">
-        <div className="text-xs font-semibold" style={{ color: palette.ink }}>
+        <div className="text-xs font-semibold tabular-nums" style={{ color: palette.ink }}>
           {summary.total} 个凭证 · 新增 {summary.added} · 更新 {summary.updated} · 冲突{' '}
           {summary.conflicts} · 跳过 {summary.skipped}
         </div>
-        <div className="max-h-48 space-y-1 overflow-y-auto pr-1">
+        <div className="max-h-56 space-y-1 overflow-y-auto pr-1">
           {summary.credentials.map((credential) => {
             const reason = transferSkipReasonLabel(credential.reason)
             return (
@@ -276,8 +285,8 @@ function PullPreview({
           type="button"
           onClick={onConfirm}
           disabled={busy}
-          className="rounded-xl px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-          style={{ background: palette.accent }}
+          className="rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+          style={{ background: palette.accent, color: palette.accentFg }}
         >
           {busy ? '导入中' : '确认导入'}
         </button>
@@ -326,7 +335,10 @@ function LanPullCard({ onImported }: { onImported: () => void }) {
   }
 
   return (
-    <Card title="从 Mac 局域网拉取">
+    <Card
+      title="从 Mac 局域网加密拉取"
+      subtitle="使用 X25519 密钥协商与 6 位确认码校验，导入后将立即异步同步启用凭证。"
+    >
       {state.phase === 'confirm' && state.preview ? (
         <PullPreview
           preview={state.preview}
@@ -335,11 +347,11 @@ function LanPullCard({ onImported }: { onImported: () => void }) {
           onCancel={() => dispatch({ type: 'reset' })}
         />
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <textarea
             aria-label="Mac 迁移链接"
             value={state.uri}
-            rows={2}
+            rows={3}
             spellCheck={false}
             onChange={(event) => dispatch({ type: 'edit', uri: event.target.value })}
             onKeyDown={(event) => {
@@ -354,7 +366,7 @@ function LanPullCard({ onImported }: { onImported: () => void }) {
             disabled={busy}
           />
           {hint ? (
-            <div className="text-xs" style={{ color: '#E15B5B' }} role="alert">
+            <div className="text-xs" style={{ color: 'var(--mt-crit)' }} role="alert">
               {hint}
             </div>
           ) : null}
@@ -363,20 +375,20 @@ function LanPullCard({ onImported }: { onImported: () => void }) {
               type="button"
               onClick={() => void connect()}
               disabled={!parsed.ok || busy}
-              className="rounded-xl px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-              style={{ background: palette.accent }}
+              className="rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+              style={{ background: palette.accent, color: palette.accentFg }}
             >
-              {state.phase === 'connecting' ? '连接中' : '连接'}
+              {state.phase === 'connecting' ? '连接中' : '连接并核对确认码'}
             </button>
             {state.phase === 'done' && state.result ? (
-              <span className="text-xs" style={{ color: palette.sub }}>
+              <span className="text-xs font-medium" style={{ color: 'var(--mt-ok)' }}>
                 导入完成
               </span>
             ) : null}
           </div>
           {state.result ? <PullResult result={state.result} /> : null}
           {state.error ? (
-            <div className="break-words text-xs" style={{ color: '#E15B5B' }} role="alert">
+            <div className="break-words text-xs" style={{ color: 'var(--mt-crit)' }} role="alert">
               {state.error}
             </div>
           ) : null}
@@ -387,7 +399,7 @@ function LanPullCard({ onImported }: { onImported: () => void }) {
 }
 
 export function MigrationPage() {
-  const { palette, mode, applyRemoteSettings } = useTheme()
+  const { palette, applyRemoteSettings } = useTheme()
   const { summary, reload } = useSummary()
   const accounts = summary?.accounts ?? []
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -402,6 +414,18 @@ export function MigrationPage() {
   const [exporting, setExporting] = useState<BackupExportMode | null>(null)
 
   const busy = phase === 'previewing' || phase === 'importing'
+
+  const summaryStats = useMemo(() => {
+    const enabledCount = accounts.filter(
+      (account) => account.enabled !== false && account.healthStatus !== 'disabled',
+    ).length
+    const providerCount = new Set(accounts.map((account) => account.providerId)).size
+    return {
+      total: accounts.length,
+      enabled: enabledCount,
+      providers: providerCount,
+    }
+  }, [accounts])
 
   async function handleFile(file: File) {
     setError(null)
@@ -476,26 +500,57 @@ export function MigrationPage() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-5xl space-y-4 p-4">
-        <h2 className="text-base font-bold tracking-tight" style={{ color: palette.ink }}>
-          迁移与备份
-        </h2>
+      <div className="center-inner space-y-4 px-5 py-5">
+        <div>
+          <h2 className="type-title" style={{ color: palette.ink }}>
+            备份与迁移
+          </h2>
+          <p className="mt-0.5 text-xs" style={{ color: palette.sub }}>
+            从 macOS 局域网端对端加密拉取凭证，或导入导出跨平台 ConfigurationBackupV1
+          </p>
+        </div>
+
+        <section
+          className="surface-card flex flex-col justify-between gap-3 rounded-2xl border border-line px-4 py-3.5 sm:flex-row sm:items-center"
+          style={{ background: palette.card }}
+        >
+          <div className="min-w-0">
+            <div className="text-sm font-semibold tabular-nums" style={{ color: palette.ink }}>
+              当前已托管 {summaryStats.total} 个凭证（启用 {summaryStats.enabled} 个 · 覆盖{' '}
+              {summaryStats.providers} 家供应商）
+            </div>
+            <div className="mt-0.5 text-xs" style={{ color: palette.sub }}>
+              凭证增删、排序、停用与连接探测统一在「凭证管理」页面进行。
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigateTo('credentials')}
+            className="shrink-0 rounded-xl px-3.5 py-2 text-xs font-semibold"
+            style={{ background: palette.accent, color: palette.accentFg }}
+          >
+            前往凭证管理 →
+          </button>
+        </section>
 
         {error ? (
           <div
             className="break-words rounded-xl border border-line px-3 py-2 text-xs"
-            style={{ color: '#E15B5B', background: palette.card }}
+            style={{ color: 'var(--mt-crit)', background: palette.card }}
             role="alert"
           >
             {error}
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-          <div className="space-y-4 lg:col-span-5">
-            <LanPullCard onImported={() => void reload()} />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <LanPullCard onImported={() => void reload()} />
 
-            <Card title="导入">
+          <div className="space-y-4">
+            <Card
+              title="ConfigurationBackupV1 导入"
+              subtitle="支持合并或覆盖导入 macOS 端导出文件，自动保留大写 UUID 映射与外观偏好。"
+            >
               <input
                 ref={fileInputRef}
                 type="file"
@@ -525,15 +580,15 @@ export function MigrationPage() {
                   }}
                   onDragLeave={() => setDragActive(false)}
                   onDrop={onDrop}
-                  className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed p-4 text-center transition-colors"
+                  className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed p-5 text-center transition-colors"
                   style={{
-                    borderColor: dragActive ? palette.accent : `${palette.accent}66`,
+                    borderColor: dragActive ? palette.accent : palette.borderStrong,
                     background: palette.tile,
                   }}
                 >
-                  <Icon name="upload" size={18} className="opacity-70" />
+                  <Icon name="upload" size={20} />
                   <span className="text-xs font-semibold" style={{ color: palette.ink }}>
-                    {busy ? '预检中' : '选择 ConfigurationBackupV1 文件'}
+                    {busy ? '预检中' : '点击或拖拽 ConfigurationBackupV1 JSON 文件'}
                   </span>
                 </div>
               ) : (
@@ -558,14 +613,14 @@ export function MigrationPage() {
 
                   {preview && counts ? (
                     <div className="space-y-2">
-                      <div className="text-xs font-semibold" style={{ color: palette.ink }}>
+                      <div className="text-xs font-semibold tabular-nums" style={{ color: palette.ink }}>
                         {counts.total} 个凭证 · {counts.added} 新增 · {counts.updated} 更新 ·{' '}
                         {counts.conflicts} 冲突
                       </div>
                       <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
-                        <PreviewGroup label="新增" color="#2F9E78" entries={preview.added} count={counts.added} />
+                        <PreviewGroup label="新增" color="var(--mt-ok)" entries={preview.added} count={counts.added} />
                         <PreviewGroup label="更新" color={palette.accent} entries={preview.updated} count={counts.updated} />
-                        <PreviewGroup label="冲突" color="#E15B5B" entries={preview.conflicts} count={counts.conflicts} />
+                        <PreviewGroup label="冲突" color="var(--mt-crit)" entries={preview.conflicts} count={counts.conflicts} />
                       </div>
                       <div className="flex flex-wrap gap-2 pt-1">
                         <button
@@ -573,8 +628,8 @@ export function MigrationPage() {
                           onClick={() => void importBackup('merge')}
                           disabled={phase === 'importing'}
                           title="按 ID 更新已有凭证，保留 Docker 独有凭证"
-                          className="rounded-xl px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-                          style={{ background: palette.accent }}
+                          className="rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                          style={{ background: palette.accent, color: palette.accentFg }}
                         >
                           {phase === 'importing' ? '导入中' : '合并导入'}
                         </button>
@@ -622,8 +677,11 @@ export function MigrationPage() {
               ) : null}
             </Card>
 
-            <Card title="导出">
-              <div className="grid grid-cols-2 gap-2">
+            <Card
+              title="ConfigurationBackupV1 导出"
+              subtitle="导出兼容 macOS 客户端的大写 UUID 与偏好映射备份包。"
+            >
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => setExportConfirm(true)}
@@ -647,42 +705,6 @@ export function MigrationPage() {
                   {exporting === 'masked' ? '导出中' : '脱敏备份'}
                 </button>
               </div>
-            </Card>
-          </div>
-
-          <div className="lg:col-span-7">
-            <Card title="已托管凭证">
-              {accounts.length === 0 ? (
-                <div className="text-xs" style={{ color: palette.sub }}>
-                  —
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {accounts.map((account) => (
-                    <div
-                      key={account.id}
-                      className="flex min-w-0 items-center gap-2 rounded-xl border border-line p-2.5"
-                      style={{ background: palette.tile }}
-                    >
-                      <ProviderBadge providerId={account.providerId} size={28} />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="min-w-0 truncate text-xs font-semibold" style={{ color: palette.ink }}>
-                            {account.name}
-                          </span>
-                          <StatusDot color={healthColor(account.healthStatus, mode)} />
-                        </div>
-                        <div className="truncate font-mono text-xs" style={{ color: palette.sub }}>
-                          {account.keyMasked ?? '—'}
-                          {account.refreshIntervalSec
-                            ? ` · ${Math.round(account.refreshIntervalSec / 60)}m`
-                            : ''}
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </Card>
           </div>
         </div>

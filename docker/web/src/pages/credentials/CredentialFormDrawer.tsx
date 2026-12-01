@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import type { Credential, CredentialInput } from '../../api/types'
 import { Icon } from '../../components/Icons'
 import { InspectorDrawer } from '../../components/InspectorDrawer'
@@ -36,7 +36,7 @@ function secretLabel(providerId: string): string {
 }
 
 function secretPlaceholder(providerId: string, credential: Credential | null): string {
-  if (credential) return `留空不修改 · ${credential.maskedSecret || '已保存'}`
+  if (credential) return `留空保持不变 · ${credential.maskedSecret || '已保存'}`
   if (providerId === 'routin') return 'plan-…'
   if (providerId === 'volcengine') return 'Secret Access Key'
   return 'sk-…'
@@ -58,11 +58,17 @@ export function CredentialForm({
   )
   const [errors, setErrors] = useState<CredentialFormErrors>({})
 
+  useEffect(() => {
+    setForm(credential ? credentialFormFrom(credential) : emptyCredentialForm())
+    setErrors({})
+  }, [open, mode, credential])
+
   const update = (patch: Partial<CredentialFormState>) => {
     setForm((current) => ({ ...current, ...patch }))
   }
 
   const changeProvider = (providerId: string) => {
+    if (mode === 'edit') return
     setForm((current) => changeFormProvider(current, providerId, mode))
     setErrors({})
   }
@@ -95,15 +101,17 @@ export function CredentialForm({
   return (
     <InspectorDrawer open={open} onClose={onClose}>
       <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <h2 className="text-sm font-bold" style={{ color: palette.ink }}>
-          {mode === 'create' ? '新增凭证' : '编辑凭证'}
-        </h2>
+        <div className="min-w-0">
+          <h2 className="type-h3 truncate" style={{ color: palette.ink }}>
+            {mode === 'create' ? '新增凭证' : '编辑凭证'}
+          </h2>
+        </div>
         <button
           type="button"
           aria-label="关闭"
           onClick={onClose}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line"
-          style={{ color: palette.ink }}
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line"
+          style={{ background: palette.card, color: palette.ink }}
         >
           <Icon name="close" size={14} />
         </button>
@@ -112,11 +120,21 @@ export function CredentialForm({
       <form onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="供应商">
+            <Field
+              label="供应商"
+              badge={
+                mode === 'edit' ? (
+                  <span className="text-xs" style={{ color: palette.muted }}>
+                    已锁定
+                  </span>
+                ) : null
+              }
+            >
               <SelectInput
                 value={form.providerId}
                 onChange={changeProvider}
                 options={providerOptions()}
+                disabled={mode === 'edit'}
               />
             </Field>
             <Field label="名称" error={errors.name}>
@@ -128,7 +146,20 @@ export function CredentialForm({
             </Field>
           </div>
 
-          <Field label={secretLabel(form.providerId)} error={errors.secret}>
+          <Field
+            label={secretLabel(form.providerId)}
+            badge={
+              mode === 'edit' ? (
+                <span
+                  className="rounded-md px-1.5 py-0.5 text-xs font-medium"
+                  style={{ background: 'var(--mt-ok-soft)', color: 'var(--mt-ok)' }}
+                >
+                  已保存
+                </span>
+              ) : null
+            }
+            error={errors.secret}
+          >
             <TextInput
               value={form.secret}
               onChange={(value) => update({ secret: value })}
@@ -138,7 +169,7 @@ export function CredentialForm({
           </Field>
 
           <Field label="凭证类型">
-            <div className="px-0.5 py-1.5 text-xs" style={{ color: palette.ink }}>
+            <div className="px-0.5 py-1 text-xs font-medium" style={{ color: palette.ink }}>
               {credentialKindLabel(credentialKindForProvider(form.providerId))}
             </div>
           </Field>
@@ -157,7 +188,7 @@ export function CredentialForm({
                 分钟
               </span>
             </div>
-            <div className="flex flex-wrap gap-1 pt-1.5">
+            <div className="flex flex-wrap gap-1.5 pt-1.5">
               {REFRESH_PRESETS_MINUTES.map((minutes) => {
                 const active = Number(form.refreshMinutes) === minutes
                 return (
@@ -166,10 +197,10 @@ export function CredentialForm({
                     type="button"
                     aria-pressed={active}
                     onClick={() => update({ refreshMinutes: String(minutes) })}
-                    className="rounded-lg border px-2 py-1 text-xs font-medium"
+                    className="rounded-lg border px-2.5 py-1 font-mono text-xs font-medium tabular-nums"
                     style={{
                       background: active ? palette.accent : palette.card,
-                      color: active ? '#FFFFFF' : palette.sub,
+                      color: active ? palette.accentFg : palette.sub,
                       borderColor: active ? palette.accent : palette.border,
                     }}
                   >
@@ -214,13 +245,13 @@ export function CredentialForm({
           />
 
           {serverError ? (
-            <p className="break-words text-xs" style={{ color: '#E15B5B' }}>
+            <p className="break-words text-xs" style={{ color: 'var(--mt-crit)' }} role="alert">
               {serverError}
             </p>
           ) : null}
         </div>
 
-        <div className="flex items-center justify-end gap-1.5 border-t border-line p-3">
+        <div className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">
           <ActionButton onClick={onClose}>取消</ActionButton>
           <ActionButton tone="accent" type="submit" disabled={saving}>
             {saving ? '保存中' : '保存'}

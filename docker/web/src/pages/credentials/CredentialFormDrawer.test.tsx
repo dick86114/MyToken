@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Credential } from '../../api/types'
+import { ThemeProvider } from '../../theme/ThemeProvider'
+import { CredentialForm } from './CredentialFormDrawer'
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+})
+
+function credential(overrides: Partial<Credential> = {}): Credential {
+  return {
+    id: 'cred-1',
+    name: 'DeepSeek 主号',
+    providerId: 'deepseek',
+    credentialKind: 'apiKey',
+    keySuffix: '9f2a',
+    maskedSecret: 'sk-****9f2a',
+    metadata: {},
+    sortOrder: 0,
+    enabled: true,
+    autoPaused: false,
+    pauseReason: '',
+    refreshIntervalSec: 900,
+    createdAt: 0,
+    updatedAt: 0,
+    ...overrides,
+  }
+}
+
+describe('CredentialForm drawer state synchronization & provider lock', () => {
+  it('prefills non-default providers, locks provider selector in edit mode, and resets when switching credentials or modes', () => {
+    const deepseek = credential()
+    const newapi = credential({
+      id: 'cred-2',
+      name: 'New API 节点',
+      providerId: 'newAPI',
+      refreshIntervalSec: 1800,
+      metadata: {
+        baseURL: 'https://newapi.example.com',
+        userID: '42',
+      },
+    })
+
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <CredentialForm
+            open
+            mode="edit"
+            credential={deepseek}
+            saving={false}
+            serverError={null}
+            onCreate={vi.fn(async () => true)}
+            onUpdate={vi.fn(async () => true)}
+            onClose={vi.fn()}
+          />
+        </ThemeProvider>,
+      )
+    })
+
+    const providerSelect = container.querySelector('select') as HTMLSelectElement
+    expect(providerSelect.value).toBe('deepseek')
+    expect(providerSelect.disabled).toBe(true)
+    expect(container.textContent).toContain('已锁定')
+    expect(container.textContent).toContain('已保存')
+
+    const textInputs = Array.from(container.querySelectorAll('input'))
+    expect(textInputs.some((input) => input.value === 'DeepSeek 主号')).toBe(true)
+    expect(textInputs.some((input) => input.value === '15')).toBe(true)
+
+    // Switch directly to a different non-default credential (New API with metadata).
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <CredentialForm
+            open
+            mode="edit"
+            credential={newapi}
+            saving={false}
+            serverError={null}
+            onCreate={vi.fn(async () => true)}
+            onUpdate={vi.fn(async () => true)}
+            onClose={vi.fn()}
+          />
+        </ThemeProvider>,
+      )
+    })
+
+    const nextSelect = container.querySelector('select') as HTMLSelectElement
+    expect(nextSelect.value).toBe('newAPI')
+    expect(nextSelect.disabled).toBe(true)
+    const nextInputs = Array.from(container.querySelectorAll('input'))
+    expect(nextInputs.some((input) => input.value === 'New API 节点')).toBe(true)
+    expect(nextInputs.some((input) => input.value === '30')).toBe(true)
+    expect(nextInputs.some((input) => input.value === 'https://newapi.example.com')).toBe(true)
+    expect(nextInputs.some((input) => input.value === '42')).toBe(true)
+
+    // Switch back to create mode: form resets blank and provider unlocks.
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <CredentialForm
+            open
+            mode="create"
+            credential={null}
+            saving={false}
+            serverError={null}
+            onCreate={vi.fn(async () => true)}
+            onUpdate={vi.fn(async () => true)}
+            onClose={vi.fn()}
+          />
+        </ThemeProvider>,
+      )
+    })
+
+    const createSelect = container.querySelector('select') as HTMLSelectElement
+    expect(createSelect.disabled).toBe(false)
+    const createInputs = Array.from(container.querySelectorAll('input'))
+    expect(createInputs.some((input) => input.value === 'New API 节点')).toBe(false)
+    expect(createInputs.some((input) => input.value === 'https://newapi.example.com')).toBe(false)
+  })
+})

@@ -1,3 +1,5 @@
+import { useTheme } from '../theme/ThemeProvider'
+
 export interface SegmentedOption<T extends string> {
   value: T
   label: string
@@ -16,11 +18,12 @@ export function Segmented<T extends string>({
   ariaLabel: string
   className?: string
 }) {
+  const { palette } = useTheme()
   return (
     <div
       role="group"
       aria-label={ariaLabel}
-      className={`inline-flex shrink-0 items-center rounded-xl border border-line bg-card p-0.5 text-xs ${className}`}
+      className={`inline-flex shrink-0 items-center rounded-xl border border-line bg-tile p-0.5 text-xs ${className}`}
     >
       {options.map((option) => {
         const active = option.value === value
@@ -30,9 +33,12 @@ export function Segmented<T extends string>({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(option.value)}
-            className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
-              active ? 'bg-accent text-white' : 'text-sub hover:text-ink'
-            }`}
+            className="rounded-[9px] px-2.5 py-1 font-medium transition-colors"
+            style={
+              active
+                ? { background: palette.card, color: palette.ink, fontWeight: 600 }
+                : { color: palette.sub }
+            }
           >
             {option.label}
           </button>

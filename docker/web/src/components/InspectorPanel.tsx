@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
-import type { AccountDetail, AccountSummary, UsageMetric } from '../api/types'
+import { providerLabel } from '../api/providers'
+import type {
+  AccountDetail,
+  AccountEvent,
+  AccountSummary,
+  TrendsResponse,
+  UsageMetric,
+} from '../api/types'
 import { useSummary } from '../data/SummaryProvider'
 import { useCountdown } from '../hooks/useCountdown'
+import { navigateTo } from '../hooks/useHashRoute'
+import type { ThemePalette } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
-import { formatNumber, normalizeRatioPercent } from '../utils/format'
+import { formatMetricValue, formatMoney, normalizeRatioPercent } from '../utils/format'
 import { healthColor, healthLabel } from '../utils/health'
-import { formatDateTime, formatDate, formatResetDuration, type Timestamp } from '../utils/time'
+import { formatDate, formatDateTime, formatResetDuration, type Timestamp } from '../utils/time'
+import { trendModeFor } from '../utils/trends'
 import { FocusRingGauge } from './FocusRingGauge'
 import { Icon } from './Icons'
 import { ProviderBadge } from './ProviderBadge'
@@ -30,12 +40,15 @@ function MetricRow({ metric }: { metric: UsageMetric }) {
   const { palette } = useTheme()
   const target = useMemo(() => metricTarget(metric), [metric])
   const seconds = useCountdown(target)
-  const secondary =
-    seconds !== null ? formatResetDuration(seconds) : (metric.detail ?? formatNumber(metric.value))
+  const fallback = useMemo(() => formatMetricValue(metric), [metric])
+  const secondary = seconds !== null ? formatResetDuration(seconds) : fallback
 
   if (metric.percent === null || metric.percent === undefined) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-line px-2.5 py-2 text-xs">
+      <div
+        className="flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2 text-xs"
+        style={{ background: palette.card }}
+      >
         <span className="min-w-0 truncate font-semibold" style={{ color: palette.ink }}>
           {metric.label}
         </span>
@@ -47,9 +60,12 @@ function MetricRow({ metric }: { metric: UsageMetric }) {
   }
 
   return (
-    <div className="flex items-center gap-2.5 rounded-xl border border-line px-2.5 py-2">
+    <div
+      className="flex items-center gap-2.5 rounded-xl border border-line px-3 py-2"
+      style={{ background: palette.card }}
+    >
       <FocusRingGauge percent={metric.percent} tone={metric.tone} size={52} />
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div className="truncate text-xs font-semibold" style={{ color: palette.ink }}>
           {metric.label}
         </div>
@@ -75,16 +91,245 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+function MiniTrendCard({
+  trends,
+  loading,
+  palette,
+}: {
+  trends: TrendsResponse | null
+  loading: boolean
+  palette: ThemePalette
+}) {
+  const mode = trendModeFor(
+    trends?.metric?.semantic,
+    trends?.points.some((point) => point.balance !== null) ?? false,
+  )
+  const validPoints = useMemo(() => {
+    const pts = trends?.points ?? []
+    return pts.filter((p) => (mode === 'balance' ? p.balance !== null : p.percent !== null))
+  }, [trends, mode])
+
+  const width = 280
+  const height = 74
+  const pad = { top: 8, right: 6, bottom: 8, left: 6 }
+  const plotW = width - pad.left - pad.right
+  const plotH = height - pad.top - pad.bottom
+
+  let lineD = ''
+  let areaD = ''
+  let statLeft = '—'
+  let statRight = '—'
+  let y80: number | null = null
+  let y95: number | null = null
+
+  if (validPoints.length > 0) {
+    const values = validPoints.map((p) => (mode === 'balance' ? (p.balance ?? 0) : (p.percent ?? 0)))
+    const minVal = mode === 'percent' ? 0 : Math.min(...values)
+    const maxVal = mode === 'percent' ? Math.max(100, ...values) : Math.max(...values)
+    const spanY = Math.max(1e-6, maxVal - minVal)
+    const tMin = validPoints[0].t
+    const tMax = validPoints[validPoints.length - 1].t
+    const spanT = Math.max(1, tMax - tMin)
+
+    const coords = validPoints.map((point, index) => {
+      const val = mode === 'balance' ? (point.balance ?? 0) : (point.percent ?? 0)
+      const x =
+        validPoints.length === 1
+          ? pad.left + plotW / 2
+          : pad.left + ((point.t - tMin) / spanT) * plotW
+      const y = pad.top + (1 - (val - minVal) / spanY) * plotH
+      return { x, y, val, index }
+    })
+
+    lineD = coords.map((c, idx) => `${idx === 0 ? 'M' : 'L'}${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ')
+    if (coords.length > 1) {
+      const first = coords[0]
+      const last = coords[coords.length - 1]
+      const baseline = pad.top + plotH
+      areaD = `${lineD} L${last.x.toFixed(1)} ${baseline.toFixed(1)} L${first.x.toFixed(1)} ${baseline.toFixed(1)} Z`
+    }
+
+    if (mode === 'percent') {
+      const avg = values.reduce((acc, v) => acc + v, 0) / values.length
+      const peak = Math.max(...values)
+      statLeft = `均值 ${Math.round(avg)}%`
+      statRight = `峰值 ${Math.round(peak)}%`
+      y80 = pad.top + (1 - (80 - minVal) / spanY) * plotH
+      y95 = pad.top + (1 - (95 - minVal) / spanY) * plotH
+    } else {
+      const currency = trends?.metric?.currency || trends?.eta?.currency || 'CNY'
+      const latest = values[values.length - 1]
+      statLeft = `当前 ${formatMoney(latest, currency)}`
+      statRight = trends?.eta ? `7日消耗 ${formatMoney(trends.eta.consumed7d, currency)}` : '7日趋势'
+    }
+  }
+
+  return (
+    <div
+      className="space-y-2 rounded-2xl border border-line p-3"
+      style={{ background: palette.card }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold" style={{ color: palette.ink }}>
+          7 日趋势
+        </span>
+        <button
+          type="button"
+          onClick={() => navigateTo('trends')}
+          className="text-xs font-medium hover:underline"
+          style={{ color: palette.accent }}
+        >
+          完整趋势 →
+        </button>
+      </div>
+
+      {loading ? (
+        <div
+          className="h-[74px] animate-pulse rounded-xl"
+          style={{ background: palette.tile }}
+          aria-hidden="true"
+        />
+      ) : validPoints.length < 2 ? (
+        <div
+          className="flex h-[68px] items-center justify-center rounded-xl border border-line text-xs"
+          style={{ background: palette.tile, color: palette.sub }}
+        >
+          近 7 日暂无足够采样点
+        </div>
+      ) : (
+        <>
+          <div
+            className="overflow-hidden rounded-xl border border-line px-1 py-1"
+            style={{ background: palette.tile }}
+          >
+            <svg
+              viewBox={`0 0 ${width} ${height}`}
+              className="h-[74px] w-full"
+              role="img"
+              aria-label="7 日迷你趋势图"
+            >
+              {y80 !== null ? (
+                <line
+                  x1={pad.left}
+                  x2={width - pad.right}
+                  y1={y80}
+                  y2={y80}
+                  stroke="#C9831B"
+                  strokeWidth={1}
+                  strokeDasharray="4 3"
+                  opacity={0.7}
+                />
+              ) : null}
+              {y95 !== null ? (
+                <line
+                  x1={pad.left}
+                  x2={width - pad.right}
+                  y1={y95}
+                  y2={y95}
+                  stroke="#D94B4B"
+                  strokeWidth={1}
+                  strokeDasharray="4 3"
+                  opacity={0.75}
+                />
+              ) : null}
+              {areaD ? <path d={areaD} fill={palette.accent} opacity={0.14} /> : null}
+              <path
+                d={lineD}
+                fill="none"
+                stroke={palette.accent}
+                strokeWidth={2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+          <div
+            className="flex items-center justify-between font-mono text-xs tabular-nums"
+            style={{ color: palette.sub }}
+          >
+            <span>{statLeft}</span>
+            <span>{statRight}</span>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function eventDotColor(event: AccountEvent): string {
+  if (event.severity === 'critical' || event.kind === 'unauthorized') return 'var(--mt-crit)'
+  if (event.severity === 'warning' || event.kind === 'rate_limited') return 'var(--mt-warn)'
+  return 'var(--mt-ok)'
+}
+
+function RecentEventsCard({
+  events,
+  palette,
+}: {
+  events: AccountEvent[]
+  palette: ThemePalette
+}) {
+  return (
+    <div
+      className="space-y-2 rounded-2xl border border-line p-3"
+      style={{ background: palette.card }}
+    >
+      <div className="text-xs font-semibold" style={{ color: palette.ink }}>
+        最近事件
+      </div>
+      {events.length === 0 ? (
+        <div className="text-xs" style={{ color: palette.sub }}>
+          近 7 日暂无异常或告警事件
+        </div>
+      ) : (
+        <div className="divide-y divide-line">
+          {events.slice(0, 4).map((event) => (
+            <div key={event.id} className="flex items-start gap-2.5 py-2 first:pt-0 last:pb-0">
+              <StatusDot color={eventDotColor(event)} size={7} className="mt-1.5" />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="truncate font-semibold" style={{ color: palette.ink }}>
+                    {event.title}
+                  </span>
+                  <span
+                    className="shrink-0 font-mono text-xs tabular-nums"
+                    style={{ color: palette.muted }}
+                  >
+                    {formatDateTime(event.timestamp)}
+                  </span>
+                </div>
+                {event.detail ? (
+                  <div className="mt-0.5 break-words text-xs" style={{ color: palette.sub }}>
+                    {event.detail}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export interface InspectorPanelProps {
   account: AccountSummary | null
   onClose?: () => void
   className?: string
+  translucent?: boolean
 }
 
-export function InspectorPanel({ account, onClose, className = '' }: InspectorPanelProps) {
+export function InspectorPanel({
+  account,
+  onClose,
+  className = '',
+  translucent = false,
+}: InspectorPanelProps) {
   const { palette, mode } = useTheme()
   const { refresh, refreshing, cooldownSeconds, refreshNotice } = useSummary()
   const [detail, setDetail] = useState<AccountDetail | null>(null)
+  const [trends, setTrends] = useState<TrendsResponse | null>(null)
+  const [trendsLoading, setTrendsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const accountId = account?.id ?? null
@@ -93,22 +338,42 @@ export function InspectorPanel({ account, onClose, className = '' }: InspectorPa
   useEffect(() => {
     if (!accountId) {
       setDetail(null)
+      setTrends(null)
       setError(null)
+      setTrendsLoading(false)
       return
     }
-    let cancelled = false
+    const controller = new AbortController()
     setDetail(null)
+    setTrends(null)
     setError(null)
+    setTrendsLoading(true)
+
     api
-      .getAccount(accountId)
+      .getAccount(accountId, controller.signal)
       .then((next) => {
-        if (!cancelled) setDetail(next)
+        if (!controller.signal.aborted) setDetail(next)
       })
       .catch((cause: unknown) => {
-        if (!cancelled) setError(describeApiError(cause))
+        if (controller.signal.aborted) return
+        if (cause instanceof DOMException && cause.name === 'AbortError') return
+        setError(describeApiError(cause))
       })
+
+    api
+      .getTrends({ accountId, range: '7d' }, controller.signal)
+      .then((next) => {
+        if (!controller.signal.aborted) setTrends(next)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTrends(null)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setTrendsLoading(false)
+      })
+
     return () => {
-      cancelled = true
+      controller.abort()
     }
   }, [accountId])
 
@@ -116,16 +381,17 @@ export function InspectorPanel({ account, onClose, className = '' }: InspectorPa
     return (
       <aside
         className={`flex flex-col border-line ${className}`}
-        style={{ background: palette.sidebar }}
+        style={{ background: translucent ? 'transparent' : palette.sidebar }}
       >
         <div className="flex flex-1 items-center justify-center p-4 text-xs" style={{ color: palette.sub }}>
-          选择账户
+          选择账户查看详情
         </div>
       </aside>
     )
   }
 
   const data = detail ?? account
+  const isDisabled = data.enabled === false || data.healthStatus === 'disabled'
   const statusColor = healthColor(data.healthStatus, mode)
   const uptime = normalizeRatioPercent(data.uptime24h)
   const models = data.allowedModels ?? []
@@ -137,22 +403,24 @@ export function InspectorPanel({ account, onClose, className = '' }: InspectorPa
         : `${models.slice(0, 2).join(' · ')} +${models.length - 2}`
   const region = metadataString(data, 'region')
   const baseURL = metadataString(data, 'baseURL')
-  const disabled = refreshing || (cooldownSeconds !== null && cooldownSeconds > 0)
+  const recentEvents = detail?.recentEvents ?? []
+  const refreshDisabled = isDisabled || refreshing || (cooldownSeconds !== null && cooldownSeconds > 0)
 
   return (
     <aside
+      aria-label="账户详情检查器"
       className={`flex min-h-0 flex-col border-line ${className}`}
-      style={{ background: palette.sidebar }}
+      style={{ background: translucent ? 'transparent' : palette.sidebar }}
     >
-      <div className="flex items-start justify-between gap-2 border-b border-line p-3">
+      <div className="flex items-start justify-between gap-2.5 border-b border-line px-4 py-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <ProviderBadge providerId={data.providerId} />
           <div className="min-w-0">
             <div className="truncate text-sm font-bold" style={{ color: palette.ink }}>
               {data.name}
             </div>
-            <div className="truncate font-mono text-xs" style={{ color: palette.sub }}>
-              {data.keyMasked ?? '—'}
+            <div className="truncate font-mono text-xs tabular-nums" style={{ color: palette.sub }}>
+              {providerLabel(data.providerId)} · {data.keyMasked ?? '—'}
             </div>
           </div>
         </div>
@@ -161,15 +429,87 @@ export function InspectorPanel({ account, onClose, className = '' }: InspectorPa
             type="button"
             onClick={onClose}
             aria-label="关闭"
-            className="rounded-lg border border-line p-1.5 hover:bg-tile"
-            style={{ color: palette.sub }}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line hover:bg-tile"
+            style={{ background: palette.card, color: palette.sub }}
           >
             <Icon name="close" size={14} />
           </button>
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5">
+        {data.autoPaused ? (
+          <div
+            className="space-y-2 rounded-2xl border p-3 text-xs"
+            style={{
+              background: 'var(--mt-crit-soft)',
+              borderColor: 'rgba(217, 75, 75, 0.30)',
+              color: palette.ink,
+            }}
+          >
+            <div className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--mt-crit)' }}>
+              <Icon name="warning" size={14} />
+              <span>已触发 401 自动熔断</span>
+            </div>
+            <div className="break-words" style={{ color: palette.sub }}>
+              {data.pauseReason || data.lastError || '上游返回认证失效，已暂停后台自动同步。'}
+            </div>
+            <button
+              type="button"
+              onClick={() => navigateTo('credentials')}
+              className="rounded-lg px-2.5 py-1 text-xs font-semibold"
+              style={{ background: palette.accent, color: palette.accentFg }}
+            >
+              前往凭证管理修复 →
+            </button>
+          </div>
+        ) : null}
+
+        {cooldownRemaining !== null && cooldownRemaining > 0 ? (
+          <div
+            className="space-y-1.5 rounded-2xl border p-3 text-xs"
+            style={{
+              background: 'var(--mt-warn-soft)',
+              borderColor: 'rgba(201, 131, 27, 0.28)',
+              color: palette.ink,
+            }}
+          >
+            <div
+              className="flex items-center justify-between gap-2 font-semibold"
+              style={{ color: 'var(--mt-warn)' }}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name="clock" size={14} />
+                <span>429 限流退避中</span>
+              </span>
+              <span className="font-mono tabular-nums">{formatResetDuration(cooldownRemaining)}</span>
+            </div>
+            <div style={{ color: palette.sub }}>
+              退避期间已保留最近一次有效快照，倒计时结束后自动恢复采集。
+            </div>
+          </div>
+        ) : null}
+
+        {isDisabled ? (
+          <div
+            className="space-y-2 rounded-2xl border border-line p-3 text-xs"
+            style={{ background: palette.tile, color: palette.sub }}
+          >
+            <div className="font-semibold" style={{ color: palette.ink }}>
+              凭证已停用
+            </div>
+            <div>已暂停后台调度采集且不计入告警统计。</div>
+            <button
+              type="button"
+              onClick={() => navigateTo('credentials')}
+              className="font-semibold hover:underline"
+              style={{ color: palette.accent }}
+            >
+              前往凭证管理启用 →
+            </button>
+          </div>
+        ) : null}
+
         <div className="space-y-1.5 rounded-2xl border border-line p-3" style={{ background: palette.card }}>
           <div className="flex items-center justify-between text-xs">
             <span style={{ color: palette.sub }}>状态</span>
@@ -179,14 +519,28 @@ export function InspectorPanel({ account, onClose, className = '' }: InspectorPa
             </span>
           </div>
           {data.refreshIntervalSec ? (
-            <InfoRow label="采集周期">{Math.round(data.refreshIntervalSec / 60)}m</InfoRow>
+            <InfoRow label="采集周期">
+              <span className="font-mono tabular-nums">{Math.round(data.refreshIntervalSec / 60)}m</span>
+            </InfoRow>
           ) : null}
-          {uptime !== null ? <InfoRow label="24h 可用率">{uptime.toFixed(1)}%</InfoRow> : null}
-          {data.fetchedAt ? <InfoRow label="最近同步">{formatDateTime(data.fetchedAt)}</InfoRow> : null}
+          {uptime !== null ? (
+            <InfoRow label="24h 可用率">
+              <span className="font-mono tabular-nums">{uptime.toFixed(1)}%</span>
+            </InfoRow>
+          ) : null}
+          {data.fetchedAt ? (
+            <InfoRow label="最近同步">
+              <span className="font-mono tabular-nums">{formatDateTime(data.fetchedAt)}</span>
+            </InfoRow>
+          ) : null}
           {cooldownRemaining !== null && cooldownRemaining > 0 ? (
-            <InfoRow label="冷却">{formatResetDuration(cooldownRemaining)}</InfoRow>
+            <InfoRow label="退避剩余">
+              <span className="font-mono tabular-nums">{formatResetDuration(cooldownRemaining)}</span>
+            </InfoRow>
           ) : null}
         </div>
+
+        <MiniTrendCard trends={trends} loading={trendsLoading} palette={palette} />
 
         {data.metrics.length > 0 ? (
           <div className="space-y-2">
@@ -200,7 +554,9 @@ export function InspectorPanel({ account, onClose, className = '' }: InspectorPa
           <div className="space-y-1.5 rounded-2xl border border-line p-3" style={{ background: palette.card }}>
             {data.planName ? <InfoRow label="套餐">{data.planName}</InfoRow> : null}
             {data.subscriptionEndAt ? (
-              <InfoRow label="到期">{formatDate(data.subscriptionEndAt)}</InfoRow>
+              <InfoRow label="到期">
+                <span className="font-mono tabular-nums">{formatDate(data.subscriptionEndAt)}</span>
+              </InfoRow>
             ) : null}
             {region ? <InfoRow label="区域">{region}</InfoRow> : null}
             {baseURL ? <InfoRow label="地址">{baseURL}</InfoRow> : null}
@@ -208,13 +564,22 @@ export function InspectorPanel({ account, onClose, className = '' }: InspectorPa
           </div>
         ) : null}
 
+        <RecentEventsCard events={recentEvents} palette={palette} />
+
         {data.lastError ? (
-          <div className="break-words rounded-xl border border-line p-2.5 text-xs" style={{ color: '#E15B5B' }}>
+          <div
+            className="break-words rounded-xl border p-2.5 text-xs"
+            style={{
+              borderColor: 'rgba(217, 75, 75, 0.30)',
+              background: 'var(--mt-crit-soft)',
+              color: 'var(--mt-crit)',
+            }}
+          >
             {data.lastError}
           </div>
         ) : null}
         {error ? (
-          <div className="break-words text-xs" style={{ color: '#E15B5B' }}>
+          <div className="break-words text-xs" style={{ color: 'var(--mt-crit)' }}>
             {error}
           </div>
         ) : null}
@@ -222,15 +587,17 @@ export function InspectorPanel({ account, onClose, className = '' }: InspectorPa
         <button
           type="button"
           onClick={() => void refresh(data.id)}
-          disabled={disabled}
-          className="w-full rounded-xl px-3 py-2 text-xs font-semibold text-white transition-opacity disabled:opacity-50"
-          style={{ background: palette.accent }}
+          disabled={refreshDisabled}
+          className="w-full rounded-xl px-3 py-2 text-xs font-semibold tabular-nums transition-opacity disabled:opacity-50"
+          style={{ background: palette.accent, color: palette.accentFg }}
         >
-          {refreshing
-            ? '刷新中'
-            : cooldownSeconds !== null && cooldownSeconds > 0
-              ? `${cooldownSeconds}s`
-              : '刷新'}
+          {isDisabled
+            ? '凭证已停用（不可刷新）'
+            : refreshing
+              ? '刷新中'
+              : cooldownSeconds !== null && cooldownSeconds > 0
+                ? `${cooldownSeconds}s`
+                : '立即刷新'}
         </button>
         {refreshNotice ? (
           <div className="text-xs" style={{ color: palette.sub }}>

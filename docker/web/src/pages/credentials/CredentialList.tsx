@@ -1,8 +1,11 @@
 import { useState } from 'react'
-import type { Credential } from '../../api/types'
-import { ProviderBadge } from '../../components/ProviderBadge'
+import { providerLabel } from '../../api/providers'
+import type { AccountSummary, Credential } from '../../api/types'
 import { Icon, type IconName } from '../../components/Icons'
+import { ProviderBadge } from '../../components/ProviderBadge'
+import { StatusDot } from '../../components/StatusDot'
 import { useTheme } from '../../theme/ThemeProvider'
+import { healthColor, healthLabel } from '../../utils/health'
 import { formatRelativeTime, type Timestamp } from '../../utils/time'
 import { ActionButton } from '../alerts/FormBits'
 import type { MoveDirection } from './credentialOrder'
@@ -20,6 +23,7 @@ interface Props {
   busy: boolean
   testResults: Record<string, CredentialTestView>
   fetchedAtById: Record<string, Timestamp>
+  accountById?: Record<string, AccountSummary>
   onCreate: () => void
   onEdit: (credential: Credential) => void
   onDelete: (id: string) => void
@@ -76,8 +80,8 @@ function EnabledSwitch({
       onClick={onToggle}
       className="relative h-5 w-9 shrink-0 rounded-full border transition-colors disabled:opacity-50"
       style={{
-        background: enabled ? palette.accent : 'transparent',
-        borderColor: enabled ? palette.accent : palette.border,
+        background: enabled ? palette.accent : palette.tile,
+        borderColor: enabled ? palette.accent : palette.borderStrong,
       }}
     >
       <span
@@ -85,8 +89,8 @@ function EnabledSwitch({
         className="absolute top-0.5 h-3.5 w-3.5 rounded-full transition-transform"
         style={{
           left: 2,
-          transform: enabled ? 'translateX(18px)' : 'none',
-          background: enabled ? '#FFFFFF' : palette.sub,
+          transform: enabled ? 'translateX(16px)' : 'none',
+          background: enabled ? palette.accentFg : palette.sub,
         }}
       />
     </button>
@@ -134,7 +138,10 @@ function TestResultLine({ result }: { result: CredentialTestView }) {
   const latency = result.latencyMs !== undefined ? `${result.latencyMs}ms` : null
   const detail = ok ? latency : message
   return (
-    <div className="min-w-0 break-words text-xs" style={{ color: ok ? '#2F9E78' : '#E15B5B' }}>
+    <div
+      className="min-w-0 break-words font-mono text-xs tabular-nums"
+      style={{ color: ok ? 'var(--mt-ok)' : 'var(--mt-crit)' }}
+    >
       {testStatusLabel(result.status ?? 'error')}
       {detail ? ` · ${detail}` : ''}
     </div>
@@ -148,6 +155,7 @@ function CredentialRow({
   busy,
   testResult,
   fetchedAt,
+  account,
   onEdit,
   onDelete,
   onToggle,
@@ -160,26 +168,38 @@ function CredentialRow({
   busy: boolean
   testResult?: CredentialTestView
   fetchedAt?: Timestamp
+  account?: AccountSummary
   onEdit: () => void
   onDelete: () => void
   onToggle: () => void
   onTest: () => void
   onMove: (direction: MoveDirection) => void
 }) {
-  const { palette } = useTheme()
+  const { palette, mode } = useTheme()
   const [confirming, setConfirming] = useState(false)
+  const health = account?.healthStatus ?? (credential.enabled ? 'normal' : 'disabled')
+  const statusColor = healthColor(health, mode)
+  const primaryMetric = account?.metrics.find((metric) => metric.percent !== undefined && metric.percent !== null)
 
   return (
     <li className="space-y-1.5 py-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="grid grid-cols-1 items-center gap-2.5 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto]">
         <div className="flex min-w-0 items-center gap-2.5">
-          <ProviderBadge providerId={credential.providerId} size={28} />
+          <ProviderBadge providerId={credential.providerId} size={32} />
           <div className="min-w-0">
-            <div
-              className={`truncate text-xs font-semibold ${credential.enabled ? '' : 'opacity-60'}`}
-              style={{ color: palette.ink }}
-            >
-              {credential.name}
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`truncate text-[13px] font-semibold ${credential.enabled ? '' : 'opacity-65'}`}
+                style={{ color: palette.ink }}
+              >
+                {credential.name}
+              </span>
+              <span
+                className="shrink-0 rounded-md border border-line px-1.5 py-0.5 text-xs font-medium"
+                style={{ background: palette.tile, color: palette.sub }}
+              >
+                {providerLabel(credential.providerId)}
+              </span>
             </div>
             <div
               className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs"
@@ -195,18 +215,44 @@ function CredentialRow({
               {fetchedAt ? (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span>上次刷新 {formatRelativeTime(fetchedAt)}</span>
+                  <span className="font-mono tabular-nums">上次刷新 {formatRelativeTime(fetchedAt)}</span>
                 </>
               ) : null}
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+        <div className="flex flex-wrap items-center gap-2 md:justify-start">
+          <span
+            className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2 py-1 text-xs font-medium"
+            style={{ background: palette.tile, color: palette.ink }}
+          >
+            <StatusDot color={statusColor} size={7} />
+            <span>{healthLabel(health)}</span>
+          </span>
+          {account?.planName ? (
+            <span
+              className="truncate rounded-lg border border-line px-2 py-1 text-xs"
+              style={{ background: palette.tile, color: palette.sub }}
+            >
+              {account.planName}
+            </span>
+          ) : null}
+          {primaryMetric && primaryMetric.percent !== null && primaryMetric.percent !== undefined ? (
+            <span
+              className="rounded-lg border border-line px-2 py-1 font-mono text-xs tabular-nums"
+              style={{ background: palette.tile, color: palette.sub }}
+            >
+              {primaryMetric.label} {Math.round(primaryMetric.percent)}%
+            </span>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 md:justify-end">
           <EnabledSwitch credential={credential} disabled={busy} onToggle={onToggle} />
           {confirming ? (
             <>
-              <span className="text-xs" style={{ color: '#E15B5B' }}>
+              <span className="text-xs" style={{ color: 'var(--mt-crit)' }}>
                 删除？
               </span>
               <ActionButton
@@ -253,7 +299,7 @@ function CredentialRow({
       </div>
 
       {credential.autoPaused ? (
-        <div className="break-words text-xs" style={{ color: '#D9932E' }}>
+        <div className="break-words text-xs" style={{ color: 'var(--mt-warn)' }}>
           已自动暂停
           {credential.pauseReason ? ` · ${credential.pauseReason}` : ''}
         </div>
@@ -269,6 +315,7 @@ export function CredentialList({
   busy,
   testResults,
   fetchedAtById,
+  accountById = {},
   onCreate,
   onEdit,
   onDelete,
@@ -288,7 +335,7 @@ export function CredentialList({
 
   if (credentials.length === 0) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-line p-4">
+      <div className="surface-card flex items-center justify-between gap-3 rounded-2xl border border-line p-4" style={{ background: palette.card }}>
         <span className="text-xs" style={{ color: palette.sub }}>
           暂无凭证
         </span>
@@ -301,7 +348,7 @@ export function CredentialList({
 
   return (
     <section
-      className="min-w-0 rounded-2xl border border-line px-4"
+      className="surface-card min-w-0 rounded-2xl border border-line px-4"
       style={{ background: palette.card }}
     >
       <ul className="divide-y divide-line">
@@ -314,6 +361,7 @@ export function CredentialList({
             busy={busy}
             testResult={testResults[credential.id]}
             fetchedAt={fetchedAtById[credential.id]}
+            account={accountById[credential.id]}
             onEdit={() => onEdit(credential)}
             onDelete={() => onDelete(credential.id)}
             onToggle={() => onToggle(credential)}

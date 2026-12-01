@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useAuth } from '../auth/AuthProvider'
+import { BrandLogo } from '../components/BrandLogo'
 import { useTheme } from '../theme/ThemeProvider'
 
 const inputClass =
@@ -47,28 +48,30 @@ export function LoginPage() {
     <div
       className="flex min-h-[100dvh] items-center justify-center p-4"
       style={{
-        background: `linear-gradient(180deg, ${palette.washTop} 0%, ${palette.bg} 28%, ${palette.washBot} 100%)`,
+        background: palette.bg,
         color: palette.ink,
       }}
     >
       <div
-        className="w-full max-w-sm rounded-2xl border border-line p-5 shadow-xl"
+        className="surface-card w-full max-w-sm rounded-2xl border border-line p-6"
         style={{ background: palette.card }}
       >
-        <div className="mb-5 flex items-center gap-2.5">
-          <span
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-xs font-bold"
-            style={{ background: palette.badgeBg, color: palette.badgeFg }}
-          >
-            MT
-          </span>
-          <div className="text-sm font-bold leading-tight">MyToken</div>
+        <div className="mb-5 flex items-center gap-3">
+          <BrandLogo size={44} />
+          <div className="min-w-0">
+            <div className="type-title leading-tight" style={{ color: palette.ink }}>
+              MyToken
+            </div>
+            <div className="text-xs" style={{ color: palette.sub }}>
+              多模型凭证与配额监控台
+            </div>
+          </div>
         </div>
 
-        <form className="space-y-3" onSubmit={(event) => void onSubmit(event)}>
-          <div className="space-y-1">
-            <label htmlFor="password" className="text-xs" style={{ color: palette.sub }}>
-              {isSetup ? '设置密码' : '密码'}
+        <form className="space-y-3.5" onSubmit={(event) => void onSubmit(event)}>
+          <div className="space-y-1.5">
+            <label htmlFor="password" className="text-xs font-medium" style={{ color: palette.sub }}>
+              {isSetup ? '设置管理员密码' : '管理员密码'}
             </label>
             <input
               id="password"
@@ -82,8 +85,12 @@ export function LoginPage() {
           </div>
 
           {isSetup ? (
-            <div className="space-y-1">
-              <label htmlFor="password-confirmation" className="text-xs" style={{ color: palette.sub }}>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="password-confirmation"
+                className="text-xs font-medium"
+                style={{ color: palette.sub }}
+              >
                 确认密码
               </label>
               <input
@@ -98,7 +105,7 @@ export function LoginPage() {
           ) : null}
 
           {error ? (
-            <div className="break-words text-xs" style={{ color: '#E15B5B' }} role="alert">
+            <div className="break-words text-xs" style={{ color: 'var(--mt-crit)' }} role="alert">
               {error}
             </div>
           ) : null}
@@ -106,16 +113,16 @@ export function LoginPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-xl px-3 py-2 text-xs font-semibold text-white transition-opacity disabled:opacity-50"
-            style={{ background: palette.accent }}
+            className="w-full rounded-xl px-3 py-2 text-[13px] font-semibold transition-opacity disabled:opacity-50"
+            style={{ background: palette.accent, color: palette.accentFg }}
           >
-            {submitting ? '请稍候' : isSetup ? '设置密码' : '登录'}
+            {submitting ? '请稍候' : isSetup ? '设置密码' : '登录控制台'}
           </button>
         </form>
 
         {mock ? (
-          <div className="mt-3 text-xs" style={{ color: palette.sub }}>
-            演示数据
+          <div className="mt-3.5 text-xs" style={{ color: palette.sub }}>
+            演示数据模式
           </div>
         ) : null}
       </div>
@@ -130,13 +137,9 @@ export function SplashScreen() {
       className="flex min-h-[100dvh] items-center justify-center"
       style={{ background: palette.bg }}
     >
-      <span
-        className="flex h-10 w-10 animate-pulse items-center justify-center rounded-xl text-xs font-bold"
-        style={{ background: palette.badgeBg, color: palette.badgeFg }}
-        aria-label="MyToken"
-      >
-        MT
-      </span>
+      <div className="logo-breathe" aria-label="MyToken">
+        <BrandLogo size={44} />
+      </div>
     </div>
   )
 }

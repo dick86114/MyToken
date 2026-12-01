@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 export type IconName =
   | 'dashboard'
   | 'trends'
+  | 'credentials'
   | 'mcp'
   | 'alerts'
   | 'embed'
@@ -16,135 +17,305 @@ export type IconName =
   | 'download'
   | 'chevronRight'
   | 'chevronLeft'
+  | 'chevronDown'
   | 'lock'
   | 'key'
   | 'up'
   | 'down'
   | 'edit'
   | 'trash'
+  | 'sidebar'
+  | 'inspector'
+  | 'shield'
+  | 'plus'
+  | 'copy'
+  | 'sun'
+  | 'moon'
+  | 'clock'
+  | 'warning'
 
-const PATHS: Record<IconName, ReactNode> = {
-  dashboard: (
-    <>
-      <rect x="3" y="3" width="7" height="7" rx="1.6" />
-      <rect x="14" y="3" width="7" height="7" rx="1.6" />
-      <rect x="3" y="14" width="7" height="7" rx="1.6" />
-      <rect x="14" y="14" width="7" height="7" rx="1.6" />
-    </>
-  ),
-  trends: (
-    <>
-      <path d="M3 17.5 8.5 12l4 3L21 6" />
-      <path d="M3 21h18" />
-    </>
-  ),
-  mcp: (
-    <>
-      <circle cx="12" cy="6.5" r="2.5" />
-      <circle cx="12" cy="17.5" r="2.5" />
-      <path d="M4 6.5h5.5M14.5 6.5H20M4 17.5h5.5M14.5 17.5H20" />
-    </>
-  ),
-  alerts: (
-    <>
-      <path d="M6 9.5a6 6 0 0 1 12 0c0 4 1.4 5.6 2.4 6.6H3.6C4.6 15.1 6 13.5 6 9.5Z" />
-      <path d="M10 19.2a2.2 2.2 0 0 0 4 0" />
-    </>
-  ),
-  embed: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2.5" />
-      <path d="M8.5 9.5 6 12l2.5 2.5M15.5 9.5 18 12l-2.5 2.5" />
-    </>
-  ),
-  more: (
-    <>
-      <circle cx="5" cy="12" r="1.35" fill="currentColor" stroke="none" />
-      <circle cx="12" cy="12" r="1.35" fill="currentColor" stroke="none" />
-      <circle cx="19" cy="12" r="1.35" fill="currentColor" stroke="none" />
-    </>
-  ),
-  migration: (
-    <>
-      <path d="M4 8h13l-3.2-3.2" />
-      <path d="M20 16H7l3.2 3.2" />
-    </>
-  ),
-  settings: (
-    <>
-      <circle cx="12" cy="12" r="3.2" />
-      <path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8" />
-    </>
-  ),
-  refresh: (
-    <>
-      <path d="M20 11a8 8 0 1 0-2.4 6.3" />
-      <path d="M20 4.5V11h-6.5" />
-    </>
-  ),
-  close: <path d="M6 6l12 12M18 6 6 18" />,
-  check: <path d="m4.5 12.5 5 5 10-11" />,
-  upload: (
-    <>
-      <path d="M12 16V4M7.5 8.5 12 4l4.5 4.5" />
-      <path d="M4 20h16" />
-    </>
-  ),
-  download: (
-    <>
-      <path d="M12 4v12M7.5 11.5 12 16l4.5-4.5" />
-      <path d="M4 20h16" />
-    </>
-  ),
-  chevronRight: <path d="m9 5 7 7-7 7" />,
-  chevronLeft: <path d="m15 5-7 7 7 7" />,
-  lock: (
-    <>
-      <rect x="4.5" y="10" width="15" height="10" rx="2.5" />
-      <path d="M8 10V7.5a4 4 0 0 1 8 0V10" />
-    </>
-  ),
-  key: (
-    <>
-      <circle cx="8" cy="8" r="4" />
-      <path d="m11 11 9 9M16.5 16.5l2.5-2.5M19 19l2-2" />
-    </>
-  ),
-  up: (
-    <>
-      <path d="M12 19V5" />
-      <path d="m6.5 10.5 5.5-5.5 5.5 5.5" />
-    </>
-  ),
-  down: (
-    <>
-      <path d="M12 5v14" />
-      <path d="m6.5 13.5 5.5 5.5 5.5-5.5" />
-    </>
-  ),
-  edit: (
-    <>
-      <path d="M12 20h9" />
-      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-    </>
-  ),
-  trash: (
-    <>
-      <path d="M4 7h16" />
-      <path d="M10 11v6M14 11v6" />
-      <path d="m6 7 1 13h10l1-13" />
-      <path d="M9 7V4h6v3" />
-    </>
-  ),
+function renderPath(name: IconName, active = false): ReactNode {
+  const activeFill = active ? 'currentColor' : 'none'
+  const activeOpacity = active ? 0.16 : undefined
+
+  switch (name) {
+    case 'dashboard':
+      return (
+        <>
+          <rect
+            x="3"
+            y="3"
+            width="6"
+            height="6"
+            rx="1.6"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <rect x="11" y="3" width="6" height="6" rx="1.6" />
+          <rect x="3" y="11" width="6" height="6" rx="1.6" />
+          <rect
+            x="11"
+            y="11"
+            width="6"
+            height="6"
+            rx="1.6"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+        </>
+      )
+    case 'trends':
+      return (
+        <>
+          {active ? (
+            <path
+              d="M3 16.5L7.6 10.6L11.2 13L17 6.5V16.5H3Z"
+              fill="currentColor"
+              fillOpacity={0.14}
+              stroke="none"
+            />
+          ) : null}
+          <path d="M3 16.5h14" />
+          <path d="M3.5 13.5 7.6 9.5l3.6 2.8L16.5 6" />
+          <path d="M13.5 6h3v3" />
+        </>
+      )
+    case 'credentials':
+    case 'key':
+      return (
+        <>
+          <circle
+            cx="7.2"
+            cy="7.8"
+            r="3.4"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <path d="m9.8 10.3 6.8 6.8M14 14.5l2-2M12.2 16.3l2-2" />
+        </>
+      )
+    case 'mcp':
+      return (
+        <>
+          <circle
+            cx="10"
+            cy="5.8"
+            r="2.2"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <circle
+            cx="10"
+            cy="14.2"
+            r="2.2"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <path d="M3 5.8h4.8M12.2 5.8H17M3 14.2h4.8M12.2 14.2H17" />
+        </>
+      )
+    case 'alerts':
+      return (
+        <>
+          <path
+            d="M5.2 8.8a4.8 4.8 0 0 1 9.6 0c0 3.2 1.2 4.6 2 5.4H3.2c.8-.8 2-2.2 2-5.4Z"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <path d="M8.4 16.5a1.8 1.8 0 0 0 3.2 0" />
+        </>
+      )
+    case 'embed':
+      return (
+        <>
+          <rect
+            x="2.8"
+            y="4"
+            width="14.4"
+            height="12"
+            rx="2.4"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <path d="M7.6 8 5.5 10l2.1 2M12.4 8l2.1 2-2.1 2" />
+        </>
+      )
+    case 'more':
+      return (
+        <>
+          <circle cx="4.5" cy="10" r="1.25" fill="currentColor" stroke="none" />
+          <circle cx="10" cy="10" r="1.25" fill="currentColor" stroke="none" />
+          <circle cx="15.5" cy="10" r="1.25" fill="currentColor" stroke="none" />
+        </>
+      )
+    case 'migration':
+      return (
+        <>
+          <path d="M3.5 7h12l-3-3" />
+          <path d="M16.5 13h-12l3 3" />
+        </>
+      )
+    case 'settings':
+      return (
+        <>
+          <circle
+            cx="10"
+            cy="10"
+            r="2.6"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <path d="M10 2.6v2.1M10 15.3v2.1M2.6 10h2.1M15.3 10h2.1M4.8 4.8l1.5 1.5M13.7 13.7l1.5 1.5M15.2 4.8l-1.5 1.5M6.3 13.7l-1.5 1.5" />
+        </>
+      )
+    case 'refresh':
+      return (
+        <>
+          <path d="M16.5 9.5a6.5 6.5 0 1 0-1.9 4.9" />
+          <path d="M16.5 4.2v5.3h-5.3" />
+        </>
+      )
+    case 'close':
+      return <path d="m5 5 10 10M15 5 5 15" />
+    case 'check':
+      return <path d="m4 10.5 4 4 8-9" />
+    case 'upload':
+      return (
+        <>
+          <path d="M10 13.5V3.5M6.2 7.2 10 3.5l3.8 3.7" />
+          <path d="M3.5 16.5h13" />
+        </>
+      )
+    case 'download':
+      return (
+        <>
+          <path d="M10 3.5v10M6.2 9.8 10 13.5l3.8-3.7" />
+          <path d="M3.5 16.5h13" />
+        </>
+      )
+    case 'chevronRight':
+      return <path d="m7.5 4.5 5.5 5.5-5.5 5.5" />
+    case 'chevronLeft':
+      return <path d="m12.5 4.5-5.5 5.5 5.5 5.5" />
+    case 'chevronDown':
+      return <path d="m4.5 7.5 5.5 5.5 5.5-5.5" />
+    case 'lock':
+      return (
+        <>
+          <rect
+            x="4"
+            y="8.5"
+            width="12"
+            height="8.5"
+            rx="2.2"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <path d="M6.8 8.5V6.4a3.2 3.2 0 0 1 6.4 0v2.1" />
+        </>
+      )
+    case 'up':
+      return (
+        <>
+          <path d="M10 16V4" />
+          <path d="m5.5 8.5 4.5-4.5 4.5 4.5" />
+        </>
+      )
+    case 'down':
+      return (
+        <>
+          <path d="M10 4v12" />
+          <path d="m5.5 11.5 4.5 4.5 4.5-4.5" />
+        </>
+      )
+    case 'edit':
+      return (
+        <>
+          <path d="M10 16.5h6.5" />
+          <path d="M13.6 3.5a1.8 1.8 0 0 1 2.5 2.5L6.5 15.6l-3 .7.7-3 9.4-9.8Z" />
+        </>
+      )
+    case 'trash':
+      return (
+        <>
+          <path d="M3.5 5.8h13" />
+          <path d="M8.3 9.2v4.8M11.7 9.2v4.8" />
+          <path d="m5 5.8.8 10.6h8.4L15 5.8" />
+          <path d="M7.5 5.8V3.6h5v2.2" />
+        </>
+      )
+    case 'sidebar':
+      return (
+        <>
+          <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.2" />
+          <path d="M7.4 3.8v12.4" />
+        </>
+      )
+    case 'inspector':
+      return (
+        <>
+          <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.2" />
+          <path d="M12.6 3.8v12.4" />
+        </>
+      )
+    case 'shield':
+      return (
+        <>
+          <path
+            d="M10 2.8 4 5.2v4.3c0 3.7 2.5 6.6 6 7.7 3.5-1.1 6-4 6-7.7V5.2L10 2.8Z"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <path d="m7.4 10.1 1.9 1.9 3.6-3.7" />
+        </>
+      )
+    case 'plus':
+      return <path d="M10 4v12M4 10h12" />
+    case 'copy':
+      return (
+        <>
+          <rect x="7" y="7" width="9.5" height="9.5" rx="2" />
+          <path d="M13 7V5a1.8 1.8 0 0 0-1.8-1.8H5A1.8 1.8 0 0 0 3.2 5v6.2A1.8 1.8 0 0 0 5 13h2" />
+        </>
+      )
+    case 'sun':
+      return (
+        <>
+          <circle cx="10" cy="10" r="3.4" />
+          <path d="M10 2.5v1.6M10 15.9v1.6M2.5 10h1.6M15.9 10h1.6M4.7 4.7l1.1 1.1M14.2 14.2l1.1 1.1M15.3 4.7l-1.1 1.1M5.8 14.2l-1.1 1.1" />
+        </>
+      )
+    case 'moon':
+      return (
+        <path d="M15.6 12.1A5.8 5.8 0 0 1 7.9 4.4a6 6 0 1 0 7.7 7.7Z" />
+      )
+    case 'clock':
+      return (
+        <>
+          <circle cx="10" cy="10" r="6.8" />
+          <path d="M10 6.2V10l2.6 1.6" />
+        </>
+      )
+    case 'warning':
+      return (
+        <>
+          <path d="M10 3.2 2.8 16h14.4L10 3.2Z" />
+          <path d="M10 8v3.6" />
+          <circle cx="10" cy="13.8" r="0.6" fill="currentColor" stroke="none" />
+        </>
+      )
+  }
 }
 
 export function Icon({
   name,
   size = 16,
+  active = false,
   className,
 }: {
   name: IconName
   size?: number
+  active?: boolean
   className?: string
 }) {
   return (
@@ -152,15 +323,15 @@ export function Icon({
       aria-hidden="true"
       width={size}
       height={size}
-      viewBox="0 0 24 24"
+      viewBox="0 0 20 20"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.8}
+      strokeWidth={1.6}
       strokeLinecap="round"
       strokeLinejoin="round"
       className={className}
     >
-      {PATHS[name]}
+      {renderPath(name, active)}
     </svg>
   )
 }

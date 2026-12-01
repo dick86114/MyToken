@@ -17,8 +17,9 @@ import { useSummary } from '../data/SummaryProvider'
 import type { ResolvedMode, ThemePalette } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
-import { formatMoney } from '../utils/format'
+import { formatAccountOptionLabel, formatMoney } from '../utils/format'
 import { healthColor, isAlerting } from '../utils/health'
+import { formatRelativeTime } from '../utils/time'
 import {
   COMPARE_ACCOUNT_ID,
   TREND_RANGE_OPTIONS,
@@ -29,7 +30,6 @@ import {
   trendIsEmpty,
   trendModeFor,
 } from '../utils/trends'
-import { formatRelativeTime } from '../utils/time'
 
 function KpiTile({
   label,
@@ -42,12 +42,12 @@ function KpiTile({
 }) {
   const { palette } = useTheme()
   return (
-    <div className="min-w-0 rounded-xl border border-line p-3" style={{ background: palette.card }}>
+    <div className="surface-card min-w-0 rounded-2xl border border-line p-3" style={{ background: palette.card }}>
       <div className="truncate text-xs" style={{ color: palette.sub }}>
         {label}
       </div>
       <div
-        className="mt-0.5 truncate font-mono text-xs font-bold tabular-nums min-[400px]:text-sm"
+        className="mt-0.5 truncate font-mono text-sm font-bold tabular-nums"
         style={{ color: valueColor ?? palette.ink }}
       >
         {value}
@@ -70,14 +70,14 @@ function AccountRail({
   mode: ResolvedMode
 }) {
   return (
-    <div className="rounded-2xl border border-line p-1.5" style={{ background: palette.card }}>
+    <div className="surface-card rounded-2xl border border-line p-1.5" style={{ background: palette.card }}>
       <button
         type="button"
         aria-pressed={selected === COMPARE_ACCOUNT_ID}
         onClick={() => onSelect(COMPARE_ACCOUNT_ID)}
         className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-xs font-semibold transition-colors"
         style={{
-          background: selected === COMPARE_ACCOUNT_ID ? `${palette.accent}14` : 'transparent',
+          background: selected === COMPARE_ACCOUNT_ID ? palette.accentSoft : 'transparent',
           color: selected === COMPARE_ACCOUNT_ID ? palette.accent : palette.ink,
         }}
       >
@@ -93,27 +93,35 @@ function AccountRail({
 
       {accounts.map((account) => {
         const active = selected === account.id
-        const subtitle = account.metrics.find((metric) => metric.semantic === 'usedQuota')?.label
+        const disabled = account.enabled === false || account.healthStatus === 'disabled'
+        const metricLabel = account.metrics.find((metric) => metric.semantic === 'usedQuota')?.label
+        const subText = [
+          providerLabel(account.providerId),
+          metricLabel,
+          disabled ? '已停用' : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
         return (
           <button
             key={account.id}
             type="button"
             aria-pressed={active}
             onClick={() => onSelect(account.id)}
-            className="mt-0.5 flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-xs transition-colors"
+            className={`mt-0.5 flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-xs transition-colors ${
+              disabled ? 'opacity-65' : ''
+            }`}
             style={{
-              background: active ? `${palette.accent}14` : 'transparent',
+              background: active ? palette.accentSoft : 'transparent',
               color: palette.ink,
             }}
           >
             <ProviderBadge providerId={account.providerId} size={28} />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-semibold">{account.name}</span>
-              {subtitle ? (
-                <span className="block truncate" style={{ color: palette.sub }}>
-                  {subtitle}
-                </span>
-              ) : null}
+              <span className="block truncate text-xs" style={{ color: palette.sub }}>
+                {subText}
+              </span>
             </span>
             <StatusDot color={healthColor(account.healthStatus, mode)} />
           </button>
@@ -135,7 +143,7 @@ function CompareList({
   if (rows.length === 0) {
     return (
       <div
-        className="flex h-48 items-center justify-center rounded-2xl border border-line text-xs"
+        className="surface-card flex h-48 items-center justify-center rounded-2xl border border-line text-xs"
         style={{ background: palette.card, color: palette.sub }}
       >
         暂无对比数据
@@ -144,7 +152,7 @@ function CompareList({
   }
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-line" style={{ background: palette.card }}>
+    <div className="surface-card overflow-hidden rounded-2xl border border-line" style={{ background: palette.card }}>
       <div
         className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-line px-3 py-2 text-xs"
         style={{ color: palette.sub }}
@@ -161,7 +169,7 @@ function CompareList({
         return (
           <div
             key={row.accountId}
-            className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-line px-3 py-2 last:border-b-0"
+            className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 border-b border-line px-3 py-2.5 last:border-b-0"
           >
             <div className="flex min-w-0 items-center gap-2">
               <ProviderBadge providerId={row.providerId} size={28} />
@@ -173,7 +181,8 @@ function CompareList({
                   <StatusDot color={healthColor(row.healthStatus, mode)} />
                 </div>
                 <div className="truncate text-xs" style={{ color: palette.sub }}>
-                  {row.metricLabel || providerLabel(row.providerId)}
+                  {providerLabel(row.providerId)}
+                  {row.metricLabel ? ` · ${row.metricLabel}` : ''}
                 </div>
               </div>
             </div>
@@ -199,7 +208,7 @@ function CompareList({
 function EmptyCard({ message, palette }: { message: string; palette: ThemePalette }) {
   return (
     <div
-      className="flex h-64 items-center justify-center rounded-2xl border border-line text-xs"
+      className="surface-card flex h-64 items-center justify-center rounded-2xl border border-line text-xs"
       style={{ background: palette.card, color: palette.sub }}
     >
       {message}
@@ -210,7 +219,8 @@ function EmptyCard({ message, palette }: { message: string; palette: ThemePalett
 export function TrendsPage() {
   const { palette, mode } = useTheme()
   const { summary } = useSummary()
-  const accounts = summary?.accounts ?? []
+  const allAccounts = summary?.accounts ?? []
+  const [showDisabled, setShowDisabled] = useState(false)
   const [selected, setSelected] = useState(COMPARE_ACCOUNT_ID)
   const [range, setRange] = useState<TrendRange>('24h')
   const [metricId, setMetricId] = useState('')
@@ -222,12 +232,27 @@ export function TrendsPage() {
   const [reloadKey, setReloadKey] = useState(0)
   const abortRef = useRef<AbortController | null>(null)
 
+  const disabledCount = useMemo(
+    () =>
+      allAccounts.filter(
+        (account) => account.enabled === false || account.healthStatus === 'disabled',
+      ).length,
+    [allAccounts],
+  )
+
+  const visibleAccounts = useMemo(() => {
+    if (showDisabled || disabledCount === allAccounts.length) return allAccounts
+    return allAccounts.filter(
+      (account) => account.enabled !== false && account.healthStatus !== 'disabled',
+    )
+  }, [allAccounts, showDisabled, disabledCount])
+
   useEffect(() => {
     if (selected === COMPARE_ACCOUNT_ID) return
-    if (accounts.length > 0 && !accounts.some((account) => account.id === selected)) {
+    if (visibleAccounts.length > 0 && !visibleAccounts.some((account) => account.id === selected)) {
       setSelected(COMPARE_ACCOUNT_ID)
     }
-  }, [accounts, selected])
+  }, [visibleAccounts, selected])
 
   useEffect(() => {
     abortRef.current?.abort()
@@ -258,7 +283,7 @@ export function TrendsPage() {
     return () => controller.abort()
   }, [selected, range, metricId, reloadKey])
 
-  const selectedAccount = accounts.find((account) => account.id === selected) ?? null
+  const selectedAccount = allAccounts.find((account) => account.id === selected) ?? null
   const metricOptions = useMemo(
     () =>
       (selectedAccount?.metrics ?? [])
@@ -269,7 +294,13 @@ export function TrendsPage() {
   const activeMetricId = metricId || metricOptions[0]?.value || ''
 
   const compareView = selected === COMPARE_ACCOUNT_ID
-  const rows = data?.compareRows ?? []
+  const rows = useMemo(() => {
+    const rawRows = data?.compareRows ?? []
+    if (showDisabled) return rawRows
+    const visibleIds = new Set(visibleAccounts.map((a) => a.id))
+    return rawRows.filter((row) => row.healthStatus !== 'disabled' && (visibleIds.size === 0 || visibleIds.has(row.accountId)))
+  }, [data, showDisabled, visibleAccounts])
+
   const chartMode = trendModeFor(
     data?.metric?.semantic,
     data?.points.some((point) => point.balance !== null) ?? false,
@@ -316,7 +347,7 @@ export function TrendsPage() {
       {
         label: '告警',
         value: `${rows.filter((row) => isAlerting(row.healthStatus)).length}`,
-        valueColor: rows.some((row) => isAlerting(row.healthStatus)) ? '#D9932E' : undefined,
+        valueColor: rows.some((row) => isAlerting(row.healthStatus)) ? 'var(--mt-warn)' : undefined,
       },
     ]
   } else if (chartMode === 'balance') {
@@ -342,7 +373,7 @@ export function TrendsPage() {
       {
         label: '最近异常',
         value: data?.anomalies[0] ? formatRelativeTime(data.anomalies[0].at) : '—',
-        valueColor: data?.anomalies[0] ? '#D9932E' : undefined,
+        valueColor: data?.anomalies[0] ? 'var(--mt-warn)' : undefined,
       },
     ]
   }
@@ -357,60 +388,75 @@ export function TrendsPage() {
   return (
     <div className="flex h-full min-h-0">
       <div className="center-pane min-w-0 flex-1 overflow-y-auto">
-        <header className="space-y-2.5 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-base font-bold tracking-tight" style={{ color: palette.ink }}>
-              趋势
-            </h1>
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              <Segmented
-                ariaLabel="时间范围"
-                value={range}
-                onChange={(value) => setRange(value)}
-                options={TREND_RANGE_OPTIONS}
-              />
-              <span className="hidden sm:block">
-                <ThemeControls />
-              </span>
-              {!compareView ? (
-                <button
-                  type="button"
-                  onClick={() => void handleExport()}
-                  disabled={exporting}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-card px-2.5 text-xs font-medium disabled:opacity-50"
-                  style={{ color: palette.ink }}
-                >
-                  <Icon name="download" size={14} />
-                  {exporting ? '导出中' : 'CSV'}
-                </button>
-              ) : null}
-              {exportError ? (
-                <span className="text-xs" style={{ color: '#E15B5B' }}>
-                  {exportError}
+        <div className="center-inner space-y-4 px-5 py-5">
+          <header className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 className="type-title" style={{ color: palette.ink }}>
+                历史趋势
+              </h1>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {disabledCount > 0 ? (
+                  <button
+                    type="button"
+                    aria-pressed={showDisabled}
+                    onClick={() => setShowDisabled((value) => !value)}
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border border-line px-2.5 text-xs font-medium"
+                    style={{
+                      background: showDisabled ? palette.accentSoft : palette.card,
+                      borderColor: showDisabled ? palette.accent : palette.border,
+                      color: showDisabled ? palette.accent : palette.sub,
+                    }}
+                  >
+                    显示已停用 ({disabledCount})
+                  </button>
+                ) : null}
+                <Segmented
+                  ariaLabel="时间范围"
+                  value={range}
+                  onChange={(value) => setRange(value)}
+                  options={TREND_RANGE_OPTIONS}
+                />
+                <span className="hidden sm:block">
+                  <ThemeControls />
                 </span>
-              ) : null}
+                {!compareView ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleExport()}
+                    disabled={exporting}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-card px-2.5 text-xs font-medium disabled:opacity-50"
+                    style={{ color: palette.ink }}
+                  >
+                    <Icon name="download" size={14} />
+                    {exporting ? '导出中' : 'CSV'}
+                  </button>
+                ) : null}
+                {exportError ? (
+                  <span className="text-xs" style={{ color: 'var(--mt-crit)' }}>
+                    {exportError}
+                  </span>
+                ) : null}
+              </div>
             </div>
-          </div>
-          <select
-            aria-label="账户"
-            className="h-8 w-full rounded-lg border border-line bg-card px-2 text-xs font-medium text-ink lg:hidden"
-            value={selected}
-            onChange={(event) => handleSelect(event.target.value)}
-          >
-            <option value={COMPARE_ACCOUNT_ID}>全部供应商</option>
-            {accounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </select>
-        </header>
+            <select
+              aria-label="账户"
+              className="h-8 w-full rounded-lg border border-line bg-card px-2 text-xs font-medium text-ink lg:hidden"
+              value={selected}
+              onChange={(event) => handleSelect(event.target.value)}
+            >
+              <option value={COMPARE_ACCOUNT_ID}>全部供应商</option>
+              {visibleAccounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {formatAccountOptionLabel(account)}
+                </option>
+              ))}
+            </select>
+          </header>
 
-        <div className="px-4 pb-4">
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+          <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
             <aside className="hidden lg:col-span-4 lg:block">
               <AccountRail
-                accounts={accounts}
+                accounts={visibleAccounts}
                 selected={selected}
                 onSelect={handleSelect}
                 palette={palette}
@@ -441,7 +487,7 @@ export function TrendsPage() {
 
               {error ? (
                 <div
-                  className="flex flex-col items-center gap-2 rounded-2xl border border-line p-8 text-center"
+                  className="surface-card flex flex-col items-center gap-2 rounded-2xl border border-line p-8 text-center"
                   style={{ background: palette.card }}
                 >
                   <div className="text-sm font-bold" style={{ color: palette.ink }}>
@@ -453,8 +499,8 @@ export function TrendsPage() {
                   <button
                     type="button"
                     onClick={() => setReloadKey((key) => key + 1)}
-                    className="mt-1 rounded-xl px-3 py-1.5 text-xs font-semibold text-white"
-                    style={{ background: palette.accent }}
+                    className="mt-1 rounded-xl px-3 py-1.5 text-xs font-semibold"
+                    style={{ background: palette.accent, color: palette.accentFg }}
                   >
                     重试
                   </button>
@@ -469,7 +515,7 @@ export function TrendsPage() {
                 />
               ) : showChart && data ? (
                 <div
-                  className="rounded-2xl border border-line p-3"
+                  className="surface-card rounded-2xl border border-line p-3"
                   style={{ background: palette.card }}
                 >
                   <TrendChart

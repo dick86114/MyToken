@@ -7,6 +7,7 @@ export type HealthStatus =
   | 'stale'
   | 'auth_failed'
   | 'unavailable'
+  | 'disabled'
   | string
 
 export type AccountKind = 'progress' | 'balance' | 'valueGrid'
@@ -55,6 +56,7 @@ export interface AccountSummary {
   refreshIntervalSec?: number | null
   cooldownUntil?: string | number | null
   autoPaused?: boolean
+  pauseReason?: string | null
   lastError?: string | null
   uptime24h?: number | null
   allowedModels?: string[]
@@ -64,7 +66,19 @@ export interface AccountSummary {
   stale?: boolean
 }
 
-export interface AccountDetail extends AccountSummary {}
+export interface AccountEvent {
+  id: string
+  kind: string
+  severity: string
+  status: string
+  title: string
+  detail: string
+  timestamp: number
+}
+
+export interface AccountDetail extends AccountSummary {
+  recentEvents?: AccountEvent[]
+}
 
 export interface SummaryBalance {
   currency: string
@@ -252,6 +266,13 @@ export interface CredentialTestResult {
 }
 
 export type EmbedMode = 'light' | 'dark' | 'auto'
+
+export interface EmbedPolicy {
+  enabled: boolean
+  requireToken: boolean
+  forceHideBalance: boolean
+  frameAncestors: string
+}
 
 /** Normalized /embed query, shared by the preview page, the standalone board
  * and the anonymous data request. */

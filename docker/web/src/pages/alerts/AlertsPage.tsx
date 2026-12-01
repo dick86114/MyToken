@@ -67,6 +67,8 @@ export function AlertsPage() {
       (summary?.accounts ?? []).map((account) => ({
         id: account.id,
         name: account.name,
+        providerId: account.providerId,
+        enabled: account.enabled,
       })),
     [summary],
   )
@@ -185,9 +187,9 @@ export function AlertsPage() {
 
   return (
     <div className="h-full min-w-0 overflow-y-auto">
-      <div className="mx-auto max-w-6xl space-y-4 p-4">
-        <h2 className="text-base font-bold tracking-tight" style={{ color: palette.ink }}>
-          告警通知
+      <div className="center-inner space-y-4 px-5 py-5">
+        <h2 className="type-title" style={{ color: palette.ink }}>
+          告警中心
         </h2>
 
         {pageError ? (

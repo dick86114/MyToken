@@ -66,6 +66,29 @@ describe('alert channel forms', () => {
     ).toEqual({})
   })
 
+  it('exempts saved secret fields in edit mode unless the user supplies a new value', () => {
+    expect(validateChannelForm('feishu', '飞书 · 运维群', {}, true)).toEqual({})
+    expect(validateChannelForm('telegram', '值班群', { chatId: '88421031' }, true)).toEqual({})
+    expect(validateChannelForm('bark', '手机推送', {}, true)).toEqual({})
+    expect(validateChannelForm('webhook', 'Webhook', {}, true)).toEqual({})
+    expect(
+      validateChannelForm(
+        'smtp',
+        'Mail',
+        { host: 'smtp.example.com', port: '587', from: 'a@example.com', to: 'ops@example.com' },
+        true,
+      ),
+    ).toEqual({})
+
+    expect(
+      validateChannelForm('feishu', '飞书 · 运维群', { webhookUrl: 'ftp://invalid.example' }, true)
+        .webhookUrl,
+    ).toBeTruthy()
+    expect(
+      validateChannelForm('webhook', 'Webhook', { url: 'not-a-url' }, true).url,
+    ).toBeTruthy()
+  })
+
   it('builds typed config and keeps masked values out of edits', () => {
     const config = buildChannelConfig('smtp', {
       host: 'smtp.example.com',

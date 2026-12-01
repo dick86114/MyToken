@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import type { AlertChannel, AlertChannelInput, AlertChannelType } from '../../api/types'
 import { useTheme } from '../../theme/ThemeProvider'
 import {
+  CHANNEL_SENSITIVE_KEYS,
   CHANNEL_TYPES,
   CHANNEL_TYPE_LABELS,
   buildChannelConfig,
@@ -30,8 +31,6 @@ interface Props {
   onTest: (id: string) => void
   onToggle: (channel: AlertChannel) => void
 }
-
-const SENSITIVE_KEYS = new Set(['secret', 'botToken', 'password', 'url', 'webhookUrl'])
 
 export function ChannelSection({
   channels,
@@ -85,7 +84,8 @@ export function ChannelSection({
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    const validation = validateChannelForm(type, name, values)
+    const isEditing = Boolean(editing)
+    const validation = validateChannelForm(type, name, values, isEditing)
     if (Object.keys(validation).length > 0) {
       setErrors(validation)
       return
@@ -205,12 +205,26 @@ export function ChannelSection({
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {fields.map((field) => {
+              const isSensitiveSaved =
+                Boolean(editing) &&
+                CHANNEL_SENSITIVE_KEYS.has(field.key) &&
+                editing?.config[field.key] !== undefined &&
+                String(editing.config[field.key]).trim() !== ''
               const placeholder =
-                editing && SENSITIVE_KEYS.has(field.key)
+                editing && CHANNEL_SENSITIVE_KEYS.has(field.key)
                   ? '留空保持不变'
                   : field.placeholder
+              const badge =
+                editing && CHANNEL_SENSITIVE_KEYS.has(field.key) && (isSensitiveSaved || field.required) ? (
+                  <span
+                    className="rounded-md px-1.5 py-0.5 text-xs font-medium"
+                    style={{ background: 'var(--mt-ok-soft)', color: 'var(--mt-ok)' }}
+                  >
+                    已保存
+                  </span>
+                ) : null
               return (
-                <Field key={field.key} label={field.label} error={errors[field.key]}>
+                <Field key={field.key} label={field.label} badge={badge} error={errors[field.key]}>
                   {field.type === 'select' ? (
                     <SelectInput
                       value={values[field.key] ?? field.options?.[0]?.value ?? ''}

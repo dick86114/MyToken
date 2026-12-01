@@ -3,10 +3,12 @@ import { useEffect, type ReactNode } from 'react'
 export function InspectorDrawer({
   open,
   onClose,
+  floating = false,
   children,
 }: {
   open: boolean
   onClose: () => void
+  floating?: boolean
   children: ReactNode
 }) {
   useEffect(() => {
@@ -28,14 +30,18 @@ export function InspectorDrawer({
   return (
     <>
       <div
-        className="fixed inset-0 z-40 bg-black/40"
+        className="fixed inset-0 z-40 bg-[var(--mt-scrim)] transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
       <aside
         role="dialog"
         aria-modal="true"
-        className="fixed bottom-4 right-4 top-4 z-50 flex w-[min(420px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-2xl"
+        className={`inspector-drawer fixed z-50 flex w-[min(380px,calc(100vw-1.5rem))] flex-col overflow-hidden border-[var(--mt-border-strong)] transition-transform duration-300 ${
+          floating
+            ? 'bottom-3 right-3 top-3 rounded-[18px] border'
+            : 'inset-y-0 right-0 rounded-none border-l'
+        }`}
       >
         {children}
       </aside>

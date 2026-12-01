@@ -46,9 +46,9 @@ export function PasswordSection() {
   }
 
   return (
-    <form className="space-y-2.5" onSubmit={(event) => void onSubmit(event)}>
+    <form className="space-y-3" onSubmit={(event) => void onSubmit(event)}>
       <div className="space-y-1">
-        <label htmlFor="current-password" className="text-xs" style={{ color: palette.sub }}>
+        <label htmlFor="current-password" className="text-xs font-medium" style={{ color: palette.sub }}>
           当前密码
         </label>
         <input
@@ -63,7 +63,7 @@ export function PasswordSection() {
 
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         <div className="min-w-0 space-y-1">
-          <label htmlFor="new-password" className="text-xs" style={{ color: palette.sub }}>
+          <label htmlFor="new-password" className="text-xs font-medium" style={{ color: palette.sub }}>
             新密码
           </label>
           <input
@@ -76,7 +76,11 @@ export function PasswordSection() {
           />
         </div>
         <div className="min-w-0 space-y-1">
-          <label htmlFor="new-password-confirmation" className="text-xs" style={{ color: palette.sub }}>
+          <label
+            htmlFor="new-password-confirmation"
+            className="text-xs font-medium"
+            style={{ color: palette.sub }}
+          >
             确认新密码
           </label>
           <input
@@ -92,19 +96,19 @@ export function PasswordSection() {
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         {error ? (
-          <span className="break-words text-xs" style={{ color: '#E15B5B' }} role="alert">
+          <span className="break-words text-xs" style={{ color: 'var(--mt-crit)' }} role="alert">
             {error}
           </span>
         ) : state === 'saved' ? (
-          <span className="text-xs" style={{ color: palette.sub }} role="status">
+          <span className="text-xs font-medium" style={{ color: 'var(--mt-ok)' }} role="status">
             密码已更新
           </span>
         ) : null}
         <button
           type="submit"
           disabled={state === 'saving'}
-          className="rounded-xl px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
-          style={{ background: palette.accent }}
+          className="rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
+          style={{ background: palette.accent, color: palette.accentFg }}
         >
           {state === 'saving' ? '更新中' : '更新密码'}
         </button>

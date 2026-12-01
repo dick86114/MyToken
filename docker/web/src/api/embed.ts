@@ -127,6 +127,51 @@ export function buildBadgeUrl(baseUrl: string, target: string, hideBalance: bool
   return hideBalance ? `${path}?hideBalance=true` : path
 }
 
+export function buildHomepageYaml(
+  baseUrl: string,
+  options: EmbedOptions,
+  requireToken: boolean,
+): string {
+  const origin = stripTrailingSlash(baseUrl) || 'https://mytoken.example'
+  const query = buildEmbedQuery(options)
+  const tokenLine = requireToken ? '        headers:\n          Authorization: Bearer mt_YOUR_EMBED_TOKEN\n' : ''
+  return `- MyToken:
+    - 配额看板:
+        icon: mdi-gauge
+        href: ${origin}/
+        widget:
+          type: customapi
+          url: ${origin}/api/v1/embed/summary?${query}
+${tokenLine}          mappings:
+            - field: kpis.enabled
+              label: 启用凭证
+            - field: kpis.warning
+              label: 警告
+            - field: kpis.critical
+              label: 紧急`
+}
+
+export function buildScriptableJs(
+  baseUrl: string,
+  options: EmbedOptions,
+  requireToken: boolean,
+): string {
+  const origin = stripTrailingSlash(baseUrl) || 'https://mytoken.example'
+  const url = `${origin}/api/v1/embed/summary?${buildEmbedQuery(options)}`
+  const authLine = requireToken ? 'req.headers = { Authorization: "Bearer mt_YOUR_EMBED_TOKEN" };\n' : ''
+  return `const req = new Request("${url}");
+${authLine}const data = await req.loadJSON();
+const w = new ListWidget();
+w.addText("MyToken").font = Font.boldSystemFont(14);
+for (const acc of (data.accounts || []).slice(0, 4)) {
+  const m = (acc.metrics || []).find((x) => x.usedPercent != null);
+  const val = m ? \`\${Math.round(m.usedPercent)}%\` : (acc.healthStatus || "ok");
+  w.addText(\`\${acc.name}: \${val}\`).font = Font.systemFont(12);
+}
+Script.setWidget(w);
+Script.complete();`
+}
+
 function metricRevealsBalance(metric: UsageMetric): boolean {
   if (metric.semantic === 'balance') return true
   if (metric.semantic === 'value' && typeof metric.currency === 'string' && metric.currency.trim() !== '') {

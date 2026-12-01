@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { AlertRule, AlertRuleInput, AlertRuleType } from '../../api/types'
 import { useTheme } from '../../theme/ThemeProvider'
+import { formatAccountOptionLabel } from '../../utils/format'
 import {
   RULE_TYPES,
   RULE_TYPE_LABELS,
@@ -16,6 +17,8 @@ import { ActionButton, Checkbox, Field, SelectInput, TextInput } from './FormBit
 interface AccountOption {
   id: string
   name: string
+  providerId?: string
+  enabled?: boolean
 }
 
 interface Props {
@@ -39,7 +42,10 @@ export function RuleSection({ rules, accounts, busy, error, onCreate, onUpdate, 
 
   const scopeOptions = [
     { value: '', label: '全局' },
-    ...accounts.map((account) => ({ value: account.id, label: account.name })),
+    ...accounts.map((account) => ({
+      value: account.id,
+      label: account.providerId ? formatAccountOptionLabel({ ...account, providerId: account.providerId }) : account.name,
+    })),
   ]
 
   function openCreate() {

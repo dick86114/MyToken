@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from 'react'
 import type { AccountSummary, UsageMetric } from '../api/types'
 import type { CardDensity, ResolvedMode, ThemePalette } from '../theme/palettes'
 import { useCountdown } from '../hooks/useCountdown'
-import { formatMoney, formatNumber } from '../utils/format'
+import { formatMetricValue, formatMoney } from '../utils/format'
 import { healthColor, healthLabel } from '../utils/health'
 import { formatRelativeTime, formatResetDuration, type Timestamp } from '../utils/time'
 import { FocusRingGaugeView } from './FocusRingGauge'
@@ -82,9 +82,10 @@ function MetricCell({
   palette: ThemePalette
 }) {
   const target = useMemo(() => metricResetTarget(metric), [metric])
+  const fallback = useMemo(() => formatMetricValue(metric), [metric])
   return (
     <div
-      className="flex min-w-0 items-center gap-2 rounded-xl border border-line px-2 py-2"
+      className="flex min-w-0 items-center gap-2 rounded-xl border border-line px-2.5 py-2"
       style={{ background: palette.tile }}
     >
       {metric.percent !== null && metric.percent !== undefined ? (
@@ -95,21 +96,39 @@ function MetricCell({
           size={52}
         />
       ) : null}
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <div className="truncate text-xs font-semibold" style={{ color: palette.ink }}>
           {metric.label}
         </div>
         <div className="truncate font-mono text-xs tabular-nums" style={{ color: palette.sub }}>
-          <MetricSecondary
-            target={target}
-            fallback={
-              metric.detail ??
-              (metric.value !== null && metric.value !== undefined
-                ? formatNumber(metric.value)
-                : null)
-            }
-          />
+          <MetricSecondary target={target} fallback={fallback} />
         </div>
+      </div>
+    </div>
+  )
+}
+
+function ValueStatTile({
+  metric,
+  palette,
+}: {
+  metric: UsageMetric
+  palette: ThemePalette
+}) {
+  const formatted = useMemo(() => formatMetricValue(metric), [metric])
+  return (
+    <div
+      className="min-w-0 rounded-xl border border-line px-2.5 py-1.5"
+      style={{ background: palette.tile }}
+    >
+      <div className="truncate text-xs" style={{ color: palette.sub }}>
+        {metric.label}
+      </div>
+      <div
+        className="truncate font-mono text-xs font-semibold tabular-nums"
+        style={{ color: palette.ink }}
+      >
+        {formatted}
       </div>
     </div>
   )
@@ -141,16 +160,14 @@ export function AccountCard({
   interactive = true,
 }: AccountCardProps) {
   const compact = density === 'compact'
+  const disabled = account.enabled === false || account.healthStatus === 'disabled'
   const subtitle = accountSubtitle(account)
   const statusColor = healthColor(account.healthStatus, mode)
   const percentMetrics = account.metrics.filter(
     (metric) => metric.percent !== null && metric.percent !== undefined,
   )
-  const valueMetrics = account.metrics.filter(
-    (metric) =>
-      (metric.percent === null || metric.percent === undefined) &&
-      metric.value !== null &&
-      metric.value !== undefined,
+  const secondaryMetrics = account.metrics.filter(
+    (metric) => metric.percent === null || metric.percent === undefined,
   )
   const primaryMetric = percentMetrics[0] ?? account.metrics[0] ?? null
   const refreshMinutes = account.refreshIntervalSec
@@ -158,74 +175,88 @@ export function AccountCard({
       ? `${Math.round(account.refreshIntervalSec / 60)}m`
       : `${account.refreshIntervalSec}s`
     : null
-  const footerText =
+  const rawFooterText =
     account.statusText && !/^(active|ok|normal|enabled)$/i.test(account.statusText.trim())
       ? account.statusText
       : null
+  const footerText = disabled ? '已停用' : rawFooterText
 
   let body: ReactNode = null
-  if (account.kind === 'balance' && account.balance) {
+  if (disabled && account.metrics.length === 0 && !account.balance) {
     body = (
-      <div className="pt-1">
+      <div
+        className="rounded-xl border border-line px-3 py-2 text-xs"
+        style={{ background: palette.tile, color: palette.sub }}
+      >
+        已停用 · 暂停同步且不计入告警
+      </div>
+    )
+  } else if (account.kind === 'balance' && account.balance) {
+    body = (
+      <div className="balance-block pt-0.5">
         <div
-          className="text-2xl font-bold font-mono tabular-nums"
-          style={{ color: healthColor('normal', mode) }}
+          className="type-display font-mono tabular-nums"
+          style={{ color: disabled ? palette.sub : healthColor('normal', mode) }}
         >
           {formatMoney(account.balance.amount, account.balance.currency)}
         </div>
-        {!compact && account.balance.composition ? (
-          <div className="mt-1.5 text-xs" style={{ color: palette.sub }}>
-            {account.balance.composition}
-          </div>
-        ) : null}
-        {account.balance.estimatedRemainingDays !== null &&
-        account.balance.estimatedRemainingDays !== undefined ? (
-          <div className="mt-1 text-xs font-medium" style={{ color: palette.accent }}>
-            预计可用 {account.balance.estimatedRemainingDays} 天
-          </div>
-        ) : null}
+        <div className="min-w-0">
+          {!compact && account.balance.composition ? (
+            <div className="mt-1 truncate text-xs" style={{ color: palette.sub }}>
+              {account.balance.composition}
+            </div>
+          ) : null}
+          {account.balance.estimatedRemainingDays !== null &&
+          account.balance.estimatedRemainingDays !== undefined ? (
+            <div className="mt-1 text-xs font-semibold tabular-nums" style={{ color: palette.accent }}>
+              预计可用 {account.balance.estimatedRemainingDays} 天
+            </div>
+          ) : null}
+        </div>
       </div>
     )
   } else if (account.kind === 'valueGrid' && primaryMetric) {
+    const extraStats = secondaryMetrics.filter((metric) => metric.id !== primaryMetric.id)
     body = (
-      <div className="space-y-2">
+      <div className="value-grid-wrap space-y-2">
         <div className="grid grid-cols-1 gap-2">
           <MetricCell metric={primaryMetric} palette={palette} />
         </div>
-        {!compact && valueMetrics.some((metric) => metric.id !== primaryMetric.id) ? (
+        {!compact && extraStats.length > 0 ? (
           <div className="grid grid-cols-2 gap-2">
-            {valueMetrics
-              .filter((metric) => metric.id !== primaryMetric.id)
-              .slice(0, 2)
-              .map((metric) => (
-              <div
-                key={metric.id}
-                className="min-w-0 rounded-xl border border-line px-2.5 py-1.5"
-                style={{ background: palette.tile }}
-              >
-                <div className="truncate text-xs" style={{ color: palette.sub }}>
-                  {metric.label}
-                </div>
-                <div
-                  className="truncate font-mono text-xs font-bold tabular-nums"
-                  style={{ color: palette.ink }}
-                >
-                  {formatNumber(metric.value)}
-                </div>
-              </div>
+            {extraStats.slice(0, 4).map((metric) => (
+              <ValueStatTile key={metric.id} metric={metric} palette={palette} />
             ))}
           </div>
         ) : null}
       </div>
     )
   } else {
-    const metrics = account.metrics.length > 0 ? account.metrics : primaryMetric ? [primaryMetric] : []
+    const displayedPercent = compact ? percentMetrics.slice(0, 3) : percentMetrics
+    const displayedSecondary = compact ? [] : secondaryMetrics
+    const fallbackOnly =
+      displayedPercent.length === 0 && account.metrics.length > 0
+        ? [account.metrics[0]]
+        : []
+    const gaugeItems = displayedPercent.length > 0 ? displayedPercent : fallbackOnly
+
     body =
-      metrics.length > 0 ? (
-        <div className={metricGridClass(metrics.length)}>
-          {metrics.map((metric) => (
-            <MetricCell key={metric.id} metric={metric} palette={palette} />
-          ))}
+      gaugeItems.length > 0 || displayedSecondary.length > 0 ? (
+        <div className="space-y-2">
+          {gaugeItems.length > 0 ? (
+            <div className={metricGridClass(gaugeItems.length)}>
+              {gaugeItems.map((metric) => (
+                <MetricCell key={metric.id} metric={metric} palette={palette} />
+              ))}
+            </div>
+          ) : null}
+          {displayedSecondary.length > 0 ? (
+            <div className="grid grid-cols-2 gap-2">
+              {displayedSecondary.map((metric) => (
+                <ValueStatTile key={metric.id} metric={metric} palette={palette} />
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="text-xs" style={{ color: palette.sub }}>
@@ -234,9 +265,11 @@ export function AccountCard({
       )
   }
 
-  const cardClass = `account-card flex min-w-0 flex-col justify-between rounded-2xl border p-3.5 text-left ${
+  const cardClass = `account-card flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl border p-3.5 text-left ${
+    disabled ? 'opacity-80' : ''
+  } ${
     interactive
-      ? 'glass-card-hover cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
+      ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
       : ''
   }`
   const cardStyle = {
@@ -244,10 +277,11 @@ export function AccountCard({
     borderColor: selected ? palette.accent : palette.border,
     boxShadow: selected ? `0 0 0 1px ${palette.accent}` : 'none',
   }
+
   const content = (
-    <>
-      <div className="min-w-0">
-        <div className="mb-2.5 flex items-start justify-between gap-2">
+    <div className="card-inner-flow">
+      <div className="card-left-col">
+        <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <ProviderBadge providerId={account.providerId} />
             <div className="min-w-0">
@@ -256,6 +290,14 @@ export function AccountCard({
                   {account.name}
                 </span>
                 <StatusDot color={statusColor} />
+                {disabled ? (
+                  <span
+                    className="shrink-0 rounded-md border border-line px-1.5 py-0.5 text-xs font-medium"
+                    style={{ background: palette.tile, color: palette.sub }}
+                  >
+                    已停用
+                  </span>
+                ) : null}
               </div>
               {subtitle ? (
                 <div className="truncate text-xs" style={{ color: palette.sub }}>
@@ -265,28 +307,29 @@ export function AccountCard({
             </div>
           </div>
           <span
-            className="shrink-0 font-mono text-xs tabular-nums opacity-75"
-            style={{ color: palette.sub }}
+            className="shrink-0 font-mono text-xs tabular-nums"
+            style={{ color: palette.muted }}
             title={account.fetchedAt ? String(account.fetchedAt) : undefined}
           >
             {formatRelativeTime(account.fetchedAt)}
           </span>
         </div>
-        {body}
+
+        {!compact && (footerText || refreshMinutes) ? (
+          <div
+            className="flex items-center justify-between gap-2 border-t pt-2 text-xs"
+            style={{ borderColor: palette.border, color: palette.sub }}
+          >
+            <span className="truncate">{footerText ?? ''}</span>
+            {refreshMinutes ? (
+              <span className="shrink-0 font-mono tabular-nums">{refreshMinutes}</span>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
-      {!compact && (footerText || refreshMinutes) ? (
-        <div
-          className="mt-2 flex items-center justify-between gap-2 border-t pt-2 text-xs"
-          style={{ borderColor: palette.border, color: palette.sub }}
-        >
-          <span className="truncate">{footerText ?? ''}</span>
-          {refreshMinutes ? (
-            <span className="shrink-0 font-mono tabular-nums">{refreshMinutes}</span>
-          ) : null}
-        </div>
-      ) : null}
-    </>
+      <div className="card-metrics-col">{body}</div>
+    </div>
   )
 
   if (!interactive) {
