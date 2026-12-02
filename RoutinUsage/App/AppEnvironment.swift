@@ -227,6 +227,7 @@ final class AppEnvironment {
                 capabilities: providerRegistry.metricCapabilities(for: configuration)
             )
         }
+        store.migrateMenuBarAutoSwitchPreferencesIfNeeded()
 
         return AppEnvironment(
             settings: settings,

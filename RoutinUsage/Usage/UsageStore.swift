@@ -87,7 +87,7 @@ final class UsageStore {
     @ObservationIgnored private static let maximumConcurrentRefreshes = 4
     @ObservationIgnored private var refreshingKeyIDs: Set<UUID> = []
     @ObservationIgnored private var refreshGenerationByKeyID: [UUID: UUID] = [:]
-    @ObservationIgnored private var lastMenuBarHealthByKeyID: [UUID: MenuBarHealthSnapshot] = [:]
+    @ObservationIgnored private var lastMenuBarPercentByKeyID: [UUID: MenuBarPercentSnapshot] = [:]
     @ObservationIgnored private var invalidKeyFingerprintsByKeyID: [UUID: CredentialFingerprint] = [:]
 
     init(
@@ -346,7 +346,7 @@ final class UsageStore {
         alertEvaluator.clearState(for: id)
         refreshingKeyIDs.remove(id)
         refreshGenerationByKeyID.removeValue(forKey: id)
-        lastMenuBarHealthByKeyID.removeValue(forKey: id)
+        lastMenuBarPercentByKeyID.removeValue(forKey: id)
         invalidKeyFingerprintsByKeyID.removeValue(forKey: id)
         states.removeValue(forKey: id)
         orderedKeyIDs.removeAll { $0 == id }
@@ -389,7 +389,7 @@ final class UsageStore {
         let validIDs = Set(configurations.map(\.id))
         states = states.filter { validIDs.contains($0.key) }
         refreshGenerationByKeyID = refreshGenerationByKeyID.filter { validIDs.contains($0.key) }
-        lastMenuBarHealthByKeyID = lastMenuBarHealthByKeyID.filter { validIDs.contains($0.key) }
+        lastMenuBarPercentByKeyID = lastMenuBarPercentByKeyID.filter { validIDs.contains($0.key) }
         invalidKeyFingerprintsByKeyID = invalidKeyFingerprintsByKeyID.filter { validIDs.contains($0.key) }
         orderedKeyIDs = configurations.map(\.id)
 
@@ -421,7 +421,8 @@ final class UsageStore {
         widgetPublisher?(states, orderedKeyIDs)
     }
 
-    /// 刷新成功后：补齐默认提醒规则，并在用量跨入提醒区间时自动切换菜单栏样式。
+    /// 刷新成功后：补齐默认提醒规则，并在百分比真实跨过菜单栏显示阈值时
+    /// 自动切换/恢复菜单栏样式。
     private func refreshedPreferences(
         for keyID: UUID,
         configuration: KeyConfiguration,
@@ -436,24 +437,52 @@ final class UsageStore {
             capabilities: capabilities,
             legacyThresholds: .init()
         )
-        let currentHealth = MenuBarStyleAutoSwitchEvaluator.healthSnapshot(
+        let current = MenuBarStyleAutoSwitchEvaluator.percentSnapshot(
             preferences: preferences,
             snapshot: snapshot,
             capabilities: capabilities
         )
-        let previousHealth = lastMenuBarHealthByKeyID[keyID]
-            ?? MenuBarStyleAutoSwitchEvaluator.healthSnapshot(
+        preferences = MenuBarStyleAutoSwitchEvaluator.migrateLegacyPreferences(
+            preferences: preferences,
+            current: current
+        )
+        let previous = lastMenuBarPercentByKeyID[keyID]
+            ?? MenuBarStyleAutoSwitchEvaluator.percentSnapshot(
                 preferences: preferences,
                 snapshot: previousSnapshot,
                 capabilities: capabilities
             )
         let updated = MenuBarStyleAutoSwitchEvaluator.apply(
             preferences: preferences,
-            previousHealth: previousHealth,
-            currentHealth: currentHealth
+            previous: previous,
+            current: current
         )
-        lastMenuBarHealthByKeyID[keyID] = currentHealth
+        lastMenuBarPercentByKeyID[keyID] = current
         return updated
+    }
+
+    /// 启动时用缓存快照迁移旧版「只切一次」的菜单栏锁存。
+    /// 百分比数据尚未就绪的凭证保持 legacyAutoSwitch，等首次刷新成功后再迁移。
+    func migrateMenuBarAutoSwitchPreferencesIfNeeded() {
+        for (keyID, state) in states {
+            let preferences = usagePreferencesProvider(keyID)
+            guard preferences.menuBarStyleOwnership == .legacyAutoSwitch else {
+                continue
+            }
+            let current = MenuBarStyleAutoSwitchEvaluator.percentSnapshot(
+                preferences: preferences,
+                snapshot: state.snapshot,
+                capabilities: metricCapabilitiesProvider(state.configuration)
+            )
+            let migrated = MenuBarStyleAutoSwitchEvaluator.migrateLegacyPreferences(
+                preferences: preferences,
+                current: current
+            )
+            guard migrated != preferences else {
+                continue
+            }
+            setUsagePreferencesHandler(migrated, keyID)
+        }
     }
 
     private func prepareRefreshRequest(for keyID: UUID) -> RefreshRequest? {

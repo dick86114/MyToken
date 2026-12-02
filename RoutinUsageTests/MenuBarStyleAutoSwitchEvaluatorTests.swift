@@ -3,297 +3,598 @@ import XCTest
 @testable import RoutinUsage
 
 final class MenuBarStyleAutoSwitchEvaluatorTests: XCTestCase {
-    func test用量从正常跨入提醒时切换为百分比并记录标记() {
-        let preferences = CredentialUsagePreferences(
-            alertRules: [usedPercentRule()]
-        )
+    // MARK: - 阈值跨越
 
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: health(state: .normal),
-            currentHealth: health(state: .warning)
-        )
+    func testGLMv1低于显示阈值时不切换() {
+        let preferences = makePreferences()
 
-        XCTAssertEqual(updated.menuBarStyle, .stacked)
-        XCTAssertTrue(updated.menuBarStyleAutoSwitchCompleted)
-    }
-
-    func test严重区间同样触发自动切换() {
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: CredentialUsagePreferences(alertRules: [usedPercentRule()]),
-            previousHealth: health(state: .normal),
-            currentHealth: health(state: .critical)
-        )
-
-        XCTAssertEqual(updated.menuBarStyle, .stacked)
-        XCTAssertTrue(updated.menuBarStyleAutoSwitchCompleted)
-    }
-
-    func test本来就在提醒区间内不重复触发() {
-        let preferences = CredentialUsagePreferences(
-            alertRules: [usedPercentRule()]
-        )
-
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: health(state: .warning),
-            currentHealth: health(state: .critical)
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 20),
+            current: percentSnapshot(percent: 37)
         )
 
         XCTAssertEqual(updated, preferences)
-        XCTAssertFalse(updated.menuBarStyleAutoSwitchCompleted)
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+        XCTAssertEqual(updated.menuBarStyleOwnership, .automatic)
     }
 
-    func test已自动切换过的凭证不再切换() {
-        var preferences = CredentialUsagePreferences(
-            alertRules: [usedPercentRule()]
+    func test用量向上跨过阈值时切换为百分比() {
+        let updated = apply(
+            makePreferences(),
+            previous: percentSnapshot(percent: 79),
+            current: percentSnapshot(percent: 81)
         )
-        preferences.menuBarStyleAutoSwitchCompleted = true
 
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: health(state: .normal),
-            currentHealth: health(state: .critical)
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+        XCTAssertEqual(updated.menuBarStyleOwnership, .automatic)
+    }
+
+    func test等于阈值算跨过() {
+        let updated = apply(
+            makePreferences(),
+            previous: percentSnapshot(percent: 79),
+            current: percentSnapshot(percent: 80)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+    }
+
+    func test向下移动不会把进度条切换成百分比() {
+        let updated = apply(
+            makePreferences(),
+            previous: percentSnapshot(percent: 81),
+            current: percentSnapshot(percent: 79)
         )
 
         XCTAssertEqual(updated.menuBarStyle, .progressBar)
     }
 
-    func test用户手动改回进度条后不再自动切换() {
-        var preferences = CredentialUsagePreferences(
-            alertRules: [usedPercentRule()]
-        )
-        preferences.applyManualMenuBarStyle(.progressBar)
-        XCTAssertTrue(preferences.menuBarStyleAutoSwitchCompleted)
+    // MARK: - 回落恢复与滞回
 
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: health(state: .normal),
-            currentHealth: health(state: .critical)
+    func test已切换后小幅回落不恢复进度条() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 81),
+            current: percentSnapshot(percent: 79)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+    }
+
+    func test回落到阈值下方两个百分点边界不恢复进度条() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 85),
+            current: percentSnapshot(percent: 78)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+    }
+
+    func test回落到阈值下方超过两个百分点恢复进度条() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 85),
+            current: percentSnapshot(percent: 77)
         )
 
         XCTAssertEqual(updated.menuBarStyle, .progressBar)
     }
 
-    func test用户手动改成其他样式同样视为接管() {
+    func test已切换后回落到滞回线下恢复进度条() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 85),
+            current: percentSnapshot(percent: 20)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+        XCTAssertEqual(updated.menuBarStyleOwnership, .automatic)
+    }
+
+    func test窗口重置后恢复进度条() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 90),
+            current: percentSnapshot(percent: 0)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test低阈值时窗口重置仍能恢复进度条() {
+        var preferences = makePreferences(threshold: 1)
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 1, threshold: 1),
+            current: percentSnapshot(percent: 0, threshold: 1)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test阈值等于回差时窗口重置仍能恢复进度条() {
+        var preferences = makePreferences(threshold: 2)
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 2, threshold: 2),
+            current: percentSnapshot(percent: 0, threshold: 2)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    // MARK: - 手动接管
+
+    func test手动选过进度条后不再自动切换() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .progressBar
+        preferences.menuBarStyleOwnership = .manual
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 79),
+            current: percentSnapshot(percent: 81)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+        XCTAssertEqual(updated.menuBarStyleOwnership, .manual)
+    }
+
+    func test手动选过百分比后回落也不恢复() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+        preferences.menuBarStyleOwnership = .manual
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 85),
+            current: percentSnapshot(percent: 20)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+        XCTAssertEqual(updated.menuBarStyleOwnership, .manual)
+    }
+
+    func test手动选样式会记录接管() {
         var preferences = CredentialUsagePreferences.defaultValue
 
         preferences.applyManualMenuBarStyle(.stacked)
 
         XCTAssertEqual(preferences.menuBarStyle, .stacked)
-        XCTAssertTrue(preferences.menuBarStyleAutoSwitchCompleted)
+        XCTAssertEqual(preferences.menuBarStyleOwnership, .manual)
     }
 
-    func test菜单栏不是进度条时既不切换也不记录标记() {
-        var preferences = CredentialUsagePreferences(
-            alertRules: [usedPercentRule()]
+    // MARK: - 阈值改变 / 提醒规则
+
+    func test修改显示阈值本身不触发切换() {
+        let preferences = makePreferences(threshold: 50)
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 60, threshold: 50),
+            current: percentSnapshot(percent: 60, threshold: 50)
         )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test修改显示阈值本身不恢复百分比() {
+        var preferences = makePreferences(threshold: 90)
         preferences.menuBarStyle = .stacked
 
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: health(state: .normal),
-            currentHealth: health(state: .critical)
-        )
-
-        XCTAssertEqual(updated.menuBarStyle, .stacked)
-        XCTAssertFalse(updated.menuBarStyleAutoSwitchCompleted)
-    }
-
-    func test缺少历史状态时不触发() {
-        let preferences = CredentialUsagePreferences(
-            alertRules: [usedPercentRule()]
-        )
-
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: nil,
-            currentHealth: health(state: .critical)
-        )
-
-        XCTAssertEqual(updated, preferences)
-    }
-
-    func test菜单栏指标变化时不误判为跨入提醒() {
-        let preferences = CredentialUsagePreferences(
-            alertRules: [usedPercentRule()]
-        )
-
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: health(metricID: "five-hour", state: .normal),
-            currentHealth: health(metricID: "weekly", state: .critical)
-        )
-
-        XCTAssertEqual(updated, preferences)
-    }
-
-    func test凭证自定义提醒阈值同样生效() {
-        let preferences = CredentialUsagePreferences(
-            alertRules: [usedPercentRule(low: 50, high: 90)]
-        )
-        let previous = healthSnapshot(
-            preferences: preferences,
-            snapshot: makeSnapshot(percent: 40)
-        )
-        let current = healthSnapshot(
-            preferences: preferences,
-            snapshot: makeSnapshot(percent: 60)
-        )
-
-        XCTAssertEqual(previous?.state, .normal)
-        XCTAssertEqual(current?.state, .warning)
-
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: previous,
-            currentHealth: current
-        )
-
-        XCTAssertEqual(updated.menuBarStyle, .stacked)
-        XCTAssertTrue(updated.menuBarStyleAutoSwitchCompleted)
-    }
-
-    func test没有自定义规则时按默认阈值判断() {
-        let preferences = CredentialUsagePreferences.defaultValue
-        let previous = healthSnapshot(
-            preferences: preferences,
-            snapshot: makeSnapshot(percent: 70)
-        )
-        let current = healthSnapshot(
-            preferences: preferences,
-            snapshot: makeSnapshot(percent: 81)
-        )
-
-        XCTAssertEqual(previous?.state, .normal)
-        XCTAssertEqual(current?.state, .warning)
-
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: previous,
-            currentHealth: current
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 85, threshold: 80),
+            current: percentSnapshot(percent: 85, threshold: 90)
         )
 
         XCTAssertEqual(updated.menuBarStyle, .stacked)
     }
 
-    func test剩余百分比指标按剩余阈值触发() {
-        let preferences = CredentialUsagePreferences(
+    // MARK: - 0% 关闭
+
+    func test显示阈值为零时关闭自动切换() {
+        let updated = apply(
+            makePreferences(threshold: 0),
+            previous: percentSnapshot(percent: 79, threshold: 0),
+            current: percentSnapshot(percent: 81, threshold: 0)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test显示阈值为零时关闭自动恢复() {
+        var preferences = makePreferences(threshold: 0)
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 85, threshold: 0),
+            current: percentSnapshot(percent: 0, threshold: 0)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+    }
+
+    func test显示阈值为零时旧锁存只清除所有权() {
+        var preferences = makePreferences(threshold: 0)
+        preferences.menuBarStyle = .stacked
+        preferences.menuBarStyleOwnership = .legacyAutoSwitch
+
+        let migrated = MenuBarStyleAutoSwitchEvaluator.migrateLegacyPreferences(
+            preferences: preferences,
+            current: percentSnapshot(percent: 37, threshold: 0)
+        )
+
+        XCTAssertEqual(migrated.menuBarStyle, .stacked)
+        XCTAssertEqual(migrated.menuBarStyleOwnership, .automatic)
+    }
+
+    func test显示阈值范围允许关闭值并回退无效值() {
+        XCTAssertEqual(
+            CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(0),
+            0
+        )
+        XCTAssertEqual(
+            CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(99),
+            99
+        )
+        XCTAssertEqual(
+            CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(100),
+            80
+        )
+        XCTAssertEqual(
+            CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(-1),
+            80
+        )
+    }
+
+    func test提醒规则不影响显示切换() {
+        let preferences = makePreferences(
             alertRules: [
-                MetricAlertRule.remainingPercent(
-                    metricID: "weekly",
-                    isEnabled: true,
-                    low: 20,
-                    high: 5
-                )
+                .usedPercent(metricID: "five-hour", isEnabled: false, low: 1, high: 95)
             ]
         )
-        let previous = healthSnapshot(
-            preferences: preferences,
-            snapshot: makeSnapshot(percent: 50, semantic: .remainingQuota, id: "weekly")
-        )
-        let current = healthSnapshot(
-            preferences: preferences,
-            snapshot: makeSnapshot(percent: 15, semantic: .remainingQuota, id: "weekly")
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 20),
+            current: percentSnapshot(percent: 37)
         )
 
-        XCTAssertEqual(previous?.state, .normal)
-        XCTAssertEqual(current?.state, .warning)
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
 
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
-            preferences: preferences,
-            previousHealth: previous,
-            currentHealth: current
+    // MARK: - 剩余配额方向
+
+    func test剩余配额向上跨过阈值时切换() {
+        let updated = apply(
+            makePreferences(threshold: 20),
+            previous: percentSnapshot(percent: 25, semantic: .remainingQuota, threshold: 20),
+            current: percentSnapshot(percent: 19, semantic: .remainingQuota, threshold: 20)
         )
 
         XCTAssertEqual(updated.menuBarStyle, .stacked)
-        XCTAssertTrue(updated.menuBarStyleAutoSwitchCompleted)
     }
 
-    func test非百分比指标没有健康快照() {
-        let snapshot = makeSnapshot(
-            percent: 0,
-            semantic: .status,
-            id: "availability"
+    func test剩余配额等于阈值算跨过() {
+        let updated = apply(
+            makePreferences(threshold: 20),
+            previous: percentSnapshot(percent: 21, semantic: .remainingQuota, threshold: 20),
+            current: percentSnapshot(percent: 20, semantic: .remainingQuota, threshold: 20)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+    }
+
+    func test剩余配额回落到滞回线上恢复进度条() {
+        var preferences = makePreferences(threshold: 20)
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 19, semantic: .remainingQuota, threshold: 20),
+            current: percentSnapshot(percent: 26, semantic: .remainingQuota, threshold: 20)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test剩余配额小幅回升不恢复进度条() {
+        var preferences = makePreferences(threshold: 20)
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 19, semantic: .remainingQuota, threshold: 20),
+            current: percentSnapshot(percent: 21, semantic: .remainingQuota, threshold: 20)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+    }
+
+    func test高剩余阈值满额时恢复进度条() {
+        var preferences = makePreferences(threshold: 99)
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 99, semantic: .remainingQuota, threshold: 99),
+            current: percentSnapshot(percent: 100, semantic: .remainingQuota, threshold: 99)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    // MARK: - 指标缺失/变化
+
+    func test指标变化不触发切换() {
+        let updated = apply(
+            makePreferences(),
+            previous: percentSnapshot(percent: 79, metricID: "five-hour"),
+            current: percentSnapshot(percent: 81, metricID: "weekly")
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test语义变化不触发切换() {
+        let updated = apply(
+            makePreferences(),
+            previous: percentSnapshot(percent: 79, semantic: .usedQuota),
+            current: percentSnapshot(percent: 81, semantic: .remainingQuota)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test缺少当前快照不触发() {
+        let updated = apply(
+            makePreferences(),
+            previous: percentSnapshot(percent: 79),
+            current: nil
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test缺少历史快照不触发() {
+        let updated = apply(
+            makePreferences(),
+            previous: nil,
+            current: percentSnapshot(percent: 81)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test非百分比指标没有快照() {
+        let status = NormalizedUsageMetric(
+            id: "availability",
+            label: "账户状态",
+            unit: .boolean,
+            presentation: .status,
+            semantic: .status
+        )
+        let balance = NormalizedUsageMetric(
+            id: "balance",
+            label: "余额",
+            value: 100,
+            unit: .currency,
+            presentation: .balance,
+            semantic: .balance
         )
 
         XCTAssertNil(
-            healthSnapshot(
-                preferences: CredentialUsagePreferences.defaultValue,
-                snapshot: snapshot
+            MenuBarStyleAutoSwitchEvaluator.percentSnapshot(
+                preferences: makePreferences(),
+                snapshot: makeSnapshot(metrics: [status, balance]),
+                capabilities: []
             )
         )
     }
 
-    func test旧偏好缺少标记时默认未接管() throws {
-        let data = Data(
-            #"{"menuBarStyle":"shortCodePercent","notificationsEnabled":true,"alertRules":[]}"#.utf8
+    // MARK: - 旧数据解码与迁移
+
+    func test旧版自动切换锁存解码为待迁移() throws {
+        let preferences = try decode(
+            #"{"menuBarStyle":"shortCodePercent","menuBarStyleAutoSwitchCompleted":true,"notificationsEnabled":true,"alertRules":[]}"#
         )
 
-        let preferences = try JSONDecoder().decode(CredentialUsagePreferences.self, from: data)
-
-        XCTAssertFalse(preferences.menuBarStyleAutoSwitchCompleted)
+        XCTAssertEqual(preferences.menuBarStyleOwnership, .legacyAutoSwitch)
+        XCTAssertEqual(preferences.menuBarStyle, .stacked)
+        XCTAssertEqual(preferences.menuBarAutoSwitchThreshold, 80)
     }
 
-    func test自动切换标记可持久化() throws {
-        var preferences = CredentialUsagePreferences.defaultValue
+    func test旧版手动改回进度条解码为手动接管() throws {
+        let preferences = try decode(
+            #"{"menuBarStyle":"progressBar","menuBarStyleAutoSwitchCompleted":true,"notificationsEnabled":true,"alertRules":[]}"#
+        )
+
+        XCTAssertEqual(preferences.menuBarStyleOwnership, .manual)
+    }
+
+    func test旧版关闭锁存但为百分比解码为手动接管() throws {
+        let preferences = try decode(
+            #"{"menuBarStyle":"shortCodePercent","menuBarStyleAutoSwitchCompleted":false,"notificationsEnabled":true,"alertRules":[]}"#
+        )
+
+        XCTAssertEqual(preferences.menuBarStyleOwnership, .manual)
+    }
+
+    func test自动切换功能出现前的百分比解码为手动接管() throws {
+        let preferences = try decode(
+            #"{"menuBarStyle":"shortCodePercent","notificationsEnabled":true,"alertRules":[]}"#
+        )
+
+        XCTAssertEqual(preferences.menuBarStyleOwnership, .manual)
+    }
+
+    func test旧版普通进度条解码为自动控制() throws {
+        let preferences = try decode(
+            #"{"menuBarStyle":"progressBar","notificationsEnabled":true,"alertRules":[]}"#
+        )
+
+        XCTAssertEqual(preferences.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(preferences.menuBarAutoSwitchThreshold, 80)
+    }
+
+    func test新字段解码并保留显示阈值() throws {
+        let preferences = try decode(
+            #"{"menuBarStyle":"progressBar","menuBarStyleOwnership":"automatic","menuBarAutoSwitchThreshold":65,"notificationsEnabled":true,"alertRules":[]}"#
+        )
+
+        XCTAssertEqual(preferences.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(preferences.menuBarAutoSwitchThreshold, 65)
+    }
+
+    func test零值阈值可解码且无效阈值回退默认值() throws {
+        let zero = try decode(
+            #"{"menuBarStyle":"progressBar","menuBarStyleOwnership":"automatic","menuBarAutoSwitchThreshold":0,"notificationsEnabled":true,"alertRules":[]}"#
+        )
+        let hundred = try decode(
+            #"{"menuBarStyle":"progressBar","menuBarStyleOwnership":"automatic","menuBarAutoSwitchThreshold":100,"notificationsEnabled":true,"alertRules":[]}"#
+        )
+
+        XCTAssertEqual(zero.menuBarAutoSwitchThreshold, 0)
+        XCTAssertEqual(hundred.menuBarAutoSwitchThreshold, 80)
+    }
+
+    func test旧锁存低于阈值时迁移回进度条() {
+        var preferences = makePreferences()
         preferences.menuBarStyle = .stacked
-        preferences.menuBarStyleAutoSwitchCompleted = true
+        preferences.menuBarStyleOwnership = .legacyAutoSwitch
+
+        let migrated = MenuBarStyleAutoSwitchEvaluator.migrateLegacyPreferences(
+            preferences: preferences,
+            current: percentSnapshot(percent: 37)
+        )
+
+        XCTAssertEqual(migrated.menuBarStyle, .progressBar)
+        XCTAssertEqual(migrated.menuBarStyleOwnership, .automatic)
+    }
+
+    func test旧锁存高于阈值时保留百分比() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+        preferences.menuBarStyleOwnership = .legacyAutoSwitch
+
+        let migrated = MenuBarStyleAutoSwitchEvaluator.migrateLegacyPreferences(
+            preferences: preferences,
+            current: percentSnapshot(percent: 85)
+        )
+
+        XCTAssertEqual(migrated.menuBarStyle, .stacked)
+        XCTAssertEqual(migrated.menuBarStyleOwnership, .automatic)
+    }
+
+    func test旧锁存缺少百分比时保持待迁移() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+        preferences.menuBarStyleOwnership = .legacyAutoSwitch
+
+        let migrated = MenuBarStyleAutoSwitchEvaluator.migrateLegacyPreferences(
+            preferences: preferences,
+            current: nil
+        )
+
+        XCTAssertEqual(migrated.menuBarStyleOwnership, .legacyAutoSwitch)
+    }
+
+    func test迁移只执行一次() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+        preferences.menuBarStyleOwnership = .legacyAutoSwitch
+
+        let first = MenuBarStyleAutoSwitchEvaluator.migrateLegacyPreferences(
+            preferences: preferences,
+            current: percentSnapshot(percent: 37)
+        )
+        let second = MenuBarStyleAutoSwitchEvaluator.migrateLegacyPreferences(
+            preferences: first,
+            current: percentSnapshot(percent: 85)
+        )
+
+        XCTAssertEqual(first.menuBarStyle, .progressBar)
+        XCTAssertEqual(first.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(second, first)
+    }
+
+    func test显示阈值默认值可持久化() throws {
+        var preferences = CredentialUsagePreferences.defaultValue
+        preferences.menuBarAutoSwitchThreshold = 65
 
         let decoded = try JSONDecoder().decode(
             CredentialUsagePreferences.self,
             from: JSONEncoder().encode(preferences)
         )
 
-        XCTAssertEqual(decoded, preferences)
+        XCTAssertEqual(decoded.menuBarAutoSwitchThreshold, 65)
+        XCTAssertEqual(decoded.menuBarStyleOwnership, .automatic)
     }
 }
 
 private extension MenuBarStyleAutoSwitchEvaluatorTests {
-    func usedPercentRule(
-        low: Decimal = 80,
-        high: Decimal = 95
-    ) -> MetricAlertRule {
-        .usedPercent(
-            metricID: "five-hour",
-            isEnabled: true,
-            low: low,
-            high: high
+    func makePreferences(
+        threshold: Int = 80,
+        alertRules: [MetricAlertRule] = [
+            .usedPercent(metricID: "five-hour", isEnabled: true, low: 80, high: 95)
+        ]
+    ) -> CredentialUsagePreferences {
+        CredentialUsagePreferences(
+            menuBarMetricID: "five-hour",
+            menuBarStyle: .progressBar,
+            menuBarStyleOwnership: .automatic,
+            menuBarAutoSwitchThreshold: threshold,
+            notificationsEnabled: true,
+            alertRules: alertRules
         )
     }
 
-    func health(
-        metricID: String = "five-hour",
-        state: UsageMetricHealthState
-    ) -> MenuBarHealthSnapshot {
-        MenuBarHealthSnapshot(
-            metricID: metricID,
-            state: state,
-            numericStyle: .stacked
-        )
-    }
-
-    func healthSnapshot(
-        preferences: CredentialUsagePreferences,
-        snapshot: UsageSnapshot
-    ) -> MenuBarHealthSnapshot? {
-        MenuBarStyleAutoSwitchEvaluator.healthSnapshot(
+    func apply(
+        _ preferences: CredentialUsagePreferences,
+        previous: MenuBarPercentSnapshot?,
+        current: MenuBarPercentSnapshot?
+    ) -> CredentialUsagePreferences {
+        MenuBarStyleAutoSwitchEvaluator.apply(
             preferences: preferences,
-            snapshot: snapshot,
-            capabilities: []
+            previous: previous,
+            current: current
         )
     }
 
-    func makeSnapshot(
+    func percentSnapshot(
         percent: Double,
         semantic: NormalizedUsageMetricSemantic = .usedQuota,
-        id: String = "five-hour"
-    ) -> UsageSnapshot {
+        metricID: String = "five-hour",
+        threshold: Int = 80
+    ) -> MenuBarPercentSnapshot? {
         let metric: NormalizedUsageMetric
         switch semantic {
         case .usedQuota:
             metric = NormalizedUsageMetric(
-                id: id,
+                id: metricID,
                 label: "5 小时",
                 used: Decimal(percent),
                 limit: 100,
@@ -304,7 +605,7 @@ private extension MenuBarStyleAutoSwitchEvaluatorTests {
             )
         case .remainingQuota:
             metric = NormalizedUsageMetric(
-                id: id,
+                id: metricID,
                 label: "周",
                 used: Decimal(100 - percent),
                 limit: 100,
@@ -313,34 +614,55 @@ private extension MenuBarStyleAutoSwitchEvaluatorTests {
                 presentation: .progress,
                 semantic: .remainingQuota
             )
-        case .status:
+        case .balance:
             metric = NormalizedUsageMetric(
-                id: id,
-                label: "账户状态",
-                unit: .boolean,
-                presentation: .status,
-                semantic: .status,
-                healthState: .warning
-            )
-        case .balance, .value:
-            metric = NormalizedUsageMetric(
-                id: id,
+                id: metricID,
                 label: "余额",
                 value: Decimal(percent),
                 unit: .currency,
                 presentation: .balance,
-                semantic: semantic
+                semantic: .balance
+            )
+        case .status:
+            metric = NormalizedUsageMetric(
+                id: metricID,
+                label: "账户状态",
+                unit: .boolean,
+                presentation: .status,
+                semantic: .status
+            )
+        case .value:
+            metric = NormalizedUsageMetric(
+                id: metricID,
+                label: "数值",
+                value: Decimal(percent),
+                unit: .request,
+                presentation: .value,
+                semantic: .value
             )
         }
-        return UsageSnapshot(
-            planName: "Pro",
-            kind: .tokenPack,
+
+        return MenuBarStyleAutoSwitchEvaluator.percentSnapshot(
+            preferences: makePreferences(threshold: threshold),
+            snapshot: makeSnapshot(metrics: [metric]),
+            capabilities: []
+        )
+    }
+
+    func makeSnapshot(metrics: [NormalizedUsageMetric]) -> UsageSnapshot {
+        UsageSnapshot(
+            planName: "Coding Plan",
+            kind: .periodic,
             fiveHour: nil,
             weekly: nil,
             token: nil,
             allowedModels: [],
             fetchedAt: Date(timeIntervalSince1970: 1_000),
-            metrics: [metric]
+            metrics: metrics
         )
+    }
+
+    func decode(_ json: String) throws -> CredentialUsagePreferences {
+        try JSONDecoder().decode(CredentialUsagePreferences.self, from: Data(json.utf8))
     }
 }
