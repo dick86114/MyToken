@@ -136,6 +136,17 @@ func TestAPITokenPermanentDeletion(t *testing.T) {
 	if len(list) != 1 || list[0].ID != active.ID {
 		t.Fatalf("remaining tokens = %+v, want only %s", list, active.ID)
 	}
+
+	// DeleteAPIToken removes an active token as well.
+	if deleted, err := store.DeleteAPIToken(ctx, "missing"); err != nil || deleted {
+		t.Fatalf("DeleteAPIToken missing = (%v, %v), want (false, nil)", deleted, err)
+	}
+	if deleted, err := store.DeleteAPIToken(ctx, active.ID); err != nil || !deleted {
+		t.Fatalf("DeleteAPIToken active = (%v, %v), want (true, nil)", deleted, err)
+	}
+	if list, err := store.ListAPITokens(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("tokens after DeleteAPIToken = %+v, %v", list, err)
+	}
 }
 
 func TestAPITokenMigrationUpgradesV1Database(t *testing.T) {

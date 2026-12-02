@@ -1,8 +1,9 @@
 import { useAuth } from '../auth/AuthProvider'
 import { useSummary } from '../data/SummaryProvider'
 import { navigateTo, useHashRoute } from '../hooks/useHashRoute'
+import { useVersionCheck } from '../hooks/useVersionCheck'
 import { useTheme } from '../theme/ThemeProvider'
-import { BrandLogo, AppVersionBadge } from './BrandLogo'
+import { BrandLogo, AppVersionBadge, UpdateNotice } from './BrandLogo'
 import { Icon } from './Icons'
 import { ALL_NAV_ITEMS, streamLabel } from './Sidebar'
 import { StatusDot } from './StatusDot'
@@ -16,9 +17,11 @@ export function TabletTopNav() {
   const { summary, streamStatus } = useSummary()
   const { mock, version: authVersion = null } = useAuth()
   const route = useHashRoute()
+  const versionCheck = useVersionCheck()
 
   const alertCount = summary?.kpis.activeAlerts ?? 0
   const appVersion = summary?.version ?? authVersion
+  const latestVersion = versionCheck?.updateAvailable ? versionCheck.latest : null
   const dotColor = mock
     ? palette.accent
     : streamStatus === 'open'
@@ -40,7 +43,10 @@ export function TabletTopNav() {
           >
             MyToken
           </span>
-          <AppVersionBadge version={appVersion} />
+          <div className="flex items-center gap-1.5">
+            <AppVersionBadge version={appVersion} />
+            <UpdateNotice latest={latestVersion} />
+          </div>
         </div>
       </div>
 

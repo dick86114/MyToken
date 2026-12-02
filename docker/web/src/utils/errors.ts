@@ -32,6 +32,7 @@ export function describeApiError(error: unknown): string {
     if (code === 'embed_disabled') return '公开嵌入未启用'
     if (code === 'invalid_embed_policy') return error.message || '嵌入安全策略参数无效'
     if (code === 'invalid_reorder') return '凭证排序列表不完整或已过期，请刷新后重试'
+    if (code === 'not_found' && /token/i.test(error.message)) return 'Token 不存在或已删除'
     if (error.status === 404) return '服务尚未提供该接口'
     if (error.status >= 500) return '服务暂时不可用'
     return error.message || '请求失败'

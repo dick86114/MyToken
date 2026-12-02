@@ -28,6 +28,7 @@ import type {
   TrendsResponse,
   TransferPullPreview,
   TransferPullResult,
+  VersionInfo,
 } from './types'
 import { ApiError } from './errors'
 import { buildEmbedQuery } from './embed'
@@ -47,6 +48,7 @@ import {
   normalizeTransferPullPreview,
   normalizeTransferPullResult,
   normalizeTrends,
+  normalizeVersionInfo,
 } from './normalize'
 import {
   MOCK_MODE,
@@ -83,6 +85,7 @@ import {
   mockTransferPullPreview,
   mockTrends,
   mockTrendsCsv,
+  mockVersionCheck,
   mockAlertChannels,
   mockAlertHistory,
   mockAlertRules,
@@ -299,6 +302,13 @@ export const api = {
     if (MOCK_MODE) return mockSummary()
     const raw = await requestJson<unknown>('/api/v1/summary', { signal })
     return normalizeSummary(raw)
+  },
+
+  /** Newest stable Docker Hub tag; failures are surfaced as no update. */
+  async getVersionCheck(signal?: AbortSignal): Promise<VersionInfo> {
+    if (MOCK_MODE) return mockVersionCheck()
+    const raw = await requestJson<unknown>('/api/v1/version', { signal })
+    return normalizeVersionInfo(raw)
   },
 
   async getAccount(id: string, signal?: AbortSignal): Promise<AccountDetail> {
@@ -556,7 +566,7 @@ export const api = {
 
   async deleteRevokedToken(id: string): Promise<void> {
     if (MOCK_MODE) return mockDeleteRevokedToken(id)
-    await requestJson<unknown>(`/api/v1/tokens/${encodeURIComponent(id)}?permanent=true`, {
+    await requestJson<unknown>(`/api/v1/tokens/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     })
   },

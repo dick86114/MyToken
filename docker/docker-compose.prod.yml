@@ -35,6 +35,8 @@ services:
       MYTOKEN_SYNC_WORKERS: "4"
       # 云主机保持 false：拒绝 Adapter 访问 RFC1918 / Docker 内网与元数据地址。
       MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "false"
+      # Docker Hub repository used by the header update reminder.
+      MYTOKEN_UPDATE_IMAGE: "${MYTOKEN_UPDATE_IMAGE:-dick86114/mytoken}"
       MYTOKEN_DATA_DIR: "/data"
       PORT: "8080"
     volumes:

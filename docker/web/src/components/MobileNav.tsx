@@ -100,7 +100,7 @@ export function MobileNav() {
               <StatusDot color={dotColor} size={7} pulse={!mock && streamStatus === 'open'} />
               <span>{streamLabel(mock, streamStatus)}</span>
               <span aria-hidden="true">·</span>
-              <span>24h 同步 {syncRateLabel}</span>
+              <span>24h 同步 · 成功率 {syncRateLabel}</span>
               <span aria-hidden="true">·</span>
               <span>{formatClock(nextRefreshSeconds)}</span>
             </div>

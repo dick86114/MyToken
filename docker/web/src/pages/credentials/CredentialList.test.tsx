@@ -103,21 +103,25 @@ describe('credential list', () => {
     expect(container.querySelector('button[aria-label="拖动排序 凭证 a"]')).not.toBeNull()
 
     // Icon actions have 32x32 (h-8 w-8) hit area, title, aria-label and 16px SVG icon.
-    for (const [action, label] of [
-      ['test', '测试连接'],
-      ['edit', '编辑凭证'],
-      ['delete', '删除凭证'],
+    for (const [action, label, icon] of [
+      ['test', '测试连接', 'link'],
+      ['edit', '编辑凭证', 'edit'],
+      ['delete', '删除凭证', 'trash'],
     ] as const) {
       const btn = container.querySelector(`button[data-action="${action}"]`) as HTMLButtonElement | null
       expect(btn).not.toBeNull()
       expect(btn?.getAttribute('aria-label')).toBe(label)
       expect(btn?.getAttribute('title')).toBe(label)
+      expect(btn?.getAttribute('data-icon')).toBe(icon)
       expect(btn?.className).toContain('h-8')
       expect(btn?.className).toContain('w-8')
       const svg = btn?.querySelector('svg')
       expect(svg?.getAttribute('width')).toBe('16')
       expect(svg?.getAttribute('height')).toBe('16')
     }
+    // The test action is a connection glyph, never a check or lightning mark.
+    const testIcon = container.querySelector('button[data-action="test"] svg')
+    expect(testIcon?.innerHTML).toContain('M8.3 11.7')
     expect(container.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
     expect(container.innerHTML).not.toMatch(/text-\[(?:9|10|11)px\]/)
   })

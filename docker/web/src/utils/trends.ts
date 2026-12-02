@@ -13,6 +13,29 @@ export const MIN_WINDOW_MINUTES = 30
 export const MAX_WINDOW_MINUTES = 43200
 export const DEFAULT_WINDOW_MINUTES = 1440
 
+/** Compact windows offered by the overview inspector's mini trend card. */
+export const INSPECTOR_TREND_WINDOWS = [
+  { minutes: 30, label: '30m' },
+  { minutes: 120, label: '2h' },
+  { minutes: 1440, label: '24h' },
+  { minutes: 4320, label: '3d' },
+  { minutes: 10080, label: '7d' },
+] as const
+
+/** The inspector keeps the historical 7-day default. */
+export const DEFAULT_INSPECTOR_WINDOW_MINUTES = 10080
+
+export function trendWindowTitle(minutes: number): string {
+  const m = clampWindowMinutes(minutes)
+  if (m < 60) return `${m} 分钟趋势`
+  if (m < 1440) {
+    const hours = m / 60
+    return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} 小时趋势`
+  }
+  const days = m / 1440
+  return `${Number.isInteger(days) ? days : days.toFixed(1)} 日趋势`
+}
+
 export interface TimeAnchor {
   minutes: number
   label: string

@@ -67,7 +67,7 @@ describe('Sidebar right-edge collapse toggle', () => {
     expect(toggle?.getAttribute('aria-expanded')).toBe('true')
     expect(aside?.getAttribute('data-collapsed')).toBe('false')
     expect(aside?.querySelector('[data-testid="app-version-badge"]')?.textContent).toBe('v0.0.5')
-    expect(aside?.textContent).toContain('24h 同步')
+    expect(aside?.textContent).toContain('24h 同步 · 成功率')
     expect(aside?.textContent).toContain('95.8%')
     expect(aside?.textContent).not.toContain('缓存命中')
 

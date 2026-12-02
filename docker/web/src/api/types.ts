@@ -321,6 +321,14 @@ export interface CreateShareResult {
   path: string
 }
 
+/** Newest stable Docker Hub tag compared with the running build. */
+export interface VersionInfo {
+  current: string
+  latest: string | null
+  updateAvailable: boolean
+  image?: string
+}
+
 export type TrendRange = '24h' | '7d' | '30d' | '90d'
 
 export interface TrendPoint {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
-import { BrandLogo, AppVersionBadge } from '../components/BrandLogo'
+import { BrandLogo, AppVersionBadge, UpdateNotice } from '../components/BrandLogo'
 import { Icon } from '../components/Icons'
 import { MobileNav } from '../components/MobileNav'
 import { navItemForRoute, Sidebar, streamLabel } from '../components/Sidebar'
@@ -8,6 +8,7 @@ import { StatusDot } from '../components/StatusDot'
 import { TabletTopNav } from '../components/TabletTopNav'
 import { useSummary } from '../data/SummaryProvider'
 import type { Route } from '../hooks/useHashRoute'
+import { useVersionCheck } from '../hooks/useVersionCheck'
 import { useViewportProfile } from '../hooks/useViewportProfile'
 import { AlertsPage } from '../pages/alerts/AlertsPage'
 import { CredentialsPage } from '../pages/credentials/CredentialsPage'
@@ -24,6 +25,8 @@ export function AppShell({ route }: { route: Route }) {
   const { summary, streamStatus } = useSummary()
   const { mock, version: authVersion = null } = useAuth()
   const appVersion = summary?.version ?? authVersion
+  const versionCheck = useVersionCheck()
+  const latestVersion = versionCheck?.updateAvailable ? versionCheck.latest : null
   const profile = useViewportProfile()
   const [desktopRailCollapsed, setDesktopRailCollapsed] = useState(false)
   const [compactRailExpanded, setCompactRailExpanded] = useState(false)
@@ -79,7 +82,10 @@ export function AppShell({ route }: { route: Route }) {
               >
                 {currentNav.label}
               </span>
-              <AppVersionBadge version={appVersion} />
+              <div className="flex min-w-0 items-center gap-1.5">
+                <AppVersionBadge version={appVersion} />
+                <UpdateNotice latest={latestVersion} />
+              </div>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">

@@ -444,7 +444,8 @@ Query parameters:
 | Name | Values | Notes |
 | --- | --- | --- |
 | `account_id` | credential UUID | Optional. Without it the response is the cross-provider comparison (`compareRows`) only. `accountId` is accepted as an alias. |
-| `range` | `24h` (default), `7d`, `30d`, `90d` | Invalid values return `400 invalid_request`. |
+| `range` | `30m`, `2h`, `24h` (default), `3d`, `7d`, `30d`, `90d` | Invalid values return `400 invalid_request`. |
+| `windowMinutes` | `30`–`43200` | Continuous window; takes precedence over `range`. Values outside the range are clamped. `window_minutes` is accepted as an alias. |
 | `metric_id` | metric ID | Optional. Defaults to the account's primary gauge (first `usedQuota`), then balance, then numeric value. `metricId` is accepted as an alias. |
 | `compare` | `1` / `true` | Adds `compareRows` for every account. |
 
@@ -502,9 +503,11 @@ Contract notes:
   balance, `minBalance`/`maxBalance` the envelope. `count` is the number of raw
   samples (or summed hourly sample counts) behind the point. Arrays are always
   present; an account without history returns `points: []` and `empty: true`.
-- Bucket widths: `24h` → 300 s, `7d` → 3600 s, `30d` → 21600 s, `90d` → 86400 s.
-  `dataSource` is `raw | hourly | daily | mixed` and reports which tables fed the
-  series.
+- Bucket widths: `30m`/`2h` → 60 s, `24h` → 300 s, `3d`/`7d` → 3600 s,
+  `30d` → 21600 s, `90d` → 86400 s. The short and mid ranges read raw samples
+  (`30m`/`2h` per-minute, `3d` hourly). `dataSource` is `raw | hourly | daily |
+  mixed` and reports which tables fed the series. An empty window returns
+  `200` with `points: []` and `empty: true`, never an error.
 - `referenceLines` is `[80, 95]` for `usedQuota` metrics and `[]` otherwise.
 - `hitCount` counts the **trailing 7 days** of cycle-limit crossings, deduplicated
   by `(credential_id, metric_id, reset_at)`: the first sample at or above 95%
@@ -639,11 +642,15 @@ Invalid scopes, empty names, past expiry and unknown allowed accounts return
 
 ### `DELETE /api/v1/tokens/{id}`
 
-Revokes the token and returns `204`. `404 not_found` when the ID is unknown.
+Admin session only. Deletes a revoked token outright and returns `204`; an
+active token is revoked instead so the historical DELETE contract keeps working.
 Revocation is immediate: the next request with that token is `401`.
+`404 not_found` when the ID is unknown and `401 unauthorized` without an admin
+session.
 
-Passing `?permanent=true` permanently removes an already-revoked token (`204`);
-calling `?permanent=true` on an active token returns `409 token_not_revoked`.
+Passing `?permanent=true` permanently removes a token in any state (active or
+revoked) and returns `204`. An unknown ID returns `404`; an invalid `permanent`
+value returns `400 invalid_query`.
 
 ### `DELETE /api/v1/tokens/revoked`
 
@@ -932,6 +939,25 @@ after a settings change round-trips losslessly.
 Returns `200` with the full settings object. Invalid values return `400
 invalid_settings`; an empty body returns `400 invalid_settings`. Requires the
 admin session cookie (API tokens cannot change settings).
+
+## Version (admin session only)
+
+### `GET /api/v1/version`
+
+Compares the running build with the newest stable tag in the configured Docker
+Hub repository (`MYTOKEN_UPDATE_IMAGE`, default `dick86114/mytoken`). Only
+`X.Y.Z` release tags are compared; `latest`, `dev` and prerelease tags are
+ignored. The Docker Hub query is cached for at least one hour, times out after
+three seconds and fails silently.
+
+```json
+{"current":"0.0.6","latest":"0.0.7","updateAvailable":true,"image":"dick86114/mytoken"}
+```
+
+`latest` is `null` and `updateAvailable` is `false` when the running build is
+not a release version, is already current, or the Docker Hub query failed. The
+endpoint always returns `200`; only a missing admin session returns `401
+unauthorized`. Response sets `Cache-Control: no-store`.
 
 ## Credentials (admin session only)
 

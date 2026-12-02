@@ -36,7 +36,7 @@ export type IconName =
   | 'clock'
   | 'warning'
   | 'grip'
-  | 'plug'
+  | 'link'
   | 'loader'
 
 function renderPath(name: IconName, active = false): ReactNode {
@@ -342,13 +342,12 @@ function renderPath(name: IconName, active = false): ReactNode {
           <circle cx="12.6" cy="14.5" r="1.25" />
         </g>
       )
-    case 'plug':
+    case 'link':
       return (
         <>
-          <path d="M8.5 5.5 14.5 11.5" />
-          <path d="M10.3 7.3 13.1 4.5M12.7 9.7 15.5 6.9" />
-          <path d="M9.3 6.3 7.3 8.3a3.11 3.11 0 0 0 4.4 4.4l2-2" />
-          <path d="M7.3 12.7 4.5 15.5" />
+          <path d="M8.3 11.7 6.7 13.3a2.55 2.55 0 0 1-3.6-3.6l2.2-2.2a2.55 2.55 0 0 1 3.6 0" />
+          <path d="M11.7 8.3l1.6-1.6a2.55 2.55 0 0 1 3.6 3.6l-2.2 2.2a2.55 2.55 0 0 1-3.6 0" />
+          <path d="M8.6 11.4 11.4 8.6" />
         </>
       )
     case 'loader':

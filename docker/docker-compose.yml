@@ -30,6 +30,8 @@ services:
       # Compose default allows same-host / LAN New API instances. Set false on
       # a cloud host to enforce the SSRF guard.
       MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "true"
+      # Docker Hub repository used by the header update reminder.
+      MYTOKEN_UPDATE_IMAGE: "${MYTOKEN_UPDATE_IMAGE:-dick86114/mytoken}"
       MYTOKEN_DATA_DIR: "/data"
       PORT: "8080"
     volumes:
