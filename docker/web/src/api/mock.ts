@@ -258,6 +258,7 @@ export function mockSummary(): SummaryResponse {
       (entry.severity === 'warning' || entry.severity === 'critical'),
   ).length
   return {
+    version: 'dev',
     cachedAt: new Date(now()).toISOString(),
     generatedAt: new Date(now()).toISOString(),
     kpis: {
@@ -313,7 +314,7 @@ export function mockAccountDetail(id: string): AccountDetail {
 }
 
 export function mockSession(): SessionInfo {
-  return { authenticated: true, initialized: true, mock: true }
+  return { authenticated: true, initialized: true, mock: true, version: 'dev' }
 }
 
 export function mockLogin(password: string): SessionInfo {

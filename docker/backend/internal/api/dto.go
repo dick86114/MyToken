@@ -80,6 +80,7 @@ type SummarySettings struct {
 
 // SummaryResponse is the locked GET /api/v1/summary contract.
 type SummaryResponse struct {
+	Version     string           `json:"version"`
 	Accounts    []SummaryAccount `json:"accounts"`
 	KPIs        SummaryKPIs      `json:"kpis"`
 	Settings    SummarySettings  `json:"settings"`

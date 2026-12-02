@@ -100,6 +100,7 @@ export interface SummaryKpis {
 }
 
 export interface SummaryResponse {
+  version?: string
   cachedAt?: string | number | null
   generatedAt?: string | number | null
   /** Current backend UI settings, applied once on first load. */
@@ -113,6 +114,7 @@ export interface SessionInfo {
   initialized?: boolean
   setupRequired?: boolean
   mock?: boolean
+  version?: string
 }
 
 export interface RefreshResponse {

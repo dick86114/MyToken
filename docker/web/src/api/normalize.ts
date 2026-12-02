@@ -396,6 +396,7 @@ export function normalizeSummary(raw: unknown): SummaryResponse {
   const settings = isRecord(settingsRaw) ? normalizeSettings(settingsRaw) : undefined
 
   return {
+    version: pickString(payload, ['version', 'appVersion', 'app_version']) ?? pickString(root, ['version']) ?? undefined,
     cachedAt: pickTimestamp(payload, ['cachedAt', 'cached_at', 'generatedAt', 'generated_at']),
     generatedAt: pickTimestamp(payload, ['generatedAt', 'generated_at']),
     settings: settings && Object.keys(settings).length > 0 ? settings : undefined,
@@ -713,6 +714,7 @@ export function normalizeSession(raw: unknown): SessionInfo {
     initialized,
     setupRequired,
     mock: pickBoolean(payload, ['mock', 'demo']) ?? undefined,
+    version: pickString(payload, ['version', 'appVersion', 'app_version']) ?? pickString(root, ['version']) ?? undefined,
   }
 }
 

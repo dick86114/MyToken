@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useAuth } from '../auth/AuthProvider'
-import { BrandLogo } from '../components/BrandLogo'
+import { BrandLogo, AppVersionBadge } from '../components/BrandLogo'
 import { useTheme } from '../theme/ThemeProvider'
 
 const inputClass =
@@ -8,7 +8,7 @@ const inputClass =
 
 export function LoginPage() {
   const { palette } = useTheme()
-  const { state, error: authError, login, setup, mock } = useAuth()
+  const { state, error: authError, login, setup, mock, version = null } = useAuth()
   const isSetup = state === 'setup'
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
@@ -59,8 +59,11 @@ export function LoginPage() {
         <div className="mb-5 flex items-center gap-3">
           <BrandLogo size={44} />
           <div className="min-w-0">
-            <div className="type-title leading-tight" style={{ color: palette.ink }}>
-              MyToken
+            <div className="flex items-center gap-2">
+              <div className="type-title leading-tight" style={{ color: palette.ink }}>
+                MyToken
+              </div>
+              <AppVersionBadge version={version} />
             </div>
             <div className="text-xs" style={{ color: palette.sub }}>
               多模型凭证与配额监控台

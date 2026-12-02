@@ -4,7 +4,7 @@ import { navigateTo, useHashRoute, type Route } from '../hooks/useHashRoute'
 import { useTheme } from '../theme/ThemeProvider'
 import { normalizeRatioPercent } from '../utils/format'
 import { formatClock } from '../utils/time'
-import { BrandLogo } from './BrandLogo'
+import { BrandLogo, AppVersionBadge } from './BrandLogo'
 import { Icon, type IconName } from './Icons'
 import { StatusDot } from './StatusDot'
 
@@ -73,10 +73,11 @@ export function Sidebar({
 }) {
   const { palette, mode } = useTheme()
   const { summary, streamStatus, nextRefreshSeconds } = useSummary()
-  const { mock } = useAuth()
+  const { mock, version: authVersion = null } = useAuth()
   const route = useHashRoute()
 
   const alertCount = summary?.kpis.activeAlerts ?? 0
+  const appVersion = summary?.version ?? authVersion
   const cacheHit = normalizeRatioPercent(summary?.kpis.cacheHitRate)
   const dotColor = mock
     ? palette.accent
@@ -103,17 +104,25 @@ export function Sidebar({
             collapsed ? 'flex-col gap-2 px-0 pb-1' : 'justify-between gap-2 px-1.5 pb-1'
           }`}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <BrandLogo size={28} />
-            {collapsed ? null : (
-              <span
-                className="truncate text-[15px] font-bold tracking-[-0.02em]"
-                style={{ color: palette.ink }}
-              >
-                MyToken
-              </span>
-            )}
-          </div>
+          {collapsed ? (
+            <div className="flex w-full min-w-0 flex-col items-center gap-1">
+              <BrandLogo size={28} />
+              <AppVersionBadge version={appVersion} compact />
+            </div>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2.5">
+              <BrandLogo size={32} />
+              <div className="flex min-w-0 flex-col items-start justify-center gap-0.5">
+                <span
+                  className="truncate text-[15px] font-bold leading-[1.08] tracking-[-0.02em]"
+                  style={{ color: palette.ink }}
+                >
+                  MyToken
+                </span>
+                <AppVersionBadge version={appVersion} />
+              </div>
+            </div>
+          )}
           {onToggleCollapse ? (
             <button
               type="button"

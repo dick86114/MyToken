@@ -123,6 +123,7 @@ func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal)
 	}
 
 	summary := &SummaryResponse{
+		Version:  s.version,
 		Accounts: make([]SummaryAccount, 0, len(credentials)),
 		Settings: s.currentSettings(ctx),
 	}

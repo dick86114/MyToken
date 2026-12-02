@@ -429,4 +429,22 @@ describe('credential normalization', () => {
       frameAncestors: "'self' https://dash.example",
     })
   })
+
+  it('preserves version across summary and session payloads', () => {
+    expect(
+      normalizeSession({
+        authenticated: true,
+        needsSetup: false,
+        version: '0.0.4',
+      }).version,
+    ).toBe('0.0.4')
+
+    expect(
+      normalizeSummary({
+        version: '0.0.4',
+        accounts: [],
+        kpis: {},
+      }).version,
+    ).toBe('0.0.4')
+  })
 })

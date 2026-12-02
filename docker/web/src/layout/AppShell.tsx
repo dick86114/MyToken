@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
-import { BrandLogo } from '../components/BrandLogo'
+import { BrandLogo, AppVersionBadge } from '../components/BrandLogo'
 import { Icon } from '../components/Icons'
 import { MobileNav } from '../components/MobileNav'
 import { navItemForRoute, Sidebar, streamLabel } from '../components/Sidebar'
@@ -21,8 +21,9 @@ import { useTheme } from '../theme/ThemeProvider'
 
 export function AppShell({ route }: { route: Route }) {
   const { palette, mode, setAppearance } = useTheme()
-  const { streamStatus } = useSummary()
-  const { mock } = useAuth()
+  const { summary, streamStatus } = useSummary()
+  const { mock, version: authVersion = null } = useAuth()
+  const appVersion = summary?.version ?? authVersion
   const profile = useViewportProfile()
   const [desktopRailCollapsed, setDesktopRailCollapsed] = useState(false)
   const [compactRailExpanded, setCompactRailExpanded] = useState(false)
@@ -70,11 +71,17 @@ export function AppShell({ route }: { route: Route }) {
 
       {profile === '9:16' ? (
         <header className="mobile-topbar relative z-30 flex h-[54px] shrink-0 items-center justify-between gap-2 border-b border-line px-3.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <BrandLogo size={24} />
-            <span className="truncate text-[15px] font-bold tracking-[-0.02em]" style={{ color: palette.ink }}>
-              {currentNav.label}
-            </span>
+          <div className="flex min-w-0 items-center gap-2">
+            <BrandLogo size={28} />
+            <div className="flex min-w-0 flex-col items-start justify-center gap-0.5">
+              <span
+                className="truncate text-[14px] font-bold leading-none tracking-[-0.02em]"
+                style={{ color: palette.ink }}
+              >
+                {currentNav.label}
+              </span>
+              <AppVersionBadge version={appVersion} />
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <span

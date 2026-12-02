@@ -20,18 +20,20 @@ func (s *Server) isSecureCookie(r *http.Request) bool {
 }
 
 type sessionResponse struct {
-	Authenticated bool `json:"authenticated"`
-	NeedsSetup    bool `json:"needsSetup"`
+	Authenticated bool   `json:"authenticated"`
+	NeedsSetup    bool   `json:"needsSetup"`
+	Version       string `json:"version"`
 }
 
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	if !s.auth.HasPassword() {
-		writeJSON(w, http.StatusOK, sessionResponse{Authenticated: false, NeedsSetup: true})
+		writeJSON(w, http.StatusOK, sessionResponse{Authenticated: false, NeedsSetup: true, Version: s.version})
 		return
 	}
 	writeJSON(w, http.StatusOK, sessionResponse{
 		Authenticated: s.auth.SessionFromRequest(r),
 		NeedsSetup:    false,
+		Version:       s.version,
 	})
 }
 
@@ -57,7 +59,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
 		return
 	}
-	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true, NeedsSetup: false})
+	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true, NeedsSetup: false, Version: s.version})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +98,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
 		return
 	}
-	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true, NeedsSetup: false})
+	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true, NeedsSetup: false, Version: s.version})
 }
 
 type changePasswordRequest struct {
@@ -158,7 +160,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
 		return
 	}
-	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true, NeedsSetup: false})
+	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true, NeedsSetup: false, Version: s.version})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {

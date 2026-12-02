@@ -113,3 +113,50 @@ export function BrandLogo({ size = 28, className = '', ariaLabel = 'MyToken' }: 
     </svg>
   )
 }
+
+/**
+ * Formats injected server build version strings (`dev`, `0.0.4`, `v0.0.4`,
+ * `0.0.4-rc.1`) cleanly without duplicating a `v` prefix.
+ */
+export function formatAppVersion(raw?: string | null): string | null {
+  const trimmed = raw?.trim() ?? ''
+  if (!trimmed) return null
+  if (trimmed.toLowerCase() === 'dev') return 'dev'
+  if (/^[vV]\d/.test(trimmed)) return `v${trimmed.slice(1)}`
+  if (/^\d/.test(trimmed)) return `v${trimmed}`
+  return trimmed
+}
+
+export interface AppVersionBadgeProps {
+  version?: string | null
+  compact?: boolean
+  className?: string
+}
+
+/**
+ * Restrained neutral pill anchored to the bottom-right lockup of BrandLogo.
+ * Strictly honors the 12px (`text-xs`) floor and tabular numerals.
+ */
+export function AppVersionBadge({
+  version,
+  compact = false,
+  className = '',
+}: AppVersionBadgeProps) {
+  const formatted = formatAppVersion(version)
+  if (!formatted) return null
+  return (
+    <span
+      data-testid="app-version-badge"
+      aria-label={`版本 ${formatted}`}
+      title={`MyToken ${formatted}`}
+      className={`inline-flex shrink-0 items-center rounded-md border border-line bg-tile text-xs font-medium leading-none tabular-nums ${
+        compact
+          ? 'max-w-[48px] truncate px-1 py-[2px] tracking-[-0.02em]'
+          : 'px-1.5 py-[2px] tracking-[-0.01em]'
+      } ${className}`}
+      style={{ color: 'var(--mt-sub)' }}
+    >
+      {formatted}
+    </span>
+  )
+}

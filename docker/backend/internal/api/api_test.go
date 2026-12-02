@@ -281,6 +281,40 @@ func TestSetupSessionAndLogout(t *testing.T) {
 	}
 }
 
+func TestVersionExposedOnSessionAndSummary(t *testing.T) {
+	defaultEnv := newTestEnv(t)
+	preSetup := decodeResponse[sessionResponse](t, defaultEnv.do(http.MethodGet, "/api/auth/session", nil, nil))
+	if preSetup.Version != "dev" {
+		t.Fatalf("pre-setup version = %q, want %q", preSetup.Version, "dev")
+	}
+	defaultCookie := defaultEnv.setupAdmin()
+	defaultSummary := decodeResponse[SummaryResponse](t, defaultEnv.do(http.MethodGet, "/api/v1/summary", nil, defaultCookie))
+	if defaultSummary.Version != "dev" {
+		t.Fatalf("default summary version = %q, want %q", defaultSummary.Version, "dev")
+	}
+
+	releaseEnv := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.Version = "0.0.4"
+	})
+	releasePre := decodeResponse[sessionResponse](t, releaseEnv.do(http.MethodGet, "/api/auth/session", nil, nil))
+	if releasePre.Version != "0.0.4" {
+		t.Fatalf("release session version = %q, want %q", releasePre.Version, "0.0.4")
+	}
+	releaseCookie := releaseEnv.setupAdmin()
+	loginRec := releaseEnv.do(http.MethodPost, "/api/auth/login", []byte(`{"password":"`+testPassword+`"}`), nil)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login = %d, body = %s", loginRec.Code, loginRec.Body.String())
+	}
+	loginSession := decodeResponse[sessionResponse](t, loginRec)
+	if loginSession.Version != "0.0.4" {
+		t.Fatalf("login version = %q, want %q", loginSession.Version, "0.0.4")
+	}
+	releaseSummary := decodeResponse[SummaryResponse](t, releaseEnv.do(http.MethodGet, "/api/v1/summary", nil, releaseCookie))
+	if releaseSummary.Version != "0.0.4" {
+		t.Fatalf("release summary version = %q, want %q", releaseSummary.Version, "0.0.4")
+	}
+}
+
 func TestLoginLockoutAfterFiveFailures(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAdmin()
@@ -523,13 +557,16 @@ func TestSummaryEmptyDatabase(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if len(raw) != 4 {
+	if len(raw) != 5 {
 		t.Fatalf("top-level keys = %v", raw)
 	}
 	if string(raw["accounts"]) != "[]" {
 		t.Fatalf("accounts = %s", raw["accounts"])
 	}
 	summary := decodeResponse[SummaryResponse](t, recorder)
+	if summary.Version != "dev" {
+		t.Fatalf("version = %q, want dev", summary.Version)
+	}
 	if len(summary.Accounts) != 0 {
 		t.Fatalf("accounts = %d", len(summary.Accounts))
 	}

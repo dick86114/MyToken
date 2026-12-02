@@ -2,7 +2,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { useSummary } from '../data/SummaryProvider'
 import { navigateTo, useHashRoute } from '../hooks/useHashRoute'
 import { useTheme } from '../theme/ThemeProvider'
-import { BrandLogo } from './BrandLogo'
+import { BrandLogo, AppVersionBadge } from './BrandLogo'
 import { Icon } from './Icons'
 import { ALL_NAV_ITEMS, streamLabel } from './Sidebar'
 import { StatusDot } from './StatusDot'
@@ -14,10 +14,11 @@ import { StatusDot } from './StatusDot'
 export function TabletTopNav() {
   const { palette, mode, setAppearance } = useTheme()
   const { summary, streamStatus } = useSummary()
-  const { mock } = useAuth()
+  const { mock, version: authVersion = null } = useAuth()
   const route = useHashRoute()
 
   const alertCount = summary?.kpis.activeAlerts ?? 0
+  const appVersion = summary?.version ?? authVersion
   const dotColor = mock
     ? palette.accent
     : streamStatus === 'open'
@@ -30,11 +31,17 @@ export function TabletTopNav() {
 
   return (
     <header className="tablet-topbar z-30 flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
-      <div className="flex shrink-0 items-center gap-1.5">
-        <BrandLogo size={24} />
-        <span className="text-sm font-bold tracking-[-0.02em]" style={{ color: palette.ink }}>
-          MyToken
-        </span>
+      <div className="flex shrink-0 items-center gap-2">
+        <BrandLogo size={28} />
+        <div className="flex flex-col items-start justify-center gap-0.5">
+          <span
+            className="text-[13px] font-bold leading-none tracking-[-0.02em]"
+            style={{ color: palette.ink }}
+          >
+            MyToken
+          </span>
+          <AppVersionBadge version={appVersion} />
+        </div>
       </div>
 
       <nav

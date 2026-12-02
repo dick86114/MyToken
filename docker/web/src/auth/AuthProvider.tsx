@@ -16,6 +16,7 @@ export type AuthState = 'checking' | 'authenticated' | 'unauthenticated' | 'setu
 export interface AuthContextValue {
   state: AuthState
   mock: boolean
+  version: string | null
   error: string | null
   login: (password: string) => Promise<void>
   setup: (password: string) => Promise<void>
@@ -32,6 +33,7 @@ function forceMockLoginScreen(): boolean {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>('checking')
   const [mock, setMock] = useState<boolean>(MOCK_ENABLED)
+  const [version, setVersion] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [bootToken, setBootToken] = useState(0)
 
@@ -43,6 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (forceMockLoginScreen()) {
       setState('unauthenticated')
       setMock(true)
+      setVersion('dev')
       return () => {
         cancelled = true
       }
@@ -55,6 +58,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((session) => {
         if (cancelled) return
         setMock(Boolean(session.mock) || MOCK_ENABLED)
+        if (session.version) setVersion(session.version)
         if (session.authenticated) {
           setState('authenticated')
         } else if (session.setupRequired === true || session.initialized === false) {
@@ -85,7 +89,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (password: string) => {
     setError(null)
     try {
-      await api.login(password)
+      const session = await api.login(password)
+      if (session.version) setVersion(session.version)
       setState('authenticated')
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'setup_required') {
@@ -103,7 +108,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setup = useCallback(async (password: string) => {
     setError(null)
     try {
-      await api.setup(password)
+      const session = await api.setup(password)
+      if (session.version) setVersion(session.version)
       setState('authenticated')
     } catch (cause) {
       if (cause instanceof ApiError && cause.code === 'already_initialized') {
@@ -117,8 +123,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const value = useMemo<AuthContextValue>(
-    () => ({ state, mock, error, login, setup, retry }),
-    [state, mock, error, login, setup, retry],
+    () => ({ state, mock, version, error, login, setup, retry }),
+    [state, mock, version, error, login, setup, retry],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
