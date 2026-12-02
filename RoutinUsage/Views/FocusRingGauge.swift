@@ -29,6 +29,18 @@ enum FocusRingGeometry {
             + Double(index) * (arcSweepAngle / Double(segmentCount))
             + segmentGapDegrees
     }
+
+    /// 未点亮连续轨道的终点：最后一个格子的结束角（135 + 270 - 2.2）。
+    static var unlitTrackEndAngle: Double {
+        arcStartAngle + arcSweepAngle - segmentGapDegrees
+    }
+
+    /// 未点亮连续轨道从第 litSegments 格的起点画到最后一段结束；满分时不画。
+    static func unlitTrackSweep(litSegments: Int) -> Double {
+        let clamped = min(max(litSegments, 0), segmentCount)
+        guard clamped < segmentCount else { return 0 }
+        return unlitTrackEndAngle - segmentStartAngle(clamped)
+    }
 }
 
 /// 12 段聚焦环，仅负责绘制；数字由调用方叠加，便于设置页复用无数字预览。
@@ -87,11 +99,24 @@ struct FocusRingGauge: View {
         )
 
         let litSegments = FocusRingGeometry.litSegments(percent: percent)
-        let tickColor = themeFamily.gaugeTickColor(dark: colorScheme == .dark).color
+        let tickColor = themeFamily.focusRingTrack(dark: colorScheme == .dark).color
 
-        for index in 0..<FocusRingGeometry.segmentCount {
+        // 未点亮部分画成一条连续浅色弧，不再按 12 格逐段绘制。
+        if litSegments < FocusRingGeometry.segmentCount {
+            context.stroke(
+                arcPath(
+                    center: center,
+                    radius: segmentRadius,
+                    start: FocusRingGeometry.segmentStartAngle(litSegments),
+                    sweep: FocusRingGeometry.unlitTrackSweep(litSegments: litSegments)
+                ),
+                with: .color(tickColor),
+                style: StrokeStyle(lineWidth: segmentStroke, lineCap: .round)
+            )
+        }
+
+        for index in 0..<litSegments {
             let start = FocusRingGeometry.segmentStartAngle(index)
-            let isLit = index < litSegments
             context.stroke(
                 arcPath(
                     center: center,
@@ -99,22 +124,19 @@ struct FocusRingGauge: View {
                     start: start,
                     sweep: FocusRingGeometry.segmentSweepAngle
                 ),
-                with: .color(isLit ? litColor : tickColor),
+                with: .color(litColor),
                 style: StrokeStyle(lineWidth: segmentStroke, lineCap: .round)
             )
-
-            if isLit {
-                context.stroke(
-                    arcPath(
-                        center: center,
-                        radius: highlightRadius,
-                        start: start + FocusRingGeometry.segmentHighlightInsetDegrees,
-                        sweep: FocusRingGeometry.segmentHighlightSweepAngle
-                    ),
-                    with: .color(cardBackground.opacity(0.55)),
-                    style: StrokeStyle(lineWidth: hairline * 0.9, lineCap: .round)
-                )
-            }
+            context.stroke(
+                arcPath(
+                    center: center,
+                    radius: highlightRadius,
+                    start: start + FocusRingGeometry.segmentHighlightInsetDegrees,
+                    sweep: FocusRingGeometry.segmentHighlightSweepAngle
+                ),
+                with: .color(cardBackground.opacity(0.55)),
+                style: StrokeStyle(lineWidth: hairline * 0.9, lineCap: .round)
+            )
         }
 
         // 内圈轴心：卡片底 + 细描边 + 内阴影弧。
