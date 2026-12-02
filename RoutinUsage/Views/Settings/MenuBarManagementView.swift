@@ -9,7 +9,7 @@ struct MenuBarManagementView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredManagementID: UUID?
 
-    private let orderRowHeight: CGFloat = 56
+    private let orderRowHeight: CGFloat = 80
     private let appearancePanelWidth: CGFloat = 310
 
     private var displayOrder: CredentialDisplayOrder {
@@ -332,79 +332,99 @@ struct MenuBarManagementView: View {
         let isInMenuBar = displayOrder.menuBarCredentialIDs.contains(id)
         let isLast = unifiedStates.last?.configuration.id == id
 
-        return HStack(spacing: 6) {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 14)
-
-            if let descriptor = descriptor(for: state) {
-                MenuBarIndicatorPreview(
-                    state: state,
-                    descriptor: descriptor,
-                    metric: menuBarMetric(for: state),
-                    style: menuBarStyle(for: state)
-                )
-                .equatable()
-                .frame(width: 44, height: 26)
-            }
-
-            providerLogo(for: state, size: 24)
-
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(state.configuration.displayName)
-                        .font(SettingsTypography.rowTitle)
-                        .lineLimit(1)
-
-                    if isInMenuBar {
-                        Text("菜单栏")
-                            .font(SettingsTypography.caption)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
-                    }
-                }
-
-                Text("\(providerName(for: state)) · \(planName(for: state.configuration))")
-                    .font(SettingsTypography.secondary)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .lineLimit(1)
-            .layoutPriority(1)
+                    .frame(width: 14)
 
-            Spacer(minLength: 4)
-
-            metricMenu(for: state)
-            styleMenu(for: state)
-
-            Button {
-                setMenuBarMembership(isInMenuBar: !isInMenuBar, id: id)
-            } label: {
-                Image(
-                    systemName: isInMenuBar
-                        ? "checkmark.circle.fill"
-                        : "plus.circle.fill"
-                )
-                .font(.system(size: 21, weight: .semibold))
-                .foregroundStyle(isInMenuBar ? CompactPopoverPalette.positive(colorScheme) : Color.accentColor)
-                .frame(width: 28, height: 28)
-                .background {
-                    Circle()
-                        .fill(
-                            (isInMenuBar
-                                ? CompactPopoverPalette.positive(colorScheme)
-                                : Color.accentColor)
-                                .opacity(0.10)
-                        )
+                if let descriptor = descriptor(for: state) {
+                    MenuBarIndicatorPreview(
+                        state: state,
+                        descriptor: descriptor,
+                        metric: menuBarMetric(for: state),
+                        style: menuBarStyle(for: state)
+                    )
+                    .equatable()
+                    .frame(width: 44, height: 26)
                 }
-                .contentShape(Circle())
+
+                providerLogo(for: state, size: 24)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(state.configuration.displayName)
+                            .font(SettingsTypography.rowTitle)
+                            .lineLimit(1)
+
+                        if isInMenuBar {
+                            Text("菜单栏")
+                                .font(SettingsTypography.caption)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        }
+                    }
+
+                    Text("\(providerName(for: state)) · \(planName(for: state.configuration))")
+                        .font(SettingsTypography.secondary)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .lineLimit(1)
+                .layoutPriority(1)
+
+                Spacer(minLength: 4)
+
+                metricMenu(for: state)
+                styleMenu(for: state)
+
+                Button {
+                    setMenuBarMembership(isInMenuBar: !isInMenuBar, id: id)
+                } label: {
+                    Image(
+                        systemName: isInMenuBar
+                            ? "checkmark.circle.fill"
+                            : "plus.circle.fill"
+                    )
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(isInMenuBar ? CompactPopoverPalette.positive(colorScheme) : Color.accentColor)
+                    .frame(width: 28, height: 28)
+                    .background {
+                        Circle()
+                            .fill(
+                                (isInMenuBar
+                                    ? CompactPopoverPalette.positive(colorScheme)
+                                    : Color.accentColor)
+                                    .opacity(0.10)
+                            )
+                    }
+                    .contentShape(Circle())
+                }
+                .buttonStyle(SettingsPressFeedbackButtonStyle(pressedScale: 0.94))
+                .disabled(!isInMenuBar && menuBarStates.count >= CredentialDisplayOrder.maximumMenuBarCount)
+                .help(isInMenuBar ? "从菜单栏移除 \(state.configuration.displayName)" : "添加到菜单栏 \(state.configuration.displayName)")
+                .accessibilityLabel(isInMenuBar ? "从菜单栏移除" : "添加到菜单栏")
             }
-            .buttonStyle(SettingsPressFeedbackButtonStyle(pressedScale: 0.94))
-            .disabled(!isInMenuBar && menuBarStates.count >= CredentialDisplayOrder.maximumMenuBarCount)
-            .help(isInMenuBar ? "从菜单栏移除 \(state.configuration.displayName)" : "添加到菜单栏 \(state.configuration.displayName)")
-            .accessibilityLabel(isInMenuBar ? "从菜单栏移除" : "添加到菜单栏")
+
+            HStack(spacing: 8) {
+                Text("自动切换")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                MenuBarAutoSwitchThresholdControl(
+                    threshold: autoSwitchThresholdBinding(for: id)
+                )
+
+                Text("达到此百分比自动切换为百分比样式")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+            }
+            .padding(.leading, 20)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -615,6 +635,21 @@ struct MenuBarManagementView: View {
         environment.settings.setUsagePreferences(preferences, for: id)
     }
 
+    private func autoSwitchThresholdBinding(for id: UUID) -> Binding<Int> {
+        Binding(
+            get: { environment.settings.usagePreferences(for: id).menuBarAutoSwitchThreshold },
+            set: { newValue in
+                var preferences = environment.settings.usagePreferences(for: id)
+                let threshold = CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(
+                    newValue
+                )
+                guard preferences.menuBarAutoSwitchThreshold != threshold else { return }
+                preferences.menuBarAutoSwitchThreshold = threshold
+                environment.settings.setUsagePreferences(preferences, for: id)
+            }
+        )
+    }
+
     private func providerName(for state: KeyUsageState) -> String {
         descriptor(for: state)?.displayName ?? state.configuration.providerID.rawValue
     }
@@ -822,5 +857,85 @@ private struct MenuBarUsageCardThresholdPreview: View {
         let title: String
         let tone: UsageMetricTone
         let percent: Double
+    }
+}
+
+private struct MenuBarAutoSwitchThresholdControl: View {
+    @Binding var threshold: Int
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "percent")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+
+                Text("\(threshold)%")
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 28)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(SettingsDesign.fieldFill(colorScheme))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(SettingsDesign.fieldBorder(colorScheme), lineWidth: 0.8)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("自动切换阈值")
+                    .font(.system(size: 12, weight: .semibold))
+
+                Text("达到此百分比自动切换为百分比样式")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 10) {
+                    Slider(value: thresholdSliderBinding, in: 1...99, step: 1)
+
+                    Text("\(threshold)%")
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .frame(width: 38, alignment: .trailing)
+                }
+
+                Text(
+                    "回落到阈值下方 \(Int(MenuBarStyleAutoSwitchEvaluator.recoveryMargin)) 个百分点后恢复进度条"
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .frame(width: 300)
+        }
+        .help("达到此百分比自动切换为百分比样式")
+        .accessibilityLabel("自动切换百分比阈值")
+        .accessibilityValue("\(threshold)%")
+    }
+
+    private var thresholdSliderBinding: Binding<Double> {
+        Binding(
+            get: { Double(threshold) },
+            set: { newValue in
+                threshold = CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(
+                    Int(newValue.rounded())
+                )
+            }
+        )
     }
 }

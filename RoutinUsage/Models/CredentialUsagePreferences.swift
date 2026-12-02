@@ -1,17 +1,35 @@
 import Foundation
 
+/// 菜单栏样式的控制权。把「自动切换」和「用户手动选择」明确分开，
+/// 避免旧版一次性锁存后无法判断样式是自动还是手动造成的。
+enum MenuBarStyleOwnership: String, Codable, Equatable, Sendable {
+    /// App 可以根据用量跨越自动切换/恢复样式。
+    case automatic
+    /// 用户手动选过样式，之后永不自动改动。
+    case manual
+    /// 旧版自动切换留下的锁存（menuBarStyleAutoSwitchCompleted = true 且样式为百分比）。
+    /// 仅用于解码升级前的数据；拿到当前百分比后由迁移逻辑转成 automatic。
+    case legacyAutoSwitch
+}
+
 struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     var menuBarMetricID: String?
     var menuBarStyle: MenuBarIndicatorStyle
-    /// 菜单栏样式自动切换已结束：自动切换过一次，或用户手动改过样式。
-    var menuBarStyleAutoSwitchCompleted: Bool
+    /// 菜单栏样式的控制权；旧数据由 `init(from:)` 推断。
+    var menuBarStyleOwnership: MenuBarStyleOwnership
+    /// 菜单栏展示指标达到该百分比时自动切换为数字样式。与提醒设置完全独立。
+    var menuBarAutoSwitchThreshold: Int
     var notificationsEnabled: Bool
     var alertRules: [MetricAlertRule]
+
+    static let defaultMenuBarAutoSwitchThreshold = 80
+    static let menuBarAutoSwitchThresholdRange = 1...99
 
     static let defaultValue = Self(
         menuBarMetricID: nil,
         menuBarStyle: .progressBar,
-        menuBarStyleAutoSwitchCompleted: false,
+        menuBarStyleOwnership: .automatic,
+        menuBarAutoSwitchThreshold: defaultMenuBarAutoSwitchThreshold,
         notificationsEnabled: true,
         alertRules: []
     )
@@ -19,6 +37,9 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case menuBarMetricID
         case menuBarStyle
+        case menuBarStyleOwnership
+        case menuBarAutoSwitchThreshold
+        /// 仅用于读取旧版本数据，新数据不再写入。
         case menuBarStyleAutoSwitchCompleted
         case notificationsEnabled
         case alertRules
@@ -27,13 +48,17 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     init(
         menuBarMetricID: String? = nil,
         menuBarStyle: MenuBarIndicatorStyle = .progressBar,
-        menuBarStyleAutoSwitchCompleted: Bool = false,
+        menuBarStyleOwnership: MenuBarStyleOwnership = .automatic,
+        menuBarAutoSwitchThreshold: Int = defaultMenuBarAutoSwitchThreshold,
         notificationsEnabled: Bool = true,
         alertRules: [MetricAlertRule] = []
     ) {
         self.menuBarMetricID = menuBarMetricID
         self.menuBarStyle = menuBarStyle
-        self.menuBarStyleAutoSwitchCompleted = menuBarStyleAutoSwitchCompleted
+        self.menuBarStyleOwnership = menuBarStyleOwnership
+        self.menuBarAutoSwitchThreshold = Self.normalizedMenuBarAutoSwitchThreshold(
+            menuBarAutoSwitchThreshold
+        )
         self.notificationsEnabled = notificationsEnabled
         self.alertRules = alertRules
     }
@@ -41,14 +66,31 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         menuBarMetricID = try container.decodeIfPresent(String.self, forKey: .menuBarMetricID)
-        menuBarStyle = try container.decodeIfPresent(
+        let style = try container.decodeIfPresent(
             MenuBarIndicatorStyle.self,
             forKey: .menuBarStyle
         ) ?? .progressBar
-        menuBarStyleAutoSwitchCompleted = try container.decodeIfPresent(
-            Bool.self,
-            forKey: .menuBarStyleAutoSwitchCompleted
-        ) ?? false
+        menuBarStyle = style
+        menuBarAutoSwitchThreshold = Self.normalizedMenuBarAutoSwitchThreshold(
+            try container.decodeIfPresent(
+                Int.self,
+                forKey: .menuBarAutoSwitchThreshold
+            ) ?? Self.defaultMenuBarAutoSwitchThreshold
+        )
+        if let rawOwnership = try container.decodeIfPresent(
+            String.self,
+            forKey: .menuBarStyleOwnership
+        ), let ownership = MenuBarStyleOwnership(rawValue: rawOwnership) {
+            menuBarStyleOwnership = ownership
+        } else {
+            menuBarStyleOwnership = Self.legacyOwnership(
+                style: style,
+                legacyCompleted: try container.decodeIfPresent(
+                    Bool.self,
+                    forKey: .menuBarStyleAutoSwitchCompleted
+                )
+            )
+        }
         notificationsEnabled = try container.decode(
             Bool.self,
             forKey: .notificationsEnabled
@@ -57,6 +99,39 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
             [MetricAlertRule].self,
             forKey: .alertRules
         )
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(menuBarMetricID, forKey: .menuBarMetricID)
+        try container.encode(menuBarStyle, forKey: .menuBarStyle)
+        try container.encode(menuBarStyleOwnership, forKey: .menuBarStyleOwnership)
+        try container.encode(menuBarAutoSwitchThreshold, forKey: .menuBarAutoSwitchThreshold)
+        try container.encode(notificationsEnabled, forKey: .notificationsEnabled)
+        try container.encode(alertRules, forKey: .alertRules)
+    }
+
+    static func normalizedMenuBarAutoSwitchThreshold(_ value: Int) -> Int {
+        menuBarAutoSwitchThresholdRange.contains(value)
+            ? value
+            : defaultMenuBarAutoSwitchThreshold
+    }
+
+    private static func legacyOwnership(
+        style: MenuBarIndicatorStyle,
+        legacyCompleted: Bool?
+    ) -> MenuBarStyleOwnership {
+        if legacyCompleted == true {
+            // 旧版自动切换总会把 completed 置为 true；用户手动选百分比也会置 true。
+            // 升级时先视为旧锁存，拿到当前百分比后再决定是否恢复进度条。
+            return style == .stacked ? .legacyAutoSwitch : .manual
+        }
+        if legacyCompleted == false {
+            // 自动切换一定同时写 completed = true，因此 false + 百分比只可能是手动选择。
+            return style == .stacked ? .manual : .automatic
+        }
+        // 旧版没有锁存字段：百分比只可能是用户在自动切换功能出现前手动选的。
+        return style == .stacked ? .manual : .automatic
     }
 }
 
