@@ -38,6 +38,10 @@ import { normalizeSettings } from './normalize'
 import { sanitizeSummaryForHideBalance } from './embed'
 import { isDensity, isAppearance, isThemeId } from '../theme/palettes'
 import {
+  DEFAULT_BACKGROUND_MATERIAL,
+  normalizeBackgroundMaterial,
+} from '../theme/materials'
+import {
   MAX_PASSWORD_BYTES,
   MIN_PASSWORD_CHARS,
   passwordByteLength,
@@ -523,7 +527,12 @@ export function mockTransferPullConfirm(uri: string, confirmCode: string): Trans
   return { imported: 3, added: 2, updated: 1, conflicts: 0, skipped: 1, skippedWithoutSecret: 1 }
 }
 
-const defaultSettings: AppSettings = { theme: 'default', appearance: 'system', density: 'full' }
+const defaultSettings: AppSettings = {
+  theme: 'default',
+  appearance: 'system',
+  density: 'full',
+  backgroundMaterial: DEFAULT_BACKGROUND_MATERIAL,
+}
 const SETTINGS_STORAGE_KEY = 'mytoken.mockSettings'
 
 function readMockSettings(): AppSettings {
@@ -535,6 +544,7 @@ function readMockSettings(): AppSettings {
     const localTheme = window.localStorage.getItem('mytoken.theme')
     const localAppearance = window.localStorage.getItem('mytoken.appearance')
     const localDensity = window.localStorage.getItem('mytoken.density')
+    const localMaterial = window.localStorage.getItem('mytoken.backgroundMaterial')
     return {
       theme: isThemeId(parsed.theme)
         ? parsed.theme
@@ -551,6 +561,10 @@ function readMockSettings(): AppSettings {
         : isDensity(localDensity)
           ? localDensity
           : defaultSettings.density,
+      backgroundMaterial:
+        normalizeBackgroundMaterial(parsed.backgroundMaterial) ??
+        normalizeBackgroundMaterial(localMaterial) ??
+        defaultSettings.backgroundMaterial,
     }
   } catch {
     return { ...defaultSettings }
@@ -564,6 +578,8 @@ export function mockSaveSettings(raw: unknown): AppSettings {
     theme: isThemeId(source.theme) ? source.theme : current.theme,
     appearance: isAppearance(source.appearance) ? source.appearance : current.appearance,
     density: isDensity(source.density) ? source.density : current.density,
+    backgroundMaterial:
+      normalizeBackgroundMaterial(source.backgroundMaterial) ?? current.backgroundMaterial,
   }
   try {
     window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next))
@@ -1066,6 +1082,28 @@ export async function mockCreateToken(input: CreateTokenInput): Promise<CreateTo
 export async function mockRevokeToken(id: string): Promise<void> {
   const token = mockTokenState.find((candidate) => candidate.id === id)
   if (token) token.revoked = true
+}
+
+export async function mockDeleteRevokedToken(id: string): Promise<void> {
+  const index = mockTokenState.findIndex((candidate) => candidate.id === id)
+  if (index < 0) throw new ApiError(404, 'token not found', { code: 'not_found' })
+  if (!mockTokenState[index].revoked) {
+    throw new ApiError(409, 'only revoked tokens can be permanently deleted', {
+      code: 'token_not_revoked',
+    })
+  }
+  mockTokenState.splice(index, 1)
+}
+
+export async function mockClearRevokedTokens(): Promise<{ deleted: number }> {
+  let deleted = 0
+  for (let index = mockTokenState.length - 1; index >= 0; index -= 1) {
+    if (mockTokenState[index].revoked) {
+      mockTokenState.splice(index, 1)
+      deleted += 1
+    }
+  }
+  return { deleted }
 }
 
 interface MockShareRecord {

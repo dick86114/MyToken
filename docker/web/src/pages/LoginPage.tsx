@@ -46,9 +46,8 @@ export function LoginPage() {
 
   return (
     <div
-      className="flex min-h-[100dvh] items-center justify-center p-4"
+      className="app-canvas flex min-h-[100dvh] items-center justify-center p-4"
       style={{
-        background: palette.bg,
         color: palette.ink,
       }}
     >
@@ -134,12 +133,8 @@ export function LoginPage() {
 }
 
 export function SplashScreen() {
-  const { palette } = useTheme()
   return (
-    <div
-      className="flex min-h-[100dvh] items-center justify-center"
-      style={{ background: palette.bg }}
-    >
+    <div className="app-canvas flex min-h-[100dvh] items-center justify-center">
       <div className="logo-breathe" aria-label="MyToken">
         <BrandLogo size={44} />
       </div>

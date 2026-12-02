@@ -38,6 +38,7 @@ import type {
   UsageMetric,
 } from './types'
 import { toneForPercent } from '../components/FocusRingGauge'
+import { normalizeBackgroundMaterial } from '../theme/materials'
 import { isAppearance, isDensity, isThemeId } from '../theme/palettes'
 
 type RecordLike = Record<string, unknown>
@@ -416,11 +417,18 @@ export function normalizeSettings(raw: unknown): Partial<AppSettings> {
   const appearanceCandidate =
     payload.appearance ?? payload.mode ?? payload.colorMode ?? payload.color_mode
   const densityCandidate = payload.density ?? payload.usageCardDensity ?? payload.usage_card_density
+  const materialCandidate =
+    payload.backgroundMaterial ??
+    payload.background_material ??
+    payload.headerDecoration ??
+    payload.header_decoration
   const settings: Partial<AppSettings> = {}
   if (isThemeId(themeCandidate)) settings.theme = themeCandidate
   const normalizedAppearance = appearanceCandidate === 'auto' ? 'system' : appearanceCandidate
   if (isAppearance(normalizedAppearance)) settings.appearance = normalizedAppearance
   if (isDensity(densityCandidate)) settings.density = densityCandidate
+  const normalizedMaterial = normalizeBackgroundMaterial(materialCandidate)
+  if (normalizedMaterial) settings.backgroundMaterial = normalizedMaterial
   return settings
 }
 

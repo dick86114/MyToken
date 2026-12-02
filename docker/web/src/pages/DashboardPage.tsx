@@ -379,7 +379,7 @@ export function DashboardPage() {
         <aside
           aria-label="详情侧边栏入口"
           data-inspector-rail="collapsed"
-          className="flex w-[44px] shrink-0 flex-col items-center border-l border-line px-1.5 py-3.5"
+          className="surface-sidebar flex w-[44px] shrink-0 flex-col items-center border-l border-line px-1.5 py-3.5"
           style={{ background: palette.sidebar }}
         >
           <button

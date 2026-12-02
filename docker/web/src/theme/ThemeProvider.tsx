@@ -9,6 +9,12 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  DEFAULT_BACKGROUND_MATERIAL,
+  materialCanvasVariables,
+  normalizeBackgroundMaterial,
+  type BackgroundMaterial,
+} from './materials'
+import {
   DEFAULT_THEME_ID,
   THEMES,
   isAppearance,
@@ -29,6 +35,7 @@ const STORAGE_KEYS = {
   theme: 'mytoken.theme',
   appearance: 'mytoken.appearance',
   density: 'mytoken.density',
+  backgroundMaterial: 'mytoken.backgroundMaterial',
   inspector: 'mytoken.inspectorOpen',
 } as const
 
@@ -36,6 +43,7 @@ interface UrlOverrides {
   theme?: ThemeId
   appearance?: Appearance
   density?: CardDensity
+  backgroundMaterial?: BackgroundMaterial
 }
 
 function readUrlOverrides(): UrlOverrides {
@@ -49,6 +57,8 @@ function readUrlOverrides(): UrlOverrides {
   else if (mode === 'system' || mode === 'auto') overrides.appearance = 'system'
   const density = params.get('density')
   if (isDensity(density)) overrides.density = density
+  const material = normalizeBackgroundMaterial(params.get('material'))
+  if (material) overrides.backgroundMaterial = material
   return overrides
 }
 
@@ -86,6 +96,12 @@ function initialDensity(overrides: UrlOverrides): CardDensity {
   return isDensity(stored) ? stored : 'full'
 }
 
+function initialBackgroundMaterial(overrides: UrlOverrides): BackgroundMaterial {
+  if (overrides.backgroundMaterial) return overrides.backgroundMaterial
+  const stored = normalizeBackgroundMaterial(readStorage(STORAGE_KEYS.backgroundMaterial))
+  return stored ?? DEFAULT_BACKGROUND_MATERIAL
+}
+
 function initialInspectorOpen(): boolean {
   return readStorage(STORAGE_KEYS.inspector) !== '0'
 }
@@ -94,7 +110,8 @@ function hasStoredPreferences(): boolean {
   return Boolean(
     readStorage(STORAGE_KEYS.theme) ||
       readStorage(STORAGE_KEYS.appearance) ||
-      readStorage(STORAGE_KEYS.density),
+      readStorage(STORAGE_KEYS.density) ||
+      readStorage(STORAGE_KEYS.backgroundMaterial),
   )
 }
 
@@ -110,10 +127,12 @@ export interface ThemeContextValue {
   mode: ResolvedMode
   palette: ThemePalette
   density: CardDensity
+  backgroundMaterial: BackgroundMaterial
   inspectorOpen: boolean
   setThemeId: (id: ThemeId) => void
   setAppearance: (appearance: Appearance) => void
   setDensity: (density: CardDensity) => void
+  setBackgroundMaterial: (material: BackgroundMaterial) => void
   setInspectorOpen: (open: boolean) => void
   toggleInspector: () => void
   applyRemoteSettings: (settings: Partial<AppSettings>, options?: { force?: boolean }) => void
@@ -127,6 +146,7 @@ export interface ThemeProviderProps {
   forcedTheme?: ThemeId
   forcedMode?: 'light' | 'dark' | 'auto'
   forcedDensity?: CardDensity
+  forcedBackgroundMaterial?: BackgroundMaterial
   /** Embed/share boards must not overwrite the admin's stored preferences. */
   persist?: boolean
 }
@@ -141,6 +161,7 @@ export function ThemeProvider({
   forcedTheme,
   forcedMode,
   forcedDensity,
+  forcedBackgroundMaterial,
   persist = true,
 }: ThemeProviderProps) {
   const urlOverridesRef = useRef<UrlOverrides>(readUrlOverrides())
@@ -153,6 +174,9 @@ export function ThemeProvider({
   )
   const [density, setDensity] = useState<CardDensity>(
     () => forcedDensity ?? initialDensity(urlOverridesRef.current),
+  )
+  const [backgroundMaterial, setBackgroundMaterial] = useState<BackgroundMaterial>(
+    () => forcedBackgroundMaterial ?? initialBackgroundMaterial(urlOverridesRef.current),
   )
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(initialInspectorOpen)
   const [prefersDark, setPrefersDark] = useState<boolean>(systemPrefersDark)
@@ -170,16 +194,20 @@ export function ThemeProvider({
 
   useEffect(() => {
     const root = document.documentElement
-    const variables = paletteVariables(palette)
+    const variables = {
+      ...paletteVariables(palette),
+      ...materialCanvasVariables(backgroundMaterial, mode, palette.accent),
+    }
     for (const [name, value] of Object.entries(variables)) {
       root.style.setProperty(name, value)
     }
     root.dataset.theme = themeId
     root.dataset.mode = mode
+    root.dataset.material = backgroundMaterial
     root.style.colorScheme = mode
     const meta = document.querySelector('meta[name="theme-color"]')
     if (meta) meta.setAttribute('content', palette.bg)
-  }, [palette, themeId, mode])
+  }, [palette, themeId, mode, backgroundMaterial])
 
   useEffect(() => {
     if (persist) writeStorage(STORAGE_KEYS.theme, themeId)
@@ -190,6 +218,9 @@ export function ThemeProvider({
   useEffect(() => {
     if (persist) writeStorage(STORAGE_KEYS.density, density)
   }, [persist, density])
+  useEffect(() => {
+    if (persist) writeStorage(STORAGE_KEYS.backgroundMaterial, backgroundMaterial)
+  }, [persist, backgroundMaterial])
   useEffect(() => {
     if (persist) writeStorage(STORAGE_KEYS.inspector, inspectorOpen ? '1' : '0')
   }, [persist, inspectorOpen])
@@ -204,6 +235,9 @@ export function ThemeProvider({
   useEffect(() => {
     if (forcedDensity) setDensity(forcedDensity)
   }, [forcedDensity])
+  useEffect(() => {
+    if (forcedBackgroundMaterial) setBackgroundMaterial(forcedBackgroundMaterial)
+  }, [forcedBackgroundMaterial])
 
   const toggleInspector = useCallback(() => setInspectorOpen((open) => !open), [])
 
@@ -221,8 +255,15 @@ export function ThemeProvider({
         setAppearance(settings.appearance)
       }
       if (settings.density && !overrides.density && !forcedDensity) setDensity(settings.density)
+      if (
+        settings.backgroundMaterial &&
+        !overrides.backgroundMaterial &&
+        !forcedBackgroundMaterial
+      ) {
+        setBackgroundMaterial(settings.backgroundMaterial)
+      }
     },
-    [forcedTheme, forcedMode, forcedDensity],
+    [forcedTheme, forcedMode, forcedDensity, forcedBackgroundMaterial],
   )
 
   const value = useMemo<ThemeContextValue>(
@@ -233,10 +274,12 @@ export function ThemeProvider({
       mode,
       palette,
       density,
+      backgroundMaterial,
       inspectorOpen,
       setThemeId,
       setAppearance,
       setDensity,
+      setBackgroundMaterial,
       setInspectorOpen,
       toggleInspector,
       applyRemoteSettings,
@@ -247,6 +290,7 @@ export function ThemeProvider({
       mode,
       palette,
       density,
+      backgroundMaterial,
       inspectorOpen,
       toggleInspector,
       applyRemoteSettings,

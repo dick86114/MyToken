@@ -18,6 +18,7 @@ const (
 	SettingUITheme                    = "ui.theme"
 	SettingUIAppearance               = "ui.appearance"
 	SettingUIDensity                  = "ui.density"
+	SettingUIBackgroundMaterial       = "ui.backgroundMaterial"
 	SettingAlertThresholds            = "alert_thresholds"
 	SettingDisplayOrder               = "display_order"
 	SettingCredentialUsagePreferences = "credential_usage_preferences"
@@ -31,6 +32,9 @@ var ValidAppearances = []string{"system", "light", "dark"}
 
 // ValidDensities mirrors UsageCardDensity.
 var ValidDensities = []string{"full", "compact"}
+
+// ValidBackgroundMaterials is the closed background material vocabulary for the web UI.
+var ValidBackgroundMaterials = []string{"solid", "cottonPaper", "brushedAluminum", "liquidGlass", "crumpledPaper"}
 
 // MetadataAllowlist is the strict field whitelist from ConfigurationBackup.swift.
 var MetadataAllowlist = []string{

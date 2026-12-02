@@ -9,10 +9,8 @@ import { ActionButton } from '../alerts/FormBits'
 import { CredentialForm } from './CredentialFormDrawer'
 import { CredentialList, type CredentialTestView } from './CredentialList'
 import {
-  moveCredential,
   reorderCredentialsByIds,
   sortCredentials,
-  type MoveDirection,
 } from './credentialOrder'
 
 export function CredentialsPage() {
@@ -169,12 +167,6 @@ export function CredentialsPage() {
     }
   }
 
-  async function moveRow(id: string, direction: MoveDirection) {
-    const next = moveCredential(credentials, id, direction)
-    if (!next) return
-    await reorderRows(next.map((item) => item.id))
-  }
-
   async function testCredential(id: string) {
     setTestResults((current) => ({ ...current, [id]: { state: 'testing' } }))
     const started = Date.now()
@@ -241,7 +233,6 @@ export function CredentialsPage() {
           onDelete={(id) => void deleteCredential(id)}
           onToggle={(credential) => void toggleCredential(credential)}
           onTest={(id) => void testCredential(id)}
-          onMove={(id, direction) => void moveRow(id, direction)}
           onReorder={(ids) => void reorderRows(ids)}
         />
       </div>

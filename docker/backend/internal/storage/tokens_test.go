@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -80,6 +81,60 @@ func TestAPITokenCRUD(t *testing.T) {
 	missing, err := store.GetAPITokenByHash(ctx, "unknown")
 	if err != nil || missing != nil {
 		t.Fatalf("unknown token = %+v, %v", missing, err)
+	}
+}
+
+func TestAPITokenPermanentDeletion(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	active := APIToken{
+		ID: "tok-active", Name: "Active", TokenPrefix: "mt_active11",
+		TokenHash: "hash-active", Scopes: []string{"read"}, CreatedAt: 1_700_000_000,
+	}
+	revokedA := APIToken{
+		ID: "tok-rev-a", Name: "Revoked A", TokenPrefix: "mt_revokedA",
+		TokenHash: "hash-rev-a", Scopes: []string{"read"}, Revoked: true, CreatedAt: 1_700_000_001,
+	}
+	revokedB := APIToken{
+		ID: "tok-rev-b", Name: "Revoked B", TokenPrefix: "mt_revokedB",
+		TokenHash: "hash-rev-b", Scopes: []string{"mcp"}, Revoked: true, CreatedAt: 1_700_000_002,
+	}
+	for _, token := range []*APIToken{&active, &revokedA, &revokedB} {
+		if err := store.CreateAPIToken(ctx, token); err != nil {
+			t.Fatalf("CreateAPIToken %s: %v", token.ID, err)
+		}
+	}
+
+	deleted, err := store.DeleteRevokedAPIToken(ctx, active.ID)
+	if !errors.Is(err, ErrAPITokenActive) || deleted {
+		t.Fatalf("delete active token = (%v, %v), want (false, ErrAPITokenActive)", deleted, err)
+	}
+
+	deleted, err = store.DeleteRevokedAPIToken(ctx, "missing")
+	if err != nil || deleted {
+		t.Fatalf("delete missing token = (%v, %v), want (false, nil)", deleted, err)
+	}
+
+	deleted, err = store.DeleteRevokedAPIToken(ctx, revokedA.ID)
+	if err != nil || !deleted {
+		t.Fatalf("delete revokedA = (%v, %v), want (true, nil)", deleted, err)
+	}
+	gone, err := store.GetAPITokenByHash(ctx, revokedA.TokenHash)
+	if err != nil || gone != nil {
+		t.Fatalf("revokedA still present: %+v, %v", gone, err)
+	}
+
+	count, err := store.DeleteAllRevokedAPITokens(ctx)
+	if err != nil || count != 1 {
+		t.Fatalf("DeleteAllRevokedAPITokens = (%d, %v), want (1, nil)", count, err)
+	}
+	list, err := store.ListAPITokens(ctx)
+	if err != nil {
+		t.Fatalf("ListAPITokens: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != active.ID {
+		t.Fatalf("remaining tokens = %+v, want only %s", list, active.ID)
 	}
 }
 

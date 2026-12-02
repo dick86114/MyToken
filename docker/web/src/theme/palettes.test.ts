@@ -11,6 +11,14 @@ import {
   resolveMode,
 } from './palettes'
 import { blendHex, hexToRgba, parseHexColor } from '../utils/color'
+import {
+  BACKGROUND_MATERIALS,
+  MATERIAL_DEFINITIONS,
+  isBackgroundMaterial,
+  materialCanvasVariables,
+  materialThumbnailStyle,
+  normalizeBackgroundMaterial,
+} from './materials'
 
 const COLOR_PATTERN = /^(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))$/
 
@@ -117,5 +125,40 @@ describe('gauge tick colour', () => {
     expect(parseHexColor('#abc')).toEqual({ r: 170, g: 187, b: 204 })
     expect(parseHexColor('rgba(0,0,0,0.1)')).toBeNull()
     expect(hexToRgba('#0A7AFF', 0.12)).toBe('rgba(10,122,255,0.12)')
+  })
+})
+
+describe('background materials', () => {
+  it('defines all five supported materials and validates/migrates values', () => {
+    expect(BACKGROUND_MATERIALS).toEqual([
+      'solid',
+      'cottonPaper',
+      'brushedAluminum',
+      'liquidGlass',
+      'crumpledPaper',
+    ])
+    expect(MATERIAL_DEFINITIONS.map((m) => m.name)).toEqual([
+      '纯色',
+      '棉纸',
+      '拉丝铝',
+      '液态玻璃',
+      '纸张褶皱',
+    ])
+    expect(isBackgroundMaterial('liquidGlass')).toBe(true)
+    expect(isBackgroundMaterial('glass')).toBe(false)
+    expect(normalizeBackgroundMaterial('paper')).toBe('cottonPaper')
+    expect(normalizeBackgroundMaterial('metal')).toBe('brushedAluminum')
+    expect(normalizeBackgroundMaterial('crease')).toBe('crumpledPaper')
+    expect(normalizeBackgroundMaterial('unknown')).toBeUndefined()
+  })
+
+  it.each(BACKGROUND_MATERIALS)('produces valid light and dark styles for %s', (material) => {
+    for (const mode of ['light', 'dark'] as const) {
+      const vars = materialCanvasVariables(material, mode, '#0071E3')
+      expect(vars['--mt-canvas-bg']).toBeTruthy()
+      expect(vars['--mt-accent-rgb']).toBe('0, 113, 227')
+      const thumb = materialThumbnailStyle(material, mode, '#0071E3')
+      expect(thumb.backgroundColor || thumb.backgroundImage).toBeTruthy()
+    }
   })
 })

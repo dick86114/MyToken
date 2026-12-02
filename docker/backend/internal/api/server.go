@@ -251,6 +251,7 @@ func (s *Server) Router() http.Handler {
 			router.Post("/transfer/pull", s.handleTransferPull)
 			router.Get("/tokens", s.handleListTokens)
 			router.Post("/tokens", s.handleCreateToken)
+			router.Delete("/tokens/revoked", s.handleClearRevokedTokens)
 			router.Delete("/tokens/{id}", s.handleRevokeToken)
 			if s.alerts != nil {
 				router.Get("/alerts/channels", s.handleListAlertChannels)

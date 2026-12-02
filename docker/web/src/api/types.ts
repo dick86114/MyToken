@@ -1,3 +1,4 @@
+import type { BackgroundMaterial } from '../theme/materials'
 import type { Appearance, CardDensity, ThemeId } from '../theme/palettes'
 
 export type HealthStatus =
@@ -223,6 +224,7 @@ export interface AppSettings {
   theme: ThemeId
   appearance: Appearance
   density: CardDensity
+  backgroundMaterial?: BackgroundMaterial
 }
 
 export type CredentialKind = 'bearerAPIKey' | 'apiKey' | 'accessKeyPair'

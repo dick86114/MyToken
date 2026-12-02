@@ -122,6 +122,7 @@ export function EmbedStandalone() {
       forcedTheme={options.theme}
       forcedMode={options.mode}
       forcedDensity={options.density}
+      forcedBackgroundMaterial="solid"
       persist={false}
     >
       <PublicBoard options={options} summary={summary} error={error} />
@@ -137,7 +138,12 @@ export function ShareStandalone() {
     token,
   )
   return (
-    <ThemeProvider forcedTheme={options.theme} forcedMode={options.mode} persist={false}>
+    <ThemeProvider
+      forcedTheme={options.theme}
+      forcedMode={options.mode}
+      forcedBackgroundMaterial="solid"
+      persist={false}
+    >
       <PublicBoard options={options} summary={summary} error={error} />
     </ThemeProvider>
   )

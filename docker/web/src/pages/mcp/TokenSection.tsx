@@ -88,13 +88,23 @@ export function TokenReveal({
 function TokenRow({
   token,
   now,
+  deleting,
   onRevoke,
+  onDeleteRevoked,
 }: {
   token: ApiToken
   now: number
+  deleting?: boolean
   onRevoke: (id: string) => void
+  onDeleteRevoked?: (id: string) => void
 }) {
   const { palette } = useTheme()
+  const [confirmDelete, setConfirmDelete] = useState(false)
+
+  useEffect(() => {
+    setConfirmDelete(false)
+  }, [token.id, token.revoked])
+
   return (
     <div className="border-t border-line py-3 first:border-t-0 first:pt-0 last:pb-0">
       <div className="flex items-start justify-between gap-2">
@@ -126,7 +136,51 @@ function TokenRow({
             <span>最近 {formatTokenLastUsed(token.lastUsedAt, now)}</span>
           </div>
         </div>
-        {token.revoked ? null : (
+        {token.revoked ? (
+          onDeleteRevoked ? (
+            confirmDelete ? (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => {
+                    setConfirmDelete(false)
+                    onDeleteRevoked(token.id)
+                  }}
+                  className="min-h-8 rounded-lg border px-2.5 py-1 text-xs font-semibold disabled:opacity-50"
+                  style={{
+                    color: 'var(--mt-crit)',
+                    borderColor: 'var(--mt-crit)',
+                    background: palette.card,
+                  }}
+                >
+                  {deleting ? '删除中' : '确认删除'}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setConfirmDelete(false)}
+                  className="min-h-8 rounded-lg border border-line px-2.5 py-1 text-xs font-medium disabled:opacity-50"
+                  style={{ color: palette.sub, background: palette.card }}
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmDelete(true)}
+                aria-label={`删除已撤销 Token ${token.name}`}
+                title="永久删除"
+                className="cred-icon-btn cred-icon-btn-danger inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors disabled:opacity-45"
+              >
+                <Icon name="trash" size={14} />
+                <span>删除</span>
+              </button>
+            )
+          ) : null
+        ) : (
           <button
             type="button"
             onClick={() => onRevoke(token.id)}
@@ -299,10 +353,14 @@ export function TokenSection({
   accounts,
   created,
   busy,
+  deletingTokenId = null,
+  clearingRevoked = false,
   error,
   resetKey,
   onCreate,
   onRevoke,
+  onDeleteRevoked,
+  onClearRevoked,
   onDismissCreated,
   now,
 }: {
@@ -310,18 +368,27 @@ export function TokenSection({
   accounts: AccountOption[]
   created: CreateTokenResult | null
   busy: boolean
+  deletingTokenId?: string | null
+  clearingRevoked?: boolean
   error: string | null
   resetKey: number
   onCreate: (input: CreateTokenInput) => Promise<boolean>
   onRevoke: (id: string) => void
+  onDeleteRevoked?: (id: string) => void
+  onClearRevoked?: () => void
   onDismissCreated: () => void
   now: number
 }) {
   const { palette } = useTheme()
   const [showRevoked, setShowRevoked] = useState(false)
+  const [confirmClearRevoked, setConfirmClearRevoked] = useState(false)
 
   const activeTokens = useMemo(() => tokens.filter((token) => !token.revoked), [tokens])
   const revokedTokens = useMemo(() => tokens.filter((token) => token.revoked), [tokens])
+
+  useEffect(() => {
+    if (revokedTokens.length === 0) setConfirmClearRevoked(false)
+  }, [revokedTokens.length])
 
   return (
     <SectionCard title="API Token">
@@ -350,24 +417,77 @@ export function TokenSection({
 
         {revokedTokens.length > 0 ? (
           <div className="space-y-2 pt-1">
-            <button
-              type="button"
-              aria-expanded={showRevoked}
-              onClick={() => setShowRevoked((value) => !value)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-xs font-medium"
-              style={{ background: palette.tile, color: palette.sub }}
-            >
-              <Icon name={showRevoked ? 'chevronDown' : 'chevronRight'} size={13} />
-              <span>已撤销 Token</span>
-              <span className="font-mono tabular-nums">({revokedTokens.length})</span>
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                aria-expanded={showRevoked}
+                onClick={() => {
+                  setShowRevoked((value) => !value)
+                  setConfirmClearRevoked(false)
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-xs font-medium"
+                style={{ background: palette.tile, color: palette.sub }}
+              >
+                <Icon name={showRevoked ? 'chevronDown' : 'chevronRight'} size={13} />
+                <span>已撤销 Token</span>
+                <span className="font-mono tabular-nums">({revokedTokens.length})</span>
+              </button>
+              {showRevoked && onClearRevoked ? (
+                confirmClearRevoked ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={clearingRevoked}
+                      onClick={() => {
+                        setConfirmClearRevoked(false)
+                        onClearRevoked()
+                      }}
+                      className="rounded-lg border px-2.5 py-1 text-xs font-semibold disabled:opacity-50"
+                      style={{
+                        color: 'var(--mt-crit)',
+                        borderColor: 'var(--mt-crit)',
+                        background: palette.card,
+                      }}
+                    >
+                      {clearingRevoked ? '清空中' : '确认清空'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearingRevoked}
+                      onClick={() => setConfirmClearRevoked(false)}
+                      className="rounded-lg border border-line px-2 py-1 text-xs font-medium disabled:opacity-50"
+                      style={{ color: palette.sub, background: palette.card }}
+                    >
+                      取消
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={clearingRevoked}
+                    onClick={() => setConfirmClearRevoked(true)}
+                    className="cred-icon-btn cred-icon-btn-danger inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-45"
+                  >
+                    <Icon name="trash" size={13} />
+                    <span>清空已撤销</span>
+                  </button>
+                )
+              ) : null}
+            </div>
             {showRevoked ? (
               <div
                 className="rounded-xl border border-line px-3 py-2"
                 style={{ background: palette.tile }}
               >
                 {revokedTokens.map((token) => (
-                  <TokenRow key={token.id} token={token} now={now} onRevoke={onRevoke} />
+                  <TokenRow
+                    key={token.id}
+                    token={token}
+                    now={now}
+                    deleting={clearingRevoked || deletingTokenId === token.id}
+                    onRevoke={onRevoke}
+                    onDeleteRevoked={onDeleteRevoked}
+                  />
                 ))}
               </div>
             ) : null}

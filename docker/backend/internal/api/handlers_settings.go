@@ -14,9 +14,10 @@ import (
 // value. Keys mirror the summary settings block so the web settings page can
 // PUT back exactly what it rendered.
 type updateSettingsRequest struct {
-	Theme      *string `json:"theme"`
-	Appearance *string `json:"appearance"`
-	Density    *string `json:"density"`
+	Theme              *string `json:"theme"`
+	Appearance         *string `json:"appearance"`
+	Density            *string `json:"density"`
+	BackgroundMaterial *string `json:"backgroundMaterial"`
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +46,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_settings", "unknown density")
 		return
 	}
+	if request.BackgroundMaterial != nil && !slices.Contains(transfer.ValidBackgroundMaterials, *request.BackgroundMaterial) {
+		writeAPIError(w, http.StatusBadRequest, "invalid_settings", "unknown backgroundMaterial")
+		return
+	}
 
 	ctx := r.Context()
 	err := s.store.WithTx(ctx, func(tx *storage.Tx) error {
@@ -60,6 +65,11 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if request.Density != nil {
 			if err := tx.SetJSON(ctx, transfer.SettingUIDensity, *request.Density); err != nil {
+				return err
+			}
+		}
+		if request.BackgroundMaterial != nil {
+			if err := tx.SetJSON(ctx, transfer.SettingUIBackgroundMaterial, *request.BackgroundMaterial); err != nil {
 				return err
 			}
 		}

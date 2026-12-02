@@ -9,6 +9,7 @@ import {
   normalizeEmbedPolicy,
   normalizeRefresh,
   normalizeSession,
+  normalizeSettings,
   normalizeSummary,
   normalizeTransferPullPreview,
   normalizeTransferPullResult,
@@ -455,5 +456,27 @@ describe('credential normalization', () => {
         kpis: {},
       }).version,
     ).toBe('0.0.4')
+  })
+
+  it('normalizes backgroundMaterial and legacy macOS headerDecoration settings', () => {
+    expect(
+      normalizeSettings({
+        theme: 'fjord',
+        appearance: 'dark',
+        density: 'compact',
+        backgroundMaterial: 'brushedAluminum',
+      }),
+    ).toEqual({
+      theme: 'fjord',
+      appearance: 'dark',
+      density: 'compact',
+      backgroundMaterial: 'brushedAluminum',
+    })
+
+    expect(normalizeSettings({ background_material: 'crumpledPaper' }).backgroundMaterial).toBe(
+      'crumpledPaper',
+    )
+    expect(normalizeSettings({ headerDecoration: 'paper' }).backgroundMaterial).toBe('cottonPaper')
+    expect(normalizeSettings({ backgroundMaterial: 'unknown' }).backgroundMaterial).toBeUndefined()
   })
 })

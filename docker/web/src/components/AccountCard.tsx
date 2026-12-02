@@ -86,7 +86,7 @@ function MetricCell({
   const fallback = useMemo(() => formatMetricValue(metric), [metric])
   return (
     <div
-      className="flex min-w-0 items-center gap-2 rounded-xl border border-line px-2.5 py-2"
+      className="surface-tile flex min-w-0 items-center gap-2 rounded-xl border border-line px-2.5 py-2"
       style={{ background: palette.tile }}
     >
       {metric.percent !== null && metric.percent !== undefined ? (
@@ -119,7 +119,7 @@ function ValueStatTile({
   const formatted = useMemo(() => formatMetricValue(metric), [metric])
   return (
     <div
-      className="min-w-0 rounded-xl border border-line px-2.5 py-1.5"
+      className="surface-tile min-w-0 rounded-xl border border-line px-2.5 py-1.5"
       style={{ background: palette.tile }}
     >
       <div className="truncate text-xs" style={{ color: palette.sub }}>
@@ -183,7 +183,7 @@ export function AccountCard({
   if (disabled && account.metrics.length === 0 && !account.balance) {
     body = (
       <div
-        className="rounded-xl border border-line px-3 py-2 text-xs"
+        className="surface-tile rounded-xl border border-line px-3 py-2 text-xs"
         style={{ background: palette.tile, color: palette.sub }}
       >
         已停用 · 暂停同步且不计入告警

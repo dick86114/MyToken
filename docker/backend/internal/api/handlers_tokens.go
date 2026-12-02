@@ -198,17 +198,49 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	found, err := s.store.RevokeAPIToken(r.Context(), id)
+	permanentParam := strings.TrimSpace(r.URL.Query().Get("permanent"))
+	switch {
+	case permanentParam == "" || strings.EqualFold(permanentParam, "false") || permanentParam == "0":
+		found, err := s.store.RevokeAPIToken(r.Context(), id)
+		if err != nil {
+			slog.Error("revoke api token failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not revoke token")
+			return
+		}
+		if !found {
+			writeAPIError(w, http.StatusNotFound, "not_found", "token not found")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case strings.EqualFold(permanentParam, "true") || permanentParam == "1":
+		deleted, err := s.store.DeleteRevokedAPIToken(r.Context(), id)
+		if errors.Is(err, storage.ErrAPITokenActive) {
+			writeAPIError(w, http.StatusConflict, "token_not_revoked", "only revoked tokens can be permanently deleted")
+			return
+		}
+		if err != nil {
+			slog.Error("permanently delete api token failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not delete token")
+			return
+		}
+		if !deleted {
+			writeAPIError(w, http.StatusNotFound, "not_found", "token not found")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeAPIError(w, http.StatusBadRequest, "invalid_query", "permanent must be true or false")
+	}
+}
+
+func (s *Server) handleClearRevokedTokens(w http.ResponseWriter, r *http.Request) {
+	deleted, err := s.store.DeleteAllRevokedAPITokens(r.Context())
 	if err != nil {
-		slog.Error("revoke api token failed", "error", mtcrypto.Scrub(err.Error()))
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not revoke token")
+		slog.Error("clear revoked api tokens failed", "error", mtcrypto.Scrub(err.Error()))
+		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not delete revoked tokens")
 		return
 	}
-	if !found {
-		writeAPIError(w, http.StatusNotFound, "not_found", "token not found")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }
 
 // generateAPIToken returns the one-time plaintext, its display prefix and the

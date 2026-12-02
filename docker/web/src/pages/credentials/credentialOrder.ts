@@ -1,12 +1,5 @@
 import type { Credential } from '../../api/types'
 
-export type MoveDirection = 'up' | 'down'
-
-export interface SortOrderUpdate {
-  id: string
-  sortOrder: number
-}
-
 /** Backend list order: sort_order, created_at, id. */
 export function sortCredentials(credentials: Credential[]): Credential[] {
   return [...credentials].sort(
@@ -15,42 +8,6 @@ export function sortCredentials(credentials: Credential[]): Credential[] {
       a.createdAt - b.createdAt ||
       a.id.localeCompare(b.id),
   )
-}
-
-export function canMove(
-  credentials: Credential[],
-  id: string,
-  direction: MoveDirection,
-): boolean {
-  const ordered = sortCredentials(credentials)
-  const index = ordered.findIndex((credential) => credential.id === id)
-  if (index < 0) return false
-  return direction === 'up' ? index > 0 : index < ordered.length - 1
-}
-
-/** Returns the new display order, or null when the row is already at the end. */
-export function moveCredential(
-  credentials: Credential[],
-  id: string,
-  direction: MoveDirection,
-): Credential[] | null {
-  const ordered = sortCredentials(credentials)
-  const index = ordered.findIndex((credential) => credential.id === id)
-  if (index < 0) return null
-  const target = direction === 'up' ? index - 1 : index + 1
-  if (target < 0 || target >= ordered.length) return null
-  const next = [...ordered]
-  const moved = next[index]
-  next[index] = next[target]
-  next[target] = moved
-  return next
-}
-
-/** PUT payload for rows whose 0..N-1 index changed. */
-export function sortOrderUpdates(credentials: Credential[]): SortOrderUpdate[] {
-  return credentials
-    .map((credential, index) => ({ id: credential.id, sortOrder: index }))
-    .filter((update, index) => credentials[index].sortOrder !== update.sortOrder)
 }
 
 /** Rewrites local sortOrder values after a successful reorder. */

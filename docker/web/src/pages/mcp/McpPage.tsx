@@ -19,6 +19,8 @@ export function McpPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [deletingTokenId, setDeletingTokenId] = useState<string | null>(null)
+  const [clearingRevoked, setClearingRevoked] = useState(false)
   const [resetKey, setResetKey] = useState(0)
   const [debugToken, setDebugToken] = useState('')
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000))
@@ -94,6 +96,32 @@ export function McpPage() {
     }
   }
 
+  async function deleteRevokedToken(id: string) {
+    setError(null)
+    setDeletingTokenId(id)
+    try {
+      await api.deleteRevokedToken(id)
+      setTokens((current) => current.filter((token) => token.id !== id))
+    } catch (cause) {
+      setError(describeApiError(cause))
+    } finally {
+      setDeletingTokenId(null)
+    }
+  }
+
+  async function clearRevokedTokens() {
+    setError(null)
+    setClearingRevoked(true)
+    try {
+      await api.clearRevokedTokens()
+      setTokens((current) => current.filter((token) => !token.revoked))
+    } catch (cause) {
+      setError(describeApiError(cause))
+    } finally {
+      setClearingRevoked(false)
+    }
+  }
+
   return (
     <div className="h-full min-w-0 overflow-y-auto">
       <div className="center-inner space-y-4 px-5 py-5">
@@ -119,10 +147,14 @@ export function McpPage() {
               accounts={accounts}
               created={created}
               busy={busy}
+              deletingTokenId={deletingTokenId}
+              clearingRevoked={clearingRevoked}
               error={error}
               resetKey={resetKey}
               onCreate={createToken}
               onRevoke={(id) => void revokeToken(id)}
+              onDeleteRevoked={(id) => void deleteRevokedToken(id)}
+              onClearRevoked={() => void clearRevokedTokens()}
               onDismissCreated={() => setCreated(null)}
               now={now}
             />

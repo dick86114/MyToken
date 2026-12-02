@@ -100,4 +100,76 @@ describe('TokenSection revoked folding and account disambiguation', () => {
     expect(container.textContent).toContain('旧脚本')
     expect(container.textContent).toContain('mt_3c9d8e10…')
   })
+
+  it('supports two-step permanent delete on revoked tokens and bulk clear without touching active tokens', () => {
+    const onDeleteRevoked = vi.fn()
+    const onClearRevoked = vi.fn()
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <TokenSection
+            tokens={tokens}
+            accounts={[]}
+            created={null}
+            busy={false}
+            error={null}
+            resetKey={0}
+            onCreate={vi.fn(async () => false)}
+            onRevoke={vi.fn()}
+            onDeleteRevoked={onDeleteRevoked}
+            onClearRevoked={onClearRevoked}
+            onDismissCreated={vi.fn()}
+            now={now}
+          />
+        </ThemeProvider>,
+      )
+    })
+
+    const toggle = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('已撤销 Token'),
+    )
+    act(() => {
+      toggle?.click()
+    })
+
+    // Active token keeps only "撤销" (no permanent delete button).
+    expect(container.querySelector('button[aria-label="删除已撤销 Token Grafana"]')).toBeNull()
+
+    const deleteBtn = container.querySelector(
+      'button[aria-label="删除已撤销 Token 旧脚本"]',
+    ) as HTMLButtonElement | null
+    expect(deleteBtn).not.toBeNull()
+
+    act(() => {
+      deleteBtn?.click()
+    })
+    expect(onDeleteRevoked).not.toHaveBeenCalled()
+
+    const confirmDelete = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '确认删除',
+    )
+    expect(confirmDelete).toBeDefined()
+    act(() => {
+      confirmDelete?.click()
+    })
+    expect(onDeleteRevoked).toHaveBeenCalledWith('tok-revoked')
+
+    const clearBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('清空已撤销'),
+    )
+    expect(clearBtn).toBeDefined()
+    act(() => {
+      clearBtn?.click()
+    })
+    expect(onClearRevoked).not.toHaveBeenCalled()
+
+    const confirmClear = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '确认清空',
+    )
+    expect(confirmClear).toBeDefined()
+    act(() => {
+      confirmClear?.click()
+    })
+    expect(onClearRevoked).toHaveBeenCalledTimes(1)
+  })
 })

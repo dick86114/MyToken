@@ -97,11 +97,15 @@ describe('CredentialsPage atomic reorder and edit switching', () => {
       )
     })
 
-    const downBtn = container.querySelector('button[aria-label="下移 DeepSeek A"]') as HTMLButtonElement | null
-    expect(downBtn).not.toBeNull()
+    const handleA = container.querySelector(
+      'button[aria-label="拖动排序 DeepSeek A"]',
+    ) as HTMLButtonElement | null
+    expect(handleA).not.toBeNull()
+    expect(container.querySelector('button[aria-label^="下移"]')).toBeNull()
+    expect(container.querySelector('button[aria-label^="上移"]')).toBeNull()
 
     await act(async () => {
-      downBtn?.click()
+      handleA?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     })
 
     expect(reorderSpy).toHaveBeenCalledTimes(1)
@@ -112,11 +116,13 @@ describe('CredentialsPage atomic reorder and edit switching', () => {
     expect(itemsAfterSuccess[0]).toContain('New API B')
     expect(itemsAfterSuccess[1]).toContain('DeepSeek A')
 
-    const upBtn = container.querySelector('button[aria-label="上移 DeepSeek A"]') as HTMLButtonElement | null
-    expect(upBtn).not.toBeNull()
+    const handleAAfterMove = container.querySelector(
+      'button[aria-label="拖动排序 DeepSeek A"]',
+    ) as HTMLButtonElement | null
+    expect(handleAAfterMove).not.toBeNull()
 
     await act(async () => {
-      upBtn?.click()
+      handleAAfterMove?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
     })
 
     expect(reorderSpy).toHaveBeenCalledTimes(2)

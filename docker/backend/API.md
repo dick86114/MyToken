@@ -642,6 +642,14 @@ Invalid scopes, empty names, past expiry and unknown allowed accounts return
 Revokes the token and returns `204`. `404 not_found` when the ID is unknown.
 Revocation is immediate: the next request with that token is `401`.
 
+Passing `?permanent=true` permanently removes an already-revoked token (`204`);
+calling `?permanent=true` on an active token returns `409 token_not_revoked`.
+
+### `DELETE /api/v1/tokens/revoked`
+
+Permanently deletes every revoked token and returns `200` with
+`{"deleted": N}` while leaving active tokens untouched.
+
 ## Alert notifications (admin session only)
 
 The Phase 3 engine evaluates rules synchronously after every successful refresh
@@ -902,7 +910,7 @@ Returns the effective web UI preferences, falling back to defaults when a
 stored value is absent or no longer valid:
 
 ```json
-{"theme":"fjord","appearance":"dark","density":"compact"}
+{"theme":"fjord","appearance":"dark","density":"compact","backgroundMaterial":"solid"}
 ```
 
 The same values are embedded in `GET /api/v1/summary` as `settings`.
@@ -911,9 +919,11 @@ The same values are embedded in `GET /api/v1/summary` as `settings`.
 
 Partial update; omitted fields keep their stored value. Values are validated
 against the locked enums (`theme`: 7 IDs, `appearance`: `system|light|dark`,
-`density`: `full|compact`). Persisted to `system_settings` under `ui.theme`,
-`ui.appearance` and `ui.density` — the same keys the backup exporter reads, so
-an export after a settings change round-trips losslessly.
+`density`: `full|compact`, `backgroundMaterial`:
+`solid|cottonPaper|brushedAluminum|liquidGlass|crumpledPaper`). Persisted to
+`system_settings` under `ui.theme`, `ui.appearance`, `ui.density` and
+`ui.backgroundMaterial` — the same keys the backup exporter reads, so an export
+after a settings change round-trips losslessly.
 
 ```json
 {"theme":"sand","density":"compact"}

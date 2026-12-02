@@ -46,7 +46,7 @@ function MetricRow({ metric }: { metric: UsageMetric }) {
   if (metric.percent === null || metric.percent === undefined) {
     return (
       <div
-        className="flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2 text-xs"
+        className="surface-card flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2 text-xs"
         style={{ background: palette.card }}
       >
         <span className="min-w-0 truncate font-semibold" style={{ color: palette.ink }}>
@@ -61,7 +61,7 @@ function MetricRow({ metric }: { metric: UsageMetric }) {
 
   return (
     <div
-      className="flex items-center gap-2.5 rounded-xl border border-line px-3 py-2"
+      className="surface-card flex items-center gap-2.5 rounded-xl border border-line px-3 py-2"
       style={{ background: palette.card }}
     >
       <FocusRingGauge percent={metric.percent} tone={metric.tone} size={52} />
@@ -166,7 +166,7 @@ function MiniTrendCard({
 
   return (
     <div
-      className="space-y-2 rounded-2xl border border-line p-3"
+      className="surface-card space-y-2 rounded-2xl border border-line p-3"
       style={{ background: palette.card }}
     >
       <div className="flex items-center justify-between gap-2">
@@ -271,7 +271,7 @@ function RecentEventsCard({
 }) {
   return (
     <div
-      className="space-y-2 rounded-2xl border border-line p-3"
+      className="surface-card space-y-2 rounded-2xl border border-line p-3"
       style={{ background: palette.card }}
     >
       <div className="text-xs font-semibold" style={{ color: palette.ink }}>
@@ -401,7 +401,7 @@ export function InspectorPanel({
     return (
       <aside
         aria-label="账户详情检查器"
-        className={`flex flex-col border-line ${className}`}
+        className={`flex flex-col border-line ${translucent ? '' : 'surface-sidebar'} ${className}`}
         style={{ background: translucent ? 'transparent' : palette.sidebar }}
       >
         {collapseBar}
@@ -431,7 +431,7 @@ export function InspectorPanel({
   return (
     <aside
       aria-label="账户详情检查器"
-      className={`flex min-h-0 flex-col border-line ${className}`}
+      className={`flex min-h-0 flex-col border-line ${translucent ? '' : 'surface-sidebar'} ${className}`}
       style={{ background: translucent ? 'transparent' : palette.sidebar }}
     >
       {collapseBar}
@@ -533,7 +533,7 @@ export function InspectorPanel({
           </div>
         ) : null}
 
-        <div className="space-y-1.5 rounded-2xl border border-line p-3" style={{ background: palette.card }}>
+        <div className="surface-card space-y-1.5 rounded-2xl border border-line p-3" style={{ background: palette.card }}>
           <div className="flex items-center justify-between text-xs">
             <span style={{ color: palette.sub }}>状态</span>
             <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: palette.ink }}>
@@ -574,7 +574,7 @@ export function InspectorPanel({
         ) : null}
 
         {data.planName || data.subscriptionEndAt || region || baseURL || models.length > 0 ? (
-          <div className="space-y-1.5 rounded-2xl border border-line p-3" style={{ background: palette.card }}>
+          <div className="surface-card space-y-1.5 rounded-2xl border border-line p-3" style={{ background: palette.card }}>
             {data.planName ? <InfoRow label="套餐">{data.planName}</InfoRow> : null}
             {data.subscriptionEndAt ? (
               <InfoRow label="到期">

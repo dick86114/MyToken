@@ -580,7 +580,7 @@ func TestSummaryEmptyDatabase(t *testing.T) {
 	if summary.KPIs.CacheHitRate == nil || *summary.KPIs.CacheHitRate != 1 {
 		t.Fatalf("cacheHitRate = %v, want 1 after the first read", summary.KPIs.CacheHitRate)
 	}
-	if summary.Settings != (SummarySettings{Theme: "default", Appearance: "system", Density: "full"}) {
+	if summary.Settings != (SummarySettings{Theme: "default", Appearance: "system", Density: "full", BackgroundMaterial: "solid"}) {
 		t.Fatalf("settings = %+v", summary.Settings)
 	}
 }

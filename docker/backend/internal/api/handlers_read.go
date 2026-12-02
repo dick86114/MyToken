@@ -339,9 +339,10 @@ func (s *Server) uiSetting(ctx context.Context, key string, allowed []string, fa
 // locked defaults when a value is absent or no longer valid.
 func (s *Server) currentSettings(ctx context.Context) SummarySettings {
 	return SummarySettings{
-		Theme:      s.uiSetting(ctx, transfer.SettingUITheme, transfer.ValidThemes, "default"),
-		Appearance: s.uiSetting(ctx, transfer.SettingUIAppearance, transfer.ValidAppearances, "system"),
-		Density:    s.uiSetting(ctx, transfer.SettingUIDensity, transfer.ValidDensities, "full"),
+		Theme:              s.uiSetting(ctx, transfer.SettingUITheme, transfer.ValidThemes, "default"),
+		Appearance:         s.uiSetting(ctx, transfer.SettingUIAppearance, transfer.ValidAppearances, "system"),
+		Density:            s.uiSetting(ctx, transfer.SettingUIDensity, transfer.ValidDensities, "full"),
+		BackgroundMaterial: s.uiSetting(ctx, transfer.SettingUIBackgroundMaterial, transfer.ValidBackgroundMaterials, "solid"),
 	}
 }
 

@@ -22,7 +22,7 @@ func TestSettingsReadWriteValidationAndPersistence(t *testing.T) {
 	}
 
 	defaults := decodeResponse[SummarySettings](t, env.do(http.MethodGet, "/api/v1/settings", nil, cookie))
-	if defaults != (SummarySettings{Theme: "default", Appearance: "system", Density: "full"}) {
+	if defaults != (SummarySettings{Theme: "default", Appearance: "system", Density: "full", BackgroundMaterial: "solid"}) {
 		t.Fatalf("default settings = %+v", defaults)
 	}
 
@@ -30,6 +30,9 @@ func TestSettingsReadWriteValidationAndPersistence(t *testing.T) {
 		`{"theme":"neon"}`,
 		`{"appearance":"sepia"}`,
 		`{"density":"wide"}`,
+		`{"backgroundMaterial":"wood"}`,
+		`{"backgroundMaterial":"glass"}`,
+		`{"backgroundMaterial":""}`,
 		`{"theme":""}`,
 	} {
 		recorder := env.do(http.MethodPut, "/api/v1/settings", []byte(body), cookie)
@@ -47,24 +50,48 @@ func TestSettingsReadWriteValidationAndPersistence(t *testing.T) {
 
 	partial := decodeResponse[SummarySettings](t, env.do(http.MethodPut, "/api/v1/settings",
 		[]byte(`{"theme":"sand"}`), cookie))
-	if partial != (SummarySettings{Theme: "sand", Appearance: "system", Density: "full"}) {
+	if partial != (SummarySettings{Theme: "sand", Appearance: "system", Density: "full", BackgroundMaterial: "solid"}) {
 		t.Fatalf("partial update = %+v", partial)
 	}
 
+	for _, material := range transfer.ValidBackgroundMaterials {
+		updated := decodeResponse[SummarySettings](t, env.do(http.MethodPut, "/api/v1/settings",
+			[]byte(`{"backgroundMaterial":"`+material+`"}`), cookie))
+		if updated.BackgroundMaterial != material {
+			t.Fatalf("material update %q = %+v", material, updated)
+		}
+	}
+
 	full := decodeResponse[SummarySettings](t, env.do(http.MethodPut, "/api/v1/settings",
-		[]byte(`{"appearance":"dark","density":"compact"}`), cookie))
-	if full != (SummarySettings{Theme: "sand", Appearance: "dark", Density: "compact"}) {
+		[]byte(`{"appearance":"dark","density":"compact","backgroundMaterial":"liquidGlass"}`), cookie))
+	if full != (SummarySettings{Theme: "sand", Appearance: "dark", Density: "compact", BackgroundMaterial: "liquidGlass"}) {
 		t.Fatalf("full update = %+v", full)
 	}
 
-	var theme string
+	var theme, material string
 	if exists, err := env.store.GetJSON(ctx, transfer.SettingUITheme, &theme); err != nil || !exists || theme != "sand" {
 		t.Fatalf("stored theme = %q exists=%v err=%v", theme, exists, err)
+	}
+	if exists, err := env.store.GetJSON(ctx, transfer.SettingUIBackgroundMaterial, &material); err != nil || !exists || material != "liquidGlass" {
+		t.Fatalf("stored backgroundMaterial = %q exists=%v err=%v", material, exists, err)
 	}
 
 	summary := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, cookie))
 	if summary.Settings != full {
 		t.Fatalf("summary settings = %+v, want %+v", summary.Settings, full)
+	}
+
+	// Corrupt or legacy DB values fall back safely to "solid".
+	if err := env.store.SetJSON(ctx, transfer.SettingUIBackgroundMaterial, "legacyPaper"); err != nil {
+		t.Fatalf("seed legacy material: %v", err)
+	}
+	fallbackSettings := decodeResponse[SummarySettings](t, env.do(http.MethodGet, "/api/v1/settings", nil, cookie))
+	if fallbackSettings.BackgroundMaterial != "solid" {
+		t.Fatalf("fallback settings backgroundMaterial = %q, want solid", fallbackSettings.BackgroundMaterial)
+	}
+	fallbackSummary := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, cookie))
+	if fallbackSummary.Settings.BackgroundMaterial != "solid" {
+		t.Fatalf("fallback summary backgroundMaterial = %q, want solid", fallbackSummary.Settings.BackgroundMaterial)
 	}
 }
 

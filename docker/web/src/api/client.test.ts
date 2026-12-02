@@ -232,4 +232,21 @@ describe('credential API client', () => {
     expect(exported.filename).toBe('mytoken-diagnostics-test.json')
     expect(await exported.blob.text()).toBe('{"version":"1.0"}')
   })
+
+  it('calls permanent token delete and clear-revoked endpoints', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ deleted: 2 }, 200))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.deleteRevokedToken('tok-rev-1')
+    const cleared = await api.clearRevokedTokens()
+    expect(cleared).toEqual({ deleted: 2 })
+
+    expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method ?? 'GET'])).toEqual([
+      ['/api/v1/tokens/tok-rev-1?permanent=true', 'DELETE'],
+      ['/api/v1/tokens/revoked', 'DELETE'],
+    ])
+  })
 })

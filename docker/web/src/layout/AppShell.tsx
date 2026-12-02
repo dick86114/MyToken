@@ -59,11 +59,10 @@ export function AppShell({ route }: { route: Route }) {
   return (
     <div
       data-viewport-profile={profile}
-      className={`app-shell flex h-[100dvh] min-h-0 flex-col overflow-hidden ${
+      className={`app-shell app-canvas flex h-[100dvh] min-h-0 flex-col overflow-hidden ${
         scrolled ? 'is-scrolled' : ''
       }`}
       style={{
-        background: palette.bg,
         color: palette.ink,
       }}
     >

@@ -36,6 +36,8 @@ export type IconName =
   | 'clock'
   | 'warning'
   | 'grip'
+  | 'plug'
+  | 'loader'
 
 function renderPath(name: IconName, active = false): ReactNode {
   const activeFill = active ? 'currentColor' : 'none'
@@ -339,6 +341,22 @@ function renderPath(name: IconName, active = false): ReactNode {
           <circle cx="7.4" cy="14.5" r="1.25" />
           <circle cx="12.6" cy="14.5" r="1.25" />
         </g>
+      )
+    case 'plug':
+      return (
+        <>
+          <path d="M8.5 5.5 14.5 11.5" />
+          <path d="M10.3 7.3 13.1 4.5M12.7 9.7 15.5 6.9" />
+          <path d="M9.3 6.3 7.3 8.3a3.11 3.11 0 0 0 4.4 4.4l2-2" />
+          <path d="M7.3 12.7 4.5 15.5" />
+        </>
+      )
+    case 'loader':
+      return (
+        <>
+          <circle cx="10" cy="10" r="6.2" strokeOpacity={0.22} />
+          <path d="M16.2 10a6.2 6.2 0 0 0-6.2-6.2" />
+        </>
       )
   }
 }

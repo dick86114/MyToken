@@ -103,7 +103,7 @@ export function Sidebar({
     <aside
       aria-label="桌面侧边栏"
       data-collapsed={collapsed ? 'true' : 'false'}
-      className={`relative z-20 flex shrink-0 flex-col justify-between gap-3 border-r border-line transition-[width,padding] duration-300 ${
+      className={`surface-sidebar relative z-20 flex shrink-0 flex-col justify-between gap-3 border-r border-line transition-[width,padding] duration-300 ${
         collapsed ? 'w-[64px] px-2 py-3.5' : 'w-[228px] px-2.5 py-3.5'
       }`}
       style={{ background: palette.sidebar }}
@@ -211,7 +211,7 @@ export function Sidebar({
 
       {collapsed ? (
         <div
-          className="flex flex-col items-center gap-1.5 rounded-xl border border-line py-2 text-xs"
+          className="surface-tile flex flex-col items-center gap-1.5 rounded-xl border border-line py-2 text-xs"
           style={{ background: palette.tile, color: palette.ink }}
           title={`${streamLabel(mock, streamStatus)} · 24h 同步 ${syncRateLabel} · 下次同步 ${formatClock(nextRefreshSeconds)}`}
         >
@@ -222,7 +222,7 @@ export function Sidebar({
         </div>
       ) : (
         <div
-          className="space-y-1.5 rounded-xl border border-line px-3 py-2.5 text-xs"
+          className="surface-tile space-y-1.5 rounded-xl border border-line px-3 py-2.5 text-xs"
           style={{ background: palette.tile, color: palette.ink }}
         >
           <div className="flex items-center justify-between gap-2 font-semibold">

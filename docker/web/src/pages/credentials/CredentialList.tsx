@@ -13,7 +13,7 @@ import { useTheme } from '../../theme/ThemeProvider'
 import { healthColor, healthLabel } from '../../utils/health'
 import { formatRelativeTime, type Timestamp } from '../../utils/time'
 import { ActionButton } from '../alerts/FormBits'
-import { moveCredentialToIndex, type MoveDirection } from './credentialOrder'
+import { moveCredentialToIndex } from './credentialOrder'
 
 const DRAG_THRESHOLD_PX = 6
 const ROW_GAP_PX = 10
@@ -41,8 +41,7 @@ interface Props {
   onDelete: (id: string) => void
   onToggle: (credential: Credential) => void
   onTest: (id: string) => void
-  onMove: (id: string, direction: MoveDirection) => void
-  onReorder?: (orderedIds: string[]) => void
+  onReorder: (orderedIds: string[]) => void
 }
 
 interface RowSnapshot {
@@ -128,29 +127,53 @@ function EnabledSwitch({
   )
 }
 
-function RowIconButton({
+function CredentialIconAction({
   icon,
   label,
+  action,
+  tone = 'neutral',
+  active = false,
+  spinning = false,
+  busy = false,
   disabled,
   onClick,
 }: {
   icon: IconName
   label: string
+  action: 'test' | 'edit' | 'delete'
+  tone?: 'neutral' | 'danger'
+  active?: boolean
+  spinning?: boolean
+  busy?: boolean
   disabled: boolean
   onClick: () => void
 }) {
   const { palette } = useTheme()
+  const cls =
+    tone === 'danger' ? 'cred-icon-btn cred-icon-btn-danger' : 'cred-icon-btn'
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
+      data-action={action}
+      aria-busy={busy || undefined}
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line disabled:opacity-40"
-      style={{ background: palette.card, color: palette.ink }}
+      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors duration-150 disabled:opacity-45 ${
+        active ? '' : cls
+      }`}
+      style={
+        active
+          ? {
+              background: palette.accentSoft,
+              borderColor: palette.accent,
+              color: palette.accent,
+            }
+          : undefined
+      }
     >
-      <Icon name={icon} size={14} />
+      <Icon name={icon} size={16} className={spinning ? 'animate-spin' : undefined} />
     </button>
   )
 }
@@ -245,7 +268,7 @@ function CredentialRow({
   onDelete,
   onToggle,
   onTest,
-  onMove,
+  onKeyboardMove,
 }: {
   credential: Credential
   index: number
@@ -265,10 +288,11 @@ function CredentialRow({
   onDelete: () => void
   onToggle: () => void
   onTest: () => void
-  onMove: (direction: MoveDirection) => void
+  onKeyboardMove: (targetIndex: number) => void
 }) {
   const { palette, mode } = useTheme()
   const [confirming, setConfirming] = useState(false)
+  const isTesting = testResult?.state === 'testing'
   const health = account?.healthStatus ?? (credential.enabled ? 'normal' : 'disabled')
   const statusColor = healthColor(health, mode)
   const primaryMetric = account?.metrics.find(
@@ -323,10 +347,10 @@ function CredentialRow({
               if (busy) return
               if (event.key === 'ArrowUp' && index > 0) {
                 event.preventDefault()
-                onMove('up')
+                onKeyboardMove(index - 1)
               } else if (event.key === 'ArrowDown' && index < total - 1) {
                 event.preventDefault()
-                onMove('down')
+                onKeyboardMove(index + 1)
               }
             }}
             className="inline-flex h-8 w-6 shrink-0 touch-none cursor-grab items-center justify-center rounded-lg transition-colors hover:bg-tile active:cursor-grabbing disabled:cursor-default disabled:opacity-35"
@@ -398,7 +422,7 @@ function CredentialRow({
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 pl-8 md:justify-end md:pl-0">
+        <div className="flex flex-wrap items-center gap-2 pl-8 md:justify-end md:pl-0">
           <EnabledSwitch credential={credential} disabled={busy} onToggle={onToggle} />
           {confirming ? (
             <>
@@ -419,30 +443,31 @@ function CredentialRow({
             </>
           ) : (
             <>
-              <RowIconButton
-                icon="up"
-                label={`上移 ${credential.name}`}
-                disabled={busy || index === 0}
-                onClick={() => onMove('up')}
-              />
-              <RowIconButton
-                icon="down"
-                label={`下移 ${credential.name}`}
-                disabled={busy || index === total - 1}
-                onClick={() => onMove('down')}
-              />
-              <ActionButton
+              <CredentialIconAction
+                icon={isTesting ? 'loader' : 'plug'}
+                label="测试连接"
+                action="test"
+                active={isTesting}
+                spinning={isTesting}
+                busy={isTesting}
+                disabled={busy || isTesting}
                 onClick={onTest}
-                disabled={busy || testResult?.state === 'testing'}
-              >
-                测连
-              </ActionButton>
-              <ActionButton onClick={onEdit} disabled={busy}>
-                编辑
-              </ActionButton>
-              <ActionButton tone="danger" onClick={() => setConfirming(true)} disabled={busy}>
-                删除
-              </ActionButton>
+              />
+              <CredentialIconAction
+                icon="edit"
+                label="编辑凭证"
+                action="edit"
+                disabled={busy}
+                onClick={onEdit}
+              />
+              <CredentialIconAction
+                icon="trash"
+                label="删除凭证"
+                action="delete"
+                tone="danger"
+                disabled={busy}
+                onClick={() => setConfirming(true)}
+              />
             </>
           )}
         </div>
@@ -475,7 +500,6 @@ export function CredentialList({
   onDelete,
   onToggle,
   onTest,
-  onMove,
   onReorder,
 }: Props) {
   const { palette } = useTheme()
@@ -487,8 +511,6 @@ export function CredentialList({
   credentialsRef.current = credentials
   const onReorderRef = useRef(onReorder)
   onReorderRef.current = onReorder
-  const onMoveRef = useRef(onMove)
-  onMoveRef.current = onMove
 
   useEffect(() => {
     const handlePointerMove = (event: globalThis.PointerEvent | MouseEvent) => {
@@ -528,14 +550,7 @@ export function CredentialList({
       const current = credentialsRef.current
       const reordered = moveCredentialToIndex(current, state.fromIndex, state.targetIndex)
       if (!reordered) return
-      if (onReorderRef.current) {
-        onReorderRef.current(reordered.map((item) => item.id))
-      } else if (Math.abs(state.targetIndex - state.fromIndex) === 1) {
-        const movedId = current[state.fromIndex]?.id
-        if (movedId) {
-          onMoveRef.current(movedId, state.targetIndex < state.fromIndex ? 'up' : 'down')
-        }
-      }
+      onReorderRef.current(reordered.map((item) => item.id))
     }
 
     const onMoveEvent = (event: Event) => handlePointerMove(event as globalThis.PointerEvent)
@@ -684,7 +699,10 @@ export function CredentialList({
               onDelete={() => onDelete(credential.id)}
               onToggle={() => onToggle(credential)}
               onTest={() => onTest(credential.id)}
-              onMove={(direction) => onMove(credential.id, direction)}
+              onKeyboardMove={(targetIndex) => {
+                const reordered = moveCredentialToIndex(credentials, index, targetIndex)
+                if (reordered) onReorder(reordered.map((item) => item.id))
+              }}
             />
           )
         })}

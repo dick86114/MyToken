@@ -78,9 +78,10 @@ type SummaryKPIs struct {
 
 // SummarySettings carries the web UI preferences mapped from a macOS backup.
 type SummarySettings struct {
-	Theme      string `json:"theme"`
-	Appearance string `json:"appearance"`
-	Density    string `json:"density"`
+	Theme              string `json:"theme"`
+	Appearance         string `json:"appearance"`
+	Density            string `json:"density"`
+	BackgroundMaterial string `json:"backgroundMaterial"`
 }
 
 // SummaryResponse is the locked GET /api/v1/summary contract.

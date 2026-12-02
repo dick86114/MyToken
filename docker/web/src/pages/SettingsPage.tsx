@@ -5,6 +5,7 @@ import type { EmbedPolicy } from '../api/types'
 import { Icon } from '../components/Icons'
 import { Segmented } from '../components/Segmented'
 import { navigateTo } from '../hooks/useHashRoute'
+import { MATERIAL_DEFINITIONS, materialThumbnailStyle } from '../theme/materials'
 import { THEMES, THEME_IDS } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
@@ -55,7 +56,16 @@ function triggerDownload(blob: Blob, filename: string): void {
 }
 
 export function SettingsPage() {
-  const { palette, mode, themeId, setThemeId, appearance, setAppearance } = useTheme()
+  const {
+    palette,
+    mode,
+    themeId,
+    setThemeId,
+    appearance,
+    setAppearance,
+    backgroundMaterial,
+    setBackgroundMaterial,
+  } = useTheme()
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const [error, setError] = useState<string | null>(null)
   const [policy, setPolicy] = useState<EmbedPolicy | null>(null)
@@ -65,7 +75,7 @@ export function SettingsPage() {
   useEffect(() => {
     setSaveState((current) => (current === 'saving' ? current : 'idle'))
     setError(null)
-  }, [themeId, appearance])
+  }, [themeId, appearance, backgroundMaterial])
 
   useEffect(() => {
     let cancelled = false
@@ -86,7 +96,7 @@ export function SettingsPage() {
     setSaveState('saving')
     setError(null)
     try {
-      await api.saveSettings({ theme: themeId, appearance })
+      await api.saveSettings({ theme: themeId, appearance, backgroundMaterial })
       setSaveState('saved')
     } catch (cause) {
       if (cause instanceof ApiError && [404, 405, 501].includes(cause.status)) {
@@ -138,7 +148,7 @@ export function SettingsPage() {
         {/* 1. 外观与主题 */}
         <Section
           title="外观与主题"
-          subtitle="中性 Soft White / Carbon Gray 画布与 7 套克制强调色"
+          subtitle="中性 Soft White / Carbon Gray 画布、7 套克制强调色与 5 款背景材质"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
             <span className="text-xs font-medium" style={{ color: palette.sub }}>
@@ -156,49 +166,142 @@ export function SettingsPage() {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            {THEME_IDS.map((id) => {
-              const theme = THEMES[id]
-              const swatch = theme[mode]
-              const active = id === themeId
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setThemeId(id)}
-                  className="flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors"
-                  style={{
-                    background: active ? swatch.accentSoft : swatch.tile,
-                    borderColor: active ? swatch.accent : swatch.border,
-                    boxShadow: active ? `0 0 0 1px ${swatch.accent}` : 'none',
-                  }}
-                >
-                  <span className="min-w-0">
+          <div className="space-y-2">
+            <div className="text-xs font-medium" style={{ color: palette.sub }}>
+              主题配色
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {THEME_IDS.map((id) => {
+                const theme = THEMES[id]
+                const swatch = theme[mode]
+                const active = id === themeId
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setThemeId(id)}
+                    className="flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors"
+                    style={{
+                      background: active ? swatch.accentSoft : swatch.tile,
+                      borderColor: active ? swatch.accent : swatch.border,
+                      boxShadow: active ? `0 0 0 1px ${swatch.accent}` : 'none',
+                    }}
+                  >
+                    <span className="min-w-0">
+                      <span
+                        className="block truncate text-xs font-semibold"
+                        style={{ color: swatch.ink }}
+                      >
+                        {theme.name}
+                      </span>
+                      <span className="mt-1.5 flex items-center gap-1.5">
+                        {[swatch.bg, swatch.card, swatch.accent].map((color, index) => (
+                          <span
+                            key={index}
+                            className="h-3 w-3 rounded-full border border-black/15"
+                            style={{ background: color }}
+                          />
+                        ))}
+                      </span>
+                    </span>
+                    {active ? (
+                      <span className="shrink-0" style={{ color: swatch.accent }}>
+                        <Icon name="check" size={14} />
+                      </span>
+                    ) : null}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2 border-t border-line pt-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-xs font-medium" style={{ color: palette.sub }}>
+                背景材质
+              </span>
+              <span className="text-xs" style={{ color: palette.muted }}>
+                覆盖全局画布；液态玻璃同时为卡片与侧栏叠加轻透磨砂与折光边
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-5">
+              {MATERIAL_DEFINITIONS.map((item) => {
+                const active = item.id === backgroundMaterial
+                const isLiquidGlass = item.id === 'liquidGlass'
+                const dark = mode === 'dark'
+                const miniCardFill = isLiquidGlass
+                  ? dark
+                    ? 'rgba(20, 24, 34, 0.44)'
+                    : 'rgba(255, 255, 255, 0.46)'
+                  : palette.card
+                const miniCardBorder = isLiquidGlass
+                  ? dark
+                    ? 'rgba(255, 255, 255, 0.34)'
+                    : 'rgba(255, 255, 255, 0.85)'
+                  : palette.border
+                const miniPillFill = isLiquidGlass
+                  ? dark
+                    ? 'rgba(255, 255, 255, 0.34)'
+                    : 'rgba(255, 255, 255, 0.72)'
+                  : palette.accentSoft
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-material-option={item.id}
+                    title={item.caption}
+                    onClick={() => setBackgroundMaterial(item.id)}
+                    className="flex flex-col items-center gap-1.5 rounded-xl border p-2 text-center transition-colors"
+                    style={{
+                      background: active ? palette.accentSoft : palette.tile,
+                      borderColor: active ? palette.accent : palette.border,
+                      boxShadow: active ? `0 0 0 1px ${palette.accent}` : 'none',
+                    }}
+                  >
                     <span
-                      className="block truncate text-xs font-semibold"
-                      style={{ color: swatch.ink }}
+                      aria-hidden="true"
+                      className="relative flex h-10 w-full flex-col justify-between overflow-hidden rounded-lg p-1.5"
+                      style={{
+                        ...materialThumbnailStyle(item.id, mode, palette.accent),
+                        border: `1px solid ${active ? palette.accent : palette.borderStrong}`,
+                      }}
                     >
-                      {theme.name}
-                    </span>
-                    <span className="mt-1.5 flex items-center gap-1.5">
-                      {[swatch.bg, swatch.card, swatch.accent].map((color, index) => (
+                      <span className="flex items-center justify-between gap-1">
+                        <span className="flex items-center gap-1">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ background: palette.accent }}
+                          />
+                          <span
+                            className="h-[3px] w-6 rounded-full opacity-60"
+                            style={{ background: palette.ink }}
+                          />
+                        </span>
                         <span
-                          key={index}
-                          className="h-3 w-3 rounded-full border border-black/15"
-                          style={{ background: color }}
+                          className="h-1 w-3 rounded-full"
+                          style={{ background: miniPillFill }}
                         />
-                      ))}
+                      </span>
+                      <span
+                        className="h-3.5 w-full rounded-[4px]"
+                        style={{
+                          background: miniCardFill,
+                          border: `1px solid ${miniCardBorder}`,
+                        }}
+                      />
                     </span>
-                  </span>
-                  {active ? (
-                    <span className="shrink-0" style={{ color: swatch.accent }}>
-                      <Icon name="check" size={14} />
+                    <span
+                      className={`truncate text-xs ${active ? 'font-semibold' : 'font-medium'}`}
+                      style={{ color: active ? palette.ink : palette.sub }}
+                    >
+                      {item.name}
                     </span>
-                  ) : null}
-                </button>
-              )
-            })}
+                  </button>
+                )
+              })}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-1">

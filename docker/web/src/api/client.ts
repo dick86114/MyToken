@@ -75,6 +75,8 @@ import {
   mockEmbedSummary,
   mockRevokeShare,
   mockRevokeToken,
+  mockDeleteRevokedToken,
+  mockClearRevokedTokens,
   mockShares,
   mockShareSummary,
   mockTransferPullConfirm,
@@ -550,6 +552,21 @@ export const api = {
     await requestJson<unknown>(`/api/v1/tokens/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     })
+  },
+
+  async deleteRevokedToken(id: string): Promise<void> {
+    if (MOCK_MODE) return mockDeleteRevokedToken(id)
+    await requestJson<unknown>(`/api/v1/tokens/${encodeURIComponent(id)}?permanent=true`, {
+      method: 'DELETE',
+    })
+  },
+
+  async clearRevokedTokens(): Promise<{ deleted: number }> {
+    if (MOCK_MODE) return mockClearRevokedTokens()
+    const raw = await requestJson<{ deleted?: number }>('/api/v1/tokens/revoked', {
+      method: 'DELETE',
+    })
+    return { deleted: typeof raw.deleted === 'number' ? raw.deleted : 0 }
   },
 
   /**

@@ -119,6 +119,53 @@ func (s *Store) RevokeAPIToken(ctx context.Context, id string) (bool, error) {
 	return affected > 0, nil
 }
 
+// ErrAPITokenActive is returned when permanently deleting an active (non-revoked) API token.
+var ErrAPITokenActive = errors.New("api token is active and must be revoked before deletion")
+
+// DeleteRevokedAPIToken permanently deletes an already-revoked API token. It
+// returns (false, nil) when the token does not exist, and ErrAPITokenActive
+// when the token is still active.
+func (s *Store) DeleteRevokedAPIToken(ctx context.Context, id string) (bool, error) {
+	var deleted bool
+	err := s.WithTx(ctx, func(tx *Tx) error {
+		result, err := tx.ExecContext(ctx, `DELETE FROM api_tokens WHERE id = ? AND is_revoked = 1`, id)
+		if err != nil {
+			return fmt.Errorf("delete revoked api token: %w", err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("count deleted api tokens: %w", err)
+		}
+		if affected > 0 {
+			deleted = true
+			return nil
+		}
+		var exists int
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM api_tokens WHERE id = ?`, id).Scan(&exists); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return fmt.Errorf("check api token state: %w", err)
+		}
+		return ErrAPITokenActive
+	})
+	return deleted, err
+}
+
+// DeleteAllRevokedAPITokens permanently deletes every revoked API token and
+// returns the number of removed rows.
+func (s *Store) DeleteAllRevokedAPITokens(ctx context.Context) (int64, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE is_revoked = 1`)
+	if err != nil {
+		return 0, fmt.Errorf("delete all revoked api tokens: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count deleted revoked api tokens: %w", err)
+	}
+	return affected, nil
+}
+
 func scanAPIToken(row rowScanner) (*APIToken, error) {
 	var token APIToken
 	var scopesJSON, allowedJSON string
