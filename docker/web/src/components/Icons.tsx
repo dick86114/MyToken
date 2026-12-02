@@ -26,6 +26,8 @@ export type IconName =
   | 'trash'
   | 'sidebar'
   | 'inspector'
+  | 'panelRightClose'
+  | 'panelRightOpen'
   | 'shield'
   | 'plus'
   | 'copy'
@@ -263,6 +265,22 @@ function renderPath(name: IconName, active = false): ReactNode {
         <>
           <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.2" />
           <path d="M12.6 3.8v12.4" />
+        </>
+      )
+    case 'panelRightClose':
+      return (
+        <>
+          <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.2" />
+          <path d="M12.4 3.8v12.4" />
+          <path d="m7.2 7.8 2.2 2.2-2.2 2.2" />
+        </>
+      )
+    case 'panelRightOpen':
+      return (
+        <>
+          <rect x="2.8" y="3.8" width="14.4" height="12.4" rx="2.2" />
+          <path d="M12.4 3.8v12.4" />
+          <path d="m9.4 7.8-2.2 2.2 2.2 2.2" />
         </>
       )
     case 'shield':

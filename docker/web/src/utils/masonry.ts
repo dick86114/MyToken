@@ -17,7 +17,7 @@ export function estimateAccountCardHeight(account: AccountSummary, density: Card
     (m) => m.percent === null || m.percent === undefined,
   ).length
 
-  let height = compact ? 88 : 114
+  let height = compact ? 104 : 114
   if (disabled && account.metrics.length === 0 && !account.balance) {
     return height + 46
   }

@@ -181,6 +181,8 @@ export function DashboardPage() {
     if (!isWide16x9) setDrawerOpen(true)
   }
 
+  const showRightRail = (isWide16x9 && !inspectorOpen) || profile === '4:3' || profile === '1:1'
+
   return (
     <div className="flex h-full min-h-0">
       <div className="center-pane min-w-0 flex-1 overflow-y-auto">
@@ -189,16 +191,10 @@ export function DashboardPage() {
           providerIds={providerIds}
           providerFilter={providerFilter}
           onProviderFilter={setProviderFilter}
-          showInspectorToggle
-          inspectorOpen={isWide16x9 ? inspectorOpen : drawerOpen}
-          onToggleInspector={() => {
-            if (isWide16x9) toggleInspector()
-            else setDrawerOpen((open) => !open)
-          }}
           profile={profile}
         />
 
-        <div className={`center-inner space-y-4 ${profile === '9:16' ? 'px-3.5 pb-5 pt-3' : 'px-5 pb-7 pt-4'}`}>
+        <div className={`center-inner space-y-4 ${profile === '9:16' ? 'px-3.5 pb-5 pt-3' : 'px-6 pb-7 pt-4'}`}>
           <div className="grid grid-cols-2 gap-2.5 min-[760px]:grid-cols-4 min-[760px]:gap-3">
             <KpiTile
               label="监控凭证"
@@ -327,8 +323,40 @@ export function DashboardPage() {
       {isWide16x9 && inspectorOpen ? (
         <InspectorPanel
           account={selectedAccount}
+          onCollapse={toggleInspector}
           className="w-[356px] shrink-0 border-l"
         />
+      ) : null}
+
+      {showRightRail ? (
+        <aside
+          aria-label="详情侧边栏入口"
+          data-inspector-rail="collapsed"
+          className="flex w-[44px] shrink-0 flex-col items-center border-l border-line px-1.5 py-3.5"
+          style={{ background: palette.sidebar }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (isWide16x9) toggleInspector()
+              else setDrawerOpen(true)
+            }}
+            data-testid="inspector-expand-toggle"
+            aria-label="展开详情侧边栏"
+            aria-expanded={isWide16x9 ? false : drawerOpen}
+            title={selectedAccount ? `展开详情：${selectedAccount.name}` : '展开详情侧边栏'}
+            className="inline-flex w-8 flex-col items-center justify-center gap-1.5 rounded-xl border border-line bg-card py-2.5 text-xs font-medium transition-colors hover:border-[var(--mt-border-strong)] hover:bg-tile"
+            style={{ color: palette.ink }}
+          >
+            <Icon name="panelRightOpen" size={16} />
+            <span
+              className="text-xs font-medium leading-none tracking-[0.12em]"
+              style={{ writingMode: 'vertical-rl', color: palette.sub }}
+            >
+              展开详情
+            </span>
+          </button>
+        </aside>
       ) : null}
 
       {profile === '9:16' ? (
@@ -352,7 +380,7 @@ export function DashboardPage() {
         >
           <InspectorPanel
             account={selectedAccount}
-            onClose={() => setDrawerOpen(false)}
+            onCollapse={() => setDrawerOpen(false)}
             translucent
             className="min-h-0 flex-1"
           />

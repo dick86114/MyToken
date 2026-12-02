@@ -317,6 +317,7 @@ option {
   display: flex;
   flex-direction: column;
   gap: 0.625rem;
+  width: 100%;
   min-width: 0;
 }
 
@@ -366,7 +367,12 @@ option {
   display: grid;
   grid-template-columns: 224px minmax(0, 1fr);
   align-items: center;
-  gap: 1rem;
+  column-gap: 1rem;
+  row-gap: 0.625rem;
+}
+
+[data-viewport-profile='3:4'] .account-card .card-footer {
+  grid-column: 1 / -1;
 }
 
 [data-viewport-profile='3:4'] .account-card .metric-grid,

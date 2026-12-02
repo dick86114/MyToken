@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AccountSummary } from '../api/types'
 import { THEMES } from '../theme/palettes'
 import { ThemeProvider } from '../theme/ThemeProvider'
@@ -139,5 +139,102 @@ describe('AccountCard density, semantic formatters and disabled isolation', () =
     )
     expect(disabledMarkup).toContain('已停用')
     expect(disabledMarkup).toContain('暂停同步且不计入告警')
+  })
+})
+
+describe('AccountCard refresh timestamp and interval suppression', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('renders same-day HH:mm, cross-day MM/DD HH:mm, and 未同步 at bottom-right without bare Xm intervals', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 2, 10, 30, 0))
+
+    const sameDayTs = new Date(2026, 11, 2, 10, 12, 45).toISOString()
+    const crossDayTs = new Date(2026, 11, 1, 23, 40, 5).toISOString()
+
+    const sameDayFull = renderWithTheme(
+      <AccountCard
+        account={{
+          ...makeGlmAccount(),
+          fetchedAt: sameDayTs,
+          refreshIntervalSec: 86400,
+          statusText: '调用 1,248',
+        }}
+        palette={palette}
+        mode="light"
+        density="full"
+        onSelect={vi.fn()}
+      />,
+    )
+    expect(sameDayFull).toContain('data-testid="account-sync-time"')
+    expect(sameDayFull).toContain('10:12')
+    expect(sameDayFull).toContain('title="2026-12-02 10:12:45"')
+    expect(sameDayFull).toContain('tabular-nums')
+    expect(sameDayFull).not.toContain('1440m')
+
+    const sameDayCompact = renderWithTheme(
+      <AccountCard
+        account={{
+          ...makeGlmAccount(),
+          fetchedAt: sameDayTs,
+          refreshIntervalSec: 900,
+        }}
+        palette={palette}
+        mode="light"
+        density="compact"
+        onSelect={vi.fn()}
+      />,
+    )
+    expect(sameDayCompact).toContain('data-testid="account-sync-time"')
+    expect(sameDayCompact).toContain('10:12')
+    expect(sameDayCompact).not.toContain('15m')
+
+    const crossDayMarkup = renderWithTheme(
+      <AccountCard
+        account={{
+          id: 'cred-ds',
+          name: 'DeepSeek 主号',
+          providerId: 'deepseek',
+          kind: 'balance',
+          healthStatus: 'normal',
+          enabled: true,
+          fetchedAt: crossDayTs,
+          refreshIntervalSec: 86400,
+          balance: { amount: 36.8, currency: 'CNY' },
+          metrics: [],
+        }}
+        palette={palette}
+        mode="light"
+        density="full"
+        onSelect={vi.fn()}
+      />,
+    )
+    expect(crossDayMarkup).toContain('12/01 23:40')
+    expect(crossDayMarkup).toContain('title="2026-12-01 23:40:05"')
+    expect(crossDayMarkup).not.toContain('1440m')
+
+    const unsyncedMarkup = renderWithTheme(
+      <AccountCard
+        account={{
+          id: 'cred-unsynced',
+          name: '未同步账号',
+          providerId: 'openrouter',
+          kind: 'progress',
+          healthStatus: 'normal',
+          enabled: true,
+          fetchedAt: 0,
+          refreshIntervalSec: 900,
+          metrics: [],
+        }}
+        palette={palette}
+        mode="light"
+        density="full"
+        onSelect={vi.fn()}
+      />,
+    )
+    expect(unsyncedMarkup).toContain('未同步')
+    expect(unsyncedMarkup).not.toContain('15m')
   })
 })

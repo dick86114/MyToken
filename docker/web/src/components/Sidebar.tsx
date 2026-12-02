@@ -93,15 +93,32 @@ export function Sidebar({
     <aside
       aria-label="桌面侧边栏"
       data-collapsed={collapsed ? 'true' : 'false'}
-      className={`flex shrink-0 flex-col justify-between gap-3 border-r border-line transition-[width,padding] duration-300 ${
+      className={`relative z-20 flex shrink-0 flex-col justify-between gap-3 border-r border-line transition-[width,padding] duration-300 ${
         collapsed ? 'w-[64px] px-2 py-3.5' : 'w-[228px] px-2.5 py-3.5'
       }`}
       style={{ background: palette.sidebar }}
     >
+      {onToggleCollapse ? (
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          data-testid="sidebar-collapse-toggle"
+          aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+          title={collapsed ? '展开侧边栏' : '收起侧边栏'}
+          aria-expanded={!collapsed}
+          className={`absolute -right-3 z-30 inline-flex h-6 w-6 items-center justify-center rounded-full border border-line bg-card transition-colors hover:border-[var(--mt-border-strong)] hover:bg-tile ${
+            collapsed ? 'top-[16px]' : 'top-[18px]'
+          }`}
+          style={{ color: palette.sub }}
+        >
+          <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} size={14} />
+        </button>
+      ) : null}
+
       <div className="flex min-h-0 flex-1 flex-col gap-3">
         <div
           className={`flex items-center ${
-            collapsed ? 'flex-col gap-2 px-0 pb-1' : 'justify-between gap-2 px-1.5 pb-1'
+            collapsed ? 'justify-center px-0 pb-1' : 'gap-2.5 px-1.5 pb-1'
           }`}
         >
           {collapsed ? (
@@ -123,18 +140,6 @@ export function Sidebar({
               </div>
             </div>
           )}
-          {onToggleCollapse ? (
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
-              title={collapsed ? '展开侧栏' : '收起侧栏'}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-tile"
-              style={{ color: palette.sub }}
-            >
-              <Icon name="sidebar" size={16} />
-            </button>
-          ) : null}
         </div>
 
         <nav className="min-h-0 flex-1 space-y-3.5 overflow-y-auto pr-0.5" aria-label="主导航">

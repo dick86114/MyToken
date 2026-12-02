@@ -5,16 +5,12 @@ import { useTheme } from '../theme/ThemeProvider'
 import { Icon } from './Icons'
 import { ProviderBadge } from './ProviderBadge'
 import { Segmented } from './Segmented'
-import { ThemeControls } from './ThemeControls'
 
 export interface TopBarProps {
   title: string
   providerIds: string[]
   providerFilter: string
   onProviderFilter: (providerId: string) => void
-  showInspectorToggle?: boolean
-  inspectorOpen?: boolean
-  onToggleInspector?: () => void
   profile?: ViewportProfile
 }
 
@@ -23,9 +19,6 @@ export function TopBar({
   providerIds,
   providerFilter,
   onProviderFilter,
-  showInspectorToggle = false,
-  inspectorOpen = true,
-  onToggleInspector,
   profile = '16:9',
 }: TopBarProps) {
   const { palette, density, setDensity } = useTheme()
@@ -82,24 +75,13 @@ export function TopBar({
   }
 
   return (
-    <header className="sticky-topbar border-b border-line px-5 py-3.5">
+    <header className="sticky-topbar border-b border-line px-6 py-3.5">
       <div className="center-inner space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <h1 className="type-title" style={{ color: palette.ink }}>
             {title}
           </h1>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {showInspectorToggle && onToggleInspector ? (
-              <button
-                type="button"
-                onClick={onToggleInspector}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-line bg-card px-2.5 text-xs font-medium transition-colors hover:bg-tile"
-                style={{ color: palette.ink }}
-              >
-                <Icon name="inspector" size={15} />
-                <span>{inspectorOpen ? '收起' : '详情'}</span>
-              </button>
-            ) : null}
             <Segmented
               ariaLabel="卡片密度"
               value={density}
@@ -109,7 +91,6 @@ export function TopBar({
                 { value: 'compact', label: '简洁' },
               ]}
             />
-            <ThemeControls />
             <button
               type="button"
               onClick={() => void refresh()}

@@ -314,6 +314,7 @@ function RecentEventsCard({
 
 export interface InspectorPanelProps {
   account: AccountSummary | null
+  onCollapse?: () => void
   onClose?: () => void
   className?: string
   translucent?: boolean
@@ -321,6 +322,7 @@ export interface InspectorPanelProps {
 
 export function InspectorPanel({
   account,
+  onCollapse,
   onClose,
   className = '',
   translucent = false,
@@ -377,12 +379,32 @@ export function InspectorPanel({
     }
   }, [accountId])
 
+  const collapseBar = onCollapse ? (
+    <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
+      <button
+        type="button"
+        onClick={onCollapse}
+        data-testid="inspector-collapse-toggle"
+        aria-label="收起详情侧边栏"
+        title="收起详情侧边栏"
+        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 text-xs font-medium transition-colors hover:border-[var(--mt-border-strong)] hover:bg-tile"
+        style={{ color: palette.ink }}
+      >
+        <Icon name="panelRightClose" size={15} />
+        <span>收起详情</span>
+      </button>
+      <span className="type-eyebrow truncate">账户详情</span>
+    </div>
+  ) : null
+
   if (!account) {
     return (
       <aside
+        aria-label="账户详情检查器"
         className={`flex flex-col border-line ${className}`}
         style={{ background: translucent ? 'transparent' : palette.sidebar }}
       >
+        {collapseBar}
         <div className="flex flex-1 items-center justify-center p-4 text-xs" style={{ color: palette.sub }}>
           选择账户查看详情
         </div>
@@ -412,6 +434,7 @@ export function InspectorPanel({
       className={`flex min-h-0 flex-col border-line ${className}`}
       style={{ background: translucent ? 'transparent' : palette.sidebar }}
     >
+      {collapseBar}
       <div className="flex items-start justify-between gap-2.5 border-b border-line px-4 py-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <ProviderBadge providerId={data.providerId} />
@@ -424,7 +447,7 @@ export function InspectorPanel({
             </div>
           </div>
         </div>
-        {onClose ? (
+        {onClose && !onCollapse ? (
           <button
             type="button"
             onClick={onClose}

@@ -95,3 +95,35 @@ export function formatDate(value: Timestamp): string {
     day: '2-digit',
   }).format(new Date(millis))
 }
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/**
+ * Formats a sync/refresh timestamp into an unambiguous local clock string:
+ * - Same local calendar day: `HH:mm` (e.g. `10:12`)
+ * - Different day/year: `MM/DD HH:mm` (e.g. `12/01 23:40`)
+ * - Empty/invalid/epoch-zero: `未同步`
+ */
+export function formatSyncTime(value: Timestamp, now: Date | number = Date.now()): string {
+  const millis = toMillis(value)
+  if (millis === null) return '未同步'
+  const date = new Date(millis)
+  const ref = now instanceof Date ? now : new Date(now)
+  const sameDay =
+    date.getFullYear() === ref.getFullYear() &&
+    date.getMonth() === ref.getMonth() &&
+    date.getDate() === ref.getDate()
+  const clock = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+  if (sameDay) return clock
+  return `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())} ${clock}`
+}
+
+/** Full local timestamp for hover tooltips: `YYYY-MM-DD HH:mm:ss`, or `null` when unsynced. */
+export function formatFullDateTime(value: Timestamp): string | null {
+  const millis = toMillis(value)
+  if (millis === null) return null
+  const date = new Date(millis)
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
+}

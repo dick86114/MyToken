@@ -4,8 +4,9 @@ import type { CardDensity, ResolvedMode, ThemePalette } from '../theme/palettes'
 import { useCountdown } from '../hooks/useCountdown'
 import { formatMetricValue, formatMoney } from '../utils/format'
 import { healthColor, healthLabel } from '../utils/health'
-import { formatRelativeTime, formatResetDuration, type Timestamp } from '../utils/time'
+import { formatFullDateTime, formatResetDuration, formatSyncTime, type Timestamp } from '../utils/time'
 import { FocusRingGaugeView } from './FocusRingGauge'
+import { Icon } from './Icons'
 import { ProviderBadge } from './ProviderBadge'
 import { StatusDot } from './StatusDot'
 
@@ -170,11 +171,8 @@ export function AccountCard({
     (metric) => metric.percent === null || metric.percent === undefined,
   )
   const primaryMetric = percentMetrics[0] ?? account.metrics[0] ?? null
-  const refreshMinutes = account.refreshIntervalSec
-    ? account.refreshIntervalSec >= 60
-      ? `${Math.round(account.refreshIntervalSec / 60)}m`
-      : `${account.refreshIntervalSec}s`
-    : null
+  const syncTimeLabel = formatSyncTime(account.fetchedAt)
+  const fullSyncTime = formatFullDateTime(account.fetchedAt)
   const rawFooterText =
     account.statusText && !/^(active|ok|normal|enabled)$/i.test(account.statusText.trim())
       ? account.statusText
@@ -278,57 +276,63 @@ export function AccountCard({
     boxShadow: selected ? `0 0 0 1px ${palette.accent}` : 'none',
   }
 
+  const syncTimeNode = (
+    <span
+      data-testid="account-sync-time"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-xs tabular-nums"
+      style={{ color: palette.muted }}
+      title={fullSyncTime ?? '未同步'}
+      aria-label={fullSyncTime ? `最近同步 ${fullSyncTime}` : '未同步'}
+    >
+      <Icon name="clock" size={12} className="shrink-0 opacity-75" />
+      <span>{syncTimeLabel}</span>
+    </span>
+  )
+
   const content = (
-    <div className="card-inner-flow">
+    <div className="card-inner-flow w-full">
       <div className="card-left-col">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <ProviderBadge providerId={account.providerId} />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-semibold" style={{ color: palette.ink }}>
-                  {account.name}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ProviderBadge providerId={account.providerId} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-sm font-semibold" style={{ color: palette.ink }}>
+                {account.name}
+              </span>
+              <StatusDot color={statusColor} />
+              {disabled ? (
+                <span
+                  className="shrink-0 rounded-md border border-line px-1.5 py-0.5 text-xs font-medium"
+                  style={{ background: palette.tile, color: palette.sub }}
+                >
+                  已停用
                 </span>
-                <StatusDot color={statusColor} />
-                {disabled ? (
-                  <span
-                    className="shrink-0 rounded-md border border-line px-1.5 py-0.5 text-xs font-medium"
-                    style={{ background: palette.tile, color: palette.sub }}
-                  >
-                    已停用
-                  </span>
-                ) : null}
-              </div>
-              {subtitle ? (
-                <div className="truncate text-xs" style={{ color: palette.sub }}>
-                  {subtitle}
-                </div>
               ) : null}
             </div>
-          </div>
-          <span
-            className="shrink-0 font-mono text-xs tabular-nums"
-            style={{ color: palette.muted }}
-            title={account.fetchedAt ? String(account.fetchedAt) : undefined}
-          >
-            {formatRelativeTime(account.fetchedAt)}
-          </span>
-        </div>
-
-        {!compact && (footerText || refreshMinutes) ? (
-          <div
-            className="flex items-center justify-between gap-2 border-t pt-2 text-xs"
-            style={{ borderColor: palette.border, color: palette.sub }}
-          >
-            <span className="truncate">{footerText ?? ''}</span>
-            {refreshMinutes ? (
-              <span className="shrink-0 font-mono tabular-nums">{refreshMinutes}</span>
+            {subtitle ? (
+              <div className="truncate text-xs" style={{ color: palette.sub }}>
+                {subtitle}
+              </div>
             ) : null}
           </div>
-        ) : null}
+        </div>
       </div>
 
       <div className="card-metrics-col">{body}</div>
+
+      {compact ? (
+        <div className="card-footer flex items-center justify-end gap-2 pt-0.5 text-xs">
+          {syncTimeNode}
+        </div>
+      ) : (
+        <div
+          className="card-footer flex items-center justify-between gap-2 border-t pt-2 text-xs"
+          style={{ borderColor: palette.border, color: palette.sub }}
+        >
+          <span className="min-w-0 truncate">{footerText ?? ''}</span>
+          {syncTimeNode}
+        </div>
+      )}
     </div>
   )
 
