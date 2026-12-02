@@ -27,6 +27,30 @@ export function credentialKindLabel(kind: string): string {
   return CREDENTIAL_KIND_LABELS[kind] ?? kind
 }
 
+/**
+ * newAPI reads /api/user/self with a user access token + numeric user id.
+ * A model API key (sk-) only works on chat endpoints and would 401 here.
+ */
+export const NEWAPI_ACCESS_TOKEN_HINT =
+  '在 New API 个人设置 → 访问令牌 生成；模型 API Key（sk-）不能用于用量查询'
+
+export function secretLabel(providerId: string): string {
+  if (providerId === 'newAPI') return '用户访问令牌'
+  return providerId === 'volcengine' ? 'Secret Access Key' : 'Secret'
+}
+
+export function secretPlaceholder(providerId: string, credential: Credential | null): string {
+  if (credential) return `留空保持不变 · ${credential.maskedSecret || '已保存'}`
+  if (providerId === 'newAPI') return '粘贴 New API 用户访问令牌'
+  if (providerId === 'routin') return 'plan-…'
+  if (providerId === 'volcengine') return 'Secret Access Key'
+  return 'sk-…'
+}
+
+export function secretHint(providerId: string): string | undefined {
+  return providerId === 'newAPI' ? NEWAPI_ACCESS_TOKEN_HINT : undefined
+}
+
 /** Mirrors transfer.defaultRefreshInterval: 15m for balance plans, 5m otherwise. */
 export function defaultRefreshSec(providerId: string): number {
   return providerId === 'deepseek' || providerId === 'xiaomi' || providerId === 'commandCode'
@@ -44,6 +68,7 @@ export interface MetadataFieldDef {
   type: 'text' | 'number' | 'select'
   required?: boolean
   placeholder?: string
+  hint?: string
   options?: Array<{ value: string; label: string }>
 }
 
@@ -109,7 +134,14 @@ export function metadataFieldsFor(providerId: string): MetadataFieldDef[] {
           required: true,
           placeholder: 'https://newapi.example.com',
         },
-        { key: 'userID', label: 'User ID', type: 'number', required: true, placeholder: '1' },
+        {
+          key: 'userID',
+          label: '数字用户 ID',
+          type: 'number',
+          required: true,
+          placeholder: '1',
+          hint: '个人资料页显示的数字 ID',
+        },
       ]
     default:
       return []

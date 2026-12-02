@@ -41,6 +41,82 @@ function credential(overrides: Partial<Credential> = {}): Credential {
   }
 }
 
+function renderForm(overrides: {
+  mode: 'create' | 'edit'
+  credential: Credential | null
+}) {
+  act(() => {
+    root.render(
+      <ThemeProvider>
+        <CredentialForm
+          open
+          mode={overrides.mode}
+          credential={overrides.credential}
+          saving={false}
+          serverError={null}
+          onCreate={vi.fn(async () => true)}
+          onUpdate={vi.fn(async () => true)}
+          onClose={vi.fn()}
+        />
+      </ThemeProvider>,
+    )
+  })
+}
+
+describe('CredentialForm newAPI access-token guidance', () => {
+  it('switches the secret copy and hints to the newAPI access token, and back', () => {
+    renderForm({ mode: 'create', credential: null })
+
+    const secretInput = () => container.querySelector('input[type="password"]') as HTMLInputElement
+    // Default provider (GLM) keeps the generic copy and shows no newAPI hint.
+    expect(container.textContent).toContain('Secret')
+    expect(secretInput().placeholder).toBe('sk-…')
+    expect(container.textContent).not.toContain('用户访问令牌')
+    expect(container.textContent).not.toContain('模型 API Key（sk-）')
+
+    const select = container.querySelector('select') as HTMLSelectElement
+    act(() => {
+      select.value = 'newAPI'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    expect(container.textContent).toContain('用户访问令牌')
+    expect(container.textContent).toContain(
+      '在 New API 个人设置 → 访问令牌 生成；模型 API Key（sk-）不能用于用量查询',
+    )
+    expect(container.textContent).toContain('数字用户 ID')
+    expect(container.textContent).toContain('个人资料页显示的数字 ID')
+    expect(secretInput().placeholder).toBe('粘贴 New API 用户访问令牌')
+
+    act(() => {
+      select.value = 'deepseek'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.textContent).not.toContain('用户访问令牌')
+    expect(container.textContent).not.toContain('数字用户 ID')
+    expect(secretInput().placeholder).toBe('sk-…')
+  })
+
+  it('keeps the access-token label and hint when editing a newAPI credential', () => {
+    renderForm({
+      mode: 'edit',
+      credential: credential({
+        providerId: 'newAPI',
+        credentialKind: 'bearerAPIKey',
+        maskedSecret: 'sk-****881d',
+        metadata: { baseURL: 'https://newapi.example.com', userID: '42' },
+      }),
+    })
+
+    expect(container.textContent).toContain('用户访问令牌')
+    expect(container.textContent).toContain('模型 API Key（sk-）不能用于用量查询')
+    expect(container.textContent).toContain('数字用户 ID')
+    expect(container.textContent).toContain('个人资料页显示的数字 ID')
+    const secretInput = container.querySelector('input[type="password"]') as HTMLInputElement
+    expect(secretInput.placeholder).toBe('留空保持不变 · sk-****881d')
+  })
+})
+
 describe('CredentialForm drawer state synchronization & provider lock', () => {
   it('prefills non-default providers, locks provider selector in edit mode, and resets when switching credentials or modes', () => {
     const deepseek = credential()

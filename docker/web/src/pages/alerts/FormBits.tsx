@@ -4,11 +4,13 @@ import { useTheme } from '../../theme/ThemeProvider'
 export function Field({
   label,
   badge,
+  hint,
   error,
   children,
 }: {
   label: string
   badge?: ReactNode
+  hint?: string
   error?: string
   children: ReactNode
 }) {
@@ -20,6 +22,11 @@ export function Field({
         {badge ? <span className="shrink-0">{badge}</span> : null}
       </span>
       {children}
+      {hint ? (
+        <span className="block text-xs" style={{ color: palette.sub }}>
+          {hint}
+        </span>
+      ) : null}
       {error ? (
         <span className="block text-xs" style={{ color: 'var(--mt-crit)' }}>
           {error}
