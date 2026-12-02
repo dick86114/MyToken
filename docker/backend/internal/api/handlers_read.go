@@ -174,6 +174,13 @@ func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal)
 		rate := float64(hits) / float64(total)
 		summary.KPIs.CacheHitRate = &rate
 	}
+	if syncHealth, err := s.store.SyncHealthStatsSince(ctx, s.now().Unix()-86400); err != nil {
+		slog.Warn("read 24h sync health stats failed", "error", mtcrypto.Scrub(err.Error()))
+	} else {
+		summary.KPIs.SyncTotal24h = syncHealth.Total
+		summary.KPIs.SyncFailed24h = syncHealth.Failed
+		summary.KPIs.SyncSuccessRate24h = syncHealth.SuccessRate()
+	}
 	return summary, nil
 }
 

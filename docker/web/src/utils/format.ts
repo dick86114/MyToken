@@ -122,8 +122,38 @@ export function formatAccountOptionLabel(account: {
   return disabled ? `${base}（已停用）` : base
 }
 
-/** Cache-hit style ratio that may arrive as 0..1 or 0..100; returns 0..100. */
+/** Cache-hit / rate ratio that may arrive as 0..1 or 0..100; returns 0..100. */
 export function normalizeRatioPercent(value: number | null | undefined): number | null {
   if (value === null || value === undefined || !Number.isFinite(value)) return null
   return value >= 0 && value <= 1 ? value * 100 : value
+}
+
+export type SyncHealthTone = 'none' | 'ok' | 'warning' | 'critical'
+
+/** Formats 24h sync success rate (`100%`, `99.6%`, `87.5%`, or `—` when empty). */
+export function formatSyncSuccessRate(
+  rate: number | null | undefined,
+  total?: number,
+): string {
+  if (total !== undefined && total <= 0) return '—'
+  const pct = normalizeRatioPercent(rate)
+  if (pct === null) return '—'
+  const clamped = Math.max(0, Math.min(100, pct))
+  if (clamped >= 99.95 || Math.abs(clamped - Math.round(clamped)) < 0.05) {
+    return `${Math.round(clamped)}%`
+  }
+  return `${clamped.toFixed(1)}%`
+}
+
+/** Semantic health tone for 24h sync success rate thresholds. */
+export function syncSuccessTone(
+  rate: number | null | undefined,
+  total?: number,
+): SyncHealthTone {
+  if (total !== undefined && total <= 0) return 'none'
+  const pct = normalizeRatioPercent(rate)
+  if (pct === null) return 'none'
+  if (pct >= 95) return 'ok'
+  if (pct >= 80) return 'warning'
+  return 'critical'
 }

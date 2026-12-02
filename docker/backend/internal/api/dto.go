@@ -66,6 +66,11 @@ type SummaryKPIs struct {
 	// sync attempts that were served from the local cache (0..1). Null when
 	// nothing has been recorded yet.
 	CacheHitRate *float64 `json:"cacheHitRate"`
+	// SyncSuccessRate24h is the trailing-24h share of successful upstream sync
+	// attempts (excluding skipped_cooldown), in 0..1. Null when SyncTotal24h == 0.
+	SyncSuccessRate24h *float64 `json:"syncSuccessRate24h"`
+	SyncTotal24h       int64    `json:"syncTotal24h"`
+	SyncFailed24h      int64    `json:"syncFailed24h"`
 	// NextRefreshAt is the earliest scheduled refresh across enabled accounts
 	// with a snapshot (Unix seconds). Null when no account can be scheduled.
 	NextRefreshAt *int64 `json:"nextRefreshAt"`

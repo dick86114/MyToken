@@ -48,7 +48,9 @@ beforeEach(() => {
       enabledAccounts: 2,
       alertCount: 0,
       activeAlerts: 0,
-      cacheHitRate: 0.912,
+      syncSuccessRate24h: 0.958,
+      syncTotal24h: 24,
+      syncFailed24h: 1,
       balances: [{ currency: 'CNY', amount: 36.8 }],
       lastSyncAt: new Date(2026, 11, 2, 10, 12, 0).toISOString(),
     },
@@ -93,7 +95,7 @@ afterEach(() => {
 })
 
 describe('DashboardPage overview UX polish', () => {
-  it('removes theme/appearance dropdowns and floating inspector toggle from TopBar while preserving 缓存命中', async () => {
+  it('removes theme/appearance dropdowns and floating inspector toggle from TopBar and shows 24h sync success rate', async () => {
     await act(async () => {
       root.render(
         <ThemeProvider>
@@ -113,8 +115,10 @@ describe('DashboardPage overview UX polish', () => {
     expect(headerButtons).not.toContain('收起')
     expect(headerButtons).not.toContain('详情')
 
-    expect(container.textContent).toContain('缓存命中')
-    expect(container.textContent).toContain('91.2%')
+    expect(container.textContent).not.toContain('缓存命中')
+    expect(container.textContent).toContain('24h 同步成功率')
+    expect(container.textContent).toContain('95.8%')
+    expect(container.textContent).toContain('24h 24 次 · 1 失败')
     const centerPane = container.querySelector('.center-pane')
     expect(centerPane?.textContent).not.toContain('1440m')
     expect(centerPane?.textContent).not.toContain('15m')
@@ -122,6 +126,67 @@ describe('DashboardPage overview UX polish', () => {
     expect(container.querySelector('aside[aria-label="账户详情检查器"]')?.textContent).toContain(
       '采集周期1440m',
     )
+  })
+
+  it('renders empty, warning (<95%), and critical (<80%) thresholds for 24h 同步成功率', async () => {
+    mockedSummary = {
+      ...mockedSummary,
+      kpis: {
+        ...mockedSummary.kpis,
+        syncSuccessRate24h: null,
+        syncTotal24h: 0,
+        syncFailed24h: 0,
+      },
+    }
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <DashboardPage />
+        </ThemeProvider>,
+      )
+    })
+    expect(container.textContent).toContain('暂无同步记录')
+    expect(container.textContent).not.toContain('0%')
+
+    mockedSummary = {
+      ...mockedSummary,
+      kpis: {
+        ...mockedSummary.kpis,
+        syncSuccessRate24h: 0.875,
+        syncTotal24h: 16,
+        syncFailed24h: 2,
+      },
+    }
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <DashboardPage />
+        </ThemeProvider>,
+      )
+    })
+    expect(container.textContent).toContain('87.5%')
+    expect(container.textContent).toContain('24h 16 次 · 2 失败')
+    expect(container.innerHTML).toContain('var(--mt-warn)')
+
+    mockedSummary = {
+      ...mockedSummary,
+      kpis: {
+        ...mockedSummary.kpis,
+        syncSuccessRate24h: 0.5,
+        syncTotal24h: 4,
+        syncFailed24h: 2,
+      },
+    }
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <DashboardPage />
+        </ThemeProvider>,
+      )
+    })
+    expect(container.textContent).toContain('50%')
+    expect(container.textContent).toContain('24h 4 次 · 2 失败')
+    expect(container.innerHTML).toContain('var(--mt-crit)')
   })
 
   it('anchors collapse and expand buttons directly to the right inspector panel in 16:9', async () => {

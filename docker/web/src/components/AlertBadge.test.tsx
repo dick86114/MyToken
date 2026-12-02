@@ -44,7 +44,9 @@ function buildSummary(activeAlerts: number): SummaryResponse {
       activeAlerts,
       alertHistoryCount: activeAlerts,
       latestAlertId: activeAlerts,
-      cacheHitRate: 0.95,
+      syncSuccessRate24h: 0.95,
+      syncTotal24h: 20,
+      syncFailed24h: 1,
     },
     accounts: [
       {

@@ -23,6 +23,12 @@ import { THEMES, THEME_IDS, type ThemeId } from '../../theme/palettes'
 import { useTheme } from '../../theme/ThemeProvider'
 import { copyText } from '../../utils/clipboard'
 import { describeApiError } from '../../utils/errors'
+import {
+  EMBED_FRAME_PRESET_OPTIONS,
+  parseFrameAncestorsPolicy,
+  serializeFrameAncestorsPolicy,
+  type EmbedFramePreset,
+} from '../../utils/embedPolicy'
 import { formatAccountOptionLabel } from '../../utils/format'
 import { SectionCard } from '../mcp/Card'
 
@@ -162,8 +168,7 @@ export interface EmbedPolicyCardProps {
   error: string | null
   notice: string | null
   onToggleField: (key: 'enabled' | 'forceHideBalance' | 'requireToken') => void
-  onFrameAncestorsChange: (value: string) => void
-  onSavePolicy: () => void
+  onSaveFrameAncestors: (frameAncestors: string) => void
 }
 
 export function EmbedPolicyCard({
@@ -172,10 +177,40 @@ export function EmbedPolicyCard({
   error,
   notice,
   onToggleField,
-  onFrameAncestorsChange,
-  onSavePolicy,
+  onSaveFrameAncestors,
 }: EmbedPolicyCardProps) {
   const { palette } = useTheme()
+  const parsedPolicy = useMemo(
+    () => parseFrameAncestorsPolicy(policy.frameAncestors),
+    [policy.frameAncestors],
+  )
+  const [preset, setPreset] = useState<EmbedFramePreset>(parsedPolicy.preset)
+  const [customInput, setCustomInput] = useState<string>(() => parsedPolicy.customOrigins.join('\n'))
+  const [localError, setLocalError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setPreset(parsedPolicy.preset)
+    if (parsedPolicy.preset === 'custom') {
+      setCustomInput(parsedPolicy.customOrigins.join('\n'))
+    }
+    setLocalError(null)
+  }, [parsedPolicy])
+
+  const selectedOption =
+    EMBED_FRAME_PRESET_OPTIONS.find((item) => item.value === preset) ??
+    EMBED_FRAME_PRESET_OPTIONS[0]
+  const displayError = localError ?? error
+
+  function handleSave() {
+    const result = serializeFrameAncestorsPolicy(preset, customInput)
+    if (result.error) {
+      setLocalError(result.error)
+      return
+    }
+    setLocalError(null)
+    onSaveFrameAncestors(result.value)
+  }
+
   return (
     <SectionCard
       title="公开嵌入安全策略"
@@ -194,65 +229,119 @@ export function EmbedPolicyCard({
     >
       <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
         <PolicySwitch
-          label="启用公开 /embed 与 /badge 端点"
-          description="关闭时公共 /embed、/api/v1/embed/summary 与 /badge/*.svg 返回 404。"
+          label="开启公开嵌入与状态徽章"
+          description="关闭后公开嵌入卡片与徽章链接将拦截访问（返回 404），仅保留私密分享链接。"
           checked={policy.enabled}
           disabled={busy}
           onToggle={() => onToggleField('enabled')}
         />
         <PolicySwitch
-          label="服务端强制隐藏余额"
-          description="忽略 URL ?hideBalance=false，始终剥离金额与币种读数。"
+          label="强制隐藏账户余额"
+          description="由服务端统一屏蔽金额与币种，防止公开嵌入或链接参数泄露余额。"
           checked={policy.forceHideBalance}
           disabled={busy}
           onToggle={() => onToggleField('forceHideBalance')}
         />
         <PolicySwitch
-          label="强制要求 Embed Scope 鉴权"
-          description="公开端点需携带 embed Scope 的 Bearer 或 ?token= 令牌。"
+          label="仅限持访问令牌访问"
+          description="开启后公开嵌入与徽章必须携带具备「嵌入权限」的 API 令牌，阻止匿名直接访问。"
           checked={policy.requireToken}
           disabled={busy}
           onToggle={() => onToggleField('requireToken')}
         />
       </div>
 
-      <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-end">
-        <div className="min-w-0 flex-1 space-y-1">
-          <label
-            htmlFor="embed-frame-ancestors"
-            className="block text-xs font-medium"
-            style={{ color: palette.sub }}
+      <div className="space-y-2 pt-1">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <div className="min-w-0 flex-1 space-y-1">
+            <label
+              htmlFor="embed-frame-preset"
+              className="block text-xs font-semibold"
+              style={{ color: palette.ink }}
+            >
+              允许嵌入到其他网页
+            </label>
+            <p className="text-xs" style={{ color: palette.sub }}>
+              控制哪些网站可以通过 iframe 嵌套本服务卡片（无需手写技术语法）。
+            </p>
+            <select
+              id="embed-frame-preset"
+              data-testid="embed-frame-preset"
+              value={preset}
+              disabled={busy}
+              onChange={(event) => {
+                const next = event.target.value as EmbedFramePreset
+                setPreset(next)
+                setLocalError(null)
+              }}
+              className="h-9 w-full rounded-xl border border-line px-3 text-xs font-medium disabled:opacity-50"
+              style={{ background: palette.tile, color: palette.ink }}
+            >
+              {EMBED_FRAME_PRESET_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={busy}
+            className="h-9 shrink-0 rounded-xl px-4 text-xs font-semibold disabled:opacity-50"
+            style={{ background: palette.accent, color: palette.accentFg }}
           >
-            允许嵌套域名白名单（CSP frame-ancestors）
-          </label>
-          <input
-            id="embed-frame-ancestors"
-            type="text"
-            value={policy.frameAncestors}
-            onChange={(event) => onFrameAncestorsChange(event.target.value)}
-            placeholder="'self' https://dashboard.example.com"
-            className="h-9 w-full rounded-xl border border-line px-3 font-mono text-xs"
-            style={{ background: palette.tile, color: palette.ink }}
-          />
+            {busy ? '保存中' : '保存策略'}
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onSavePolicy}
-          disabled={busy}
-          className="h-9 shrink-0 rounded-xl px-4 text-xs font-semibold disabled:opacity-50"
-          style={{ background: palette.accent, color: palette.accentFg }}
+
+        <p
+          className="text-xs"
+          style={{ color: preset === 'all' ? 'var(--mt-warn)' : palette.sub }}
         >
-          {busy ? '保存中' : '保存策略'}
-        </button>
+          {selectedOption.description}
+        </p>
+
+        {preset === 'custom' ? (
+          <div
+            className="space-y-1.5 rounded-xl border border-line p-3"
+            style={{ background: palette.tile }}
+          >
+            <label
+              htmlFor="embed-custom-origins"
+              className="block text-xs font-semibold"
+              style={{ color: palette.ink }}
+            >
+              允许嵌入的网站地址
+            </label>
+            <textarea
+              id="embed-custom-origins"
+              data-testid="embed-custom-origins"
+              rows={2}
+              value={customInput}
+              disabled={busy}
+              onChange={(event) => {
+                setCustomInput(event.target.value)
+                if (localError) setLocalError(null)
+              }}
+              placeholder={'https://home.example.com\nhttp://192.168.31.10:3000'}
+              className="w-full rounded-xl border border-line px-3 py-2 font-mono text-xs disabled:opacity-50"
+              style={{ background: palette.card, color: palette.ink }}
+            />
+            <p className="text-xs" style={{ color: palette.sub }}>
+              支持空格或换行分隔多个地址，无需手填单引号或技术语法；保存时自动保留本站预览权限。
+            </p>
+          </div>
+        ) : null}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span style={{ color: palette.sub }}>
-          高熵私密分享链接 /share/:token 独立运行，不受公开嵌入开关限制。
+          私密分享链接（/share/:token）独立运行，不受公开嵌入开关限制。
         </span>
-        {error ? (
+        {displayError ? (
           <span role="alert" style={{ color: 'var(--mt-crit)' }}>
-            {error}
+            {displayError}
           </span>
         ) : notice ? (
           <span role="status" style={{ color: 'var(--mt-ok)' }}>
@@ -812,11 +901,8 @@ export function EmbedPage() {
           error={policyError}
           notice={policyNotice}
           onToggleField={togglePolicyField}
-          onFrameAncestorsChange={(frameAncestors) =>
-            setPolicy((current) => ({ ...current, frameAncestors }))
-          }
-          onSavePolicy={() =>
-            void persistPolicy({ frameAncestors: policy.frameAncestors }, '域名白名单已保存')
+          onSaveFrameAncestors={(frameAncestors) =>
+            void persistPolicy({ frameAncestors }, '网页嵌入范围已保存')
           }
         />
 
@@ -848,7 +934,7 @@ export function EmbedPage() {
                     公开嵌入处于关闭保护态
                   </div>
                   <p className="max-w-md text-xs leading-relaxed" style={{ color: palette.sub }}>
-                    当前 /embed、/api/v1/embed/summary 与 /badge/*.svg 统一返回 404，不会匿名暴露账户配额或余额。如需在主页或看板嵌入，请在上方开启「启用公开 /embed 与 /badge 端点」。
+                    当前公开嵌入卡片与状态徽章均已关闭访问，不会匿名暴露账户配额或余额。如需在主页或看板嵌入，请在上方开启「开启公开嵌入与状态徽章」。
                   </p>
                 </div>
               ) : policy.requireToken ? (
@@ -860,10 +946,25 @@ export function EmbedPage() {
                     <Icon name="lock" size={26} active />
                   </span>
                   <div className="text-sm font-semibold" style={{ color: palette.ink }}>
-                    已开启 Embed Scope 鉴权保护
+                    已开启访问令牌保护
                   </div>
                   <p className="max-w-md text-xs leading-relaxed" style={{ color: palette.sub }}>
-                    匿名 iframe 预览已跳过以防止无令牌请求返回 401；请携带具备 embed Scope 的 Bearer 或 ?token=mt_... 令牌接入。
+                    匿名预览已暂停；请在嵌入地址或请求头中携带具备「嵌入权限」的 API 令牌访问。
+                  </p>
+                </div>
+              ) : parseFrameAncestorsPolicy(policy.frameAncestors).preset === 'none' ? (
+                <div
+                  className="flex h-[320px] flex-col items-center justify-center gap-2 rounded-2xl border border-line p-6 text-center"
+                  style={{ background: palette.tile }}
+                >
+                  <span style={{ color: 'var(--mt-warn)' }}>
+                    <Icon name="shield" size={26} />
+                  </span>
+                  <div className="text-sm font-semibold" style={{ color: palette.ink }}>
+                    当前已禁止任何网页嵌入
+                  </div>
+                  <p className="max-w-md text-xs leading-relaxed" style={{ color: palette.sub }}>
+                    包含本页实时预览在内的所有 iframe 嵌套均已拦截；将上方「允许嵌入到其他网页」切换为「仅限本站」或「仅允许指定网站」即可恢复预览。
                   </p>
                 </div>
               ) : (

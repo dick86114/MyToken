@@ -11,7 +11,11 @@ import { TopBar } from '../components/TopBar'
 import { useSummary } from '../data/SummaryProvider'
 import { useViewportProfile } from '../hooks/useViewportProfile'
 import { useTheme } from '../theme/ThemeProvider'
-import { formatMoney, normalizeRatioPercent } from '../utils/format'
+import {
+  formatMoney,
+  formatSyncSuccessRate,
+  syncSuccessTone,
+} from '../utils/format'
 import { isAlerting } from '../utils/health'
 import { estimateAccountCardHeight } from '../utils/masonry'
 import { formatClockTime, toMillis, type Timestamp } from '../utils/time'
@@ -50,11 +54,13 @@ function KpiTile({
   label,
   value,
   trailing,
+  subtitle,
   valueColor,
 }: {
   label: string
   value: ReactNode
   trailing?: ReactNode
+  subtitle?: ReactNode
   valueColor?: string
 }) {
   const { palette } = useTheme()
@@ -75,6 +81,11 @@ function KpiTile({
         </span>
         {trailing ? <span className="shrink-0 text-xs font-semibold">{trailing}</span> : null}
       </div>
+      {subtitle ? (
+        <div className="mt-0.5 truncate text-xs tabular-nums" style={{ color: palette.sub }}>
+          {subtitle}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -173,7 +184,21 @@ export function DashboardPage() {
       : balances
           .map((entry) => formatMoney(entry.amount, entry.currency, { trimZero: true }))
           .join(' / ')
-  const cacheHit = normalizeRatioPercent(summary?.kpis.cacheHitRate)
+  const syncTotal24h = summary?.kpis.syncTotal24h ?? 0
+  const syncFailed24h = summary?.kpis.syncFailed24h ?? 0
+  const syncRateLabel = formatSyncSuccessRate(
+    summary?.kpis.syncSuccessRate24h,
+    summary?.kpis.syncTotal24h,
+  )
+  const syncTone = syncSuccessTone(summary?.kpis.syncSuccessRate24h, summary?.kpis.syncTotal24h)
+  const syncRateColor =
+    syncTone === 'ok'
+      ? palette.accent
+      : syncTone === 'warning'
+        ? 'var(--mt-warn)'
+        : syncTone === 'critical'
+          ? 'var(--mt-crit)'
+          : undefined
   const lastSyncAt = summary?.kpis.lastSyncAt ?? latestFetchedAt(accounts)
 
   const handleSelect = (account: AccountSummary) => {
@@ -210,9 +235,31 @@ export function DashboardPage() {
             />
             <KpiTile label="聚合余额" value={balanceLabel} />
             <KpiTile
-              label="缓存命中"
-              value={cacheHit === null ? '—' : `${cacheHit.toFixed(1)}%`}
-              valueColor={palette.accent}
+              label="24h 同步成功率"
+              value={syncRateLabel}
+              valueColor={syncRateColor}
+              subtitle={
+                syncTotal24h > 0 && syncRateLabel !== '—' ? (
+                  <span style={{ color: palette.sub }}>
+                    24h {syncTotal24h} 次 ·{' '}
+                    <span
+                      className={syncFailed24h > 0 ? 'font-semibold' : undefined}
+                      style={{
+                        color:
+                          syncFailed24h > 0
+                            ? syncTone === 'critical'
+                              ? 'var(--mt-crit)'
+                              : 'var(--mt-warn)'
+                            : palette.sub,
+                      }}
+                    >
+                      {syncFailed24h} 失败
+                    </span>
+                  </span>
+                ) : (
+                  <span style={{ color: palette.muted }}>暂无同步记录</span>
+                )
+              }
             />
             <KpiTile label="最近同步" value={formatClockTime(lastSyncAt)} />
           </div>

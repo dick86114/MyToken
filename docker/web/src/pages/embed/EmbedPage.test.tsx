@@ -1,4 +1,6 @@
-import type { ReactElement } from 'react'
+// @vitest-environment jsdom
+import { act, type ReactElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_EMBED_OPTIONS, buildHomepageYaml, buildScriptableJs } from '../../api/embed'
@@ -206,7 +208,7 @@ describe('public embed board', () => {
     expect(markup).not.toContain('设置')
   })
 
-  it('renders EmbedPolicyCard states, Homepage/Scriptable snippets and provider-disambiguated badge options', () => {
+  it('renders EmbedPolicyCard states, plain preset mapping, Homepage/Scriptable snippets and badge options', () => {
     const lockedPolicy: EmbedPolicy = {
       enabled: false,
       requireToken: true,
@@ -220,26 +222,29 @@ describe('public embed board', () => {
         error={null}
         notice={null}
         onToggleField={vi.fn()}
-        onFrameAncestorsChange={vi.fn()}
-        onSavePolicy={vi.fn()}
+        onSaveFrameAncestors={vi.fn()}
       />,
     )
     expect(lockedMarkup).toContain('公开嵌入安全策略')
     expect(lockedMarkup).toContain('默认安全已收敛')
+    expect(lockedMarkup).toContain('允许嵌入到其他网页')
+    expect(lockedMarkup).toContain('仅允许指定网站')
     expect(lockedMarkup).toContain('https://home.example')
+    expect(lockedMarkup).not.toContain('CSP frame-ancestors')
+    expect(lockedMarkup).not.toContain('Embed Scope')
 
     const enabledMarkup = render(
       <EmbedPolicyCard
-        policy={{ ...lockedPolicy, enabled: true }}
+        policy={{ ...lockedPolicy, enabled: true, frameAncestors: "'self'" }}
         busy={false}
         error={null}
         notice={null}
         onToggleField={vi.fn()}
-        onFrameAncestorsChange={vi.fn()}
-        onSavePolicy={vi.fn()}
+        onSaveFrameAncestors={vi.fn()}
       />,
     )
     expect(enabledMarkup).toContain('公开嵌入已开启')
+    expect(enabledMarkup).not.toContain('id="embed-custom-origins"')
 
     const yaml = buildHomepageYaml('https://token.example', options, true)
     expect(yaml).toContain('type: customapi')
@@ -268,5 +273,87 @@ describe('public embed board', () => {
     expect(badgeMarkup).toContain('生产主号 · DeepSeek')
     expect(badgeMarkup).toContain('生产主号 · New API')
     expect(badgeMarkup).toContain('公开嵌入已关闭')
+  })
+
+  it('handles preset switching, blocks empty custom site submission, and saves normalized origins', async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    const onSaveFrameAncestors = vi.fn()
+
+    try {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <EmbedPolicyCard
+              policy={{
+                enabled: true,
+                requireToken: false,
+                forceHideBalance: true,
+                frameAncestors: "'self'",
+              }}
+              busy={false}
+              error={null}
+              notice={null}
+              onToggleField={vi.fn()}
+              onSaveFrameAncestors={onSaveFrameAncestors}
+            />
+          </ThemeProvider>,
+        )
+      })
+
+      const select = container.querySelector('#embed-frame-preset') as HTMLSelectElement
+      expect(select.value).toBe('self')
+      expect(container.querySelector('#embed-custom-origins')).toBeNull()
+
+      const setSelectValue = (val: string) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+        setter?.call(select, val)
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      }
+
+      await act(async () => {
+        setSelectValue('custom')
+      })
+
+      const textarea = container.querySelector('#embed-custom-origins') as HTMLTextAreaElement
+      expect(textarea).not.toBeNull()
+
+      const saveBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('保存策略'),
+      ) as HTMLButtonElement
+
+      await act(async () => {
+        saveBtn.click()
+      })
+      expect(onSaveFrameAncestors).not.toHaveBeenCalled()
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('请至少填写一个')
+
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+        setter?.call(textarea, 'https://home.example.com/\nhttp://192.168.31.10:3000')
+        textarea.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+
+      await act(async () => {
+        saveBtn.click()
+      })
+      expect(onSaveFrameAncestors).toHaveBeenCalledWith(
+        "'self' https://home.example.com http://192.168.31.10:3000",
+      )
+
+      await act(async () => {
+        setSelectValue('none')
+      })
+      expect(container.querySelector('#embed-custom-origins')).toBeNull()
+      await act(async () => {
+        saveBtn.click()
+      })
+      expect(onSaveFrameAncestors).toHaveBeenCalledWith("'none'")
+    } finally {
+      act(() => root.unmount())
+      container.remove()
+    }
   })
 })

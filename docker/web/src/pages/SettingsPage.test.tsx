@@ -44,6 +44,11 @@ describe('SettingsPage (#2 remove card density)', () => {
     expect(container.querySelector('[aria-label="卡片密度"]')).toBeNull()
     expect(container.textContent).toContain('外观模式')
     expect(container.textContent).toContain('默认')
+    expect(container.textContent).toContain('网页嵌入范围：仅限本站')
+    expect(container.textContent).not.toContain('CSP frame-ancestors')
+    expect(container.textContent).not.toContain("'self'")
+    expect(container.textContent).not.toContain('缓存命中')
+    expect(container.textContent).toContain('24h 同步健康与运行统计')
     expect(container.innerHTML).not.toMatch(/text-\[(?:9|10|11)px\]/)
 
     const saveBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
@@ -59,5 +64,60 @@ describe('SettingsPage (#2 remove card density)', () => {
     const sent = saveSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(sent).toEqual({ theme: 'default', appearance: 'system' })
     expect('density' in sent).toBe(false)
+  })
+
+  it('displays plain Chinese embed scope summaries for custom origins, none, and wildcard', async () => {
+    vi.spyOn(api, 'getEmbedPolicy')
+      .mockResolvedValueOnce({
+        enabled: true,
+        requireToken: false,
+        forceHideBalance: true,
+        frameAncestors: "'self' https://home.example.com https://dash.example.com",
+      })
+      .mockResolvedValueOnce({
+        enabled: true,
+        requireToken: false,
+        forceHideBalance: true,
+        frameAncestors: "'none'",
+      })
+      .mockResolvedValueOnce({
+        enabled: true,
+        requireToken: false,
+        forceHideBalance: true,
+        frameAncestors: '*',
+      })
+
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <SettingsPage />
+        </ThemeProvider>,
+      )
+    })
+    expect(container.textContent).toContain(
+      '网页嵌入范围：仅允许指定网站（https://home.example.com、https://dash.example.com）',
+    )
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <SettingsPage />
+        </ThemeProvider>,
+      )
+    })
+    expect(container.textContent).toContain('网页嵌入范围：禁止嵌入')
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <SettingsPage />
+        </ThemeProvider>,
+      )
+    })
+    expect(container.textContent).toContain('网页嵌入范围：允许所有网页')
   })
 })

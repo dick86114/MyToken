@@ -20,11 +20,11 @@ vi.mock('../data/SummaryProvider', () => ({
     summary: mockedSummaryVersion
       ? {
           version: mockedSummaryVersion,
-          kpis: { activeAlerts: 0, cacheHitRate: 0.9 },
+          kpis: { activeAlerts: 0, syncSuccessRate24h: 1, syncTotal24h: 10, syncFailed24h: 0 },
           accounts: [],
         }
       : {
-          kpis: { activeAlerts: 0, cacheHitRate: 0.9 },
+          kpis: { activeAlerts: 0, syncSuccessRate24h: 1, syncTotal24h: 10, syncFailed24h: 0 },
           accounts: [],
         },
     streamStatus: 'open',

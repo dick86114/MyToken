@@ -53,6 +53,9 @@ const RAW_SUMMARY = {
       alert_count: 1,
       balances: [{ currency: 'CNY', amount: 36.8 }],
       cache_hit_rate: 0.933,
+      sync_success_rate_24h: 0.96,
+      sync_total_24h: 50,
+      sync_failed_24h: 2,
       last_sync_at: 1764567890,
       next_refresh_at: 1764568000,
     },
@@ -83,6 +86,9 @@ describe('summary normalization', () => {
     expect(summary.kpis.totalAccounts).toBe(1)
     expect(summary.kpis.alertCount).toBe(1)
     expect(summary.kpis.cacheHitRate).toBe(0.933)
+    expect(summary.kpis.syncSuccessRate24h).toBe(0.96)
+    expect(summary.kpis.syncTotal24h).toBe(50)
+    expect(summary.kpis.syncFailed24h).toBe(2)
     expect(summary.kpis.balances).toEqual([{ currency: 'CNY', amount: 36.8 }])
   })
 
@@ -101,6 +107,9 @@ describe('summary normalization', () => {
     expect(summary.kpis.alertCount).toBe(2)
     expect(summary.kpis.activeAlerts).toBe(0)
     expect(summary.kpis.alertHistoryCount).toBe(0)
+    expect(summary.kpis.syncSuccessRate24h).toBeNull()
+    expect(summary.kpis.syncTotal24h).toBe(0)
+    expect(summary.kpis.syncFailed24h).toBe(0)
     expect(summary.kpis.lastSyncAt).toBe(1796090000)
     expect(summary.settings).toEqual({
       theme: 'fjord',

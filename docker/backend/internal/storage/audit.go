@@ -156,6 +156,39 @@ func (s *Store) ListUptimeStats(ctx context.Context, since int64) (map[string]Up
 	return stats, nil
 }
 
+// SyncHealthStats aggregates real upstream sync outcomes over a trailing window.
+// Cooldown-skipped rows are excluded because they never contacted an upstream.
+type SyncHealthStats struct {
+	Total  int64
+	Failed int64
+}
+
+// SuccessRate returns (Total - Failed) / Total in 0..1, or nil when Total == 0
+// so fresh deployments render "—" instead of a fabricated 0% or 100%.
+func (s SyncHealthStats) SuccessRate() *float64 {
+	if s.Total <= 0 {
+		return nil
+	}
+	rate := float64(s.Total-s.Failed) / float64(s.Total)
+	return &rate
+}
+
+// SyncHealthStatsSince counts non-skipped sync attempts and failures since the
+// given Unix timestamp (inclusive).
+func (s *Store) SyncHealthStatsSince(ctx context.Context, since int64) (SyncHealthStats, error) {
+	var stat SyncHealthStats
+	if err := s.db.QueryRowContext(ctx, `SELECT
+		COUNT(*),
+		COALESCE(SUM(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END), 0)
+		FROM sync_audit_logs
+		WHERE created_at >= ? AND status <> 'skipped_cooldown'`,
+		since,
+	).Scan(&stat.Total, &stat.Failed); err != nil {
+		return SyncHealthStats{}, fmt.Errorf("read sync health stats: %w", err)
+	}
+	return stat, nil
+}
+
 // RecentAnomalies returns recent non-ok attempts, newest first.
 func (s *Store) RecentAnomalies(ctx context.Context, credentialID string, since int64, limit int) ([]SyncAuditLog, error) {
 	if limit <= 0 || limit > 100 {

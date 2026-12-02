@@ -2,7 +2,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { useSummary } from '../data/SummaryProvider'
 import { navigateTo, useHashRoute, type Route } from '../hooks/useHashRoute'
 import { useTheme } from '../theme/ThemeProvider'
-import { normalizeRatioPercent } from '../utils/format'
+import { formatSyncSuccessRate, syncSuccessTone } from '../utils/format'
 import { formatClock } from '../utils/time'
 import { BrandLogo, AppVersionBadge } from './BrandLogo'
 import { Icon, type IconName } from './Icons'
@@ -78,7 +78,17 @@ export function Sidebar({
 
   const alertCount = summary?.kpis.activeAlerts ?? 0
   const appVersion = summary?.version ?? authVersion
-  const cacheHit = normalizeRatioPercent(summary?.kpis.cacheHitRate)
+  const syncRateLabel = formatSyncSuccessRate(
+    summary?.kpis.syncSuccessRate24h,
+    summary?.kpis.syncTotal24h,
+  )
+  const syncTone = syncSuccessTone(summary?.kpis.syncSuccessRate24h, summary?.kpis.syncTotal24h)
+  const syncRateColor =
+    syncTone === 'warning'
+      ? 'var(--mt-warn)'
+      : syncTone === 'critical'
+        ? 'var(--mt-crit)'
+        : palette.ink
   const dotColor = mock
     ? palette.accent
     : streamStatus === 'open'
@@ -203,9 +213,7 @@ export function Sidebar({
         <div
           className="flex flex-col items-center gap-1.5 rounded-xl border border-line py-2 text-xs"
           style={{ background: palette.tile, color: palette.ink }}
-          title={`${streamLabel(mock, streamStatus)} · 缓存命中 ${
-            cacheHit === null ? '—' : `${cacheHit.toFixed(1)}%`
-          } · 下次同步 ${formatClock(nextRefreshSeconds)}`}
+          title={`${streamLabel(mock, streamStatus)} · 24h 同步 ${syncRateLabel} · 下次同步 ${formatClock(nextRefreshSeconds)}`}
         >
           <StatusDot color={dotColor} pulse={!mock && streamStatus === 'open'} />
           <span className="font-mono text-xs font-semibold tabular-nums" style={{ color: palette.sub }}>
@@ -225,9 +233,9 @@ export function Sidebar({
           </div>
           <div className="space-y-1" style={{ color: palette.sub }}>
             <div className="flex justify-between gap-2">
-              <span>缓存命中</span>
-              <span className="font-mono font-semibold tabular-nums" style={{ color: palette.ink }}>
-                {cacheHit === null ? '—' : `${cacheHit.toFixed(1)}%`}
+              <span>24h 同步</span>
+              <span className="font-mono font-semibold tabular-nums" style={{ color: syncRateColor }}>
+                {syncRateLabel}
               </span>
             </div>
             <div className="flex justify-between gap-2">

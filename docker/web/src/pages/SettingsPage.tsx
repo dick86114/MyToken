@@ -8,6 +8,7 @@ import { navigateTo } from '../hooks/useHashRoute'
 import { THEMES, THEME_IDS } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
+import { formatFrameAncestorsSummary } from '../utils/embedPolicy'
 import { PasswordSection } from './settings/PasswordSection'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'local' | 'error'
@@ -290,9 +291,9 @@ export function SettingsPage() {
                   </span>
                 </div>
                 <div>
-                  CSP frame-ancestors：
-                  <span className="font-mono" style={{ color: palette.ink }}>
-                    {policy?.frameAncestors ?? "'self'"}
+                  网页嵌入范围：
+                  <span className="font-medium" style={{ color: palette.ink }}>
+                    {formatFrameAncestorsSummary(policy?.frameAncestors)}
                   </span>
                 </div>
               </div>
@@ -307,7 +308,7 @@ export function SettingsPage() {
                   脱敏诊断日志导出
                 </div>
                 <p style={{ color: palette.sub }}>
-                  导出运行配置、SQLite 状态、今日缓存命中率、凭证健康与最近 50 条同步/告警审计（自动脱敏所有密钥与 Bearer Token）。
+                  导出运行配置、SQLite 状态、24h 同步健康与运行统计、凭证健康与最近 50 条同步/告警审计（自动脱敏所有密钥与 Bearer Token）。
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">

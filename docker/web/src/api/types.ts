@@ -94,6 +94,9 @@ export interface SummaryKpis {
   latestAlertId?: number
   balances?: SummaryBalance[]
   cacheHitRate?: number | null
+  syncSuccessRate24h?: number | null
+  syncTotal24h?: number
+  syncFailed24h?: number
   lastSyncAt?: string | number | null
   nextRefreshAt?: string | number | null
   upstreamCallsSavedToday?: number | null

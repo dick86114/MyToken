@@ -4,7 +4,7 @@ import { useSummary } from '../data/SummaryProvider'
 import { navigateTo, useHashRoute, type Route } from '../hooks/useHashRoute'
 import { THEMES, THEME_IDS } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
-import { normalizeRatioPercent } from '../utils/format'
+import { formatSyncSuccessRate } from '../utils/format'
 import { formatClock } from '../utils/time'
 import { Icon, type IconName } from './Icons'
 import { streamLabel } from './Sidebar'
@@ -66,7 +66,10 @@ export function MobileNav() {
 
   const moreActive = MORE_ITEMS.some((item) => item.route === route)
   const alertCount = summary?.kpis.activeAlerts ?? 0
-  const cacheHit = normalizeRatioPercent(summary?.kpis.cacheHitRate)
+  const syncRateLabel = formatSyncSuccessRate(
+    summary?.kpis.syncSuccessRate24h,
+    summary?.kpis.syncTotal24h,
+  )
   const dotColor = mock
     ? palette.accent
     : streamStatus === 'open'
@@ -97,7 +100,7 @@ export function MobileNav() {
               <StatusDot color={dotColor} size={7} pulse={!mock && streamStatus === 'open'} />
               <span>{streamLabel(mock, streamStatus)}</span>
               <span aria-hidden="true">·</span>
-              <span>缓存 {cacheHit === null ? '—' : `${cacheHit.toFixed(1)}%`}</span>
+              <span>24h 同步 {syncRateLabel}</span>
               <span aria-hidden="true">·</span>
               <span>{formatClock(nextRefreshSeconds)}</span>
             </div>

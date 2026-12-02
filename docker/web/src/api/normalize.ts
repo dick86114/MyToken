@@ -372,6 +372,9 @@ export function normalizeSummary(raw: unknown): SummaryResponse {
     latestAlertId: pickNumber(kpiSource, ['latestAlertId', 'latest_alert_id']) ?? 0,
     balances,
     cacheHitRate: pickNumber(kpiSource, ['cacheHitRate', 'cache_hit_rate', 'cacheHitRatio']),
+    syncSuccessRate24h: pickNumber(kpiSource, ['syncSuccessRate24h', 'sync_success_rate_24h']),
+    syncTotal24h: pickNumber(kpiSource, ['syncTotal24h', 'sync_total_24h']) ?? 0,
+    syncFailed24h: pickNumber(kpiSource, ['syncFailed24h', 'sync_failed_24h']) ?? 0,
     lastSyncAt:
       pickTimestamp(kpiSource, [
         'lastSyncAt',
