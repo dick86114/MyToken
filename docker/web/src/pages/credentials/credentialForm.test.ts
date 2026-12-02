@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Credential } from '../../api/types'
 import {
+  NEWAPI_ACCESS_TOKEN_HINT,
   REFRESH_PRESETS_MINUTES,
   buildCredentialCreate,
   buildCredentialUpdate,
@@ -9,6 +10,9 @@ import {
   credentialKindForProvider,
   emptyCredentialForm,
   metadataFieldsFor,
+  secretHint,
+  secretLabel,
+  secretPlaceholder,
   validateCredentialForm,
   type CredentialFormState,
 } from './credentialForm'
@@ -78,6 +82,42 @@ describe('credential form provider wiring', () => {
 
   it('offers the common refresh presets in minutes', () => {
     expect(REFRESH_PRESETS_MINUTES).toEqual([1, 5, 15, 30, 60])
+  })
+
+  it('describes the newAPI secret as a user access token and the user id as numeric', () => {
+    expect(secretLabel('newAPI')).toBe('用户访问令牌')
+    expect(secretPlaceholder('newAPI', null)).toBe('粘贴 New API 用户访问令牌')
+    expect(secretHint('newAPI')).toBe(NEWAPI_ACCESS_TOKEN_HINT)
+    expect(NEWAPI_ACCESS_TOKEN_HINT).toContain('个人设置 → 访问令牌')
+    expect(NEWAPI_ACCESS_TOKEN_HINT).toContain('模型 API Key（sk-）不能用于用量查询')
+
+    const userID = metadataFieldsFor('newAPI').find((field) => field.key === 'userID')
+    expect(userID?.label).toBe('数字用户 ID')
+    expect(userID?.hint).toBe('个人资料页显示的数字 ID')
+  })
+
+  it('keeps the generic secret copy and no hint for other providers', () => {
+    for (const providerId of ['glm', 'deepseek', 'routin', 'commandCode']) {
+      expect(secretLabel(providerId)).toBe('Secret')
+      expect(secretPlaceholder(providerId, null)).toBe(
+        providerId === 'routin' ? 'plan-…' : 'sk-…',
+      )
+      expect(secretHint(providerId)).toBeUndefined()
+    }
+    expect(secretLabel('volcengine')).toBe('Secret Access Key')
+    expect(secretPlaceholder('volcengine', null)).toBe('Secret Access Key')
+    expect(secretHint('volcengine')).toBeUndefined()
+  })
+
+  it('keeps the masked-secret placeholder in edit mode for newAPI', () => {
+    const newapi: Credential = {
+      ...CREDENTIAL,
+      providerId: 'newAPI',
+      credentialKind: 'bearerAPIKey',
+      maskedSecret: 'sk-****881d',
+      metadata: { baseURL: 'https://newapi.example.com', userID: '42' },
+    }
+    expect(secretPlaceholder('newAPI', newapi)).toBe('留空保持不变 · sk-****881d')
   })
 })
 

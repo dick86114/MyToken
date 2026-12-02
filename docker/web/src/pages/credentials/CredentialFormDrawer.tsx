@@ -15,6 +15,9 @@ import {
   emptyCredentialForm,
   metadataFieldsFor,
   providerOptions,
+  secretHint,
+  secretLabel,
+  secretPlaceholder,
   validateCredentialForm,
   type CredentialFormErrors,
   type CredentialFormState,
@@ -29,17 +32,6 @@ interface Props {
   onCreate: (input: CredentialInput) => Promise<boolean>
   onUpdate: (id: string, input: Partial<CredentialInput>) => Promise<boolean>
   onClose: () => void
-}
-
-function secretLabel(providerId: string): string {
-  return providerId === 'volcengine' ? 'Secret Access Key' : 'Secret'
-}
-
-function secretPlaceholder(providerId: string, credential: Credential | null): string {
-  if (credential) return `留空保持不变 · ${credential.maskedSecret || '已保存'}`
-  if (providerId === 'routin') return 'plan-…'
-  if (providerId === 'volcengine') return 'Secret Access Key'
-  return 'sk-…'
 }
 
 export function CredentialForm({
@@ -158,6 +150,7 @@ export function CredentialForm({
                 </span>
               ) : null
             }
+            hint={secretHint(form.providerId)}
             error={errors.secret}
           >
             <TextInput
@@ -216,7 +209,7 @@ export function CredentialForm({
               {fields.map((field) => {
                 const error = errors[`metadata.${field.key}`]
                 return (
-                  <Field key={field.key} label={field.label} error={error}>
+                  <Field key={field.key} label={field.label} hint={field.hint} error={error}>
                     {field.type === 'select' ? (
                       <SelectInput
                         value={form.metadata[field.key] ?? ''}
