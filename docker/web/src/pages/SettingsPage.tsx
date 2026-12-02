@@ -54,8 +54,7 @@ function triggerDownload(blob: Blob, filename: string): void {
 }
 
 export function SettingsPage() {
-  const { palette, mode, themeId, setThemeId, appearance, setAppearance, density, setDensity } =
-    useTheme()
+  const { palette, mode, themeId, setThemeId, appearance, setAppearance } = useTheme()
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const [error, setError] = useState<string | null>(null)
   const [policy, setPolicy] = useState<EmbedPolicy | null>(null)
@@ -65,7 +64,7 @@ export function SettingsPage() {
   useEffect(() => {
     setSaveState((current) => (current === 'saving' ? current : 'idle'))
     setError(null)
-  }, [themeId, appearance, density])
+  }, [themeId, appearance])
 
   useEffect(() => {
     let cancelled = false
@@ -86,7 +85,7 @@ export function SettingsPage() {
     setSaveState('saving')
     setError(null)
     try {
-      await api.saveSettings({ theme: themeId, appearance, density })
+      await api.saveSettings({ theme: themeId, appearance })
       setSaveState('saved')
     } catch (cause) {
       if (cause instanceof ApiError && [404, 405, 501].includes(cause.status)) {
@@ -138,39 +137,22 @@ export function SettingsPage() {
         {/* 1. 外观与主题 */}
         <Section
           title="外观与主题"
-          subtitle="中性 Soft White / Carbon Gray 画布，7 套克制强调色与卡片信息密度"
+          subtitle="中性 Soft White / Carbon Gray 画布与 7 套克制强调色"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium" style={{ color: palette.sub }}>
-                外观模式
-              </span>
-              <Segmented
-                ariaLabel="外观模式"
-                value={appearance}
-                onChange={setAppearance}
-                options={[
-                  { value: 'system', label: '跟随系统' },
-                  { value: 'light', label: '浅色' },
-                  { value: 'dark', label: '深色' },
-                ]}
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium" style={{ color: palette.sub }}>
-                卡片密度
-              </span>
-              <Segmented
-                ariaLabel="卡片密度"
-                value={density}
-                onChange={setDensity}
-                options={[
-                  { value: 'full', label: '完整' },
-                  { value: 'compact', label: '简洁' },
-                ]}
-              />
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+            <span className="text-xs font-medium" style={{ color: palette.sub }}>
+              外观模式
+            </span>
+            <Segmented
+              ariaLabel="外观模式"
+              value={appearance}
+              onChange={setAppearance}
+              options={[
+                { value: 'system', label: '跟随系统' },
+                { value: 'light', label: '浅色' },
+                { value: 'dark', label: '深色' },
+              ]}
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">

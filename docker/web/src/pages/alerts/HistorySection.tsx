@@ -23,9 +23,11 @@ export function deliveryReason(delivery: AlertChannelDelivery): string | null {
 export function HistorySection({
   entries,
   loading,
+  alertingAccountCount = 0,
 }: {
   entries: AlertHistoryEntry[]
   loading: boolean
+  alertingAccountCount?: number
 }) {
   const { palette, mode } = useTheme()
   const green = mode === 'dark' ? '#45B48B' : '#2F9E78'
@@ -44,9 +46,26 @@ export function HistorySection({
           读取中
         </p>
       ) : entries.length === 0 ? (
-        <p className="text-xs" style={{ color: palette.sub }}>
-          暂无记录
-        </p>
+        <div className="space-y-2">
+          {alertingAccountCount > 0 ? (
+            <div
+              className="rounded-xl border border-line px-3 py-2 text-xs"
+              style={{
+                background: 'var(--mt-warn-soft)',
+                borderColor: 'rgba(201, 131, 27, 0.28)',
+                color: palette.ink,
+              }}
+              role="status"
+            >
+              当前有{' '}
+              <span className="font-mono font-semibold tabular-nums">{alertingAccountCount}</span>{' '}
+              个账号处于高用量/异常状态；配置通知渠道与触发规则后将在此记录告警与推送历史。
+            </div>
+          ) : null}
+          <p className="text-xs" style={{ color: palette.sub }}>
+            暂无记录
+          </p>
+        </div>
       ) : (
         <div className="space-y-2">
           {entries.map((entry) => {

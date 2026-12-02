@@ -5,6 +5,7 @@ import { AccountCard } from '../components/AccountCard'
 import { Icon } from '../components/Icons'
 import { InspectorDrawer } from '../components/InspectorDrawer'
 import { InspectorPanel } from '../components/InspectorPanel'
+import { MasonryGrid } from '../components/MasonryGrid'
 import { SpringBottomSheet } from '../components/SpringBottomSheet'
 import { TopBar } from '../components/TopBar'
 import { useSummary } from '../data/SummaryProvider'
@@ -12,6 +13,7 @@ import { useViewportProfile } from '../hooks/useViewportProfile'
 import { useTheme } from '../theme/ThemeProvider'
 import { formatMoney, normalizeRatioPercent } from '../utils/format'
 import { isAlerting } from '../utils/health'
+import { estimateAccountCardHeight } from '../utils/masonry'
 import { formatClockTime, toMillis, type Timestamp } from '../utils/time'
 
 const CURRENCY_ORDER = ['CNY', 'USD']
@@ -251,10 +253,14 @@ export function DashboardPage() {
           ) : (
             <div className="space-y-4">
               {activeAccounts.length > 0 ? (
-                <div className="card-grid can-three">
-                  {activeAccounts.map((account) => (
+                <MasonryGrid
+                  items={activeAccounts}
+                  getKey={(account) => account.id}
+                  estimateHeight={(account) => estimateAccountCardHeight(account, density)}
+                  profile={profile}
+                  inspectorOpen={inspectorOpen}
+                  renderItem={(account) => (
                     <AccountCard
-                      key={account.id}
                       account={account}
                       palette={palette}
                       mode={mode}
@@ -262,8 +268,8 @@ export function DashboardPage() {
                       selected={isWide16x9 && inspectorOpen && selectedAccount?.id === account.id}
                       onSelect={handleSelect}
                     />
-                  ))}
-                </div>
+                  )}
+                />
               ) : (
                 <div
                   className="surface-card rounded-2xl border border-line p-6 text-center text-xs"
@@ -293,10 +299,14 @@ export function DashboardPage() {
                   </button>
 
                   {showDisabled ? (
-                    <div className="card-grid can-three">
-                      {disabledAccounts.map((account) => (
+                    <MasonryGrid
+                      items={disabledAccounts}
+                      getKey={(account) => account.id}
+                      estimateHeight={(account) => estimateAccountCardHeight(account, density)}
+                      profile={profile}
+                      inspectorOpen={inspectorOpen}
+                      renderItem={(account) => (
                         <AccountCard
-                          key={account.id}
                           account={account}
                           palette={palette}
                           mode={mode}
@@ -304,8 +314,8 @@ export function DashboardPage() {
                           selected={isWide16x9 && inspectorOpen && selectedAccount?.id === account.id}
                           onSelect={handleSelect}
                         />
-                      ))}
-                    </div>
+                      )}
+                    />
                   ) : null}
                 </section>
               ) : null}

@@ -11,6 +11,7 @@ import { useSummary } from '../../data/SummaryProvider'
 import { useEventStream } from '../../hooks/useEventStream'
 import { useTheme } from '../../theme/ThemeProvider'
 import { describeApiError } from '../../utils/errors'
+import { isAlerting } from '../../utils/health'
 import { buildRuleInput, ruleFormFromRule } from './alertsForm'
 import { ChannelSection, type ChannelTestResult } from './ChannelSection'
 import { HistorySection } from './HistorySection'
@@ -70,6 +71,16 @@ export function AlertsPage() {
         providerId: account.providerId,
         enabled: account.enabled,
       })),
+    [summary],
+  )
+  const alertingAccountCount = useMemo(
+    () =>
+      (summary?.accounts ?? []).filter(
+        (account) =>
+          account.enabled !== false &&
+          account.healthStatus !== 'disabled' &&
+          isAlerting(account.healthStatus),
+      ).length,
     [summary],
   )
 
@@ -211,7 +222,11 @@ export function AlertsPage() {
               onTest={(id) => void testChannel(id)}
               onToggle={(channel) => void toggleChannel(channel)}
             />
-            <HistorySection entries={history} loading={loading} />
+            <HistorySection
+              entries={history}
+              loading={loading}
+              alertingAccountCount={alertingAccountCount}
+            />
           </div>
           <div className="min-w-0 space-y-4 lg:col-span-5">
             <RuleSection

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // AlertHistoryRetention is the number of newest delivery records kept. The
@@ -60,6 +61,14 @@ type AlertDedupRecord struct {
 	Message      string
 	FiredAt      int64
 	RecoveredAt  *int64
+}
+
+// AlertBadgeSummary summarizes real persisted alert history so navigation
+// badges never inflate from transient dashboard snapshot statuses.
+type AlertBadgeSummary struct {
+	ActiveAlerts    int
+	HistoryCount    int
+	LatestHistoryID int64
 }
 
 // CreateAlertChannel inserts an encrypted channel.
@@ -646,4 +655,87 @@ func optionalString(value *string) any {
 		return nil
 	}
 	return *value
+}
+
+// AlertBadgeSummary counts real persisted unrecovered alerts backed by
+// alert_history (plus recent failed deliveries without a dedup record). When
+// alert_history is empty, ActiveAlerts is strictly 0.
+func (s *Store) AlertBadgeSummary(
+	ctx context.Context,
+	restricted bool,
+	allowedCredentialIDs []string,
+	failedWindowSince int64,
+) (AlertBadgeSummary, error) {
+	if restricted && len(allowedCredentialIDs) == 0 {
+		return AlertBadgeSummary{}, nil
+	}
+
+	var inClause string
+	var idArgs []any
+	if restricted {
+		inClause = strings.Repeat("?,", len(allowedCredentialIDs)-1) + "?"
+		idArgs = make([]any, 0, len(allowedCredentialIDs))
+		for _, id := range allowedCredentialIDs {
+			idArgs = append(idArgs, id)
+		}
+	}
+
+	var summary AlertBadgeSummary
+	countQuery := `SELECT COUNT(*), COALESCE(MAX(id), 0) FROM alert_history`
+	if restricted {
+		countQuery += ` WHERE credential_id IN (` + inClause + `)`
+	}
+	if err := s.db.QueryRowContext(ctx, countQuery, idArgs...).Scan(&summary.HistoryCount, &summary.LatestHistoryID); err != nil {
+		return AlertBadgeSummary{}, fmt.Errorf("count alert history: %w", err)
+	}
+	if summary.HistoryCount == 0 {
+		return summary, nil
+	}
+
+	unrecoveredQuery := `SELECT COUNT(*)
+		FROM alert_dedup d
+		WHERE d.recovered_at IS NULL
+		  AND d.severity IN ('warning', 'critical')
+		  AND EXISTS (
+			SELECT 1 FROM alert_history h
+			WHERE h.credential_id = d.credential_id
+			  AND h.metric_id = d.metric_id
+			  AND h.cycle_key = d.cycle_key
+			  AND h.severity = d.severity
+		  )`
+	if restricted {
+		unrecoveredQuery += ` AND d.credential_id IN (` + inClause + `)`
+	}
+	var unrecovered int
+	if err := s.db.QueryRowContext(ctx, unrecoveredQuery, idArgs...).Scan(&unrecovered); err != nil {
+		return AlertBadgeSummary{}, fmt.Errorf("count active unrecovered alerts: %w", err)
+	}
+
+	failedQuery := `SELECT COUNT(*) FROM (
+		SELECT DISTINCT h.credential_id, h.rule_id, h.cycle_key
+		FROM alert_history h
+		WHERE h.status = 'failed'
+		  AND h.severity IN ('warning', 'critical')
+		  AND h.fired_at >= ?
+		  AND NOT EXISTS (
+			SELECT 1 FROM alert_dedup d
+			WHERE d.credential_id = h.credential_id
+			  AND d.metric_id = h.metric_id
+			  AND d.cycle_key = h.cycle_key
+			  AND d.severity = h.severity
+		  )`
+	failedArgs := make([]any, 0, 1+len(idArgs))
+	failedArgs = append(failedArgs, failedWindowSince)
+	if restricted {
+		failedQuery += ` AND h.credential_id IN (` + inClause + `)`
+		failedArgs = append(failedArgs, idArgs...)
+	}
+	failedQuery += `)`
+	var recentFailed int
+	if err := s.db.QueryRowContext(ctx, failedQuery, failedArgs...).Scan(&recentFailed); err != nil {
+		return AlertBadgeSummary{}, fmt.Errorf("count recent failed alerts: %w", err)
+	}
+
+	summary.ActiveAlerts = unrecovered + recentFailed
+	return summary, nil
 }

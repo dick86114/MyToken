@@ -20,6 +20,7 @@ import type {
   SummaryKpis,
   SummaryResponse,
   TrendAccount,
+  TrendAccountSeries,
   TrendAnomaly,
   TrendCompareRow,
   TrendDailyBurn,
@@ -365,6 +366,10 @@ export function normalizeSummary(raw: unknown): SummaryResponse {
       accounts.filter((account) => account.enabled !== false).length,
     alertCount:
       pickNumber(kpiSource, ['alertCount', 'alert_count', 'alerts']) ?? healthAlertTotal,
+    activeAlerts:
+      pickNumber(kpiSource, ['activeAlerts', 'active_alerts', 'unreadAlerts', 'unread_alerts']) ?? 0,
+    alertHistoryCount: pickNumber(kpiSource, ['alertHistoryCount', 'alert_history_count']) ?? 0,
+    latestAlertId: pickNumber(kpiSource, ['latestAlertId', 'latest_alert_id']) ?? 0,
     balances,
     cacheHitRate: pickNumber(kpiSource, ['cacheHitRate', 'cache_hit_rate', 'cacheHitRatio']),
     lastSyncAt:
@@ -861,21 +866,54 @@ function normalizeCompareRows(raw: unknown): TrendCompareRow[] {
   })
 }
 
+function normalizeAccountSeriesList(raw: unknown): TrendAccountSeries[] {
+  const parsed = parseMaybeJson(raw)
+  if (!Array.isArray(parsed)) return []
+  const items: TrendAccountSeries[] = []
+  for (const entry of parsed) {
+    if (!isRecord(entry)) continue
+    const account = normalizeTrendAccount(pick(entry, ['account']))
+    if (!account) continue
+    const metric = normalizeTrendMetric(pick(entry, ['metric']))
+    const points = normalizeTrendPoints(pick(entry, ['points', 'series']))
+    const rawUptime = pickNumber(entry, ['uptime24h', 'uptime_24h', 'ratio'])
+    const uptime24h = rawUptime === null ? null : rawUptime > 1 ? rawUptime / 100 : rawUptime
+    items.push({
+      account,
+      metric,
+      points,
+      dataSource: pickString(entry, ['dataSource', 'data_source']) ?? 'raw',
+      uptime24h,
+      latestPercent: pickNumber(entry, ['latestPercent', 'latest_percent']),
+      peakPercent: pickNumber(entry, ['peakPercent', 'peak_percent']),
+      latestBalance: pickNumber(entry, ['latestBalance', 'latest_balance']),
+      currency: pickString(entry, ['currency']) ?? metric?.currency ?? '',
+    })
+  }
+  return items
+}
+
 /** Accepts the GET /api/v1/trends contract (camel or snake case fields). */
 export function normalizeTrends(raw: unknown): TrendsResponse {
   const root = isRecord(raw) ? raw : {}
   const payload = unwrapData(root)
   const points = normalizeTrendPoints(pick(payload, ['points', 'series']))
+  const accounts = normalizeAccountSeriesList(pick(payload, ['accounts']))
   const compareRows = normalizeCompareRows(pick(payload, ['compareRows', 'compare_rows']))
   const emptyValue = pickBoolean(payload, ['empty'])
+  const range = normalizeTrendRange(pick(payload, ['range']))
+  const defaultWindow =
+    range === '7d' ? 10080 : range === '30d' ? 43200 : range === '90d' ? 129600 : 1440
   return {
     account: normalizeTrendAccount(pick(payload, ['account'])),
     metric: normalizeTrendMetric(pick(payload, ['metric'])),
-    range: normalizeTrendRange(pick(payload, ['range'])),
+    range,
+    windowMinutes: pickNumber(payload, ['windowMinutes', 'window_minutes']) ?? defaultWindow,
     from: pickNumber(payload, ['from', 'fromAt', 'from_at']) ?? 0,
     to: pickNumber(payload, ['to', 'toAt', 'to_at']) ?? 0,
     bucketSec: pickNumber(payload, ['bucketSec', 'bucket_sec']) ?? 0,
     points,
+    accounts,
     dataSource: pickString(payload, ['dataSource', 'data_source']) ?? '',
     referenceLines: normalizeReferenceLines(pick(payload, ['referenceLines', 'reference_lines'])),
     hitCount: pickNumber(payload, ['hitCount', 'hit_count']) ?? 0,
@@ -885,6 +923,8 @@ export function normalizeTrends(raw: unknown): TrendsResponse {
     uptime: normalizeTrendUptime(pick(payload, ['uptime'])),
     anomalies: normalizeTrendAnomalies(pick(payload, ['anomalies'])),
     compareRows,
-    empty: emptyValue ?? (points.length === 0 && compareRows.length === 0),
+    empty:
+      emptyValue ??
+      (points.length === 0 && accounts.length === 0 && compareRows.length === 0),
   }
 }

@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { TrendPoint, TrendsResponse } from '../api/types'
 import {
+  MAX_WINDOW_MINUTES,
+  MIN_WINDOW_MINUTES,
+  clampWindowMinutes,
   formatBurnRate,
   formatEtaDays,
   formatUptimePercent,
+  formatWindowLabel,
+  minutesToProgress,
+  nearestPointAtTime,
+  progressToMinutes,
   splitTrendSegments,
   trendIsEmpty,
 } from './trends'
@@ -26,10 +33,12 @@ function response(overrides: Partial<TrendsResponse>): TrendsResponse {
     account: null,
     metric: null,
     range: '24h',
+    windowMinutes: 1440,
     from: 0,
     to: 0,
     bucketSec: 300,
     points: [],
+    accounts: [],
     dataSource: 'raw',
     referenceLines: [],
     hitCount: 0,
@@ -124,5 +133,33 @@ describe('trendIsEmpty', () => {
       ],
     })
     expect(trendIsEmpty(compared)).toBe(false)
+  })
+})
+
+describe('continuous time scrubber math & lookup', () => {
+  it('clamps and maps log progress cleanly across 30m to 30d', () => {
+    expect(clampWindowMinutes(5)).toBe(MIN_WINDOW_MINUTES)
+    expect(clampWindowMinutes(99999)).toBe(MAX_WINDOW_MINUTES)
+    expect(minutesToProgress(MIN_WINDOW_MINUTES)).toBe(0)
+    expect(minutesToProgress(MAX_WINDOW_MINUTES)).toBeCloseTo(1)
+
+    expect(progressToMinutes(0)).toBe(30)
+    expect(progressToMinutes(1)).toBe(43200)
+    expect(progressToMinutes(minutesToProgress(1440))).toBe(1440)
+    expect(progressToMinutes(minutesToProgress(10080))).toBe(10080)
+  })
+
+  it('formats continuous window durations for Chinese tooltips', () => {
+    expect(formatWindowLabel(30)).toBe('最近 30 分钟')
+    expect(formatWindowLabel(120)).toBe('最近 2 小时')
+    expect(formatWindowLabel(1080)).toBe('最近 18 小时')
+    expect(formatWindowLabel(10080)).toBe('最近 7 天')
+    expect(formatWindowLabel(43200)).toBe('最近 30 天')
+  })
+
+  it('finds the nearest point within maxDeltaSec', () => {
+    const pts = [point(100, 10), point(200, 40), point(300, 80)]
+    expect(nearestPointAtTime(pts, 190, 30)?.percent).toBe(40)
+    expect(nearestPointAtTime(pts, 500, 30)).toBeNull()
   })
 })

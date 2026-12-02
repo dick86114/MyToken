@@ -5,7 +5,6 @@ import { navigateTo, useHashRoute, type Route } from '../hooks/useHashRoute'
 import { THEMES, THEME_IDS } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { normalizeRatioPercent } from '../utils/format'
-import { isAlerting } from '../utils/health'
 import { formatClock } from '../utils/time'
 import { Icon, type IconName } from './Icons'
 import { streamLabel } from './Sidebar'
@@ -66,10 +65,7 @@ export function MobileNav() {
   const [moreOpen, setMoreOpen] = useState(false)
 
   const moreActive = MORE_ITEMS.some((item) => item.route === route)
-  const accounts = summary?.accounts ?? []
-  const alertCount =
-    summary?.kpis.alertCount ??
-    accounts.filter((account) => account.enabled !== false && isAlerting(account.healthStatus)).length
+  const alertCount = summary?.kpis.activeAlerts ?? 0
   const cacheHit = normalizeRatioPercent(summary?.kpis.cacheHitRate)
   const dotColor = mock
     ? palette.accent

@@ -354,3 +354,94 @@ func TestTrendsAcceptsReadTokenButNotRefreshToken(t *testing.T) {
 		t.Fatalf("refresh token status = %d, want 403", recorder.Code)
 	}
 }
+
+func TestTrendsContinuousWindowAndAllActiveAccounts(t *testing.T) {
+	env := newTrendsEnv(t)
+	cookie := env.setupAdmin()
+	ctx := context.Background()
+	now := time.Now().Unix()
+
+	activeQuota := seedTrendCredential(t, env, "GLM Coding", "glm")
+	seedTrendSnapshot(t, env, activeQuota.ID, []model.NormalizedUsageMetric{percentTrendMetric(72, now+3600)})
+
+	activeBalance := seedTrendCredential(t, env, "DeepSeek", "deepseek")
+	seedTrendSnapshot(t, env, activeBalance.ID, []model.NormalizedUsageMetric{balanceTrendMetric(58.4)})
+
+	disabled := seedTrendCredential(t, env, "Disabled GLM", "glm")
+	disabled.Enabled = false
+	if err := env.store.UpdateCredential(ctx, &disabled); err != nil {
+		t.Fatalf("UpdateCredential disable: %v", err)
+	}
+	seedTrendSnapshot(t, env, disabled.ID, []model.NormalizedUsageMetric{percentTrendMetric(91, now+3600)})
+
+	// Insert fine-grained samples inside 30m and 2h windows
+	seedTrendSample(t, env, activeQuota.ID, percentTrendMetric(64, now+3600), now-90*60)
+	seedTrendSample(t, env, activeQuota.ID, percentTrendMetric(68, now+3600), now-20*60)
+	seedTrendSample(t, env, activeQuota.ID, percentTrendMetric(72, now+3600), now-5*60)
+	seedTrendSample(t, env, activeBalance.ID, balanceTrendMetric(60.0), now-25*60)
+	seedTrendSample(t, env, activeBalance.ID, balanceTrendMetric(58.4), now-5*60)
+	seedTrendSample(t, env, disabled.ID, percentTrendMetric(91, now+3600), now-10*60)
+
+	// 1. Validation & clamping
+	for _, bad := range []string{"0", "-5", "abc"} {
+		rec := env.do(http.MethodGet, "/api/v1/trends?windowMinutes="+bad, nil, cookie)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("windowMinutes=%s status = %d, want 400", bad, rec.Code)
+		}
+	}
+	clampedMin := decodeResponse[TrendsResponse](t, env.do(http.MethodGet, "/api/v1/trends?windowMinutes=5", nil, cookie))
+	if clampedMin.WindowMinutes != 30 {
+		t.Fatalf("clamped min windowMinutes = %d, want 30", clampedMin.WindowMinutes)
+	}
+	clampedMax := decodeResponse[TrendsResponse](t, env.do(http.MethodGet, "/api/v1/trends?windowMinutes=99999", nil, cookie))
+	if clampedMax.WindowMinutes != 43200 {
+		t.Fatalf("clamped max windowMinutes = %d, want 43200", clampedMax.WindowMinutes)
+	}
+
+	// 2. All-active batch at windowMinutes=30 excludes disabled credential and keeps fine points
+	res30 := decodeResponse[TrendsResponse](t, env.do(http.MethodGet, "/api/v1/trends?scope=all&windowMinutes=30", nil, cookie))
+	if res30.WindowMinutes != 30 {
+		t.Fatalf("windowMinutes = %d, want 30", res30.WindowMinutes)
+	}
+	if len(res30.Accounts) != 2 {
+		t.Fatalf("active accounts = %d, want 2 (disabled must be excluded)", len(res30.Accounts))
+	}
+	for _, entry := range res30.Accounts {
+		if entry.Account.ID == disabled.ID {
+			t.Fatalf("disabled credential %s leaked into active trend accounts", disabled.ID)
+		}
+		if entry.Account.ID == activeQuota.ID && len(entry.Points) != 2 {
+			t.Fatalf("activeQuota 30m points = %d, want 2", len(entry.Points))
+		}
+	}
+	if len(res30.ReferenceLines) != 2 {
+		t.Fatalf("referenceLines = %+v, want 80%%/95%%", res30.ReferenceLines)
+	}
+
+	// 3. Single account at windowMinutes=120 includes 90m sample
+	single120 := decodeResponse[TrendsResponse](t, env.do(http.MethodGet,
+		"/api/v1/trends?account_id="+activeQuota.ID+"&windowMinutes=120", nil, cookie))
+	if single120.WindowMinutes != 120 || len(single120.Points) != 3 {
+		t.Fatalf("single 120m = window=%d points=%d, want 120/3", single120.WindowMinutes, len(single120.Points))
+	}
+
+	// 4. Restricted read token only receives allowed active accounts
+	if _, err := env.store.DB().ExecContext(ctx,
+		`INSERT INTO api_tokens (id, name, token_prefix, token_hash, scopes_json, allowed_credential_ids_json, is_revoked, created_at)
+		 VALUES (?, 'scoped', 'mt_sc', ?, '["read"]', ?, 0, ?)`,
+		uuid.NewString(), mtcrypto.TokenHash("mt_scoped_read"), fmt.Sprintf(`[%q]`, activeQuota.ID), now,
+	); err != nil {
+		t.Fatalf("insert scoped token: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/trends?scope=all&windowMinutes=120", nil)
+	req.Header.Set("Authorization", "Bearer mt_scoped_read")
+	rec := httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("scoped status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	scopedRes := decodeResponse[TrendsResponse](t, rec)
+	if len(scopedRes.Accounts) != 1 || scopedRes.Accounts[0].Account.ID != activeQuota.ID {
+		t.Fatalf("scoped accounts = %+v, want only %s", scopedRes.Accounts, activeQuota.ID)
+	}
+}

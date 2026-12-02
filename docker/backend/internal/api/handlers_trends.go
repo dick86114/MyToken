@@ -20,16 +20,18 @@ import (
 const trendHitWindowDays = 7
 
 type trendWindow struct {
-	key    string
-	span   int64
-	bucket int64
+	key           string
+	span          int64
+	bucket        int64
+	windowMinutes int
+	continuous    bool
 }
 
 var trendWindows = map[string]trendWindow{
-	"24h": {key: "24h", span: 24 * 3600, bucket: 300},
-	"7d":  {key: "7d", span: 7 * 24 * 3600, bucket: 3600},
-	"30d": {key: "30d", span: 30 * 24 * 3600, bucket: 6 * 3600},
-	"90d": {key: "90d", span: 90 * 24 * 3600, bucket: 24 * 3600},
+	"24h": {key: "24h", span: 24 * 3600, bucket: 300, windowMinutes: 1440},
+	"7d":  {key: "7d", span: 7 * 24 * 3600, bucket: 3600, windowMinutes: 10080},
+	"30d": {key: "30d", span: 30 * 24 * 3600, bucket: 6 * 3600, windowMinutes: 43200},
+	"90d": {key: "90d", span: 90 * 24 * 3600, bucket: 24 * 3600, windowMinutes: 129600},
 }
 
 type trendFailure struct {
@@ -38,17 +40,74 @@ type trendFailure struct {
 	message string
 }
 
-func parseTrendWindow(r *http.Request) (trendWindow, int64, int64, bool) {
+func parseTrendWindow(r *http.Request, now time.Time) (trendWindow, int64, int64, string, bool) {
+	if raw := trendQueryValue(r, "windowMinutes", "window_minutes"); raw != "" {
+		minutes, err := strconv.Atoi(raw)
+		if err != nil || minutes <= 0 {
+			return trendWindow{}, 0, 0, "windowMinutes must be a positive integer between 30 and 43200", false
+		}
+		if minutes < analytics.MinWindowMinutes {
+			minutes = analytics.MinWindowMinutes
+		}
+		if minutes > analytics.MaxWindowMinutes {
+			minutes = analytics.MaxWindowMinutes
+		}
+		to := now.Unix()
+		span := int64(minutes) * 60
+		return trendWindow{
+			key:           formatWindowKey(minutes),
+			span:          span,
+			bucket:        bucketForWindowMinutes(minutes),
+			windowMinutes: minutes,
+			continuous:    true,
+		}, to - span, to, "", true
+	}
+
 	key := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("range")))
 	if key == "" {
 		key = "24h"
 	}
 	window, ok := trendWindows[key]
 	if !ok {
-		return trendWindow{}, 0, 0, false
+		return trendWindow{}, 0, 0, "range must be one of 24h, 7d, 30d, 90d", false
 	}
-	to := time.Now().Unix()
-	return window, to - window.span, to, true
+	to := now.Unix()
+	return window, to - window.span, to, "", true
+}
+
+func formatWindowKey(minutes int) string {
+	switch minutes {
+	case 1440:
+		return "24h"
+	case 10080:
+		return "7d"
+	case 43200:
+		return "30d"
+	}
+	if minutes >= 1440 && minutes%1440 == 0 {
+		return fmt.Sprintf("%dd", minutes/1440)
+	}
+	if minutes >= 60 && minutes%60 == 0 && minutes < 48*60 {
+		return fmt.Sprintf("%dh", minutes/60)
+	}
+	return fmt.Sprintf("%dm", minutes)
+}
+
+func bucketForWindowMinutes(minutes int) int64 {
+	switch {
+	case minutes <= 120:
+		return 60
+	case minutes <= 1440:
+		return 300
+	case minutes <= 4320:
+		return 1800
+	case minutes <= 10080:
+		return 3600
+	case minutes <= 20160:
+		return 7200
+	default:
+		return 21600
+	}
 }
 
 func trendQueryValue(r *http.Request, keys ...string) string {
@@ -72,10 +131,12 @@ func trendFlag(raw string) bool {
 func newTrendsResponse(window trendWindow, from, to int64) TrendsResponse {
 	return TrendsResponse{
 		Range:          window.key,
+		WindowMinutes:  window.windowMinutes,
 		From:           from,
 		To:             to,
 		BucketSec:      window.bucket,
 		Points:         []analytics.SeriesPoint{},
+		Accounts:       []TrendAccountSeries{},
 		ReferenceLines: []TrendReferenceLine{},
 		DailyBurn:      []analytics.DailyBurnPoint{},
 		Anomalies:      []TrendAnomaly{},
@@ -85,17 +146,25 @@ func newTrendsResponse(window trendWindow, from, to int64) TrendsResponse {
 	}
 }
 
+func (s *Server) queryTrendSeries(ctx context.Context, accountID, metricID string, window trendWindow, from, to int64) (analytics.SeriesResult, error) {
+	if window.continuous {
+		return s.analytics.SeriesForWindow(ctx, accountID, metricID, from, to, window.windowMinutes, analytics.DefaultMaxSeriesPoints)
+	}
+	return s.analytics.Series(ctx, accountID, metricID, from, to, window.bucket)
+}
+
 func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 	s.recordCacheHit(r.Context())
-	window, from, to, ok := parseTrendWindow(r)
+	now := s.now()
+	window, from, to, errMsg, ok := parseTrendWindow(r, now)
 	if !ok {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "range must be one of 24h, 7d, 30d, 90d")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", errMsg)
 		return
 	}
 	accountID := trendQueryValue(r, "account_id", "accountId")
 	metricID := trendQueryValue(r, "metric_id", "metricId")
+	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
 	compare := trendFlag(r.URL.Query().Get("compare"))
-	now := s.now()
 	principal := tokenPrincipalFrom(r.Context())
 	if accountID != "" && !principal.AllowsCredential(accountID) {
 		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
@@ -104,7 +173,20 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 
 	response := newTrendsResponse(window, from, to)
 
-	if accountID == "" {
+	if accountID == "" || scope == "all" {
+		accounts, hasQuotaSeries, err := s.buildActiveTrendAccounts(r.Context(), window, from, to, now, principal)
+		if err != nil {
+			slog.Error("build active trend series failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not build trend series")
+			return
+		}
+		response.Accounts = accounts
+		if hasQuotaSeries {
+			response.ReferenceLines = []TrendReferenceLine{
+				{Value: model.DefaultWarningUsedPercent, Label: "80%"},
+				{Value: model.DefaultCriticalUsedPercent, Label: "95%"},
+			}
+		}
 		rows, err := s.buildTrendCompareRows(r.Context(), now, principal)
 		if err != nil {
 			slog.Error("build trend comparison failed", "error", mtcrypto.Scrub(err.Error()))
@@ -112,7 +194,7 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		response.CompareRows = rows
-		response.Empty = len(rows) == 0
+		response.Empty = len(accounts) == 0 && len(rows) == 0
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
@@ -141,7 +223,7 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 
 	response.Metric = trendMetricDTO(metric)
 
-	series, err := s.analytics.Series(r.Context(), accountID, metric.ID, from, to, window.bucket)
+	series, err := s.queryTrendSeries(r.Context(), accountID, metric.ID, window, from, to)
 	if err != nil {
 		slog.Error("build trend series failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not build trend series")
@@ -349,7 +431,7 @@ func (s *Server) buildTrendCompareRows(ctx context.Context, now time.Time, princ
 			continue
 		}
 		metric := analytics.PrimaryMetric(snapshot.Metrics)
-		if metric == nil {
+		if metric == nil || (metric.Semantic != model.SemanticUsedQuota && metric.Semantic != model.SemanticBalance) {
 			continue
 		}
 		health := snapshot.HealthStatus
@@ -382,6 +464,121 @@ func (s *Server) buildTrendCompareRows(ctx context.Context, now time.Time, princ
 	return rows, nil
 }
 
+func (s *Server) buildActiveTrendAccounts(
+	ctx context.Context,
+	window trendWindow,
+	from, to int64,
+	now time.Time,
+	principal *TokenPrincipal,
+) ([]TrendAccountSeries, bool, error) {
+	credentials, err := s.store.ListCredentials(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	snapshots, err := s.store.ListLatestSnapshots(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	uptimes, err := s.store.ListUptimeStats(ctx, now.Add(-24*time.Hour).Unix())
+	if err != nil {
+		return nil, false, err
+	}
+
+	accounts := make([]TrendAccountSeries, 0, len(credentials))
+	hasQuota := false
+	for _, credential := range credentials {
+		if !credential.Enabled || !principal.AllowsCredential(credential.ID) {
+			continue
+		}
+		var snapshotPtr *model.Snapshot
+		if snapshot, ok := snapshots[credential.ID]; ok {
+			copied := snapshot
+			snapshotPtr = &copied
+		}
+
+		var metric *model.NormalizedUsageMetric
+		if snapshotPtr != nil {
+			metric = analytics.PrimaryMetric(snapshotPtr.Metrics)
+		}
+		if metric == nil {
+			ids, err := s.store.ListSampleMetricIDs(ctx, credential.ID, from)
+			if err != nil {
+				return nil, false, err
+			}
+			if len(ids) > 0 {
+				sample, err := s.store.LatestRawSample(ctx, credential.ID, ids[0])
+				if err != nil {
+					return nil, false, err
+				}
+				if sample != nil {
+					metric = metricFromSample(*sample)
+				}
+			}
+		}
+		if metric == nil || (metric.Semantic != model.SemanticUsedQuota && metric.Semantic != model.SemanticBalance) {
+			continue
+		}
+
+		series, err := s.queryTrendSeries(ctx, credential.ID, metric.ID, window, from, to)
+		if err != nil {
+			return nil, false, err
+		}
+		points := series.Points
+		if points == nil {
+			points = []analytics.SeriesPoint{}
+		}
+
+		var latestPercent, peakPercent, latestBalance *float64
+		if metric.UsedPercent != nil {
+			v := *metric.UsedPercent
+			latestPercent = &v
+			peakPercent = &v
+		}
+		if metric.BalanceValue != nil {
+			v := *metric.BalanceValue
+			latestBalance = &v
+		}
+		for _, pt := range points {
+			if pt.Percent != nil {
+				v := *pt.Percent
+				latestPercent = &v
+			}
+			if pt.Balance != nil {
+				v := *pt.Balance
+				latestBalance = &v
+			}
+			for _, candidate := range []*float64{pt.MaxPercent, pt.Percent} {
+				if candidate != nil && (peakPercent == nil || *candidate > *peakPercent) {
+					v := *candidate
+					peakPercent = &v
+				}
+			}
+		}
+
+		if metric.Semantic == model.SemanticUsedQuota {
+			hasQuota = true
+		}
+
+		var uptime *float64
+		if stat, ok := uptimes[credential.ID]; ok {
+			uptime = stat.Ratio()
+		}
+
+		accounts = append(accounts, TrendAccountSeries{
+			Account:       *trendAccountDTO(credential, snapshotPtr),
+			Metric:        trendMetricDTO(metric),
+			Points:        points,
+			DataSource:    series.Source,
+			Uptime24h:     uptime,
+			LatestPercent: latestPercent,
+			PeakPercent:   peakPercent,
+			LatestBalance: latestBalance,
+			Currency:      metric.Currency,
+		})
+	}
+	return accounts, hasQuota, nil
+}
+
 var trendCSVHeader = []string{
 	"time", "unix_time", "account_id", "account_name", "provider_id",
 	"metric_id", "metric_label", "semantic", "used_percent", "min_percent",
@@ -390,9 +587,9 @@ var trendCSVHeader = []string{
 
 func (s *Server) handleTrendsExportCSV(w http.ResponseWriter, r *http.Request) {
 	s.recordCacheHit(r.Context())
-	window, from, to, ok := parseTrendWindow(r)
+	window, from, to, errMsg, ok := parseTrendWindow(r, s.now())
 	if !ok {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "range must be one of 24h, 7d, 30d, 90d")
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", errMsg)
 		return
 	}
 	accountID := trendQueryValue(r, "account_id", "accountId")
@@ -414,7 +611,7 @@ func (s *Server) handleTrendsExportCSV(w http.ResponseWriter, r *http.Request) {
 
 	points := []analytics.SeriesPoint{}
 	if metric != nil {
-		series, err := s.analytics.Series(r.Context(), accountID, metric.ID, from, to, window.bucket)
+		series, err := s.queryTrendSeries(r.Context(), accountID, metric.ID, window, from, to)
 		if err != nil {
 			slog.Error("build trend csv series failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not build trend export")

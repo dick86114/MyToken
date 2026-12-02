@@ -1,6 +1,6 @@
-import { providerMeta } from '../api/providers'
 import type { ResolvedMode } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
+import { ProviderLogoSvg } from './ProviderLogos'
 
 interface BadgeTone {
   bg: string
@@ -52,29 +52,38 @@ export function providerBadgeTone(providerId: string, mode: ResolvedMode): Badge
   return (BADGE_TONES[providerId] ?? FALLBACK_TONE)[mode]
 }
 
+export type ProviderBadgeSize = 20 | 24 | 28 | 32 | 34
+
+const SIZE_CLASSES: Record<ProviderBadgeSize, string> = {
+  20: 'h-5 w-5 rounded-[6px] p-[2px]',
+  24: 'h-6 w-6 rounded-[7px] p-[2.5px]',
+  28: 'h-7 w-7 rounded-[8px] p-[3px]',
+  32: 'h-8 w-8 rounded-[9px] p-[3.5px]',
+  34: 'h-[34px] w-[34px] rounded-[10px] p-[4px]',
+}
+
 export function ProviderBadge({
   providerId,
   size = 34,
 }: {
   providerId: string
-  size?: 28 | 32 | 34
+  size?: ProviderBadgeSize
 }) {
   const { mode } = useTheme()
-  const meta = providerMeta(providerId)
-  const tone = providerBadgeTone(providerId, mode)
-  const dimension =
-    size === 28 ? 'h-7 w-7 rounded-[8px]' : size === 32 ? 'h-8 w-8 rounded-[10px]' : 'h-[34px] w-[34px] rounded-[10px]'
+  const plateBg = mode === 'dark' ? 'rgba(255, 255, 255, 0.94)' : '#FFFFFF'
+  const plateBorder =
+    mode === 'dark' ? 'rgba(255, 255, 255, 0.22)' : 'rgba(17, 19, 24, 0.10)'
+
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex ${dimension} shrink-0 items-center justify-center border text-xs font-bold tracking-[-0.02em]`}
+      className={`inline-flex ${SIZE_CLASSES[size]} shrink-0 items-center justify-center overflow-hidden border`}
       style={{
-        background: tone.bg,
-        borderColor: tone.border,
-        color: tone.fg,
+        background: plateBg,
+        borderColor: plateBorder,
       }}
     >
-      {meta.short}
+      <ProviderLogoSvg providerId={providerId} />
     </span>
   )
 }

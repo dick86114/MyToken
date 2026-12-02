@@ -157,4 +157,38 @@ describe('buildTrendQueryString', () => {
     expect(params.has('metric_id')).toBe(false)
     expect(params.has('compare')).toBe(false)
   })
+
+  it('encodes windowMinutes and scope=all for continuous multi-account trends', () => {
+    const params = new URLSearchParams(
+      buildTrendQueryString({ scope: 'all', windowMinutes: 120, compare: true }),
+    )
+    expect(params.get('scope')).toBe('all')
+    expect(params.get('windowMinutes')).toBe('120')
+    expect(params.get('compare')).toBe('1')
+    expect(params.has('range')).toBe(false)
+  })
+
+  it('normalizes accounts[] series and windowMinutes from GET /api/v1/trends', () => {
+    const res = normalizeTrends({
+      range: '2h',
+      windowMinutes: 120,
+      from: 1000,
+      to: 8200,
+      accounts: [
+        {
+          account: { id: 'a1', name: 'GLM', providerId: 'glm', healthStatus: 'normal', kind: 'periodic' },
+          metric: { id: 'fiveHour', label: '5 小时', semantic: 'usedQuota', usedPercent: 55 },
+          points: [{ t: 8100, percent: 55 }],
+          latestPercent: 55,
+          peakPercent: 60,
+          uptime24h: 0.99,
+        },
+      ],
+    })
+    expect(res.windowMinutes).toBe(120)
+    expect(res.accounts).toHaveLength(1)
+    expect(res.accounts[0].account.providerId).toBe('glm')
+    expect(res.accounts[0].peakPercent).toBe(60)
+    expect(res.empty).toBe(false)
+  })
 })

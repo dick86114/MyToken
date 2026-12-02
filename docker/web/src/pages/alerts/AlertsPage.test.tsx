@@ -175,8 +175,17 @@ describe('alerts page sections', () => {
     expect(markup).not.toMatch(/text-\[(?:9|10|11)px\]/)
   })
 
-  it('shows empty states without explanatory subtitles', () => {
-    const markup = render(<HistorySection entries={[]} loading={false} />)
+  it('shows empty states without explanatory subtitles when no accounts are alerting', () => {
+    const markup = render(<HistorySection entries={[]} loading={false} alertingAccountCount={0} />)
+    expect(markup).toContain('暂无记录')
+    expect(markup).not.toContain('配置通知渠道与触发规则后')
+  })
+
+  it('shows restrained guidance when delivery history is empty but accounts are alerting', () => {
+    const markup = render(<HistorySection entries={[]} loading={false} alertingAccountCount={2} />)
+    expect(markup).toContain('当前有')
+    expect(markup).toContain('2')
+    expect(markup).toContain('配置通知渠道与触发规则后将在此记录告警与推送历史')
     expect(markup).toContain('暂无记录')
   })
 })

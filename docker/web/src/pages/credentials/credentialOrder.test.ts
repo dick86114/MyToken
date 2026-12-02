@@ -3,6 +3,8 @@ import type { Credential } from '../../api/types'
 import {
   canMove,
   moveCredential,
+  moveCredentialToIndex,
+  reorderCredentialsByIds,
   sortCredentials,
   sortOrderUpdates,
   withSortOrders,
@@ -72,5 +74,16 @@ describe('credential ordering', () => {
       { id: 'a', sortOrder: 0 },
       { id: 'b', sortOrder: 1 },
     ])
+  })
+
+  it('moves to arbitrary index and reorders by explicit id array', () => {
+    const moved = moveCredentialToIndex(list, 0, 2)
+    expect(moved?.map((item) => item.id)).toEqual(['b', 'c', 'a'])
+    expect(moved?.map((item) => item.sortOrder)).toEqual([0, 1, 2])
+    expect(moveCredentialToIndex(list, 1, 1)).toBeNull()
+
+    const byIds = reorderCredentialsByIds(list, ['c', 'a', 'b'])
+    expect(byIds.map((item) => item.id)).toEqual(['c', 'a', 'b'])
+    expect(byIds.map((item) => item.sortOrder)).toEqual([0, 1, 2])
   })
 })

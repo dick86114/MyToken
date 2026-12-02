@@ -20,6 +20,7 @@ import type {
   SessionInfo,
   ShareLink,
   SummaryResponse,
+  TrendAccountSeries,
   TrendCompareRow,
   TrendDailyBurn,
   TrendEta,
@@ -251,6 +252,11 @@ let cooldownUntil = 0
 export function mockSummary(): SummaryResponse {
   const accounts = buildAccounts()
   const alertCount = accounts.filter((account) => account.healthStatus !== 'normal').length
+  const activeAlerts = mockAlertHistoryState.filter(
+    (entry) =>
+      (entry.status === 'sent' || entry.status === 'failed') &&
+      (entry.severity === 'warning' || entry.severity === 'critical'),
+  ).length
   return {
     cachedAt: new Date(now()).toISOString(),
     generatedAt: new Date(now()).toISOString(),
@@ -258,6 +264,9 @@ export function mockSummary(): SummaryResponse {
       totalAccounts: accounts.length,
       enabledAccounts: accounts.length,
       alertCount,
+      activeAlerts,
+      alertHistoryCount: mockAlertHistoryState.length,
+      latestAlertId: mockAlertHistoryState[0]?.id ?? 0,
       balances: [
         { currency: 'CNY', amount: 36.8 },
         { currency: 'USD', amount: 152.65 },
@@ -773,15 +782,50 @@ function mockUptime(account: AccountSummary) {
   }
 }
 
+function mockBucketForWindow(minutes: number): number {
+  if (minutes <= 120) return 60
+  if (minutes <= 1440) return 300
+  if (minutes <= 4320) return 1800
+  if (minutes <= 10080) return 3600
+  if (minutes <= 20160) return 7200
+  return 21600
+}
+
+function mockRangeForWindow(minutes: number): TrendRange {
+  if (minutes >= 30 * 1440) return '30d'
+  if (minutes >= 7 * 1440) return '7d'
+  return '24h'
+}
+
 export function mockTrends(query: TrendQuery): TrendsResponse {
   const nowSec = Math.floor(now() / 1000)
-  const span = TREND_RANGE_SECONDS[query.range]
-  const bucket = TREND_BUCKET_SECONDS[query.range]
+  const fallbackRange: TrendRange = query.range ?? '24h'
+  const rawMinutes =
+    query.windowMinutes !== undefined
+      ? Math.max(30, Math.min(43200, Math.round(query.windowMinutes)))
+      : fallbackRange === '90d'
+        ? 90 * 1440
+        : fallbackRange === '30d'
+          ? 30 * 1440
+          : fallbackRange === '7d'
+            ? 7 * 1440
+            : 1440
+  const span =
+    query.windowMinutes !== undefined
+      ? rawMinutes * 60
+      : TREND_RANGE_SECONDS[fallbackRange]
+  const bucket =
+    query.windowMinutes !== undefined
+      ? mockBucketForWindow(rawMinutes)
+      : TREND_BUCKET_SECONDS[fallbackRange]
+  const effectiveRange =
+    query.windowMinutes !== undefined ? mockRangeForWindow(rawMinutes) : fallbackRange
   const from = nowSec - span
   const to = nowSec
   const compareRows = mockCompareRows()
   const base = {
-    range: query.range,
+    range: effectiveRange,
+    windowMinutes: rawMinutes,
     from,
     to,
     bucketSec: bucket,
@@ -794,15 +838,64 @@ export function mockTrends(query: TrendQuery): TrendsResponse {
     referenceLines: [],
   }
 
-  if (!query.accountId) {
+  if (!query.accountId || query.scope === 'all') {
+    const activeAccounts = buildAccounts().filter(
+      (account) => account.enabled !== false && account.healthStatus !== 'disabled',
+    )
+    const seriesList: TrendAccountSeries[] = []
+    let hasQuota = false
+    for (const account of activeAccounts) {
+      const metric = mockPrimaryTrendMetric(account)
+      if (!metric || (metric.semantic !== 'usedQuota' && metric.semantic !== 'balance')) continue
+      if (metric.semantic === 'balance') {
+        const bal = mockBalanceSeries(account.id, metric.currency, from, to, bucket)
+        seriesList.push({
+          account: trendAccount(account),
+          metric: { ...metric, balanceValue: bal.currentBalance },
+          points: bal.points,
+          dataSource: 'raw',
+          uptime24h: mockUptime(account).ratio,
+          latestPercent: null,
+          peakPercent: null,
+          latestBalance: bal.currentBalance,
+          currency: metric.currency,
+        })
+      } else {
+        hasQuota = true
+        const points = mockPercentPoints(account.id, metric, from, to, bucket)
+        const latestPercent = points[points.length - 1]?.percent ?? metric.usedPercent
+        const peakPercent = points.reduce(
+          (max, point) => Math.max(max, point.maxPercent ?? point.percent ?? 0),
+          latestPercent ?? 0,
+        )
+        seriesList.push({
+          account: trendAccount(account),
+          metric: { ...metric, usedPercent: latestPercent },
+          points,
+          dataSource: 'raw',
+          uptime24h: mockUptime(account).ratio,
+          latestPercent,
+          peakPercent,
+          latestBalance: null,
+          currency: '',
+        })
+      }
+    }
     return {
       ...base,
       account: null,
       metric: null,
       points: [],
+      accounts: seriesList,
+      referenceLines: hasQuota
+        ? [
+            { value: 80, label: '80%' },
+            { value: 95, label: '95%' },
+          ]
+        : [],
       uptime: { ratio: null, successes: 0, attempts: 0, windowHours: 24 },
       compareRows,
-      empty: compareRows.length === 0,
+      empty: seriesList.length === 0 && compareRows.length === 0,
     }
   }
 
@@ -815,6 +908,7 @@ export function mockTrends(query: TrendQuery): TrendsResponse {
       account: trendAccount(account),
       metric: null,
       points: [],
+      accounts: [],
       uptime: mockUptime(account),
       compareRows: query.compare ? compareRows : [],
       empty: true,
@@ -837,6 +931,7 @@ export function mockTrends(query: TrendQuery): TrendsResponse {
       account: trendAccount(account),
       metric: balanceMetric,
       points: series.points,
+      accounts: [],
       eta: series.eta,
       dailyBurn: series.dailyBurn,
       uptime: mockUptime(account),
@@ -853,6 +948,7 @@ export function mockTrends(query: TrendQuery): TrendsResponse {
     account: trendAccount(account),
     metric: { ...metric, usedPercent: latestPercent },
     points,
+    accounts: [],
     referenceLines: [
       { value: 80, label: '80%' },
       { value: 95, label: '95%' },
@@ -899,7 +995,7 @@ export function mockTrendsCsv(query: TrendQuery): { blob: Blob; filename: string
   const date = new Date().toISOString().slice(0, 10).replaceAll('-', '')
   return {
     blob: new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8' }),
-    filename: `mytoken-trends-${query.range}-${date}.csv`,
+    filename: `mytoken-trends-${response.range}-${date}.csv`,
   }
 }
 

@@ -73,6 +73,21 @@ function button(label: string): HTMLButtonElement {
   return found as HTMLButtonElement
 }
 
+function pointerEvent(
+  type: string,
+  init: { pointerId: number; pointerType: string; clientY: number; button?: number },
+): Event {
+  const evt = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientY: init.clientY,
+    button: init.button ?? 0,
+  })
+  Object.defineProperty(evt, 'pointerId', { value: init.pointerId })
+  Object.defineProperty(evt, 'pointerType', { value: init.pointerType })
+  return evt
+}
+
 describe('credential list', () => {
   it('renders provider, masked secret, interval and every row action', () => {
     render(<CredentialList {...props()} />)
@@ -206,5 +221,75 @@ describe('credential list', () => {
     expect(text).toBe('暂无凭证+ 新增')
     act(() => button('+ 新增').click())
     expect(onCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('supports pointer drag reorder with 6px threshold and never fires on micro-movements', () => {
+    const onReorder = vi.fn()
+    render(
+      <CredentialList
+        {...props({
+          credentials: [
+            credential('a', { sortOrder: 0 }),
+            credential('b', { sortOrder: 1 }),
+            credential('c', { sortOrder: 2 }),
+          ],
+          onReorder,
+        })}
+      />,
+    )
+
+    const items = Array.from(container.querySelectorAll('li'))
+    expect(items).toHaveLength(3)
+    items.forEach((item, idx) => {
+      vi.spyOn(item, 'getBoundingClientRect').mockReturnValue({
+        top: idx * 90,
+        bottom: idx * 90 + 80,
+        height: 80,
+        left: 0,
+        right: 600,
+        width: 600,
+        x: 0,
+        y: idx * 90,
+        toJSON: () => ({}),
+      })
+    })
+
+    const handleA = container.querySelector(
+      'button[aria-label="拖动排序 凭证 a"]',
+    ) as HTMLButtonElement
+    expect(handleA).not.toBeNull()
+
+    // 1. Sub-threshold movement (4px) must NOT trigger drag or reorder
+    act(() => {
+      handleA.dispatchEvent(
+        pointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse', clientY: 40 }),
+      )
+      window.dispatchEvent(
+        pointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', clientY: 44 }),
+      )
+      window.dispatchEvent(
+        pointerEvent('pointerup', { pointerId: 1, pointerType: 'mouse', clientY: 44 }),
+      )
+    })
+    expect(onReorder).not.toHaveBeenCalled()
+
+    // 2. Full drag from row 0 across row 1 & row 2 midpoint -> ['b', 'c', 'a']
+    act(() => {
+      handleA.dispatchEvent(
+        pointerEvent('pointerdown', { pointerId: 2, pointerType: 'mouse', clientY: 40 }),
+      )
+      window.dispatchEvent(
+        pointerEvent('pointermove', { pointerId: 2, pointerType: 'mouse', clientY: 240 }),
+      )
+    })
+    expect(items[0].getAttribute('data-dragging')).toBe('true')
+
+    act(() => {
+      window.dispatchEvent(
+        pointerEvent('pointerup', { pointerId: 2, pointerType: 'mouse', clientY: 240 }),
+      )
+    })
+    expect(onReorder).toHaveBeenCalledTimes(1)
+    expect(onReorder).toHaveBeenCalledWith(['b', 'c', 'a'])
   })
 })

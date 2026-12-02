@@ -207,7 +207,14 @@ function downloadFilename(response: Response, mode: BackupExportMode): string {
 export function buildTrendQueryString(query: TrendQuery): string {
   const search = new URLSearchParams()
   if (query.accountId) search.set('account_id', query.accountId)
-  search.set('range', query.range)
+  if (query.windowMinutes !== undefined) {
+    search.set('windowMinutes', String(Math.round(query.windowMinutes)))
+  } else if (query.range) {
+    search.set('range', query.range)
+  } else {
+    search.set('range', '24h')
+  }
+  if (query.scope === 'all') search.set('scope', 'all')
   if (query.metricId) search.set('metric_id', query.metricId)
   if (query.compare) search.set('compare', '1')
   return search.toString()
@@ -358,7 +365,9 @@ export const api = {
       if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
       throw error
     }
-    return { blob: await response.blob(), filename: trendCsvFilename(response, query.range) }
+    const label =
+      query.windowMinutes !== undefined ? `${Math.round(query.windowMinutes)}m` : (query.range ?? '24h')
+    return { blob: await response.blob(), filename: trendCsvFilename(response, label) }
   },
 
   async refresh(accountId?: string): Promise<RefreshResponse> {
@@ -548,7 +557,7 @@ export const api = {
    * Older Phase 1 builds return 404/405/501; the settings page then keeps the
    * local preference and reports it instead of failing the edit.
    */
-  async saveSettings(settings: AppSettings): Promise<void> {
+  async saveSettings(settings: Partial<AppSettings>): Promise<void> {
     if (MOCK_MODE) {
       mockSaveSettings(settings)
       return

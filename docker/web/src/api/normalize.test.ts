@@ -99,6 +99,8 @@ describe('summary normalization', () => {
     expect(summary.kpis.totalAccounts).toBe(2)
     expect(summary.kpis.enabledAccounts).toBe(1)
     expect(summary.kpis.alertCount).toBe(2)
+    expect(summary.kpis.activeAlerts).toBe(0)
+    expect(summary.kpis.alertHistoryCount).toBe(0)
     expect(summary.kpis.lastSyncAt).toBe(1796090000)
     expect(summary.settings).toEqual({
       theme: 'fjord',

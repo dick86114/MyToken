@@ -265,7 +265,7 @@ export function AccountCard({
       )
   }
 
-  const cardClass = `account-card flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl border p-3.5 text-left ${
+  const cardClass = `account-card flex w-full min-w-0 flex-col justify-between gap-2.5 rounded-2xl border p-3.5 text-left ${
     disabled ? 'opacity-80' : ''
   } ${
     interactive

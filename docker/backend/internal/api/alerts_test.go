@@ -312,3 +312,73 @@ func TestAlertRoutesRequireAdminSession(t *testing.T) {
 		}
 	}
 }
+
+func TestSummaryActiveAlertsFollowsPersistedAlertHistory(t *testing.T) {
+	env := newPrivateAlertEnv(t)
+	cookie := env.setupAdmin()
+	ctx := context.Background()
+
+	credential := seedTrendCredential(t, env, "GLM 主号", "glm")
+	seedTrendSnapshot(t, env, credential.ID, []model.NormalizedUsageMetric{percentTrendMetric(92, env.now.Unix()+3600)})
+	// Snapshot itself has HealthWarning, so kpis.Warning == 1, yet alert_history is empty.
+	if err := env.store.UpsertLatestSnapshot(ctx, model.Snapshot{
+		CredentialID: credential.ID,
+		HealthStatus: model.HealthWarning,
+		Kind:         model.KindPeriodic,
+		Metrics:      []model.NormalizedUsageMetric{percentTrendMetric(92, env.now.Unix()+3600)},
+		FetchedAt:    env.now.Unix(),
+	}); err != nil {
+		t.Fatalf("UpsertLatestSnapshot: %v", err)
+	}
+
+	before := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, cookie))
+	if before.KPIs.Warning != 1 {
+		t.Fatalf("before KPIs.Warning = %d, want 1", before.KPIs.Warning)
+	}
+	if before.KPIs.ActiveAlerts != 0 || before.KPIs.AlertHistoryCount != 0 {
+		t.Fatalf("empty alert_history must yield ActiveAlerts=0/HistoryCount=0, got %+v", before.KPIs)
+	}
+
+	// Trigger a real delivered alert record into alert_history + alert_dedup
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer receiver.Close()
+	channelBody := fmt.Sprintf(`{"type":"webhook","name":"Ops","config":{"url":%q}}`, receiver.URL)
+	if rec := env.do(http.MethodPost, "/api/v1/alerts/channels", []byte(channelBody), cookie); rec.Code != http.StatusCreated {
+		t.Fatalf("create channel = %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := env.do(http.MethodPost, "/api/v1/alerts/rules", []byte(`{"ruleType":"quota_percent","threshold":{"warning":80,"critical":95,"notifyRecovery":true},"cooldownSec":60}`), cookie); rec.Code != http.StatusCreated {
+		t.Fatalf("create rule = %d %s", rec.Code, rec.Body.String())
+	}
+
+	pctHigh := 97.0
+	resetAt := env.now.Unix() + 3600
+	env.alertEngine.SnapshotEvaluated(ctx, credential, model.Snapshot{
+		CredentialID: credential.ID,
+		HealthStatus: model.HealthCritical,
+		Metrics: []model.NormalizedUsageMetric{{
+			ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: &pctHigh, ResetAt: &resetAt,
+		}},
+	})
+
+	fired := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, cookie))
+	if fired.KPIs.ActiveAlerts != 1 || fired.KPIs.AlertHistoryCount != 1 || fired.KPIs.LatestAlertID == 0 {
+		t.Fatalf("fired KPIs = %+v, want ActiveAlerts=1/AlertHistoryCount=1", fired.KPIs)
+	}
+
+	// Recovery clears activeAlerts back to 0 even though historyCount grows
+	pctLow := 12.0
+	env.alertEngine.SnapshotEvaluated(ctx, credential, model.Snapshot{
+		CredentialID: credential.ID,
+		HealthStatus: model.HealthNormal,
+		Metrics: []model.NormalizedUsageMetric{{
+			ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: &pctLow, ResetAt: &resetAt,
+		}},
+	})
+
+	recovered := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, cookie))
+	if recovered.KPIs.ActiveAlerts != 0 {
+		t.Fatalf("recovered KPIs.ActiveAlerts = %d, want 0", recovered.KPIs.ActiveAlerts)
+	}
+}

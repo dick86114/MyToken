@@ -2,7 +2,6 @@ import { useAuth } from '../auth/AuthProvider'
 import { useSummary } from '../data/SummaryProvider'
 import { navigateTo, useHashRoute } from '../hooks/useHashRoute'
 import { useTheme } from '../theme/ThemeProvider'
-import { isAlerting } from '../utils/health'
 import { BrandLogo } from './BrandLogo'
 import { Icon } from './Icons'
 import { ALL_NAV_ITEMS, streamLabel } from './Sidebar'
@@ -18,10 +17,7 @@ export function TabletTopNav() {
   const { mock } = useAuth()
   const route = useHashRoute()
 
-  const accounts = summary?.accounts ?? []
-  const alertCount =
-    summary?.kpis.alertCount ??
-    accounts.filter((account) => account.enabled !== false && isAlerting(account.healthStatus)).length
+  const alertCount = summary?.kpis.activeAlerts ?? 0
   const dotColor = mock
     ? palette.accent
     : streamStatus === 'open'

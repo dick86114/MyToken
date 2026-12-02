@@ -3,6 +3,7 @@ import { useSummary } from '../data/SummaryProvider'
 import type { ViewportProfile } from '../hooks/useViewportProfile'
 import { useTheme } from '../theme/ThemeProvider'
 import { Icon } from './Icons'
+import { ProviderBadge } from './ProviderBadge'
 import { Segmented } from './Segmented'
 import { ThemeControls } from './ThemeControls'
 
@@ -132,7 +133,9 @@ export function TopBar({
                   type="button"
                   onClick={() => onProviderFilter(id)}
                   aria-pressed={active}
-                  className="h-7 rounded-full border px-3 text-xs font-medium transition-colors"
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-full border text-xs font-medium transition-colors ${
+                    id === 'all' ? 'px-3' : 'pl-1.5 pr-3'
+                  }`}
                   style={{
                     background: active ? palette.accent : palette.card,
                     color: active ? palette.accentFg : palette.sub,
@@ -140,7 +143,8 @@ export function TopBar({
                     fontWeight: active ? 600 : 500,
                   }}
                 >
-                  {id === 'all' ? '全部' : providerLabel(id)}
+                  {id === 'all' ? null : <ProviderBadge providerId={id} size={20} />}
+                  <span>{id === 'all' ? '全部' : providerLabel(id)}</span>
                 </button>
               )
             })}

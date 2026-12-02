@@ -144,3 +144,117 @@ func TestSeriesIncludesUnrolledYesterdayBeforeDailyMaintenance(t *testing.T) {
 		t.Fatalf("unexpected bucket timestamps: %+v", res.Points)
 	}
 }
+
+func TestDownsampleSeriesPointsPreservesResetsAndExtrema(t *testing.T) {
+	points := make([]SeriesPoint, 0, 120)
+	for i := 0; i < 120; i++ {
+		pct := float64((i % 50) * 2) // resets from 98 -> 0 at i=50 and i=100
+		if i == 25 {
+			pct = 99.5
+		}
+		points = append(points, SeriesPoint{
+			T:          int64(1000 + i*60),
+			Percent:    &pct,
+			MinPercent: &pct,
+			MaxPercent: &pct,
+			Count:      1,
+		})
+	}
+
+	sampled := DownsampleSeriesPoints(points, 30)
+	if len(sampled) > 30 {
+		t.Fatalf("downsampled length = %d, want <= 30", len(sampled))
+	}
+	if sampled[0].T != points[0].T || sampled[len(sampled)-1].T != points[len(points)-1].T {
+		t.Fatalf("endpoints not preserved: first=%d last=%d", sampled[0].T, sampled[len(sampled)-1].T)
+	}
+
+	hasResetBoundary := false
+	for i := 1; i < len(sampled); i++ {
+		if sampled[i-1].Percent != nil && sampled[i].Percent != nil &&
+			*sampled[i-1].Percent >= 95 && *sampled[i].Percent <= 5 {
+			hasResetBoundary = true
+			break
+		}
+	}
+	if !hasResetBoundary {
+		t.Fatalf("expected cycle reset peak->trough boundary to be preserved")
+	}
+
+	hasPeak := false
+	for _, pt := range sampled {
+		if pt.Percent != nil && *pt.Percent == 99.5 {
+			hasPeak = true
+			break
+		}
+	}
+	if !hasPeak {
+		t.Fatalf("expected interior peak 99.5 to be preserved")
+	}
+}
+
+func TestSeriesForWindowShortRawAndLongStitched(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, loc)
+	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "window.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	cred := model.Credential{
+		ID: "cred-win", Name: "Win", ProviderID: "glm", CredentialKind: "apiKey",
+		EncryptedSecret: []byte("sec"), SecretMasked: "sk-****", Enabled: true, RefreshIntervalSec: 300,
+	}
+	if err := store.CreateCredential(context.Background(), &cred); err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+
+	// Short 30m fine raw samples (every 1m)
+	for i := 0; i < 15; i++ {
+		p := float64(10 + i*2)
+		at := now.Add(-time.Duration(28-i*2) * time.Minute).Unix()
+		if err := store.InsertUsageSamples(context.Background(), cred.ID, []model.NormalizedUsageMetric{{
+			ID: "fiveHour", Semantic: model.SemanticUsedQuota, UsedPercent: &p,
+		}}, at); err != nil {
+			t.Fatalf("InsertUsageSamples: %v", err)
+		}
+	}
+
+	// Older daily rollup (-25d), recent hourly rollup (-3d), plus today raw
+	dayOld := time.Date(2026, 12, 6, 0, 0, 0, 0, loc).Unix()
+	avgOld := 40.0
+	if err := store.UpsertDailyRollups(context.Background(), []storage.DailyRollup{{
+		CredentialID: cred.ID, MetricID: "fiveHour", DayStart: dayOld, AvgPercent: &avgOld,
+	}}); err != nil {
+		t.Fatalf("UpsertDailyRollups: %v", err)
+	}
+	hourMid := time.Date(2026, 12, 28, 10, 0, 0, 0, loc).Unix()
+	avgMid := 65.0
+	if err := store.UpsertHourlyRollups(context.Background(), []storage.HourlyRollup{{
+		CredentialID: cred.ID, MetricID: "fiveHour", BucketStart: hourMid, AvgPercent: &avgMid, SampleCount: 12,
+	}}); err != nil {
+		t.Fatalf("UpsertHourlyRollups: %v", err)
+	}
+
+	svc, err := New(Options{Store: store, Location: loc, Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("analytics.New: %v", err)
+	}
+
+	shortRes, err := svc.SeriesForWindow(context.Background(), cred.ID, "fiveHour", now.Add(-30*time.Minute).Unix(), now.Unix(), 30, 180)
+	if err != nil {
+		t.Fatalf("SeriesForWindow 30m: %v", err)
+	}
+	if shortRes.Source != "raw" || len(shortRes.Points) != 15 {
+		t.Fatalf("30m series = source=%q len=%d, want raw/15", shortRes.Source, len(shortRes.Points))
+	}
+
+	longRes, err := svc.SeriesForWindow(context.Background(), cred.ID, "fiveHour", now.Add(-30*24*time.Hour).Unix(), now.Unix(), 43200, 180)
+	if err != nil {
+		t.Fatalf("SeriesForWindow 30d: %v", err)
+	}
+	if longRes.Source != "mixed" || len(longRes.Points) < 3 {
+		t.Fatalf("30d stitched series = source=%q len=%d, want mixed/>=3", longRes.Source, len(longRes.Points))
+	}
+}

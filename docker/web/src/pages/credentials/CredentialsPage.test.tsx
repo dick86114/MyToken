@@ -128,4 +128,59 @@ describe('CredentialsPage atomic reorder and edit switching', () => {
     expect(itemsAfterFailure[1]).toContain('DeepSeek A')
     expect(container.querySelector('[role="alert"]')?.textContent).toBeTruthy()
   })
+
+  it('persists pointer drag reorder via atomic reorderCredentials', async () => {
+    vi.spyOn(api, 'listCredentials').mockResolvedValue(seedCredentials)
+    const reorderSpy = vi.spyOn(api, 'reorderCredentials').mockResolvedValueOnce([
+      { ...seedCredentials[1], sortOrder: 0 },
+      { ...seedCredentials[0], sortOrder: 1 },
+    ])
+
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <CredentialsPage />
+        </ThemeProvider>,
+      )
+    })
+
+    const rows = Array.from(container.querySelectorAll('li'))
+    rows.forEach((row, idx) => {
+      vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({
+        top: idx * 90,
+        bottom: idx * 90 + 80,
+        height: 80,
+        left: 0,
+        right: 600,
+        width: 600,
+        x: 0,
+        y: idx * 90,
+        toJSON: () => ({}),
+      })
+    })
+
+    const handle = container.querySelector(
+      'button[aria-label="拖动排序 DeepSeek A"]',
+    ) as HTMLButtonElement
+    expect(handle).not.toBeNull()
+
+    const mkEvt = (type: string, clientY: number) => {
+      const evt = new MouseEvent(type, { bubbles: true, cancelable: true, clientY, button: 0 })
+      Object.defineProperty(evt, 'pointerId', { value: 7 })
+      Object.defineProperty(evt, 'pointerType', { value: 'mouse' })
+      return evt
+    }
+
+    await act(async () => {
+      handle.dispatchEvent(mkEvt('pointerdown', 40))
+      window.dispatchEvent(mkEvt('pointermove', 140))
+      window.dispatchEvent(mkEvt('pointerup', 140))
+    })
+
+    expect(reorderSpy).toHaveBeenCalledTimes(1)
+    expect(reorderSpy).toHaveBeenCalledWith(['cred-b', 'cred-a'])
+    const reorderedRows = Array.from(container.querySelectorAll('li')).map((li) => li.textContent ?? '')
+    expect(reorderedRows[0]).toContain('New API B')
+    expect(reorderedRows[1]).toContain('DeepSeek A')
+  })
 })

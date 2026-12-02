@@ -152,6 +152,21 @@ func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal)
 		}
 	}
 	summary.KPIs.NextRefreshAt = nextRefreshAt(credentials, snapshots)
+	restricted := principal != nil && principal.Restricted()
+	var allowedIDs []string
+	if restricted && len(credentials) > 0 {
+		allowedIDs = make([]string, 0, len(credentials))
+		for _, credential := range credentials {
+			allowedIDs = append(allowedIDs, credential.ID)
+		}
+	}
+	if badge, err := s.store.AlertBadgeSummary(ctx, restricted, allowedIDs, s.now().Add(-24*time.Hour).Unix()); err != nil {
+		slog.Warn("read alert badge summary failed", "error", mtcrypto.Scrub(err.Error()))
+	} else {
+		summary.KPIs.ActiveAlerts = badge.ActiveAlerts
+		summary.KPIs.AlertHistoryCount = badge.HistoryCount
+		summary.KPIs.LatestAlertID = badge.LatestHistoryID
+	}
 	if hits, upstreamCalls, err := s.store.CacheHitStats(ctx, utcDayStart(s.now())); err != nil {
 		slog.Warn("read cache hit stats failed", "error", mtcrypto.Scrub(err.Error()))
 	} else if total := hits + upstreamCalls; total > 0 {

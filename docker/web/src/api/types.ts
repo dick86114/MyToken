@@ -89,6 +89,9 @@ export interface SummaryKpis {
   totalAccounts?: number
   enabledAccounts?: number
   alertCount?: number | null
+  activeAlerts?: number
+  alertHistoryCount?: number
+  latestAlertId?: number
   balances?: SummaryBalance[]
   cacheHitRate?: number | null
   lastSyncAt?: string | number | null
@@ -390,14 +393,28 @@ export interface TrendMetric {
   resetAt: number | null
 }
 
+export interface TrendAccountSeries {
+  account: TrendAccount
+  metric: TrendMetric | null
+  points: TrendPoint[]
+  dataSource: string
+  uptime24h: number | null
+  latestPercent: number | null
+  peakPercent: number | null
+  latestBalance: number | null
+  currency: string
+}
+
 export interface TrendsResponse {
   account: TrendAccount | null
   metric: TrendMetric | null
   range: TrendRange
+  windowMinutes: number
   from: number
   to: number
   bucketSec: number
   points: TrendPoint[]
+  accounts: TrendAccountSeries[]
   dataSource: string
   referenceLines: TrendReferenceLine[]
   hitCount: number
@@ -412,7 +429,9 @@ export interface TrendsResponse {
 
 export interface TrendQuery {
   accountId?: string
-  range: TrendRange
+  range?: TrendRange
+  windowMinutes?: number
+  scope?: 'all'
   metricId?: string
   compare?: boolean
 }

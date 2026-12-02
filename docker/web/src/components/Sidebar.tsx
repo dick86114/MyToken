@@ -3,7 +3,6 @@ import { useSummary } from '../data/SummaryProvider'
 import { navigateTo, useHashRoute, type Route } from '../hooks/useHashRoute'
 import { useTheme } from '../theme/ThemeProvider'
 import { normalizeRatioPercent } from '../utils/format'
-import { isAlerting } from '../utils/health'
 import { formatClock } from '../utils/time'
 import { BrandLogo } from './BrandLogo'
 import { Icon, type IconName } from './Icons'
@@ -77,10 +76,7 @@ export function Sidebar({
   const { mock } = useAuth()
   const route = useHashRoute()
 
-  const accounts = summary?.accounts ?? []
-  const alertCount =
-    summary?.kpis.alertCount ??
-    accounts.filter((account) => account.enabled !== false && isAlerting(account.healthStatus)).length
+  const alertCount = summary?.kpis.activeAlerts ?? 0
   const cacheHit = normalizeRatioPercent(summary?.kpis.cacheHitRate)
   const dotColor = mock
     ? palette.accent

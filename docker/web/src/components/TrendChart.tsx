@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import type { TrendDailyBurn, TrendPoint, TrendReferenceLine } from '../api/types'
 import type { ThemePalette } from '../theme/palettes'
 import { formatMoney } from '../utils/format'
 import { HEALTH_CRITICAL_COLOR, HEALTH_WARNING_COLOR } from '../utils/health'
-import { splitTrendSegments, type TrendChartMode } from '../utils/trends'
+import { nearestPointAtTime, splitTrendSegments, type TrendChartMode } from '../utils/trends'
 
 const FONT_FAMILY = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace'
 const FONT_SIZE = 12
@@ -53,6 +53,16 @@ function referenceColor(value: number): string {
   return '#64748B'
 }
 
+function formatTooltipTime(unix: number, span: number): string {
+  const date = new Date(unix * 1000)
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  if (span <= 24 * 3600) return `${hh}:${mm}`
+  const mo = String(date.getMonth() + 1).padStart(2, '0')
+  const dd = String(date.getDate()).padStart(2, '0')
+  return `${mo}-${dd} ${hh}:${mm}`
+}
+
 function formatAxisTime(unix: number, span: number): string {
   const date = new Date(unix * 1000)
   if (span <= 48 * 3600) {
@@ -98,7 +108,9 @@ export function TrendChart({
   height = 300,
   palette,
 }: TrendChartProps) {
+  const uid = useId().replace(/:/g, '')
   const [containerRef, width] = useChartWidth()
+  const [pointerX, setPointerX] = useState<number | null>(null)
 
   if (points.length === 0) return null
 
@@ -158,16 +170,58 @@ export function TrendChart({
   const maxConsumed = burn.reduce((highest, entry) => Math.max(highest, entry.consumed), 0)
   const burnBarWidth = Math.max(2, Math.min(18, (plotWidth / Math.max(burn.length, 1)) * 0.62))
 
+  const clampedPointerX =
+    pointerX !== null ? Math.max(pad.left, Math.min(pad.left + plotWidth, pointerX)) : null
+  const hoverUnix =
+    clampedPointerX !== null
+      ? Math.round(domainMin + ((clampedPointerX - pad.left) / plotWidth) * span)
+      : null
+  const hoveredPoint =
+    hoverUnix !== null
+      ? nearestPointAtTime(points, hoverUnix, Math.max(300, Math.round(span / 12)))
+      : null
+  const hoverVal =
+    hoveredPoint !== null
+      ? mode === 'percent'
+        ? hoveredPoint.percent
+        : hoveredPoint.balance
+      : null
+  const crosshairX =
+    hoveredPoint !== null && hoverVal !== null
+      ? Math.max(pad.left, Math.min(pad.left + plotWidth, xScale(hoveredPoint.t)))
+      : null
+  const showRightTooltip = crosshairX !== null && crosshairX < width * 0.56
+
+  const updatePointer = (event: PointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const scaleX = rect.width > 0 ? width / rect.width : 1
+    const localX = (event.clientX - rect.left) * scaleX
+    if (localX < pad.left - 12 || localX > pad.left + plotWidth + 12) {
+      setPointerX(null)
+      return
+    }
+    setPointerX(localX)
+  }
+
   return (
-    <div ref={containerRef} className="w-full">
+    <div ref={containerRef} className="relative w-full select-none">
       <svg
         width={width}
         height={height}
         viewBox={`0 0 ${width} ${height}`}
         role="img"
         aria-label={mode === 'percent' ? '利用率趋势图' : '余额趋势图'}
-        style={{ display: 'block' }}
+        className="block touch-pan-y"
+        onPointerMove={updatePointer}
+        onPointerDown={updatePointer}
+        onPointerLeave={() => setPointerX(null)}
       >
+        <defs>
+          <linearGradient id={`${uid}-single-area`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={palette.accent} stopOpacity={0.22} />
+            <stop offset="100%" stopColor={palette.accent} stopOpacity={0.01} />
+          </linearGradient>
+        </defs>
         {yTicks.map((tick) => (
           <g key={`y-${tick}`}>
             <line
@@ -222,7 +276,7 @@ export function TrendChart({
         {segments.map((coordinates, index) =>
           coordinates.length > 1 ? (
             <g key={`segment-${index}`}>
-              <path d={areaPath(coordinates, baseline)} fill={palette.accent} opacity={0.14} />
+              <path d={areaPath(coordinates, baseline)} fill={`url(#${uid}-single-area)`} />
               <path
                 d={linePath(coordinates)}
                 fill="none"
@@ -296,6 +350,29 @@ export function TrendChart({
           </g>
         ) : null}
 
+        {crosshairX !== null && hoverVal !== null ? (
+          <g className="pointer-events-none">
+            <line
+              x1={crosshairX}
+              x2={crosshairX}
+              y1={pad.top}
+              y2={pad.top + plotHeight}
+              stroke={palette.borderStrong}
+              strokeWidth={1}
+              strokeDasharray="3 3"
+            />
+            <circle cx={crosshairX} cy={yScale(hoverVal)} r={6} fill={palette.accent} opacity={0.22} />
+            <circle
+              cx={crosshairX}
+              cy={yScale(hoverVal)}
+              r={3.5}
+              fill={palette.card}
+              stroke={palette.accent}
+              strokeWidth={2}
+            />
+          </g>
+        ) : null}
+
         {xTicks.map((tick, index) => (
           <text
             key={`x-${tick}`}
@@ -311,6 +388,29 @@ export function TrendChart({
           </text>
         ))}
       </svg>
+
+      {crosshairX !== null && hoveredPoint !== null && hoverVal !== null ? (
+        <div
+          className="trend-tooltip pointer-events-none absolute top-3 z-20 rounded-xl border border-line px-2.5 py-2 text-xs"
+          style={{
+            left: showRightTooltip ? `${Math.min(width - 170, crosshairX + 12)}px` : undefined,
+            right: showRightTooltip ? undefined : `${Math.max(12, width - crosshairX + 12)}px`,
+            color: palette.ink,
+          }}
+        >
+          <div className="font-mono font-semibold tabular-nums" style={{ color: palette.sub }}>
+            {formatTooltipTime(hoveredPoint.t, span)}
+          </div>
+          <div className="mt-0.5 font-mono text-sm font-bold tabular-nums" style={{ color: palette.accent }}>
+            {mode === 'percent' ? `${Math.round(hoverVal)}%` : formatMoney(hoverVal, currency)}
+          </div>
+          {hoveredPoint.count > 1 && hoveredPoint.minPercent !== null && hoveredPoint.maxPercent !== null ? (
+            <div className="mt-0.5 font-mono text-xs tabular-nums" style={{ color: palette.sub }}>
+              区间 {Math.round(hoveredPoint.minPercent)}% – {Math.round(hoveredPoint.maxPercent)}%
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }

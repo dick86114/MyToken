@@ -33,6 +33,7 @@ export type IconName =
   | 'moon'
   | 'clock'
   | 'warning'
+  | 'grip'
 
 function renderPath(name: IconName, active = false): ReactNode {
   const activeFill = active ? 'currentColor' : 'none'
@@ -69,15 +70,21 @@ function renderPath(name: IconName, active = false): ReactNode {
         <>
           {active ? (
             <path
-              d="M3 16.5L7.6 10.6L11.2 13L17 6.5V16.5H3Z"
+              d="M2.8 14.2C5.2 14.2 6.2 8.2 8.4 8.2C10.5 8.2 10.9 12.4 12.8 12.4C14.7 12.4 15.3 5.2 17.2 5.2V16.4H2.8Z"
               fill="currentColor"
               fillOpacity={0.14}
               stroke="none"
             />
           ) : null}
-          <path d="M3 16.5h14" />
-          <path d="M3.5 13.5 7.6 9.5l3.6 2.8L16.5 6" />
-          <path d="M13.5 6h3v3" />
+          <path d="M2.8 16.4h14.4" strokeOpacity={0.35} />
+          <path d="M2.8 14.2C5.2 14.2 6.2 8.2 8.4 8.2C10.5 8.2 10.9 12.4 12.8 12.4C14.7 12.4 15.3 5.2 17.2 5.2" />
+          <circle
+            cx="17.2"
+            cy="5.2"
+            r={active ? 1.8 : 1.35}
+            fill="currentColor"
+            stroke="none"
+          />
         </>
       )
     case 'credentials':
@@ -303,6 +310,17 @@ function renderPath(name: IconName, active = false): ReactNode {
           <path d="M10 8v3.6" />
           <circle cx="10" cy="13.8" r="0.6" fill="currentColor" stroke="none" />
         </>
+      )
+    case 'grip':
+      return (
+        <g fill="currentColor" stroke="none">
+          <circle cx="7.4" cy="5.5" r="1.25" />
+          <circle cx="12.6" cy="5.5" r="1.25" />
+          <circle cx="7.4" cy="10" r="1.25" />
+          <circle cx="12.6" cy="10" r="1.25" />
+          <circle cx="7.4" cy="14.5" r="1.25" />
+          <circle cx="12.6" cy="14.5" r="1.25" />
+        </g>
       )
   }
 }

@@ -10,6 +10,7 @@ import { CredentialForm } from './CredentialFormDrawer'
 import { CredentialList, type CredentialTestView } from './CredentialList'
 import {
   moveCredential,
+  reorderCredentialsByIds,
   sortCredentials,
   type MoveDirection,
 } from './credentialOrder'
@@ -150,10 +151,9 @@ export function CredentialsPage() {
     }
   }
 
-  async function moveRow(id: string, direction: MoveDirection) {
-    const next = moveCredential(credentials, id, direction)
-    if (!next) return
+  async function reorderRows(ids: string[]) {
     const previous = credentials
+    const next = reorderCredentialsByIds(credentials, ids)
     setCredentials(next)
     setError(null)
     setBusy(true)
@@ -167,6 +167,12 @@ export function CredentialsPage() {
     } finally {
       setBusy(false)
     }
+  }
+
+  async function moveRow(id: string, direction: MoveDirection) {
+    const next = moveCredential(credentials, id, direction)
+    if (!next) return
+    await reorderRows(next.map((item) => item.id))
   }
 
   async function testCredential(id: string) {
@@ -236,6 +242,7 @@ export function CredentialsPage() {
           onToggle={(credential) => void toggleCredential(credential)}
           onTest={(id) => void testCredential(id)}
           onMove={(id, direction) => void moveRow(id, direction)}
+          onReorder={(ids) => void reorderRows(ids)}
         />
       </div>
 

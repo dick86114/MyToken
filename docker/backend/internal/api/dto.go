@@ -54,11 +54,14 @@ type AccountDetailResponse struct {
 
 // SummaryKPIs is the dashboard headline count.
 type SummaryKPIs struct {
-	Total    int `json:"total"`
-	Enabled  int `json:"enabled"`
-	Warning  int `json:"warning"`
-	Critical int `json:"critical"`
-	Stale    int `json:"stale"`
+	Total             int `json:"total"`
+	Enabled           int `json:"enabled"`
+	Warning           int `json:"warning"`
+	Critical          int `json:"critical"`
+	Stale             int `json:"stale"`
+	ActiveAlerts      int `json:"activeAlerts"`
+	AlertHistoryCount int `json:"alertHistoryCount"`
+	LatestAlertID     int64 `json:"latestAlertId"`
 	// CacheHitRate is the share of today's read-path cache hits plus upstream
 	// sync attempts that were served from the local cache (0..1). Null when
 	// nothing has been recorded yet.

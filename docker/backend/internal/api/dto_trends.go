@@ -63,15 +63,31 @@ type TrendCompareRow struct {
 	Uptime24h    *float64             `json:"uptime24h"`
 }
 
+// TrendAccountSeries carries one active credential's series for the
+// multi-provider overview chart in GET /api/v1/trends.
+type TrendAccountSeries struct {
+	Account       TrendAccount            `json:"account"`
+	Metric        *TrendMetric            `json:"metric"`
+	Points        []analytics.SeriesPoint `json:"points"`
+	DataSource    string                  `json:"dataSource"`
+	Uptime24h     *float64                `json:"uptime24h"`
+	LatestPercent *float64                `json:"latestPercent"`
+	PeakPercent   *float64                `json:"peakPercent"`
+	LatestBalance *float64                `json:"latestBalance"`
+	Currency      string                  `json:"currency"`
+}
+
 // TrendsResponse is the GET /api/v1/trends contract.
 type TrendsResponse struct {
 	Account        *TrendAccount              `json:"account"`
 	Metric         *TrendMetric               `json:"metric"`
 	Range          string                     `json:"range"`
+	WindowMinutes  int                        `json:"windowMinutes"`
 	From           int64                      `json:"from"`
 	To             int64                      `json:"to"`
 	BucketSec      int64                      `json:"bucketSec"`
 	Points         []analytics.SeriesPoint    `json:"points"`
+	Accounts       []TrendAccountSeries       `json:"accounts"`
 	DataSource     string                     `json:"dataSource"`
 	ReferenceLines []TrendReferenceLine       `json:"referenceLines"`
 	HitCount       int                        `json:"hitCount"`
