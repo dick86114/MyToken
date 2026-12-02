@@ -130,12 +130,28 @@ internal fun UsageArcGauge(
             } else {
                 max(1, (animatedPercent / 100f * SegmentCount).roundToInt())
             }
-            repeat(SegmentCount) { index ->
+            // 未点亮部分画成一条连续浅色弧，不再按 12 格逐段绘制。
+            if (litSegments < SegmentCount) {
+                val trackStart = ArcStartAngle +
+                    litSegments * (ArcSweepAngle / SegmentCount) +
+                    SegmentGapDegrees
+                val trackEnd = ArcStartAngle + ArcSweepAngle - SegmentGapDegrees
+                drawArc(
+                    color = tickColor,
+                    startAngle = trackStart,
+                    sweepAngle = trackEnd - trackStart,
+                    useCenter = false,
+                    topLeft = Offset(center.x - segmentRadius, center.y - segmentRadius),
+                    size = Size(segmentRadius * 2f, segmentRadius * 2f),
+                    style = Stroke(width = segmentStroke, cap = StrokeCap.Round),
+                )
+            }
+            repeat(litSegments) { index ->
                 val start = ArcStartAngle +
                     index * (ArcSweepAngle / SegmentCount) +
                     SegmentGapDegrees
                 drawArc(
-                    color = if (index < litSegments) accent else tickColor,
+                    color = accent,
                     startAngle = start,
                     sweepAngle = SegmentSweepAngle,
                     useCenter = false,
@@ -143,17 +159,15 @@ internal fun UsageArcGauge(
                     size = Size(segmentRadius * 2f, segmentRadius * 2f),
                     style = Stroke(width = segmentStroke, cap = StrokeCap.Round),
                 )
-                if (index < litSegments) {
-                    drawArc(
-                        color = colors.surface.copy(alpha = 0.38f),
-                        startAngle = start + SegmentHighlightInset,
-                        sweepAngle = SegmentHighlightSweep,
-                        useCenter = false,
-                        topLeft = Offset(center.x - highlightRadius, center.y - highlightRadius),
-                        size = Size(highlightRadius * 2f, highlightRadius * 2f),
-                        style = Stroke(width = hairline * 0.9f, cap = StrokeCap.Round),
-                    )
-                }
+                drawArc(
+                    color = colors.surface.copy(alpha = 0.38f),
+                    startAngle = start + SegmentHighlightInset,
+                    sweepAngle = SegmentHighlightSweep,
+                    useCenter = false,
+                    topLeft = Offset(center.x - highlightRadius, center.y - highlightRadius),
+                    size = Size(highlightRadius * 2f, highlightRadius * 2f),
+                    style = Stroke(width = hairline * 0.9f, cap = StrokeCap.Round),
+                )
             }
 
             // 内圈轴心：surface 底 + 细描边 + 内阴影弧。

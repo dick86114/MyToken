@@ -296,8 +296,18 @@ class CredentialUsageSurfaceStyleTest {
             ring.contains("val tickColor = colors.track"),
         )
         assertTrue(
-            "环形仪表点亮段仍按指标颜色绘制",
-            ring.contains("else tickColor"),
+            "环形仪表未点亮部分画成一条连续弧",
+            ring.contains("if (litSegments < SegmentCount)"),
+        )
+        assertTrue(
+            "连续弧从第 litSegments 格起点画到最后一段结束",
+            ring.contains("val trackStart = ArcStartAngle +") &&
+                ring.contains("litSegments * (ArcSweepAngle / SegmentCount)") &&
+                ring.contains("val trackEnd = ArcStartAngle + ArcSweepAngle - SegmentGapDegrees"),
+        )
+        assertTrue(
+            "点亮段按指标颜色逐格绘制",
+            ring.contains("repeat(litSegments)") && ring.contains("color = accent"),
         )
         assertFalse(
             "环形仪表不再使用主题刻度色",
