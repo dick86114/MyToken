@@ -62,7 +62,9 @@ enum MenuBarStyleAutoSwitchEvaluator {
             previous.metricID == current.metricID,
             previous.semantic == current.semantic,
             // 阈值本身变化只更新基线，不产生切换或恢复。
-            previous.threshold == current.threshold
+            previous.threshold == current.threshold,
+            // 0% 表示关闭自动切换。
+            current.threshold > 0
         else {
             return preferences
         }
@@ -112,6 +114,10 @@ enum MenuBarStyleAutoSwitchEvaluator {
 
         var updated = preferences
         updated.menuBarStyleOwnership = .automatic
+        // 自动切换已关闭时只清掉旧锁存，保留用户当前看到的样式。
+        guard current.threshold > 0 else {
+            return updated
+        }
         if isBelowAutoSwitchRange(
             percent: current.displayedPercent,
             threshold: Double(current.threshold),

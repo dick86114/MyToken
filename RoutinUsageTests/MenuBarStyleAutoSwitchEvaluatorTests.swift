@@ -212,6 +212,64 @@ final class MenuBarStyleAutoSwitchEvaluatorTests: XCTestCase {
         XCTAssertEqual(updated.menuBarStyle, .stacked)
     }
 
+    // MARK: - 0% 关闭
+
+    func test显示阈值为零时关闭自动切换() {
+        let updated = apply(
+            makePreferences(threshold: 0),
+            previous: percentSnapshot(percent: 79, threshold: 0),
+            current: percentSnapshot(percent: 81, threshold: 0)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test显示阈值为零时关闭自动恢复() {
+        var preferences = makePreferences(threshold: 0)
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 85, threshold: 0),
+            current: percentSnapshot(percent: 0, threshold: 0)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+    }
+
+    func test显示阈值为零时旧锁存只清除所有权() {
+        var preferences = makePreferences(threshold: 0)
+        preferences.menuBarStyle = .stacked
+        preferences.menuBarStyleOwnership = .legacyAutoSwitch
+
+        let migrated = MenuBarStyleAutoSwitchEvaluator.migrateLegacyPreferences(
+            preferences: preferences,
+            current: percentSnapshot(percent: 37, threshold: 0)
+        )
+
+        XCTAssertEqual(migrated.menuBarStyle, .stacked)
+        XCTAssertEqual(migrated.menuBarStyleOwnership, .automatic)
+    }
+
+    func test显示阈值范围允许关闭值并回退无效值() {
+        XCTAssertEqual(
+            CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(0),
+            0
+        )
+        XCTAssertEqual(
+            CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(99),
+            99
+        )
+        XCTAssertEqual(
+            CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(100),
+            80
+        )
+        XCTAssertEqual(
+            CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(-1),
+            80
+        )
+    }
+
     func test提醒规则不影响显示切换() {
         let preferences = makePreferences(
             alertRules: [
@@ -411,7 +469,7 @@ final class MenuBarStyleAutoSwitchEvaluatorTests: XCTestCase {
         XCTAssertEqual(preferences.menuBarAutoSwitchThreshold, 65)
     }
 
-    func test无效显示阈值回退默认值() throws {
+    func test零值阈值可解码且无效阈值回退默认值() throws {
         let zero = try decode(
             #"{"menuBarStyle":"progressBar","menuBarStyleOwnership":"automatic","menuBarAutoSwitchThreshold":0,"notificationsEnabled":true,"alertRules":[]}"#
         )
@@ -419,7 +477,7 @@ final class MenuBarStyleAutoSwitchEvaluatorTests: XCTestCase {
             #"{"menuBarStyle":"progressBar","menuBarStyleOwnership":"automatic","menuBarAutoSwitchThreshold":100,"notificationsEnabled":true,"alertRules":[]}"#
         )
 
-        XCTAssertEqual(zero.menuBarAutoSwitchThreshold, 80)
+        XCTAssertEqual(zero.menuBarAutoSwitchThreshold, 0)
         XCTAssertEqual(hundred.menuBarAutoSwitchThreshold, 80)
     }
 

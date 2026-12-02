@@ -9,7 +9,7 @@ struct MenuBarManagementView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredManagementID: UUID?
 
-    private let orderRowHeight: CGFloat = 80
+    private let orderRowHeight: CGFloat = 56
     private let appearancePanelWidth: CGFloat = 310
 
     private var displayOrder: CredentialDisplayOrder {
@@ -367,7 +367,7 @@ struct MenuBarManagementView: View {
                         }
                     }
 
-                    Text("\(providerName(for: state)) · \(planName(for: state.configuration))")
+                    Text(providerName(for: state))
                         .font(SettingsTypography.secondary)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -377,6 +377,9 @@ struct MenuBarManagementView: View {
 
                 Spacer(minLength: 4)
 
+                MenuBarAutoSwitchThresholdControl(
+                    threshold: autoSwitchThresholdBinding(for: id)
+                )
                 metricMenu(for: state)
                 styleMenu(for: state)
 
@@ -407,24 +410,6 @@ struct MenuBarManagementView: View {
                 .help(isInMenuBar ? "从菜单栏移除 \(state.configuration.displayName)" : "添加到菜单栏 \(state.configuration.displayName)")
                 .accessibilityLabel(isInMenuBar ? "从菜单栏移除" : "添加到菜单栏")
             }
-
-            HStack(spacing: 8) {
-                Text("自动切换")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-
-                MenuBarAutoSwitchThresholdControl(
-                    threshold: autoSwitchThresholdBinding(for: id)
-                )
-
-                Text("达到此百分比自动切换为百分比样式")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-            }
-            .padding(.leading, 20)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -870,10 +855,6 @@ private struct MenuBarAutoSwitchThresholdControl: View {
             isPresented.toggle()
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "percent")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-
                 Text("\(threshold)%")
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
@@ -901,12 +882,8 @@ private struct MenuBarAutoSwitchThresholdControl: View {
                 Text("自动切换阈值")
                     .font(.system(size: 12, weight: .semibold))
 
-                Text("达到此百分比自动切换为百分比样式")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-
                 HStack(spacing: 10) {
-                    Slider(value: thresholdSliderBinding, in: 1...99, step: 1)
+                    Slider(value: thresholdSliderBinding, in: 0...99)
 
                     Text("\(threshold)%")
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
@@ -914,16 +891,14 @@ private struct MenuBarAutoSwitchThresholdControl: View {
                         .frame(width: 38, alignment: .trailing)
                 }
 
-                Text(
-                    "回落到阈值下方超过 \(Int(MenuBarStyleAutoSwitchEvaluator.recoveryMargin)) 个百分点后恢复进度条"
-                )
-                .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
+                Text("0% 即为关闭")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
             }
             .padding(14)
             .frame(width: 300)
         }
-        .help("达到此百分比自动切换为百分比样式")
+        .help("达到阈值自动切换为百分比样式，0% 关闭")
         .accessibilityLabel("自动切换百分比阈值")
         .accessibilityValue("\(threshold)%")
     }

@@ -33,12 +33,18 @@ final class MenuBarManagementViewTests: XCTestCase {
         XCTAssertTrue(source.contains("layout: .compact"))
         XCTAssertTrue(source.contains("frame(width: appearancePanelWidth"))
         XCTAssertTrue(source.contains("itemHeight: orderRowHeight"))
-        XCTAssertTrue(source.contains("private let orderRowHeight: CGFloat = 80"))
+        XCTAssertTrue(source.contains("private let orderRowHeight: CGFloat = 56"))
         XCTAssertTrue(source.contains("itemSpacing: 2"))
         XCTAssertTrue(source.contains("MenuBarAutoSwitchThresholdControl"))
         XCTAssertTrue(source.contains("menuBarAutoSwitchThreshold"))
-        XCTAssertTrue(source.contains("达到此百分比自动切换为百分比样式"))
-        XCTAssertTrue(source.contains("自动切换"))
+        XCTAssertTrue(source.contains("0% 即为关闭"))
+        XCTAssertTrue(source.contains("Slider(value: thresholdSliderBinding, in: 0...99)"))
+        XCTAssertFalse(source.contains("达到此百分比自动切换为百分比样式"))
+        XCTAssertFalse(source.contains("Text(\"自动切换\")"))
+        XCTAssertFalse(source.contains("Image(systemName: \"percent\")"))
+        XCTAssertFalse(source.contains("step: 1"))
+        XCTAssertTrue(source.contains("Text(providerName(for: state))"))
+        XCTAssertFalse(source.contains(" · \\(planName(for: state.configuration))"))
         XCTAssertTrue(source.contains(".padding(.horizontal, 6)"))
         XCTAssertTrue(source.contains("HStack(spacing: 6)"))
         XCTAssertTrue(source.contains(".lineLimit(1)"))
@@ -86,5 +92,31 @@ final class MenuBarManagementViewTests: XCTestCase {
             1
         )
         XCTAssertTrue(source.contains("private func providerLogo("))
+    }
+
+    func test管理卡自动切换阈值位于指标菜单左侧() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "MenuBarManagementView.swift"
+        ])
+        let cardStart = try XCTUnwrap(
+            source.range(of: "private func managementCardContent")
+        )
+        let cardEnd = try XCTUnwrap(
+            source.range(
+                of: "private func pruneDisabledDisplayOrder",
+                range: cardStart.upperBound..<source.endIndex
+            )
+        )
+        let card = String(source[cardStart.lowerBound..<cardEnd.lowerBound])
+
+        let autoSwitch = try XCTUnwrap(
+            card.range(of: "MenuBarAutoSwitchThresholdControl(")
+        )
+        let metric = try XCTUnwrap(card.range(of: "metricMenu(for: state)"))
+        XCTAssertLessThan(autoSwitch.lowerBound, metric.lowerBound)
+        XCTAssertEqual(
+            card.components(separatedBy: "MenuBarAutoSwitchThresholdControl(").count - 1,
+            1
+        )
     }
 }

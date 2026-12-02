@@ -18,12 +18,13 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     /// 菜单栏样式的控制权；旧数据由 `init(from:)` 推断。
     var menuBarStyleOwnership: MenuBarStyleOwnership
     /// 菜单栏展示指标达到该百分比时自动切换为数字样式。与提醒设置完全独立。
+    /// `0` 表示关闭自动切换。
     var menuBarAutoSwitchThreshold: Int
     var notificationsEnabled: Bool
     var alertRules: [MetricAlertRule]
 
     static let defaultMenuBarAutoSwitchThreshold = 80
-    static let menuBarAutoSwitchThresholdRange = 1...99
+    static let menuBarAutoSwitchThresholdRange = 0...99
 
     static let defaultValue = Self(
         menuBarMetricID: nil,
