@@ -915,7 +915,7 @@ private struct MenuBarAutoSwitchThresholdControl: View {
                 }
 
                 Text(
-                    "回落到阈值下方 \(Int(MenuBarStyleAutoSwitchEvaluator.recoveryMargin)) 个百分点后恢复进度条"
+                    "回落到阈值下方超过 \(Int(MenuBarStyleAutoSwitchEvaluator.recoveryMargin)) 个百分点后恢复进度条"
                 )
                 .font(.system(size: 12))
                 .foregroundStyle(.tertiary)

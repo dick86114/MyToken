@@ -16,10 +16,10 @@ struct MenuBarPercentSnapshot: Equatable, Sendable {
 /// 凭证自己的 `menuBarAutoSwitchThreshold`。用户手动选过样式后（ownership == .manual）
 /// 不再自动切换或恢复。旧版一次性锁存的数据先经过 `migrateLegacyPreferences` 迁移。
 enum MenuBarStyleAutoSwitchEvaluator {
-    /// 回落恢复的滞回区间（百分点）。阈值附近的小幅抖动不立即切回进度条，
-    /// 避免 81% → 79% 这类边界波动来回变化；真正的回落（如 85% → 20% 或
-    /// 5 小时窗口重置）仍会恢复。
-    static let recoveryMargin: Double = 5
+    /// 回落恢复的滞回区间（百分点）。阈值附近的小幅抖动不立即切回进度条：
+    /// 80% 阈值下 79% 仍保持百分比，低于 78% 才恢复；真正的回落
+    /// （如 85% → 20% 或 5 小时窗口重置到 0）仍会恢复。
+    static let recoveryMargin: Double = 2
 
     /// 解析菜单栏当前展示指标及其百分比；非配额指标或没有数据时返回 nil。
     static func percentSnapshot(
@@ -145,11 +145,17 @@ enum MenuBarStyleAutoSwitchEvaluator {
     ) -> Bool {
         switch current.semantic {
         case .usedQuota:
+            // 严格低于“阈值 - 回差”才恢复（80/2 时 78 仍保持，77 恢复）。
             // 低阈值（如 1%）时把恢复线钳到 0，窗口重置到 0 仍然可以恢复。
-            return current.displayedPercent <= max(0, threshold - recoveryMargin)
+            let recoveryLine = max(0, threshold - recoveryMargin)
+            return current.displayedPercent < recoveryLine
+                || (recoveryLine == 0 && current.displayedPercent <= 0)
         case .remainingQuota:
+            // 严格高于“阈值 + 回差”才恢复（20/2 时 22 仍保持，23 恢复）。
             // 高阈值（如 99%）时把恢复线钳到 100，满额重置仍然可以恢复。
-            return current.displayedPercent >= min(100, threshold + recoveryMargin)
+            let recoveryLine = min(100, threshold + recoveryMargin)
+            return current.displayedPercent > recoveryLine
+                || (recoveryLine == 100 && current.displayedPercent >= 100)
         case .balance, .status, .value:
             return false
         }

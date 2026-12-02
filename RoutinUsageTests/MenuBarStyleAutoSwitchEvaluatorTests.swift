@@ -65,6 +65,32 @@ final class MenuBarStyleAutoSwitchEvaluatorTests: XCTestCase {
         XCTAssertEqual(updated.menuBarStyle, .stacked)
     }
 
+    func test回落到阈值下方两个百分点边界不恢复进度条() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 85),
+            current: percentSnapshot(percent: 78)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .stacked)
+    }
+
+    func test回落到阈值下方超过两个百分点恢复进度条() {
+        var preferences = makePreferences()
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 85),
+            current: percentSnapshot(percent: 77)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
     func test已切换后回落到滞回线下恢复进度条() {
         var preferences = makePreferences()
         preferences.menuBarStyle = .stacked
@@ -100,6 +126,19 @@ final class MenuBarStyleAutoSwitchEvaluatorTests: XCTestCase {
             preferences,
             previous: percentSnapshot(percent: 1, threshold: 1),
             current: percentSnapshot(percent: 0, threshold: 1)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
+    }
+
+    func test阈值等于回差时窗口重置仍能恢复进度条() {
+        var preferences = makePreferences(threshold: 2)
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 2, threshold: 2),
+            current: percentSnapshot(percent: 0, threshold: 2)
         )
 
         XCTAssertEqual(updated.menuBarStyle, .progressBar)
@@ -235,6 +274,19 @@ final class MenuBarStyleAutoSwitchEvaluatorTests: XCTestCase {
         )
 
         XCTAssertEqual(updated.menuBarStyle, .stacked)
+    }
+
+    func test高剩余阈值满额时恢复进度条() {
+        var preferences = makePreferences(threshold: 99)
+        preferences.menuBarStyle = .stacked
+
+        let updated = apply(
+            preferences,
+            previous: percentSnapshot(percent: 99, semantic: .remainingQuota, threshold: 99),
+            current: percentSnapshot(percent: 100, semantic: .remainingQuota, threshold: 99)
+        )
+
+        XCTAssertEqual(updated.menuBarStyle, .progressBar)
     }
 
     // MARK: - 指标缺失/变化
