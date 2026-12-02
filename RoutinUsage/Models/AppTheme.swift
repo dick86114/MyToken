@@ -56,14 +56,11 @@ enum AppThemeFamily: String, Codable, CaseIterable, Identifiable, Sendable {
         return palette(dark: dark).accent.composited(over: cardBase, opacity: 0.42)
     }
 
-    /// 聚焦环未点亮刻度：沿用中性进度轨道，避免与点亮主题色同色系抢视觉。
-    /// 深色暖金的轨道接近黑色，与深色仪表底几乎重合，改用浅色中性轨道保证 12 段可辨认。
+    /// 聚焦环未点亮刻度：与 Android MyTokenTokens.track 一致的不透明中性色。
+    /// 刻度画在比卡片更深的 bezel（metricBackground）上，半透明轨道叠上去会变深，
+    /// 因此直接返回不透明色，保证两端观感一致。
     func focusRingTrack(dark: Bool) -> ThemeColor {
-        let track = palette(dark: dark).progressTrack(dark: dark)
-        guard dark else { return track }
-        let luminance = 0.2126 * track.red + 0.7152 * track.green + 0.0722 * track.blue
-        guard luminance < 0.2 else { return track }
-        return .rgba(255, 255, 255, 0.16)
+        dark ? ThemeColor(0x2A2F38) : ThemeColor(0xE9EBEE)
     }
 }
 
