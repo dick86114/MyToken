@@ -157,6 +157,7 @@ function CredentialIconAction({
       aria-label={label}
       title={label}
       data-action={action}
+      data-icon={icon}
       aria-busy={busy || undefined}
       disabled={disabled}
       onClick={onClick}
@@ -444,7 +445,7 @@ function CredentialRow({
           ) : (
             <>
               <CredentialIconAction
-                icon={isTesting ? 'loader' : 'plug'}
+                icon={isTesting ? 'loader' : 'link'}
                 label="测试连接"
                 action="test"
                 active={isTesting}

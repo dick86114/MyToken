@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { paletteFor } from '../theme/palettes'
-import { AppVersionBadge, formatAppVersion } from './BrandLogo'
+import { AppVersionBadge, UpdateNotice, formatAppVersion } from './BrandLogo'
 import { Sidebar } from './Sidebar'
 import { TabletTopNav } from './TabletTopNav'
 import { AppShell } from '../layout/AppShell'
@@ -79,6 +79,23 @@ describe('app version formatting & bottom-right BrandLogo version badge', () => 
     expect(html).toContain('text-xs')
 
     expect(renderToStaticMarkup(createElement(AppVersionBadge, { version: '' }))).toBe('')
+  })
+
+  it('renders a restrained update notice without an upgrade button', () => {
+    const html = renderToStaticMarkup(createElement(UpdateNotice, { latest: '0.0.7' }))
+    expect(html).toContain('data-testid="update-notice"')
+    expect(html).toContain('有新版本 v0.0.7')
+    expect(html).toContain('text-xs')
+    expect(html).not.toContain('<button')
+    expect(html).not.toContain('升级')
+
+    expect(renderToStaticMarkup(createElement(UpdateNotice, { latest: null }))).toBe('')
+
+    const compact = renderToStaticMarkup(
+      createElement(UpdateNotice, { latest: 'v0.0.7', compact: true }),
+    )
+    expect(compact).toContain('aria-label="有新版本 v0.0.7"')
+    expect(compact).toContain('rounded-full')
   })
 
   it('renders the version badge across expanded sidebar, collapsed 64px rail, 3:4 tablet, and 9:16 mobile header', () => {

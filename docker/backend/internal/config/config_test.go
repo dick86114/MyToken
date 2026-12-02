@@ -25,6 +25,7 @@ func TestLoadFromEnvironment(t *testing.T) {
 		"MYTOKEN_REFRESH_COOLDOWN_SEC":   "45",
 		"MYTOKEN_SYNC_WORKERS":           "6",
 		"MYTOKEN_ALLOW_PRIVATE_UPSTREAM": "true",
+		"MYTOKEN_UPDATE_IMAGE":           "acme/mytoken",
 		"PORT":                           "9090",
 	}))
 	if err != nil {
@@ -35,6 +36,9 @@ func TestLoadFromEnvironment(t *testing.T) {
 	}
 	if cfg.RefreshCooldown != 45*time.Second || !cfg.AllowPrivateUpstream {
 		t.Fatalf("unexpected toggles: %+v", cfg)
+	}
+	if cfg.UpdateImage != "acme/mytoken" {
+		t.Fatalf("update image = %q, want acme/mytoken", cfg.UpdateImage)
 	}
 	if cfg.AdminPassword != "smoke-password" || cfg.MasterKeySource != "env" {
 		t.Fatalf("unexpected auth/key source: %+v", cfg)
@@ -57,6 +61,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.AllowPrivateUpstream {
 		t.Fatal("private upstream must default to false")
+	}
+	if cfg.UpdateImage != DefaultUpdateImage {
+		t.Fatalf("update image = %q, want %q", cfg.UpdateImage, DefaultUpdateImage)
 	}
 }
 

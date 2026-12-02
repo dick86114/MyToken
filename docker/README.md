@@ -91,6 +91,7 @@ sudo chown -R 65532:65532 data
 | `MYTOKEN_REFRESH_COOLDOWN_SEC` | `30` | 手动刷新全局/单账户冷却秒数，`0` 表示关闭 |
 | `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
 | `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（Compose 开发模板默认 `true`，生产默认 `false`；无论真假恒定拦截云元数据与链路本地地址） |
+| `MYTOKEN_UPDATE_IMAGE` | `dick86114/mytoken` | Docker Hub 仓库（`namespace/repo`），用于左上角版本提醒；查询缓存 ≥1 小时、超时 3 秒，失败静默 |
 | `MYTOKEN_DATA_DIR` | `/data` | SQLite 与主密钥所在目录 |
 | `PORT` | `8080` | HTTP 监听端口 |
 

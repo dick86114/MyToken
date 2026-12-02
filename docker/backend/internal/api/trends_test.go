@@ -355,6 +355,85 @@ func TestTrendsAcceptsReadTokenButNotRefreshToken(t *testing.T) {
 	}
 }
 
+func TestTrendsNamedShortAndMidRanges(t *testing.T) {
+	env := newTrendsEnv(t)
+	cookie := env.setupAdmin()
+	now := time.Now().Unix()
+
+	credential := seedTrendCredential(t, env, "GLM Coding", "glm")
+	seedTrendSnapshot(t, env, credential.ID, []model.NormalizedUsageMetric{percentTrendMetric(72, now+3600)})
+	sampleTimes := []int64{now - 5*60, now - 20*60, now - 70*60, now - 2*86400 - 12*3600}
+	for index, at := range sampleTimes {
+		seedTrendSample(t, env, credential.ID, percentTrendMetric(float64(60+index), now+3600), at)
+	}
+
+	// The point count is the number of distinct epoch-aligned buckets, so the
+	// test stays correct regardless of the wall-clock hour when it runs.
+	countBuckets := func(span, bucketSec int64) int {
+		buckets := make(map[int64]struct{})
+		for _, at := range sampleTimes {
+			if at >= now-span {
+				buckets[at/bucketSec] = struct{}{}
+			}
+		}
+		return len(buckets)
+	}
+
+	cases := []struct {
+		rangeKey      string
+		windowMinutes int
+		bucketSec     int64
+		wantPoints    int
+	}{
+		{"30m", 30, 60, 2},
+		{"2h", 120, 60, 3},
+		{"24h", 1440, 300, 3},
+		{"3d", 4320, 3600, countBuckets(3*24*3600, 3600)},
+	}
+	for _, testCase := range cases {
+		recorder := env.do(http.MethodGet,
+			"/api/v1/trends?account_id="+credential.ID+"&range="+testCase.rangeKey, nil, cookie)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("range=%s status = %d, body = %s", testCase.rangeKey, recorder.Code, recorder.Body.String())
+		}
+		response := decodeResponse[TrendsResponse](t, recorder)
+		if response.Range != testCase.rangeKey {
+			t.Fatalf("range=%s response range = %q", testCase.rangeKey, response.Range)
+		}
+		if response.WindowMinutes != testCase.windowMinutes || response.BucketSec != testCase.bucketSec {
+			t.Fatalf("range=%s window/bucket = %d/%d, want %d/%d",
+				testCase.rangeKey, response.WindowMinutes, response.BucketSec,
+				testCase.windowMinutes, testCase.bucketSec)
+		}
+		if len(response.Points) != testCase.wantPoints {
+			t.Fatalf("range=%s points = %d, want %d", testCase.rangeKey, len(response.Points), testCase.wantPoints)
+		}
+		if response.DataSource != "raw" {
+			t.Fatalf("range=%s dataSource = %q, want raw", testCase.rangeKey, response.DataSource)
+		}
+		if response.Empty {
+			t.Fatalf("range=%s marked empty despite points", testCase.rangeKey)
+		}
+	}
+
+	empty := seedTrendCredential(t, env, "No samples", "glm")
+	seedTrendSnapshot(t, env, empty.ID, []model.NormalizedUsageMetric{percentTrendMetric(20, now+3600)})
+	for _, key := range []string{"30m", "2h", "3d"} {
+		recorder := env.do(http.MethodGet,
+			"/api/v1/trends?account_id="+empty.ID+"&range="+key, nil, cookie)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("empty range=%s status = %d, body = %s", key, recorder.Code, recorder.Body.String())
+		}
+		response := decodeResponse[TrendsResponse](t, recorder)
+		if len(response.Points) != 0 || !response.Empty {
+			t.Fatalf("empty range=%s points=%d empty=%v", key, len(response.Points), response.Empty)
+		}
+		if response.Points == nil {
+			t.Fatalf("empty range=%s points must serialize as []", key)
+		}
+	}
+}
+
 func TestTrendsContinuousWindowAndAllActiveAccounts(t *testing.T) {
 	env := newTrendsEnv(t)
 	cookie := env.setupAdmin()

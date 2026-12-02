@@ -127,6 +127,45 @@ export function formatAppVersion(raw?: string | null): string | null {
   return trimmed
 }
 
+export interface UpdateNoticeProps {
+  latest?: string | null
+  compact?: boolean
+  className?: string
+}
+
+/**
+ * Restrained "有新版本 vX" text used beside the brand version. It is a label,
+ * not a control: there is deliberately no upgrade button or explanatory copy.
+ */
+export function UpdateNotice({ latest, compact = false, className = '' }: UpdateNoticeProps) {
+  const formatted = formatAppVersion(latest)
+  if (!formatted) return null
+  const label = `有新版本 ${formatted}`
+  if (compact) {
+    return (
+      <span
+        data-testid="update-notice"
+        role="status"
+        aria-label={label}
+        title={label}
+        className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${className}`}
+        style={{ background: 'var(--mt-accent)' }}
+      />
+    )
+  }
+  return (
+    <span
+      data-testid="update-notice"
+      role="status"
+      title={label}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap text-xs font-medium leading-none tabular-nums ${className}`}
+      style={{ color: 'var(--mt-accent)' }}
+    >
+      {label}
+    </span>
+  )
+}
+
 export interface AppVersionBadgeProps {
   version?: string | null
   compact?: boolean

@@ -233,7 +233,30 @@ describe('credential API client', () => {
     expect(await exported.blob.text()).toBe('{"version":"1.0"}')
   })
 
-  it('calls permanent token delete and clear-revoked endpoints', async () => {
+  it('reads the Docker Hub version check', async () => {
+    const fetchMock = vi.fn(async (_url: string) =>
+      jsonResponse(
+        {
+          current: '0.0.6',
+          latest: '0.0.7',
+          updateAvailable: true,
+          image: 'dick86114/mytoken',
+        },
+        200,
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(api.getVersionCheck()).resolves.toEqual({
+      current: '0.0.6',
+      latest: '0.0.7',
+      updateAvailable: true,
+      image: 'dick86114/mytoken',
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/version')
+  })
+
+  it('deletes a revoked token through the plain DELETE endpoint and clears revoked tokens', async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
@@ -245,7 +268,7 @@ describe('credential API client', () => {
     expect(cleared).toEqual({ deleted: 2 })
 
     expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method ?? 'GET'])).toEqual([
-      ['/api/v1/tokens/tok-rev-1?permanent=true', 'DELETE'],
+      ['/api/v1/tokens/tok-rev-1', 'DELETE'],
       ['/api/v1/tokens/revoked', 'DELETE'],
     ])
   })

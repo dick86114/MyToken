@@ -28,6 +28,7 @@ import (
 	"github.com/mytoken/server/internal/scheduler"
 	"github.com/mytoken/server/internal/storage"
 	"github.com/mytoken/server/internal/transfer"
+	"github.com/mytoken/server/internal/updatecheck"
 	"github.com/mytoken/server/internal/web"
 )
 
@@ -134,17 +135,21 @@ func run() error {
 		return fmt.Errorf("open embedded frontend: %w", err)
 	}
 	server, err := api.New(api.Deps{
-		Store:                store,
-		Cipher:               cipher,
-		Auth:                 auth,
-		Registry:             registry,
-		Scheduler:            refreshScheduler,
-		Hub:                  hub,
-		Transfer:             transferService,
-		Analytics:            analyticsService,
-		Alerts:               alertEngine,
-		Static:               web.New(dist),
-		Version:              version,
+		Store:     store,
+		Cipher:    cipher,
+		Auth:      auth,
+		Registry:  registry,
+		Scheduler: refreshScheduler,
+		Hub:       hub,
+		Transfer:  transferService,
+		Analytics: analyticsService,
+		Alerts:    alertEngine,
+		Static:    web.New(dist),
+		Version:   version,
+		UpdateChecker: updatecheck.New(updatecheck.Options{
+			Current: version,
+			Image:   cfg.UpdateImage,
+		}),
 		AllowPrivateUpstream: cfg.AllowPrivateUpstream,
 		CookieSecure:         cfg.CookieSecure,
 		EmbedPolicy: &api.EmbedPolicy{

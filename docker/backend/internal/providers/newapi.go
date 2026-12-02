@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -269,12 +270,22 @@ func (p *NewAPIProvider) getJSON(
 		"Accept":        "application/json",
 	}, nil, DefaultRequestTimeout)
 	if err != nil {
-		return err
+		return fmt.Errorf("newAPI %s: %w", endpointPath(target), err)
 	}
 	if err := json.Unmarshal(payload, output); err != nil {
-		return errors.New("newAPI: invalid JSON response")
+		return fmt.Errorf("newAPI %s: invalid JSON response", endpointPath(target))
 	}
 	return nil
+}
+
+// endpointPath keeps upstream error messages actionable without echoing query
+// parameters or the credential.
+func endpointPath(target string) string {
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Path == "" {
+		return "request"
+	}
+	return parsed.Path
 }
 
 func restrictedStart(start, now time.Time) time.Time {

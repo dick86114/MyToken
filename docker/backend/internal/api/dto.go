@@ -54,13 +54,13 @@ type AccountDetailResponse struct {
 
 // SummaryKPIs is the dashboard headline count.
 type SummaryKPIs struct {
-	Total             int `json:"total"`
-	Enabled           int `json:"enabled"`
-	Warning           int `json:"warning"`
-	Critical          int `json:"critical"`
-	Stale             int `json:"stale"`
-	ActiveAlerts      int `json:"activeAlerts"`
-	AlertHistoryCount int `json:"alertHistoryCount"`
+	Total             int   `json:"total"`
+	Enabled           int   `json:"enabled"`
+	Warning           int   `json:"warning"`
+	Critical          int   `json:"critical"`
+	Stale             int   `json:"stale"`
+	ActiveAlerts      int   `json:"activeAlerts"`
+	AlertHistoryCount int   `json:"alertHistoryCount"`
 	LatestAlertID     int64 `json:"latestAlertId"`
 	// CacheHitRate is the share of today's read-path cache hits plus upstream
 	// sync attempts that were served from the local cache (0..1). Null when
@@ -82,6 +82,15 @@ type SummarySettings struct {
 	Appearance         string `json:"appearance"`
 	Density            string `json:"density"`
 	BackgroundMaterial string `json:"backgroundMaterial"`
+}
+
+// VersionResponse is the GET /api/v1/version contract. Latest is null when the
+// Docker Hub lookup failed or the running build is not a release version.
+type VersionResponse struct {
+	Current         string  `json:"current"`
+	Latest          *string `json:"latest"`
+	UpdateAvailable bool    `json:"updateAvailable"`
+	Image           string  `json:"image"`
 }
 
 // SummaryResponse is the locked GET /api/v1/summary contract.

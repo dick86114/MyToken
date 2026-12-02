@@ -28,7 +28,11 @@ type trendWindow struct {
 }
 
 var trendWindows = map[string]trendWindow{
+	// Short windows read raw samples; 3d buckets raw samples hourly.
+	"30m": {key: "30m", span: 30 * 60, bucket: 60, windowMinutes: 30},
+	"2h":  {key: "2h", span: 2 * 3600, bucket: 60, windowMinutes: 120},
 	"24h": {key: "24h", span: 24 * 3600, bucket: 300, windowMinutes: 1440},
+	"3d":  {key: "3d", span: 3 * 24 * 3600, bucket: 3600, windowMinutes: 4320},
 	"7d":  {key: "7d", span: 7 * 24 * 3600, bucket: 3600, windowMinutes: 10080},
 	"30d": {key: "30d", span: 30 * 24 * 3600, bucket: 6 * 3600, windowMinutes: 43200},
 	"90d": {key: "90d", span: 90 * 24 * 3600, bucket: 24 * 3600, windowMinutes: 129600},
@@ -69,7 +73,7 @@ func parseTrendWindow(r *http.Request, now time.Time) (trendWindow, int64, int64
 	}
 	window, ok := trendWindows[key]
 	if !ok {
-		return trendWindow{}, 0, 0, "range must be one of 24h, 7d, 30d, 90d", false
+		return trendWindow{}, 0, 0, "range must be one of 30m, 2h, 24h, 3d, 7d, 30d, 90d", false
 	}
 	to := now.Unix()
 	return window, to - window.span, to, "", true

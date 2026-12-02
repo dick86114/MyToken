@@ -196,28 +196,38 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleRevokeToken(w http.ResponseWriter, r *http.Request) {
+// handleDeleteToken removes a token. A revoked token is deleted outright; an
+// active token is revoked so the existing DELETE contract stays non-destructive.
+// ?permanent=true deletes any token, active or revoked.
+func (s *Server) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	permanentParam := strings.TrimSpace(r.URL.Query().Get("permanent"))
 	switch {
 	case permanentParam == "" || strings.EqualFold(permanentParam, "false") || permanentParam == "0":
-		found, err := s.store.RevokeAPIToken(r.Context(), id)
-		if err != nil {
-			slog.Error("revoke api token failed", "error", mtcrypto.Scrub(err.Error()))
-			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not revoke token")
+		deleted, err := s.store.DeleteRevokedAPIToken(r.Context(), id)
+		if err != nil && !errors.Is(err, storage.ErrAPITokenActive) {
+			slog.Error("delete revoked api token failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not delete token")
 			return
 		}
-		if !found {
+		if errors.Is(err, storage.ErrAPITokenActive) {
+			found, revokeErr := s.store.RevokeAPIToken(r.Context(), id)
+			if revokeErr != nil {
+				slog.Error("revoke api token failed", "error", mtcrypto.Scrub(revokeErr.Error()))
+				writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not revoke token")
+				return
+			}
+			if !found {
+				writeAPIError(w, http.StatusNotFound, "not_found", "token not found")
+				return
+			}
+		} else if !deleted {
 			writeAPIError(w, http.StatusNotFound, "not_found", "token not found")
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case strings.EqualFold(permanentParam, "true") || permanentParam == "1":
-		deleted, err := s.store.DeleteRevokedAPIToken(r.Context(), id)
-		if errors.Is(err, storage.ErrAPITokenActive) {
-			writeAPIError(w, http.StatusConflict, "token_not_revoked", "only revoked tokens can be permanently deleted")
-			return
-		}
+		deleted, err := s.store.DeleteAPIToken(r.Context(), id)
 		if err != nil {
 			slog.Error("permanently delete api token failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not delete token")

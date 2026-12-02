@@ -20,6 +20,7 @@ import (
 	"github.com/mytoken/server/internal/scheduler"
 	"github.com/mytoken/server/internal/storage"
 	"github.com/mytoken/server/internal/transfer"
+	"github.com/mytoken/server/internal/updatecheck"
 )
 
 // Deps is the assembled server dependency set.
@@ -46,6 +47,9 @@ type Deps struct {
 	MetricsPublic  bool
 	// Version identifies the running binary build for diagnostics.
 	Version string
+	// UpdateChecker queries the published Docker Hub tags. When nil, the version
+	// endpoint reports only the running build and no update.
+	UpdateChecker *updatecheck.Checker
 	// AllowPrivateUpstream records whether outbound private/LAN dialing is enabled.
 	AllowPrivateUpstream bool
 	// CookieSecure configures session cookie Secure flag: auto | true | false.
@@ -76,6 +80,7 @@ type Server struct {
 	metricsEnabled       bool
 	metricsPublic        bool
 	version              string
+	updateChecker        *updatecheck.Checker
 	allowPrivateUpstream bool
 	cookieSecure         string
 	embedDefaults        EmbedPolicy
@@ -172,6 +177,7 @@ func New(deps Deps) (*Server, error) {
 		metricsEnabled:       deps.MetricsEnabled,
 		metricsPublic:        deps.MetricsPublic,
 		version:              version,
+		updateChecker:        deps.UpdateChecker,
 		allowPrivateUpstream: deps.AllowPrivateUpstream,
 		cookieSecure:         cookieSecure,
 		embedDefaults:        embedDefaults,
@@ -243,6 +249,7 @@ func (s *Server) Router() http.Handler {
 			router.Post("/credentials/{id}/test", s.handleTestCredential)
 			router.Get("/settings", s.handleGetSettings)
 			router.Put("/settings", s.handleUpdateSettings)
+			router.Get("/version", s.handleVersion)
 			router.Get("/embed/policy", s.handleGetEmbedPolicy)
 			router.Put("/embed/policy", s.handlePutEmbedPolicy)
 			router.Get("/diagnostics/export", s.handleDiagnosticsExport)
@@ -252,7 +259,7 @@ func (s *Server) Router() http.Handler {
 			router.Get("/tokens", s.handleListTokens)
 			router.Post("/tokens", s.handleCreateToken)
 			router.Delete("/tokens/revoked", s.handleClearRevokedTokens)
-			router.Delete("/tokens/{id}", s.handleRevokeToken)
+			router.Delete("/tokens/{id}", s.handleDeleteToken)
 			if s.alerts != nil {
 				router.Get("/alerts/channels", s.handleListAlertChannels)
 				router.Post("/alerts/channels", s.handleCreateAlertChannel)

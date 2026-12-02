@@ -32,6 +32,7 @@ import type {
   TransferPullPreview,
   TransferPullResult,
   UsageMetric,
+  VersionInfo,
 } from './types'
 import { ApiError } from './errors'
 import { normalizeSettings } from './normalize'
@@ -322,6 +323,16 @@ export function mockAccountDetail(id: string): AccountDetail {
 
 export function mockSession(): SessionInfo {
   return { authenticated: true, initialized: true, mock: true, version: 'dev' }
+}
+
+/** Mock mode simulates a published patch release so the update hint is visible. */
+export function mockVersionCheck(): VersionInfo {
+  return {
+    current: '0.0.6',
+    latest: '0.0.7',
+    updateAvailable: true,
+    image: 'dick86114/mytoken',
+  }
 }
 
 export function mockLogin(password: string): SessionInfo {

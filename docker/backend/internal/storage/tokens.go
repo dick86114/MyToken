@@ -152,6 +152,20 @@ func (s *Store) DeleteRevokedAPIToken(ctx context.Context, id string) (bool, err
 	return deleted, err
 }
 
+// DeleteAPIToken permanently deletes a token in any state (active or revoked).
+// The boolean reports whether the row existed.
+func (s *Store) DeleteAPIToken(ctx context.Context, id string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM api_tokens WHERE id = ?`, id)
+	if err != nil {
+		return false, fmt.Errorf("delete api token: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count deleted api tokens: %w", err)
+	}
+	return affected > 0, nil
+}
+
 // DeleteAllRevokedAPITokens permanently deletes every revoked API token and
 // returns the number of removed rows.
 func (s *Store) DeleteAllRevokedAPITokens(ctx context.Context) (int64, error) {

@@ -68,10 +68,32 @@ describe('SettingsPage (#2 remove card density & #6 background material)', () =>
     expect(document.documentElement.dataset.material).toBe('liquidGlass')
     expect(window.localStorage.getItem('mytoken.backgroundMaterial')).toBe('liquidGlass')
 
+    // Theme and appearance also apply immediately and persist locally.
+    const themeBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('峡湾雾蓝'),
+    )
+    expect(themeBtn).toBeDefined()
+    await act(async () => {
+      themeBtn?.click()
+    })
+    expect(document.documentElement.dataset.theme).toBe('fjord')
+    expect(window.localStorage.getItem('mytoken.theme')).toBe('fjord')
+
+    const darkBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '深色',
+    )
+    expect(darkBtn).toBeDefined()
+    await act(async () => {
+      darkBtn?.click()
+    })
+    expect(document.documentElement.dataset.mode).toBe('dark')
+    expect(window.localStorage.getItem('mytoken.appearance')).toBe('dark')
+
     const saveBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('保存外观设置'),
+      btn.textContent?.includes('同步到服务器'),
     )
     expect(saveBtn).toBeDefined()
+    expect(saveBtn?.getAttribute('title')).toContain('已在当前浏览器实时生效')
 
     await act(async () => {
       saveBtn?.click()
@@ -80,11 +102,12 @@ describe('SettingsPage (#2 remove card density & #6 background material)', () =>
     expect(saveSpy).toHaveBeenCalledTimes(1)
     const sent = saveSpy.mock.calls[0]?.[0] as Record<string, unknown>
     expect(sent).toEqual({
-      theme: 'default',
-      appearance: 'system',
+      theme: 'fjord',
+      appearance: 'dark',
       backgroundMaterial: 'liquidGlass',
     })
     expect('density' in sent).toBe(false)
+    expect(container.textContent).toContain('已同步到服务器')
   })
 
   it('displays plain Chinese embed scope summaries for custom origins, none, and wildcard', async () => {

@@ -335,62 +335,66 @@ func TestEventVisibilityForRestrictedToken(t *testing.T) {
 	}
 }
 
-func TestTokenPermanentDeletionRequiresRevokedState(t *testing.T) {
+func TestTokenDeletionSemantics(t *testing.T) {
 	env := newTestEnv(t)
 	cookie := env.setupAdmin()
 
-	active, activePlain := createTokenForTest(t, env, cookie, `{"name":"KeepActive","scopes":["read"]}`)
+	active, activePlain := createTokenForTest(t, env, cookie, `{"name":"Active","scopes":["read"]}`)
 	revA, _ := createTokenForTest(t, env, cookie, `{"name":"RevokeOne","scopes":["read"]}`)
 	revB, _ := createTokenForTest(t, env, cookie, `{"name":"RevokeTwo","scopes":["mcp"]}`)
+	revC, revCPlain := createTokenForTest(t, env, cookie, `{"name":"RevokeThree","scopes":["read"]}`)
 
 	// Unauthenticated delete / clear must be rejected.
 	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+active.ID+"?permanent=true", nil, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated permanent delete = %d", rec.Code)
 	}
+	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+active.ID, nil, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated delete = %d", rec.Code)
+	}
 	if rec := env.do(http.MethodDelete, "/api/v1/tokens/revoked", nil, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated clear revoked = %d", rec.Code)
 	}
 
-	// Active token cannot be permanently deleted before revoking -> 409 Conflict.
-	conflictRec := env.do(http.MethodDelete, "/api/v1/tokens/"+active.ID+"?permanent=true", nil, cookie)
-	if conflictRec.Code != http.StatusConflict {
-		t.Fatalf("permanent delete active status = %d, body = %s", conflictRec.Code, conflictRec.Body.String())
+	// Missing token and invalid query are explicit.
+	if rec := env.do(http.MethodDelete, "/api/v1/tokens/missing-id", nil, cookie); rec.Code != http.StatusNotFound {
+		t.Fatalf("delete missing = %d, want 404", rec.Code)
 	}
-	var conflictPayload errorPayload
-	if err := json.Unmarshal(conflictRec.Body.Bytes(), &conflictPayload); err != nil {
-		t.Fatalf("decode conflict: %v", err)
-	}
-	if conflictPayload.Error.Code != "token_not_revoked" {
-		t.Fatalf("conflict code = %q, want token_not_revoked", conflictPayload.Error.Code)
-	}
-	if rec := bearerRequest(t, env, http.MethodGet, "/api/v1/summary", activePlain); rec.Code != http.StatusOK {
-		t.Fatalf("active token should still work, got %d", rec.Code)
-	}
-
-	// Missing token -> 404.
-	if rec := env.do(http.MethodDelete, "/api/v1/tokens/missing-id?permanent=true", nil, cookie); rec.Code != http.StatusNotFound {
-		t.Fatalf("permanent delete missing = %d", rec.Code)
-	}
-
-	// Invalid permanent param -> 400.
 	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+active.ID+"?permanent=maybe", nil, cookie); rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid permanent query = %d", rec.Code)
 	}
 
-	// Revoke both revA and revB, then permanently delete revA.
-	for _, id := range []string{revA.ID, revB.ID} {
-		if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+id, nil, cookie); rec.Code != http.StatusNoContent {
-			t.Fatalf("revoke %s = %d", id, rec.Code)
-		}
+	// Plain DELETE on an active token keeps the revoke contract.
+	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+active.ID, nil, cookie); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete active = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+revA.ID+"?permanent=true", nil, cookie); rec.Code != http.StatusNoContent {
-		t.Fatalf("permanent delete revokedA = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+revA.ID+"?permanent=true", nil, cookie); rec.Code != http.StatusNotFound {
-		t.Fatalf("second permanent delete revokedA = %d, want 404", rec.Code)
+	if rec := bearerRequest(t, env, http.MethodGet, "/api/v1/summary", activePlain); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked active token status = %d, want 401", rec.Code)
 	}
 
-	// Bulk clear removes revB while preserving active.
+	// Plain DELETE on an already-revoked token permanently removes it.
+	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+revC.ID, nil, cookie); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke revC = %d", rec.Code)
+	}
+	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+revC.ID, nil, cookie); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete revoked revC = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+revC.ID, nil, cookie); rec.Code != http.StatusNotFound {
+		t.Fatalf("second delete revC = %d, want 404", rec.Code)
+	}
+	if rec := bearerRequest(t, env, http.MethodGet, "/api/v1/summary", revCPlain); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("deleted revoked token status = %d, want 401", rec.Code)
+	}
+
+	// ?permanent=true deletes any token, including a still-active one.
+	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+revA.ID+"?permanent=true", nil, cookie); rec.Code != http.StatusNoContent {
+		t.Fatalf("permanent delete revA = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Revoke revB then bulk clear removes it while keeping an active token.
+	keep, _ := createTokenForTest(t, env, cookie, `{"name":"KeepActive","scopes":["read"]}`)
+	if rec := env.do(http.MethodDelete, "/api/v1/tokens/"+revB.ID, nil, cookie); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke revB = %d", rec.Code)
+	}
 	clearRec := env.do(http.MethodDelete, "/api/v1/tokens/revoked", nil, cookie)
 	if clearRec.Code != http.StatusOK {
 		t.Fatalf("clear revoked status = %d, body = %s", clearRec.Code, clearRec.Body.String())
@@ -401,8 +405,8 @@ func TestTokenPermanentDeletionRequiresRevokedState(t *testing.T) {
 	if err := json.Unmarshal(clearRec.Body.Bytes(), &clearPayload); err != nil {
 		t.Fatalf("decode clear payload: %v", err)
 	}
-	if clearPayload.Deleted != 1 {
-		t.Fatalf("clear deleted = %d, want 1", clearPayload.Deleted)
+	if clearPayload.Deleted != 2 {
+		t.Fatalf("clear deleted = %d, want 2", clearPayload.Deleted)
 	}
 
 	listRec := env.do(http.MethodGet, "/api/v1/tokens", nil, cookie)
@@ -412,7 +416,7 @@ func TestTokenPermanentDeletionRequiresRevokedState(t *testing.T) {
 	if err := json.Unmarshal(listRec.Body.Bytes(), &list); err != nil {
 		t.Fatalf("decode list: %v", err)
 	}
-	if len(list.Tokens) != 1 || list.Tokens[0].ID != active.ID {
-		t.Fatalf("tokens after cleanup = %+v, want only %s", list.Tokens, active.ID)
+	if len(list.Tokens) != 1 || list.Tokens[0].ID != keep.ID {
+		t.Fatalf("tokens after cleanup = %+v, want only %s", list.Tokens, keep.ID)
 	}
 }

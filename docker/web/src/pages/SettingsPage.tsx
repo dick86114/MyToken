@@ -124,13 +124,13 @@ export function SettingsPage() {
 
   const statusText =
     saveState === 'saving'
-      ? '保存中'
+      ? '同步中'
       : saveState === 'saved'
-        ? '已保存'
+        ? '已同步到服务器'
         : saveState === 'local'
-          ? '已保存到本地'
+          ? '仅保存在本机'
           : saveState === 'error'
-            ? (error ?? '保存失败')
+            ? (error ?? '同步失败')
             : null
 
   return (
@@ -318,10 +318,11 @@ export function SettingsPage() {
               type="button"
               onClick={() => void save()}
               disabled={saveState === 'saving'}
+              title="外观已在当前浏览器实时生效；同步后，新浏览器会沿用这些设置"
               className="rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
               style={{ background: palette.accent, color: palette.accentFg }}
             >
-              {saveState === 'saving' ? '保存中' : '保存外观设置'}
+              {saveState === 'saving' ? '同步中' : '同步到服务器'}
             </button>
           </div>
         </Section>

@@ -17,10 +17,16 @@ import { describeApiError } from '../utils/errors'
 import { formatMetricValue, formatMoney, normalizeRatioPercent } from '../utils/format'
 import { healthColor, healthLabel } from '../utils/health'
 import { formatDate, formatDateTime, formatResetDuration, type Timestamp } from '../utils/time'
-import { trendModeFor } from '../utils/trends'
+import {
+  DEFAULT_INSPECTOR_WINDOW_MINUTES,
+  INSPECTOR_TREND_WINDOWS,
+  trendModeFor,
+  trendWindowTitle,
+} from '../utils/trends'
 import { FocusRingGauge } from './FocusRingGauge'
 import { Icon } from './Icons'
 import { ProviderBadge } from './ProviderBadge'
+import { Segmented } from './Segmented'
 import { StatusDot } from './StatusDot'
 
 function metadataString(account: AccountSummary, key: string): string | null {
@@ -95,10 +101,14 @@ function MiniTrendCard({
   trends,
   loading,
   palette,
+  windowMinutes,
+  onWindowChange,
 }: {
   trends: TrendsResponse | null
   loading: boolean
   palette: ThemePalette
+  windowMinutes: number
+  onWindowChange: (minutes: number) => void
 }) {
   const mode = trendModeFor(
     trends?.metric?.semantic,
@@ -160,7 +170,9 @@ function MiniTrendCard({
       const currency = trends?.metric?.currency || trends?.eta?.currency || 'CNY'
       const latest = values[values.length - 1]
       statLeft = `当前 ${formatMoney(latest, currency)}`
-      statRight = trends?.eta ? `7日消耗 ${formatMoney(trends.eta.consumed7d, currency)}` : '7日趋势'
+      statRight = trends?.eta
+        ? `7日消耗 ${formatMoney(trends.eta.consumed7d, currency)}`
+        : trendWindowTitle(windowMinutes)
     }
   }
 
@@ -171,7 +183,7 @@ function MiniTrendCard({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold" style={{ color: palette.ink }}>
-          7 日趋势
+          {trendWindowTitle(windowMinutes)}
         </span>
         <button
           type="button"
@@ -182,6 +194,16 @@ function MiniTrendCard({
           完整趋势 →
         </button>
       </div>
+
+      <Segmented
+        ariaLabel="趋势区间"
+        value={String(windowMinutes)}
+        onChange={(value) => onWindowChange(Number(value))}
+        options={INSPECTOR_TREND_WINDOWS.map((option) => ({
+          value: String(option.minutes),
+          label: option.label,
+        }))}
+      />
 
       {loading ? (
         <div
@@ -194,7 +216,7 @@ function MiniTrendCard({
           className="flex h-[68px] items-center justify-center rounded-xl border border-line text-xs"
           style={{ background: palette.tile, color: palette.sub }}
         >
-          近 7 日暂无足够采样点
+          该区间暂无足够采样点
         </div>
       ) : (
         <>
@@ -206,7 +228,7 @@ function MiniTrendCard({
               viewBox={`0 0 ${width} ${height}`}
               className="h-[74px] w-full"
               role="img"
-              aria-label="7 日迷你趋势图"
+              aria-label={`${trendWindowTitle(windowMinutes)}迷你趋势图`}
             >
               {y80 !== null ? (
                 <line
@@ -332,6 +354,7 @@ export function InspectorPanel({
   const [detail, setDetail] = useState<AccountDetail | null>(null)
   const [trends, setTrends] = useState<TrendsResponse | null>(null)
   const [trendsLoading, setTrendsLoading] = useState(false)
+  const [trendWindowMinutes, setTrendWindowMinutes] = useState(DEFAULT_INSPECTOR_WINDOW_MINUTES)
   const [error, setError] = useState<string | null>(null)
 
   const accountId = account?.id ?? null
@@ -363,7 +386,7 @@ export function InspectorPanel({
       })
 
     api
-      .getTrends({ accountId, range: '7d' }, controller.signal)
+      .getTrends({ accountId, windowMinutes: trendWindowMinutes }, controller.signal)
       .then((next) => {
         if (!controller.signal.aborted) setTrends(next)
       })
@@ -377,7 +400,7 @@ export function InspectorPanel({
     return () => {
       controller.abort()
     }
-  }, [accountId])
+  }, [accountId, trendWindowMinutes])
 
   const collapseBar = onCollapse ? (
     <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
@@ -563,7 +586,13 @@ export function InspectorPanel({
           ) : null}
         </div>
 
-        <MiniTrendCard trends={trends} loading={trendsLoading} palette={palette} />
+        <MiniTrendCard
+          trends={trends}
+          loading={trendsLoading}
+          palette={palette}
+          windowMinutes={trendWindowMinutes}
+          onWindowChange={setTrendWindowMinutes}
+        />
 
         {data.metrics.length > 0 ? (
           <div className="space-y-2">

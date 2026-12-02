@@ -26,6 +26,7 @@ const (
 	MasterKeyBytes             = 32
 	DefaultEmbedFrameAncestors = "'self'"
 	DefaultCookieSecure        = "auto"
+	DefaultUpdateImage         = "dick86114/mytoken"
 	maxFrameAncestorsBytes     = 512
 	maxFrameAncestorsTokens    = 16
 )
@@ -49,6 +50,7 @@ type Config struct {
 	EmbedForceHideBalance bool
 	EmbedFrameAncestors   string
 	CookieSecure          string
+	UpdateImage           string
 }
 
 // MasterKeyGenerated reports whether the key was created on this startup. The
@@ -132,6 +134,14 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 
+	updateImage := strings.TrimSpace(getenv("MYTOKEN_UPDATE_IMAGE"))
+	if updateImage == "" {
+		updateImage = strings.TrimSpace(getenv("MYTOKEN_IMAGE_REPOSITORY"))
+	}
+	if updateImage == "" {
+		updateImage = DefaultUpdateImage
+	}
+
 	key, source, keyPath, err := resolveMasterKey(dataDir, strings.TrimSpace(getenv("MYTOKEN_MASTER_KEY")))
 	if err != nil {
 		return nil, err
@@ -155,6 +165,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		EmbedForceHideBalance: embedForceHideBalance,
 		EmbedFrameAncestors:   embedFrameAncestors,
 		CookieSecure:          cookieSecure,
+		UpdateImage:           updateImage,
 	}, nil
 }
 

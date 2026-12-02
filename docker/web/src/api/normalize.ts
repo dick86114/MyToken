@@ -36,6 +36,7 @@ import type {
   TransferPullPreview,
   TransferPullResult,
   UsageMetric,
+  VersionInfo,
 } from './types'
 import { toneForPercent } from '../components/FocusRingGauge'
 import { normalizeBackgroundMaterial } from '../theme/materials'
@@ -726,6 +727,19 @@ export function normalizeSession(raw: unknown): SessionInfo {
     setupRequired,
     mock: pickBoolean(payload, ['mock', 'demo']) ?? undefined,
     version: pickString(payload, ['version', 'appVersion', 'app_version']) ?? pickString(root, ['version']) ?? undefined,
+  }
+}
+
+export function normalizeVersionInfo(raw: unknown): VersionInfo {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const current = pickString(payload, ['current', 'version', 'appVersion', 'app_version']) ?? ''
+  const latest = pickString(payload, ['latest', 'latestVersion', 'latest_version'])
+  return {
+    current,
+    latest,
+    updateAvailable: pickBoolean(payload, ['updateAvailable', 'update_available']) ?? false,
+    image: pickString(payload, ['image', 'repository']) ?? undefined,
   }
 }
 

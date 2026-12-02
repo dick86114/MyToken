@@ -2,9 +2,10 @@ import { useAuth } from '../auth/AuthProvider'
 import { useSummary } from '../data/SummaryProvider'
 import { navigateTo, useHashRoute, type Route } from '../hooks/useHashRoute'
 import { useTheme } from '../theme/ThemeProvider'
+import { useVersionCheck } from '../hooks/useVersionCheck'
 import { formatSyncSuccessRate, syncSuccessTone } from '../utils/format'
 import { formatClock } from '../utils/time'
-import { BrandLogo, AppVersionBadge } from './BrandLogo'
+import { BrandLogo, AppVersionBadge, UpdateNotice } from './BrandLogo'
 import { Icon, type IconName } from './Icons'
 import { StatusDot } from './StatusDot'
 
@@ -75,9 +76,11 @@ export function Sidebar({
   const { summary, streamStatus, nextRefreshSeconds } = useSummary()
   const { mock, version: authVersion = null } = useAuth()
   const route = useHashRoute()
+  const versionCheck = useVersionCheck()
 
   const alertCount = summary?.kpis.activeAlerts ?? 0
   const appVersion = summary?.version ?? authVersion
+  const latestVersion = versionCheck?.updateAvailable ? versionCheck.latest : null
   const syncRateLabel = formatSyncSuccessRate(
     summary?.kpis.syncSuccessRate24h,
     summary?.kpis.syncTotal24h,
@@ -135,6 +138,7 @@ export function Sidebar({
             <div className="flex w-full min-w-0 flex-col items-center gap-1">
               <BrandLogo size={28} />
               <AppVersionBadge version={appVersion} compact />
+              <UpdateNotice latest={latestVersion} compact />
             </div>
           ) : (
             <div className="flex min-w-0 items-center gap-2.5">
@@ -147,6 +151,7 @@ export function Sidebar({
                   MyToken
                 </span>
                 <AppVersionBadge version={appVersion} />
+                <UpdateNotice latest={latestVersion} />
               </div>
             </div>
           )}
@@ -213,7 +218,7 @@ export function Sidebar({
         <div
           className="surface-tile flex flex-col items-center gap-1.5 rounded-xl border border-line py-2 text-xs"
           style={{ background: palette.tile, color: palette.ink }}
-          title={`${streamLabel(mock, streamStatus)} · 24h 同步 ${syncRateLabel} · 下次同步 ${formatClock(nextRefreshSeconds)}`}
+          title={`${streamLabel(mock, streamStatus)} · 24h 同步成功率 ${syncRateLabel} · 下次同步 ${formatClock(nextRefreshSeconds)}`}
         >
           <StatusDot color={dotColor} pulse={!mock && streamStatus === 'open'} />
           <span className="font-mono text-xs font-semibold tabular-nums" style={{ color: palette.sub }}>
@@ -233,7 +238,7 @@ export function Sidebar({
           </div>
           <div className="space-y-1" style={{ color: palette.sub }}>
             <div className="flex justify-between gap-2">
-              <span>24h 同步</span>
+              <span>24h 同步 · 成功率</span>
               <span className="font-mono font-semibold tabular-nums" style={{ color: syncRateColor }}>
                 {syncRateLabel}
               </span>
