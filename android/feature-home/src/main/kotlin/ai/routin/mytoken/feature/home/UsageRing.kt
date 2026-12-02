@@ -54,7 +54,8 @@ internal fun UsageArcGauge(
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
-    val tickColor = themeGaugeTickColor()
+    // 未点亮刻度用中性浅轨道色，和已点亮的主题 accent 拉开层次。
+    val tickColor = colors.track
     val accent = when {
         inactive -> colors.track
         tone == UsageMetricTone.Warning -> colors.warningFill

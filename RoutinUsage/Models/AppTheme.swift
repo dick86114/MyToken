@@ -50,10 +50,20 @@ enum AppThemeFamily: String, Codable, CaseIterable, Identifiable, Sendable {
         palette(dark: dark).ringNormal(dark: dark)
     }
 
-    /// 聚焦环未点亮刻度：主题 accent 以 42% 叠在卡片底色上。
+    /// 刻度进度条未点亮格：主题 accent 以 42% 叠在卡片底色上。
     func gaugeTickColor(dark: Bool) -> ThemeColor {
         let cardBase = dark ? ThemeColor(0x121821) : ThemeColor(0xFFFFFF)
         return palette(dark: dark).accent.composited(over: cardBase, opacity: 0.42)
+    }
+
+    /// 聚焦环未点亮刻度：沿用中性进度轨道，避免与点亮主题色同色系抢视觉。
+    /// 深色暖金的轨道接近黑色，与深色仪表底几乎重合，改用浅色中性轨道保证 12 段可辨认。
+    func focusRingTrack(dark: Bool) -> ThemeColor {
+        let track = palette(dark: dark).progressTrack(dark: dark)
+        guard dark else { return track }
+        let luminance = 0.2126 * track.red + 0.7152 * track.green + 0.0722 * track.blue
+        guard luminance < 0.2 else { return track }
+        return .rgba(255, 255, 255, 0.16)
     }
 }
 

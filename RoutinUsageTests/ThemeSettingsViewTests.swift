@@ -202,7 +202,7 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(popover.contains("var usageListHeader"))
     }
 
-    func test聚焦环按环样式切换且未点亮使用主题刻度() throws {
+    func test聚焦环按环样式切换且未点亮使用中性浅轨道() throws {
         let cards = try TestSourceReader.read([
             "RoutinUsage", "Views", "CompactUsageCardViews.swift"
         ])
@@ -215,7 +215,8 @@ final class ThemeSettingsViewTests: XCTestCase {
         XCTAssertTrue(cards.contains("FocusRingGauge("))
         XCTAssertTrue(cards.contains("case .progress:"))
         XCTAssertTrue(focus.contains("FocusRingGeometry.litSegments"))
-        XCTAssertTrue(focus.contains("gaugeTickColor"))
+        XCTAssertTrue(focus.contains("focusRingTrack"))
+        XCTAssertFalse(focus.contains("gaugeTickColor"))
         XCTAssertTrue(focus.contains("segmentCount"))
     }
 

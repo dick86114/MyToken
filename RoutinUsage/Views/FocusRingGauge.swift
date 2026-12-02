@@ -87,7 +87,7 @@ struct FocusRingGauge: View {
         )
 
         let litSegments = FocusRingGeometry.litSegments(percent: percent)
-        let tickColor = themeFamily.gaugeTickColor(dark: colorScheme == .dark).color
+        let tickColor = themeFamily.focusRingTrack(dark: colorScheme == .dark).color
 
         for index in 0..<FocusRingGeometry.segmentCount {
             let start = FocusRingGeometry.segmentStartAngle(index)

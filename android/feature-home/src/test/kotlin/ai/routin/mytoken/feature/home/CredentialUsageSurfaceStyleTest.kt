@@ -289,10 +289,19 @@ class CredentialUsageSurfaceStyleTest {
     }
 
     @Test
-    fun `仪表刻度与切换器选中色使用主题刻度色`() {
+    fun `分段仪表与切换器选中色使用主题刻度色`() {
+        val ring = sourceText("UsageRing.kt")
         assertTrue(
-            "环形仪表未点亮刻度改用主题刻度色",
-            sourceText("UsageRing.kt").contains("else tickColor"),
+            "环形仪表未点亮刻度改用中性轨道色",
+            ring.contains("val tickColor = colors.track"),
+        )
+        assertTrue(
+            "环形仪表点亮段仍按指标颜色绘制",
+            ring.contains("else tickColor"),
+        )
+        assertFalse(
+            "环形仪表不再使用主题刻度色",
+            ring.contains("themeGaugeTickColor"),
         )
         assertTrue(
             "分段仪表的未点亮格改用主题刻度色",

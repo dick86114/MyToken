@@ -359,6 +359,33 @@ final class AppThemeTests: XCTestCase {
         XCTAssertEqual(palette.progressTrack(dark: true), palette.gaugeTrack)
     }
 
+    func test聚焦环未点亮刻度使用浅色中性轨道() {
+        for family in AppThemeFamily.allCases {
+            for dark in [false, true] {
+                let track = family.focusRingTrack(dark: dark)
+                XCTAssertLessThanOrEqual(track.alpha, 0.20, "\(family) dark=\(dark)")
+                XCTAssertNotEqual(track, family.palette(dark: dark).accent, "\(family) dark=\(dark)")
+            }
+        }
+        XCTAssertEqual(
+            AppThemeFamily.standard.focusRingTrack(dark: false),
+            AppThemeFamily.standard.palette(dark: false).gaugeTrack
+        )
+        XCTAssertEqual(
+            AppThemeFamily.obsidian.focusRingTrack(dark: false),
+            .rgba(16, 24, 40, 0.10)
+        )
+        // 深色暖金的近黑轨道与深色仪表底几乎重合，聚焦环回退到浅色中性轨道。
+        XCTAssertEqual(
+            AppThemeFamily.amber.focusRingTrack(dark: true),
+            .rgba(255, 255, 255, 0.16)
+        )
+        XCTAssertEqual(
+            AppThemeFamily.standard.focusRingTrack(dark: true),
+            AppThemeFamily.standard.palette(dark: true).gaugeTrack
+        )
+    }
+
     func test浅色过亮主题的选中描边会压暗() {
         let amberLight = AppThemeFamily.amber.palette(dark: false)
         XCTAssertNotEqual(amberLight.selectionAccent(dark: false), amberLight.accent)

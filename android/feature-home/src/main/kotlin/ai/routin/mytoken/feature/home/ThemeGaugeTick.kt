@@ -7,10 +7,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 
 /**
- * 主题刻度色：卡片仪表未点亮刻度与简洁/完整切换器选中块共用的颜色。
+ * 主题刻度色：简洁/完整切换器选中块、分段仪表与余额构成图例共用的颜色。
  *
  * 取当前主题 accent 以固定透明度叠在卡片 surface 上，得到深浅外观都可读的
- * 主题色刻度；比未点亮的灰色 track 更有主题感，又不与已点亮的 accent 抢视觉。
+ * 主题色刻度；聚焦环的未点亮刻度已改用中性 track，不再使用该颜色。
  */
 @Composable
 @ReadOnlyComposable
