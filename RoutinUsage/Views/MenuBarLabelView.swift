@@ -216,9 +216,10 @@ enum MenuBarMultiUsageIcon {
     static let codeVerticalOffset: CGFloat = 2
     static let twoLetterSlotHeight: CGFloat = 7.4
     static let twoLetterOpticalOffset: CGFloat = -1.5
-    static let stackedProgressUnitWidth: CGFloat = 38
-    static let stackedBalanceHorizontalPadding: CGFloat = 2.5
-    static let stackedBalanceMinimumUnitWidth: CGFloat = 24
+    /// 上下样式每个条目左右各留出的固定内边距。
+    /// 条目宽度只由内容决定，因此相邻条目之间可见的空白恒为它的两倍，
+    /// 不随百分比、货币符号、短码字符数或 K/M/B 后缀变化。
+    static let stackedHorizontalPadding: CGFloat = 3.5
     static let stackedTracking: CGFloat = 0.75
     static let stackedValueFontSize: CGFloat = 12
     static var stackedValueFont: NSFont {
@@ -319,6 +320,64 @@ enum MenuBarMultiUsageIcon {
             - font.capHeight
             - codeVerticalOffset
         return topBaseline - slotHeight * CGFloat(index)
+    }
+
+    /// 上下样式条目第二行实际绘制的文本（含百分号或货币符号）。
+    static func stackedValueText(for indicator: MenuBarIndicatorModel) -> String {
+        switch indicator.content {
+        case let .progress(percent):
+            return MenuBarIndicatorModel.stackedPercentText(
+                percent,
+                hidesUnits: indicator.hidesUnits
+            )
+        case let .balance(text):
+            return indicator.balanceCurrencyText ?? text
+        case .status, .none:
+            return ""
+        }
+    }
+
+    /// 上下样式条目的内容宽度：短码与数值两行中较宽的一行。
+    /// 直接使用与绘制相同的 Core Text 度量，避免测量与实际字形宽度不一致而裁切。
+    static func stackedContentWidth(for indicator: MenuBarIndicatorModel) -> CGFloat {
+        let code = String(indicator.shortCode.prefix(3))
+        let codeWidth = lineWidth(
+            text: code,
+            font: codeFont(for: code.count),
+            tracking: stackedTracking
+        )
+        let value = stackedValueText(for: indicator)
+        let valueWidth = lineWidth(
+            text: value,
+            font: stackedValueFont,
+            tracking: stackedTracking
+        )
+        return max(codeWidth, valueWidth)
+    }
+
+    /// 上下样式条目的槽宽：内容宽度加左右固定内边距。
+    /// 不再为百分比条目保留固定的 38pt 空槽，也不给余额条目设置不同的最小宽度，
+    /// 这样所有条目之间的可见间距一致，整体也更紧凑。
+    static func stackedUnitWidth(for indicator: MenuBarIndicatorModel) -> CGFloat {
+        stackedContentWidth(for: indicator) + stackedHorizontalPadding * 2
+    }
+
+    private static func lineWidth(
+        text: String,
+        font: NSFont,
+        tracking: CGFloat
+    ) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let line = CTLineCreateWithAttributedString(
+            NSAttributedString(
+                string: text,
+                attributes: [
+                    .font: font,
+                    .kern: tracking
+                ]
+            )
+        )
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
     }
 
     private static func draw(
@@ -548,29 +607,6 @@ extension MenuBarMultiUsageIcon {
         )
     }
 
-    static func stackedBalanceUnitWidth(for indicator: MenuBarIndicatorModel) -> CGFloat {
-        let code = String(indicator.shortCode.prefix(3))
-        let valueText: String
-        switch indicator.content {
-        case let .balance(text):
-            valueText = indicator.balanceCurrencyText ?? text
-        case .progress, .status, .none:
-            valueText = ""
-        }
-        let codeWidth = NSString(string: code).size(withAttributes: [
-            .font: codeFont(for: code.count),
-            .kern: stackedTracking
-        ]).width
-        let valueWidth = NSString(string: valueText).size(withAttributes: [
-            .font: stackedValueFont,
-            .kern: stackedTracking
-        ]).width
-        return max(
-            stackedBalanceMinimumUnitWidth,
-            ceil(max(codeWidth, valueWidth) + stackedBalanceHorizontalPadding * 2)
-        )
-    }
-
     static func imageWidth(for indicators: [MenuBarIndicatorModel]) -> CGFloat {
         let displayed = indicators.prefix(maximumCount)
         guard !displayed.isEmpty else {
@@ -586,10 +622,8 @@ extension MenuBarMultiUsageIcon {
     static func unitWidth(for indicator: MenuBarIndicatorModel) -> CGFloat {
         if indicator.style == .stacked {
             switch indicator.content {
-            case .progress:
-                return stackedProgressUnitWidth
-            case .balance:
-                return stackedBalanceUnitWidth(for: indicator)
+            case .progress, .balance:
+                return stackedUnitWidth(for: indicator)
             case .status, .none:
                 break
             }
@@ -599,6 +633,7 @@ extension MenuBarMultiUsageIcon {
         }
         return unitWidth
     }
+
     private static func drawProgress(
         percent: Double,
         foregroundColor: NSColor,
