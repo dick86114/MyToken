@@ -189,6 +189,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private func observeEnvironment() {
         withObservationTracking {
             _ = environment.settings.menuBarStyle
+            _ = environment.settings.menuBarHidesUnits
             _ = environment.settings.refreshMinutes
             _ = environment.settings.notificationsEnabled
             _ = environment.settings.displayOrder
@@ -239,7 +240,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 state: state,
                 descriptor: descriptor,
                 metric: resolution.metric,
-                style: preferences.menuBarStyle
+                style: preferences.menuBarStyle,
+                hidesUnits: environment.settings.menuBarHidesUnits
             )
         }
         if !selectedIndicators.isEmpty {

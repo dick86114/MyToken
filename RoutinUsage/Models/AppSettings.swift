@@ -62,6 +62,13 @@ final class AppSettings {
         }
     }
 
+    /// 菜单栏只显示数值本身，隐藏货币符号和百分号等单位。
+    var menuBarHidesUnits: Bool {
+        didSet {
+            defaults.set(menuBarHidesUnits, forKey: Keys.menuBarHidesUnits)
+        }
+    }
+
     var notificationsEnabled: Bool {
         didSet {
             defaults.set(notificationsEnabled, forKey: Keys.notificationsEnabled)
@@ -212,6 +219,7 @@ final class AppSettings {
             headerDecoration: headerDecoration,
             progressStyle: progressStyle,
             menuBarStyle: menuBarStyle,
+            menuBarHidesUnits: menuBarHidesUnits,
             notificationsEnabled: notificationsEnabled,
             thresholds: thresholds,
             menuBarColorRules: menuBarColorRules,
@@ -235,6 +243,7 @@ final class AppSettings {
         headerDecoration = backup.headerDecoration
         progressStyle = backup.progressStyle
         menuBarStyle = backup.menuBarStyle
+        menuBarHidesUnits = backup.menuBarHidesUnits
         notificationsEnabled = backup.notificationsEnabled
         thresholds = backup.thresholds
         if backup.menuBarColorRules.isValid {
@@ -318,6 +327,9 @@ final class AppSettings {
         let storedMenuBarStyle = defaults.string(forKey: Keys.menuBarStyle)
             .flatMap(MenuBarStyle.init(rawValue:))
         menuBarStyle = storedMenuBarStyle ?? .aliasLogoProgress
+
+        // 旧数据没有这个键，保持原来的“显示单位”。
+        menuBarHidesUnits = defaults.bool(forKey: Keys.menuBarHidesUnits)
 
         if defaults.object(forKey: Keys.notificationsEnabled) == nil {
             notificationsEnabled = true
@@ -418,6 +430,7 @@ private extension AppSettings {
         static let refreshMinutes = "refreshMinutes"
         static let displayDimension = "displayDimension"
         static let menuBarStyle = "menuBarStyle"
+        static let menuBarHidesUnits = "menuBarHidesUnits"
         static let notificationsEnabled = "notificationsEnabled"
         static let lowThreshold = "notificationLowThreshold"
         static let highThreshold = "notificationHighThreshold"

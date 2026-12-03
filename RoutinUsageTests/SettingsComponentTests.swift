@@ -12,6 +12,8 @@ final class SettingsComponentTests: XCTestCase {
         XCTAssertTrue(source.contains("MenuBarMultiUsageIcon.image("))
         XCTAssertFalse(source.contains("appearance: NSApp.effectiveAppearance"))
         XCTAssertTrue(source.contains("let metric: NormalizedUsageMetric?"))
+        XCTAssertTrue(source.contains("hidesUnits: hidesUnits"))
+        XCTAssertTrue(source.contains("lhs.hidesUnits == rhs.hidesUnits"))
         XCTAssertTrue(source.contains("static func =="))
         XCTAssertFalse(source.contains("@Bindable var environment"))
     }

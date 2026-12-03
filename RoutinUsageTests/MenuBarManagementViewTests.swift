@@ -73,6 +73,23 @@ final class MenuBarManagementViewTests: XCTestCase {
         XCTAssertTrue(source.contains("SettingsDesign.hoverFill(colorScheme)"))
     }
 
+    func test菜单栏管理页提供显示单位总开关并传入预览() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "MenuBarManagementView.swift"
+        ])
+
+        XCTAssertTrue(source.contains("unitVisibilityRow"))
+        XCTAssertTrue(source.contains("Toggle(\"显示单位\""))
+        XCTAssertTrue(source.contains("showsUnitsBinding"))
+        XCTAssertTrue(source.contains("menuBarHidesUnits"))
+        XCTAssertEqual(
+            source.components(
+                separatedBy: "hidesUnits: environment.settings.menuBarHidesUnits"
+            ).count - 1,
+            2
+        )
+    }
+
     func test菜单栏排序卡显示供应商Logo() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "MenuBarManagementView.swift"

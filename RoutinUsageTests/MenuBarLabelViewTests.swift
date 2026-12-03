@@ -35,6 +35,145 @@ final class MenuBarLabelViewTests: XCTestCase {
             "--"
         )
     }
+
+    func test隐藏单位时百分比仍按原取整规则并去掉百分号() {
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(27.4), "27%")
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(27.4, hidesUnits: true), "27")
+
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(27.5), "28%")
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(27.5, hidesUnits: true), "28")
+
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(0, hidesUnits: true), "0")
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(99.6), "100%")
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(99.6, hidesUnits: true), "100")
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(150, hidesUnits: true), "100")
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(-12, hidesUnits: true), "0")
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(.nan, hidesUnits: true), "0")
+        XCTAssertEqual(MenuBarIndicatorModel.stackedPercentText(.infinity, hidesUnits: true), "0")
+    }
+
+    func test隐藏单位时余额去掉货币符号但保留数量级() throws {
+        let descriptor = try XCTUnwrap(
+            ProviderRegistry.builtInDescriptors.first(where: { $0.id == .deepseek })
+        )
+
+        func indicator(
+            value: Decimal?,
+            currencyCode: String?,
+            hidesUnits: Bool
+        ) -> MenuBarIndicatorModel {
+            let metric = NormalizedUsageMetric(
+                id: "balance",
+                label: "余额",
+                value: value,
+                unit: .currency,
+                presentation: .balance,
+                semantic: .balance,
+                currencyCode: currencyCode,
+                healthState: .normal
+            )
+            let state = KeyUsageState(
+                configuration: KeyConfiguration(
+                    id: UUID(),
+                    name: "DeepSeek",
+                    keySuffix: "",
+                    sortOrder: 0,
+                    providerID: .deepseek,
+                    credentialKind: .apiKey
+                ),
+                snapshot: UsageSnapshot(
+                    planName: "API 余额",
+                    kind: .periodic,
+                    fiveHour: nil,
+                    weekly: nil,
+                    token: nil,
+                    allowedModels: [],
+                    fetchedAt: .now,
+                    metrics: [metric]
+                ),
+                lastSuccessAt: .now,
+                isRefreshing: false,
+                isStale: false,
+                error: nil
+            )
+            return MenuBarIndicatorModel.make(
+                state: state,
+                descriptor: descriptor,
+                metric: metric,
+                hidesUnits: hidesUnits
+            )
+        }
+
+        let shown = indicator(
+            value: Decimal(string: "1500"),
+            currencyCode: "CNY",
+            hidesUnits: false
+        )
+        let hidden = indicator(
+            value: Decimal(string: "1500"),
+            currencyCode: "CNY",
+            hidesUnits: true
+        )
+
+        XCTAssertEqual(shown.content, .balance("1k"))
+        XCTAssertEqual(shown.balanceCurrencyText, "¥1k")
+        XCTAssertEqual(hidden.content, .balance("1k"))
+        XCTAssertNil(hidden.balanceCurrencyText)
+        XCTAssertNotEqual(shown, hidden)
+        XCTAssertTrue(hidden.accessibilityLabel.contains("余额 1500"))
+    }
+
+    func test隐藏单位时零值与空值仍显示数值本身() throws {
+        let descriptor = try XCTUnwrap(
+            ProviderRegistry.builtInDescriptors.first(where: { $0.id == .deepseek })
+        )
+
+        func makeIndicator(value: Decimal?) -> MenuBarIndicatorModel {
+            let metric = NormalizedUsageMetric(
+                id: "balance",
+                label: "余额",
+                value: value,
+                unit: .currency,
+                presentation: .balance,
+                semantic: .balance,
+                currencyCode: "USD",
+                healthState: .normal
+            )
+            let state = KeyUsageState(
+                configuration: KeyConfiguration(
+                    id: UUID(),
+                    name: "DeepSeek",
+                    keySuffix: "",
+                    sortOrder: 0,
+                    providerID: .deepseek,
+                    credentialKind: .apiKey
+                ),
+                snapshot: nil,
+                lastSuccessAt: .now,
+                isRefreshing: false,
+                isStale: false,
+                error: nil
+            )
+            return MenuBarIndicatorModel.make(
+                state: state,
+                descriptor: descriptor,
+                metric: metric,
+                hidesUnits: true
+            )
+        }
+
+        let zero = makeIndicator(value: 0)
+        XCTAssertEqual(zero.content, .balance("0"))
+        XCTAssertNil(zero.balanceCurrencyText)
+
+        let empty = makeIndicator(value: nil)
+        XCTAssertEqual(empty.content, .balance("--"))
+        XCTAssertNil(empty.balanceCurrencyText)
+
+        let negative = makeIndicator(value: Decimal(string: "-1500"))
+        XCTAssertEqual(negative.content, .balance("-1k"))
+        XCTAssertNil(negative.balanceCurrencyText)
+    }
     func test多指标悬停提示按凭证换行() {
         let indicators = [
             MenuBarIndicatorModel(

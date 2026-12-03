@@ -11,6 +11,7 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
     var headerDecoration: AppDecoration
     var progressStyle: AppProgressStyle
     var menuBarStyle: MenuBarStyle
+    var menuBarHidesUnits: Bool
     var notificationsEnabled: Bool
     var thresholds: AlertThresholds
     var menuBarColorRules: MenuBarColorRules
@@ -30,6 +31,7 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         case headerDecoration
         case progressStyle
         case menuBarStyle
+        case menuBarHidesUnits
         case notificationsEnabled
         case thresholds
         case menuBarColorRules
@@ -50,6 +52,7 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         headerDecoration: AppDecoration,
         progressStyle: AppProgressStyle,
         menuBarStyle: MenuBarStyle,
+        menuBarHidesUnits: Bool = false,
         notificationsEnabled: Bool,
         thresholds: AlertThresholds,
         menuBarColorRules: MenuBarColorRules,
@@ -68,6 +71,7 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         self.headerDecoration = headerDecoration
         self.progressStyle = progressStyle
         self.menuBarStyle = menuBarStyle
+        self.menuBarHidesUnits = menuBarHidesUnits
         self.notificationsEnabled = notificationsEnabled
         self.thresholds = thresholds
         self.menuBarColorRules = menuBarColorRules
@@ -107,6 +111,10 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
             forKey: .progressStyle
         ) ?? .line
         menuBarStyle = try container.decode(MenuBarStyle.self, forKey: .menuBarStyle)
+        menuBarHidesUnits = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .menuBarHidesUnits
+        ) ?? false
         notificationsEnabled = try container.decode(Bool.self, forKey: .notificationsEnabled)
         thresholds = try container.decode(AlertThresholds.self, forKey: .thresholds)
         menuBarColorRules = try container.decodeIfPresent(

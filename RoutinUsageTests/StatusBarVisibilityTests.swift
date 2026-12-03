@@ -19,6 +19,19 @@ final class StatusBarVisibilityTests: XCTestCase {
         XCTAssertTrue(controller.contains("statusItem.length = imageWidth + 8"))
     }
 
+    func test隐藏单位切换会重建状态栏图标() throws {
+        let controller = try TestSourceReader.read([
+            "RoutinUsage",
+            "App",
+            "StatusBarController.swift"
+        ])
+
+        XCTAssertTrue(controller.contains("_ = environment.settings.menuBarHidesUnits"))
+        XCTAssertTrue(
+            controller.contains("hidesUnits: environment.settings.menuBarHidesUnits")
+        )
+    }
+
     func test状态栏不直接移动系统托管的状态项窗口() throws {
         let controller = try TestSourceReader.read([
             "RoutinUsage",

@@ -123,6 +123,8 @@ struct MenuBarManagementView: View {
                 .overlay(SettingsDesign.dividerColor(colorScheme))
 
             VStack(alignment: .leading, spacing: 14) {
+                unitVisibilityRow
+                SettingsRowDivider()
                 usageCardPreview
                 colorRulesSection
 
@@ -138,6 +140,25 @@ struct MenuBarManagementView: View {
         .overlay {
             shape.strokeBorder(SettingsDesign.fieldBorder(colorScheme), lineWidth: 0.8)
         }
+    }
+
+    private var unitVisibilityRow: some View {
+        SettingsRow(
+            systemImage: "textformat.123",
+            title: "显示单位"
+        ) {
+            Toggle("显示单位", isOn: showsUnitsBinding)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .accessibilityLabel("显示单位")
+        }
+    }
+
+    private var showsUnitsBinding: Binding<Bool> {
+        Binding(
+            get: { !environment.settings.menuBarHidesUnits },
+            set: { environment.settings.menuBarHidesUnits = !$0 }
+        )
     }
 
     private var usageCardPreview: some View {
@@ -229,7 +250,8 @@ struct MenuBarManagementView: View {
                             state: state,
                             descriptor: descriptor,
                             metric: menuBarMetric(for: state),
-                            style: menuBarStyle(for: state)
+                            style: menuBarStyle(for: state),
+                            hidesUnits: environment.settings.menuBarHidesUnits
                         )
                         .equatable()
                     }
@@ -344,7 +366,8 @@ struct MenuBarManagementView: View {
                         state: state,
                         descriptor: descriptor,
                         metric: menuBarMetric(for: state),
-                        style: menuBarStyle(for: state)
+                        style: menuBarStyle(for: state),
+                        hidesUnits: environment.settings.menuBarHidesUnits
                     )
                     .equatable()
                     .frame(width: 44, height: 26)
