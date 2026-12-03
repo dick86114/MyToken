@@ -51,9 +51,14 @@ final class CredentialOrderingController {
     func setEnabled(_ id: UUID, enabled: Bool) throws {
         try setKeyEnabled(id, enabled)
         if enabled {
-            settings.appendCredential(id)
+            // 启用状态不是排序键：凭证在停用期间保留原位置，重新启用时不应移动。
+            // 仅为旧版本中已被移出排序列表的凭证补回一项，避免它只能落到末尾。
+            if !settings.displayOrder.popoverCredentialIDs.contains(id) {
+                settings.appendCredential(id)
+            }
         } else {
-            settings.removeCredential(id)
+            // 停用会释放菜单栏名额，但保留弹窗/凭证管理列表中的稳定位置。
+            settings.displayOrder = settings.displayOrder.removingFromMenuBar(id)
         }
     }
 

@@ -305,26 +305,54 @@ final class CredentialManagementViewTests: XCTestCase {
         )
     }
 
-    func test停用凭证会从菜单栏和排序列表移除() throws {
+    func test停用凭证只释放菜单栏名额并保留列表位置() throws {
         let context = CredentialManagementTestContext()
         defer { context.cleanUp() }
         let first = try context.addCredential(name: "主账号", providerID: .routin)
-        let second = try context.addCredential(name: "备用账号", providerID: .deepseek)
-        context.settings.displayOrder.menuBarCredentialIDs = [first.id]
-        context.settings.displayOrder.popoverCredentialIDs = [first.id, second.id]
+        let middle = try context.addCredential(name: "中间账号", providerID: .routin)
+        let last = try context.addCredential(name: "备用账号", providerID: .routin)
+        context.settings.displayOrder.menuBarCredentialIDs = [first.id, middle.id]
+        context.settings.displayOrder.popoverCredentialIDs = [first.id, middle.id, last.id]
         let model = context.makeModel()
 
-        model.setEnabled(first.id, enabled: false)
+        model.setEnabled(middle.id, enabled: false)
 
         XCTAssertEqual(
-            context.repository.list().first { $0.id == first.id }?.isEnabled,
+            context.repository.list().first { $0.id == middle.id }?.isEnabled,
             false
         )
-        XCTAssertTrue(context.settings.displayOrder.menuBarCredentialIDs.isEmpty)
-        XCTAssertEqual(context.settings.displayOrder.popoverCredentialIDs, [second.id])
-        XCTAssertEqual(model.allStates.map(\.configuration.id), [second.id, first.id])
+        XCTAssertEqual(context.settings.displayOrder.menuBarCredentialIDs, [first.id])
+        XCTAssertEqual(
+            context.settings.displayOrder.popoverCredentialIDs,
+            [first.id, middle.id, last.id]
+        )
+        XCTAssertEqual(
+            model.allStates.map(\.configuration.id),
+            [first.id, middle.id, last.id]
+        )
+        XCTAssertEqual(
+            model.groups.first?.states.map(\.configuration.id),
+            [first.id, middle.id, last.id]
+        )
+
         model.filter.status = .enabled
-        XCTAssertEqual(model.visibleStates.map(\.configuration.id), [second.id])
+        XCTAssertEqual(model.visibleStates.map(\.configuration.id), [first.id, last.id])
+        model.filter.status = .disabled
+        XCTAssertEqual(model.visibleStates.map(\.configuration.id), [middle.id])
+
+        model.filter = CredentialFilter()
+        model.setEnabled(middle.id, enabled: true)
+        XCTAssertEqual(
+            model.allStates.map(\.configuration.id),
+            [first.id, middle.id, last.id]
+        )
+        XCTAssertFalse(context.settings.displayOrder.menuBarCredentialIDs.contains(middle.id))
+
+        let reloadedModel = context.makeModel()
+        XCTAssertEqual(
+            reloadedModel.allStates.map(\.configuration.id),
+            [first.id, middle.id, last.id]
+        )
     }
 
     func test删除成功清理凭证顺序和提示状态() throws {

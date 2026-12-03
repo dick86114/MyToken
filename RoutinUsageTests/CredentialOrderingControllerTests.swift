@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor
 final class CredentialOrderingControllerTests: XCTestCase {
-    func test停用凭证会释放菜单栏名额并移除排序项() throws {
+    func test停用凭证释放菜单栏名额但保留列表位置() throws {
         let suiteName = "credential-order-controller.disable.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
@@ -27,7 +27,7 @@ final class CredentialOrderingControllerTests: XCTestCase {
         XCTAssertEqual(settings.displayOrder.menuBarCredentialIDs, Array(menuBarIDs.dropFirst()))
         XCTAssertEqual(
             settings.displayOrder.popoverCredentialIDs,
-            Array(menuBarIDs.dropFirst()) + [candidate]
+            menuBarIDs + [candidate]
         )
 
         controller.addingToMenuBar(candidate, toIndex: 0)
@@ -39,9 +39,35 @@ final class CredentialOrderingControllerTests: XCTestCase {
         try controller.setEnabled(menuBarIDs[0], enabled: true)
         XCTAssertEqual(
             settings.displayOrder.popoverCredentialIDs,
-            Array(menuBarIDs.dropFirst()) + [candidate, menuBarIDs[0]]
+            menuBarIDs + [candidate]
         )
         XCTAssertFalse(settings.displayOrder.menuBarCredentialIDs.contains(menuBarIDs[0]))
+    }
+
+    func test反复切换启用状态不会改变列表顺序() throws {
+        let suiteName = "credential-order-controller.toggle.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettings(defaults: defaults)
+        let ids = (0..<4).map { _ in UUID() }
+        settings.displayOrder.popoverCredentialIDs = ids
+        let controller = CredentialOrderingController(
+            settings: settings,
+            addCredential: { _ in
+                CredentialAddOutcome(saveResult: .saved, addedCredentialID: nil)
+            },
+            setKeyEnabled: { _, _ in },
+            delete: { _ in }
+        )
+
+        for _ in 0..<3 {
+            try controller.setEnabled(ids[1], enabled: false)
+            XCTAssertEqual(settings.displayOrder.popoverCredentialIDs, ids)
+
+            try controller.setEnabled(ids[1], enabled: true)
+            XCTAssertEqual(settings.displayOrder.popoverCredentialIDs, ids)
+        }
     }
 
     func test删除凭证成功时同步清理独立顺序() throws {

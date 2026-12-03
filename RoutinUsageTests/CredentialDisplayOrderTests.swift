@@ -23,11 +23,36 @@ final class CredentialDisplayOrderTests: XCTestCase {
         XCTAssertEqual(visibility.menuBarCandidateIDs, [four])
     }
 
-    func test清理禁用凭证会同步移除两个排序序列() {
-        let result = order.removingDisabledCredentials(enabledIDs: [one, four])
+    func test重排可见凭证时隐藏凭证保留原位() {
+        let hidden = UUID()
+        let base = CredentialDisplayOrder(
+            menuBarCredentialIDs: [hidden, two],
+            popoverCredentialIDs: [one, hidden, two, three]
+        )
 
-        XCTAssertEqual(result.menuBarCredentialIDs, [one])
-        XCTAssertEqual(result.popoverCredentialIDs, [one, four])
+        let result = base.reorderingVisibleDisplay(
+            id: three,
+            toIndex: 0,
+            visibleIDs: [one, two, three]
+        )
+
+        XCTAssertEqual(result.popoverCredentialIDs, [three, one, hidden, two])
+        XCTAssertEqual(result.menuBarCredentialIDs, [hidden, two])
+    }
+
+    func test重排可见凭证到中间时隐藏凭证不被删除() {
+        let hidden = UUID()
+        let base = CredentialDisplayOrder(
+            popoverCredentialIDs: [one, two, three, hidden]
+        )
+
+        let result = base.reorderingVisibleDisplay(
+            id: one,
+            toIndex: 1,
+            visibleIDs: [one, two, three]
+        )
+
+        XCTAssertEqual(result.popoverCredentialIDs, [two, one, three, hidden])
     }
 
     func test菜单栏排序不影响弹窗排序() {
