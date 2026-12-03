@@ -234,7 +234,7 @@ final class MenuBarCodeLayoutTests: XCTestCase {
         }
     }
 
-    func test上下样式使用放大的粗体数值和固定宽度() {
+    func test上下样式使用放大的粗体数值和内容宽度() {
         let indicator = MenuBarIndicatorModel(
             shortCode: "GLM",
             percent: 68,
@@ -260,8 +260,13 @@ final class MenuBarCodeLayoutTests: XCTestCase {
         )
         XCTAssertEqual(
             MenuBarMultiUsageIcon.unitWidth(for: indicator),
-            MenuBarMultiUsageIcon.stackedProgressUnitWidth,
+            MenuBarMultiUsageIcon.stackedContentWidth(for: indicator)
+                + MenuBarMultiUsageIcon.stackedHorizontalPadding * 2,
             accuracy: 0.01
+        )
+        XCTAssertGreaterThan(
+            MenuBarMultiUsageIcon.stackedContentWidth(for: indicator),
+            MenuBarMultiUsageIcon.stackedHorizontalPadding * 2
         )
     }
 
@@ -303,8 +308,9 @@ final class MenuBarCodeLayoutTests: XCTestCase {
         let bitmap = try XCTUnwrap(
             NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation))
         )
-        let scale = CGFloat(bitmap.pixelsWide)
-            / MenuBarMultiUsageIcon.imageWidth(for: [indicator])
+        // 纵向行距要用纵向像素密度换算；条目宽度是内容宽度的累加，可能是小数，
+        // 用像素宽 / 点宽会在 1x 快照下引入 1% 的误差，把 2pt 行距误算成 1.97pt。
+        let scale = CGFloat(bitmap.pixelsHigh) / MenuBarMultiUsageIcon.size.height
         let rowSegments = textRowSegments(in: bitmap)
 
         XCTAssertEqual(rowSegments.count, 2)
@@ -345,8 +351,8 @@ final class MenuBarCodeLayoutTests: XCTestCase {
         return segments
     }
 
-    func test余额上下样式按货币文本宽度紧凑排布() throws {
-        let indicator = MenuBarIndicatorModel(
+    func test余额上下样式与百分比条目共享统一内边距() throws {
+        let balance = MenuBarIndicatorModel(
             shortCode: "DS",
             percent: nil,
             healthState: .normal,
@@ -355,20 +361,34 @@ final class MenuBarCodeLayoutTests: XCTestCase {
             content: .balance("12"),
             style: .stacked
         )
-        let image = MenuBarMultiUsageIcon.image(indicators: [indicator])
+        let progress = MenuBarIndicatorModel(
+            shortCode: "GLM",
+            percent: 48,
+            healthState: .normal,
+            accessibilityLabel: "GLM，已使用 48%",
+            content: .progress(48),
+            style: .stacked
+        )
+        let image = MenuBarMultiUsageIcon.image(indicators: [balance])
         let bitmap = try XCTUnwrap(
             NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation))
         )
 
-        XCTAssertEqual(
-            MenuBarMultiUsageIcon.unitWidth(for: indicator),
-            MenuBarMultiUsageIcon.stackedBalanceUnitWidth(for: indicator),
-            accuracy: 0.01
-        )
-        XCTAssertLessThan(
-            MenuBarMultiUsageIcon.unitWidth(for: indicator),
-            MenuBarMultiUsageIcon.stackedProgressUnitWidth
-        )
+        for indicator in [balance, progress] {
+            XCTAssertEqual(
+                MenuBarMultiUsageIcon.unitWidth(for: indicator),
+                MenuBarMultiUsageIcon.stackedUnitWidth(for: indicator),
+                accuracy: 0.01
+            )
+            XCTAssertEqual(
+                (
+                    MenuBarMultiUsageIcon.unitWidth(for: indicator)
+                        - MenuBarMultiUsageIcon.stackedContentWidth(for: indicator)
+                ) / 2,
+                MenuBarMultiUsageIcon.stackedHorizontalPadding,
+                accuracy: 0.01
+            )
+        }
         XCTAssertEqual(textRowSegments(in: bitmap).count, 2)
     }
 }
