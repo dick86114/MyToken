@@ -116,13 +116,48 @@ struct CredentialDisplayOrder: Codable, Equatable, Sendable {
         movingDisplay(id: id, toIndex: target, membershipAnchorID: nil)
     }
 
-    func removingDisabledCredentials(enabledIDs: Set<UUID>) -> Self {
-        var result = self
-        result.menuBarCredentialIDs = menuBarCredentialIDs.filter {
-            enabledIDs.contains($0)
+    /// 只调整 `visibleIDs` 中可见凭证的相对顺序，隐藏凭证（例如已停用的凭证）
+    /// 仍保留在持久化顺序里，不会被拖动操作从排序列表中删除。
+    func reorderingVisibleDisplay(
+        id: UUID,
+        toIndex target: Int,
+        visibleIDs: [UUID]
+    ) -> Self {
+        guard let sourceIndex = popoverCredentialIDs.firstIndex(of: id) else {
+            return self
         }
-        result.popoverCredentialIDs = popoverCredentialIDs.filter {
-            enabledIDs.contains($0)
+
+        let remainingVisibleIDs = visibleIDs.filter { $0 != id }
+        guard !remainingVisibleIDs.isEmpty else {
+            return self
+        }
+        let boundedTarget = max(0, min(target, remainingVisibleIDs.count))
+
+        var reorderedIDs = popoverCredentialIDs
+        reorderedIDs.remove(at: sourceIndex)
+
+        let anchorID: UUID
+        let insertAfterAnchor: Bool
+        if boundedTarget < remainingVisibleIDs.count {
+            anchorID = remainingVisibleIDs[boundedTarget]
+            insertAfterAnchor = false
+        } else {
+            anchorID = remainingVisibleIDs[remainingVisibleIDs.count - 1]
+            insertAfterAnchor = true
+        }
+
+        guard let anchorIndex = reorderedIDs.firstIndex(of: anchorID) else {
+            return self
+        }
+        reorderedIDs.insert(
+            id,
+            at: insertAfterAnchor ? anchorIndex + 1 : anchorIndex
+        )
+
+        var result = self
+        result.popoverCredentialIDs = reorderedIDs
+        result.menuBarCredentialIDs = result.popoverCredentialIDs.filter {
+            result.menuBarCredentialIDs.contains($0)
         }
         return result
     }

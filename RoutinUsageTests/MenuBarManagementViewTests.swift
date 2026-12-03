@@ -48,7 +48,7 @@ final class MenuBarManagementViewTests: XCTestCase {
         XCTAssertTrue(source.contains(".padding(.horizontal, 6)"))
         XCTAssertTrue(source.contains("HStack(spacing: 6)"))
         XCTAssertTrue(source.contains(".lineLimit(1)"))
-        XCTAssertTrue(source.contains("reorderingDisplay"))
+        XCTAssertTrue(source.contains("reorderingVisibleDisplay"))
         XCTAssertTrue(source.contains("Menu {"))
         XCTAssertTrue(source.contains("菜单栏指标"))
         XCTAssertTrue(source.contains("MenuBarMetricResolver.options"))
@@ -99,7 +99,7 @@ final class MenuBarManagementViewTests: XCTestCase {
             source.range(of: "private func managementCardContent")
         )
         let cardEnd = try XCTUnwrap(
-            source.range(of: "private func pruneDisabledDisplayOrder", range: cardStart.upperBound..<source.endIndex)
+            source.range(of: "private func setMenuBarMembership", range: cardStart.upperBound..<source.endIndex)
         )
         let card = source[cardStart.lowerBound..<cardEnd.lowerBound]
         XCTAssertTrue(card.contains("providerLogo(for: state, size: 24)"))
@@ -111,6 +111,16 @@ final class MenuBarManagementViewTests: XCTestCase {
         XCTAssertTrue(source.contains("private func providerLogo("))
     }
 
+    func test菜单栏管理拖动保留停用凭证的持久化位置() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "MenuBarManagementView.swift"
+        ])
+
+        XCTAssertFalse(source.contains("pruneDisabledDisplayOrder"))
+        XCTAssertFalse(source.contains("removingDisabledCredentials"))
+        XCTAssertTrue(source.contains("reorderingVisibleDisplay("))
+    }
+
     func test管理卡自动切换阈值位于指标菜单左侧() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "MenuBarManagementView.swift"
@@ -120,7 +130,7 @@ final class MenuBarManagementViewTests: XCTestCase {
         )
         let cardEnd = try XCTUnwrap(
             source.range(
-                of: "private func pruneDisabledDisplayOrder",
+                of: "private func setMenuBarMembership",
                 range: cardStart.upperBound..<source.endIndex
             )
         )

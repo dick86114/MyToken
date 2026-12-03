@@ -24,10 +24,6 @@ struct MenuBarManagementView: View {
         displayOrder.visible(enabledIDs: enabledIDs)
     }
 
-    private var displayOrderWithoutDisabledIDs: CredentialDisplayOrder {
-        displayOrder.removingDisabledCredentials(enabledIDs: enabledIDs)
-    }
-
     private var unifiedStates: [KeyUsageState] {
         visibility.popoverIDs.compactMap { environment.store.state(for: $0) }
     }
@@ -45,10 +41,6 @@ struct MenuBarManagementView: View {
             )
 
             workspace
-        }
-        .onAppear(perform: pruneDisabledDisplayOrder)
-        .onChange(of: enabledIDs) { _, _ in
-            pruneDisabledDisplayOrder()
         }
     }
 
@@ -473,16 +465,11 @@ struct MenuBarManagementView: View {
         }
     }
 
-    private func pruneDisabledDisplayOrder() {
-        let updated = displayOrderWithoutDisabledIDs
-        guard updated != displayOrder else { return }
-        environment.settings.displayOrder = updated
-    }
-
     private func moveDisplay(_ draggedID: UUID, to targetIndex: Int) -> Bool {
-        let updated = displayOrderWithoutDisabledIDs.reorderingDisplay(
+        let updated = displayOrder.reorderingVisibleDisplay(
             id: draggedID,
-            toIndex: targetIndex
+            toIndex: targetIndex,
+            visibleIDs: unifiedStates.map(\.configuration.id)
         )
         guard updated != displayOrder else { return false }
 
@@ -503,7 +490,7 @@ struct MenuBarManagementView: View {
     }
 
     private func setMenuBarMembership(isInMenuBar: Bool, id: UUID) {
-        var updated = displayOrderWithoutDisabledIDs
+        var updated = displayOrder
         if isInMenuBar {
             let index = visibility.popoverIDs.firstIndex(of: id) ?? visibility.popoverIDs.count
             updated = updated.addingToMenuBar(id, toIndex: index)
