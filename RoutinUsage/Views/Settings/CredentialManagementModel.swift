@@ -206,17 +206,11 @@ final class CredentialManagementModel {
         }
     }
 
+    /// 分组始终按供应商固定顺序展示，组内按持久化顺序展示。
+    /// 需注意状态只用于徽标、配色和筛选，不参与任何排序，避免启停或告警
+    /// 变化时整个供应商组跳到列表顶部。
     var groups: [CredentialProviderGroup] {
-        makeGroups(from: visibleStates).enumerated()
-            .sorted { lhs, rhs in
-                let lhsNeedsAttention = lhs.element.attentionCount > 0
-                let rhsNeedsAttention = rhs.element.attentionCount > 0
-                if lhsNeedsAttention != rhsNeedsAttention {
-                    return lhsNeedsAttention
-                }
-                return lhs.offset < rhs.offset
-            }
-            .map(\.element)
+        makeGroups(from: visibleStates)
     }
 
     var providerFilterCounts: [ProviderID: Int] {

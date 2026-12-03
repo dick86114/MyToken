@@ -114,7 +114,8 @@ final class CredentialManagementViewTests: XCTestCase {
         XCTAssertEqual(model.attentionCount, 1)
         XCTAssertEqual(model.providerCount, 3)
         XCTAssertEqual(model.expandedProviderIDs, Set([.glm]))
-        XCTAssertEqual(model.groups.first?.provider.id, .glm)
+        // 需注意只做视觉提示，不把 GLM 分组提到列表顶部。
+        XCTAssertEqual(model.groups.map(\.provider.id), [.routin, .deepseek, .glm])
 
         let failingState = try XCTUnwrap(context.store.state(for: failing.id))
         XCTAssertEqual(model.attention(for: failingState), .refreshFailed)
@@ -130,6 +131,109 @@ final class CredentialManagementViewTests: XCTestCase {
 
         model.filter.status = .attention
         XCTAssertEqual(model.visibleStates.map(\.configuration.id), [failing.id])
+    }
+
+    func test需注意刷新失败不改变供应商分组与凭证位置() async throws {
+        let context = CredentialManagementTestContext()
+        defer { context.cleanUp() }
+        let routinFirst = try context.addCredential(name: "Routin 主账号", providerID: .routin)
+        let deepseek = try context.addCredential(name: "DeepSeek 账号", providerID: .deepseek)
+        let routinLast = try context.addCredential(name: "Routin 备用账号", providerID: .routin)
+        let glm = try context.addCredential(name: "GLM 账号", providerID: .glm)
+        let model = context.makeModel()
+
+        let baselineGroups = model.groups.map(\.provider.id)
+        let baselineStates = model.groups.flatMap { $0.states.map(\.configuration.id) }
+        XCTAssertEqual(baselineGroups, [.routin, .deepseek, .glm])
+        XCTAssertEqual(
+            baselineStates,
+            [routinFirst.id, routinLast.id, deepseek.id, glm.id]
+        )
+
+        await context.store.refresh(keyID: glm.id)
+        let failingState = try XCTUnwrap(context.store.state(for: glm.id))
+        XCTAssertEqual(model.attention(for: failingState), .refreshFailed)
+        XCTAssertEqual(model.groups.map(\.provider.id), baselineGroups)
+        XCTAssertEqual(
+            model.groups.flatMap { $0.states.map(\.configuration.id) },
+            baselineStates
+        )
+
+        let reloadedModel = context.makeModel()
+        XCTAssertEqual(reloadedModel.groups.map(\.provider.id), baselineGroups)
+        XCTAssertEqual(
+            reloadedModel.groups.flatMap { $0.states.map(\.configuration.id) },
+            baselineStates
+        )
+    }
+
+    func test用量指标告警只作为标识且启停后顺序稳定() async throws {
+        let context = CredentialManagementTestContext()
+        defer { context.cleanUp() }
+        _ = try context.addCredential(name: "Routin 账号", providerID: .routin)
+        let deepseek = try context.addCredential(name: "DeepSeek 账号", providerID: .deepseek)
+        _ = try context.addCredential(name: "GLM 账号", providerID: .glm)
+        let model = context.makeModel()
+        let baselineGroups = model.groups.map(\.provider.id)
+        let baselineStates = model.groups.flatMap { $0.states.map(\.configuration.id) }
+        XCTAssertEqual(baselineGroups, [.routin, .deepseek, .glm])
+
+        let now = Date()
+        let warningMetric = NormalizedUsageMetric(
+            id: "weekly",
+            label: "每周用量",
+            used: 70,
+            limit: 100,
+            unit: .request,
+            presentation: .progress,
+            semantic: .usedQuota,
+            healthState: .warning
+        )
+        let snapshot = UsageSnapshot(
+            planName: "API 按量",
+            kind: .periodic,
+            fiveHour: nil,
+            weekly: nil,
+            token: nil,
+            allowedModels: [],
+            fetchedAt: now,
+            providerID: .deepseek,
+            credentialID: deepseek.id,
+            metrics: [warningMetric]
+        )
+        await context.store.applyValidatedSnapshot(
+            snapshot,
+            for: deepseek.id,
+            validatedAt: now
+        )
+        let warningState = try XCTUnwrap(context.store.state(for: deepseek.id))
+        XCTAssertEqual(model.attention(for: warningState), .warningMetric(warningMetric))
+        XCTAssertEqual(model.groups.map(\.provider.id), baselineGroups)
+        XCTAssertEqual(
+            model.groups.flatMap { $0.states.map(\.configuration.id) },
+            baselineStates
+        )
+
+        model.setEnabled(deepseek.id, enabled: false)
+        XCTAssertEqual(model.groups.map(\.provider.id), baselineGroups)
+        XCTAssertEqual(
+            model.groups.flatMap { $0.states.map(\.configuration.id) },
+            baselineStates
+        )
+
+        model.setEnabled(deepseek.id, enabled: true)
+        XCTAssertEqual(model.groups.map(\.provider.id), baselineGroups)
+        XCTAssertEqual(
+            model.groups.flatMap { $0.states.map(\.configuration.id) },
+            baselineStates
+        )
+
+        let reloadedModel = context.makeModel()
+        XCTAssertEqual(reloadedModel.groups.map(\.provider.id), baselineGroups)
+        XCTAssertEqual(
+            reloadedModel.groups.flatMap { $0.states.map(\.configuration.id) },
+            baselineStates
+        )
     }
 
     func test需注意凭证展示触发提醒的用量项目() async throws {
