@@ -76,6 +76,8 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
     let content: MenuBarIndicatorContent
     let style: MenuBarIndicatorStyle
     let balanceCurrencyText: String?
+    /// 隐藏货币符号、百分号等单位后，数值仍保留短码和 K/M/B 数量级。
+    let hidesUnits: Bool
 
     init(
         shortCode: String,
@@ -84,7 +86,8 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
         accessibilityLabel: String,
         balanceCurrencyText: String? = nil,
         content: MenuBarIndicatorContent? = nil,
-        style: MenuBarIndicatorStyle = .progressBar
+        style: MenuBarIndicatorStyle = .progressBar,
+        hidesUnits: Bool = false
     ) {
         self.shortCode = shortCode
         self.percent = percent
@@ -93,17 +96,28 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
         self.content = content ?? percent.map { .progress($0) } ?? .none
         self.style = style
         self.balanceCurrencyText = balanceCurrencyText
+        self.hidesUnits = hidesUnits
     }
 
     static func hoverSummary(for indicators: [MenuBarIndicatorModel]) -> String {
         indicators.map(\.accessibilityLabel).joined(separator: "\n")
     }
 
+    static func stackedPercentText(
+        _ percent: Double,
+        hidesUnits: Bool = false
+    ) -> String {
+        let value = percent.isFinite ? min(max(percent, 0), 100) : 0
+        let number = "\(Int(value.rounded()))"
+        return hidesUnits ? number : number + "%"
+    }
+
     static func make(
         state: KeyUsageState,
         descriptor: ProviderDescriptor,
         metric: NormalizedUsageMetric?,
-        style: MenuBarIndicatorStyle = .progressBar
+        style: MenuBarIndicatorStyle = .progressBar,
+        hidesUnits: Bool = false
     ) -> Self {
         if let metric, metric.semantic == .usedQuota || metric.semantic == .remainingQuota,
            let percent = metric.displayedPercent {
@@ -115,7 +129,8 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
                     : metric.healthState,
                 accessibilityLabel: "\(descriptor.displayName)，\(state.configuration.displayName)，\(metric.displaysRemainingPercent ? "剩余" : "已使用") \(Int(percent.rounded()))%",
                 content: .progress(percent),
-                style: style
+                style: style,
+                hidesUnits: hidesUnits
             )
         }
 
@@ -126,12 +141,15 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
                 percent: nil,
                 healthState: metric.healthState,
                 accessibilityLabel: "\(descriptor.displayName)，\(state.configuration.displayName)，余额 \(value)",
-                balanceCurrencyText: MenuBarBalanceFormatter.compactCurrencyText(
-                    metric.value,
-                    currencyCode: metric.currencyCode
-                ),
+                balanceCurrencyText: hidesUnits
+                    ? nil
+                    : MenuBarBalanceFormatter.compactCurrencyText(
+                        metric.value,
+                        currencyCode: metric.currencyCode
+                    ),
                 content: .balance(MenuBarBalanceFormatter.compactText(metric.value)),
-                style: style
+                style: style,
+                hidesUnits: hidesUnits
             )
         }
 
@@ -142,7 +160,8 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
                 healthState: metric.healthState,
                 accessibilityLabel: "\(descriptor.displayName)，\(state.configuration.displayName)，账户状态",
                 content: .status,
-                style: style
+                style: style,
+                hidesUnits: hidesUnits
             )
         }
 
@@ -151,7 +170,8 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
             percent: nil,
             healthState: state.error == nil ? .unknown : .unavailable,
             accessibilityLabel: "\(descriptor.displayName)，\(state.configuration.displayName)，暂无用量数据",
-            style: style
+            style: style,
+            hidesUnits: hidesUnits
         )
     }
 }
@@ -311,7 +331,10 @@ enum MenuBarMultiUsageIcon {
             case let .progress(percent):
                 drawStackedValue(
                     indicator: indicator,
-                    valueText: stackedPercentText(percent),
+                    valueText: MenuBarIndicatorModel.stackedPercentText(
+                        percent,
+                        hidesUnits: indicator.hidesUnits
+                    ),
                     foregroundColor: foregroundColor,
                     in: rect
                 )
@@ -416,11 +439,6 @@ enum MenuBarMultiUsageIcon {
             baselineY: valueBaseline,
             in: rect
         )
-    }
-
-    static func stackedPercentText(_ percent: Double) -> String {
-        let value = percent.isFinite ? min(max(percent, 0), 100) : 0
-        return "\(Int(value.rounded()))%"
     }
 
     private static func drawCenteredLine(

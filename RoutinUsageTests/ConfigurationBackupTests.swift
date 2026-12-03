@@ -22,6 +22,7 @@ final class ConfigurationBackupTests: XCTestCase {
         colorRules.warningThreshold = 35
         colorRules.criticalThreshold = 75
         settings.menuBarColorRules = colorRules
+        settings.menuBarHidesUnits = true
         settings.displayOrder = CredentialDisplayOrder(
             menuBarCredentialIDs: [id],
             popoverCredentialIDs: [id]
@@ -46,6 +47,7 @@ final class ConfigurationBackupTests: XCTestCase {
         XCTAssertEqual(decoded.settings.displayDimension, .weekly)
         XCTAssertEqual(decoded.settings.usageCardDensity, .full)
         XCTAssertEqual(decoded.settings.menuBarColorRules, colorRules)
+        XCTAssertTrue(decoded.settings.menuBarHidesUnits)
         XCTAssertEqual(decoded.settings.updateChannel, .direct)
         XCTAssertEqual(decoded.settings.displayOrder.menuBarCredentialIDs, [id])
         XCTAssertEqual(decoded.settings.credentialUsagePreferences[id.uuidString]?.menuBarMetricID, "weekly")
@@ -73,6 +75,29 @@ final class ConfigurationBackupTests: XCTestCase {
 
         XCTAssertEqual(decoded.settings.updateChannel, .cdn)
         XCTAssertEqual(decoded.settings.updateCDNBase, AppSettings.cdnBases[2])
+    }
+
+    @MainActor
+    func test旧备份缺少菜单栏单位设置时默认显示单位() throws {
+        let context = try makeContext()
+        let backup = ConfigurationBackupV1(
+            schemaVersion: ConfigurationBackupV1.schemaVersion,
+            exportedAt: .now,
+            settings: AppSettings(defaults: context.defaults).backupSettings,
+            credentials: []
+        )
+        let data = try ConfigurationBackupService.data(for: backup)
+        var root = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        var settingsObject = try XCTUnwrap(root["settings"] as? [String: Any])
+        settingsObject.removeValue(forKey: "menuBarHidesUnits")
+        root["settings"] = settingsObject
+        let strippedData = try JSONSerialization.data(withJSONObject: root)
+
+        let decoded = try ConfigurationBackupService.backup(from: strippedData)
+
+        XCTAssertFalse(decoded.settings.menuBarHidesUnits)
     }
 
     @MainActor

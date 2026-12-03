@@ -311,6 +311,31 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(AppSettings(defaults: context.defaults).menuBarStyle, .aliasLogoProgress)
     }
 
+    func test菜单栏单位默认显示并可持久化隐藏() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+
+        let settings = AppSettings(defaults: context.defaults)
+        XCTAssertFalse(settings.menuBarHidesUnits)
+        XCTAssertFalse(settings.backupSettings.menuBarHidesUnits)
+
+        settings.menuBarHidesUnits = true
+
+        XCTAssertEqual(
+            context.defaults.object(forKey: "menuBarHidesUnits") as? Bool,
+            true
+        )
+        XCTAssertTrue(AppSettings(defaults: context.defaults).menuBarHidesUnits)
+    }
+
+    func test旧数据缺少菜单栏单位键时保持显示单位() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+
+        context.defaults.set(30, forKey: "refreshMinutes")
+        XCTAssertFalse(AppSettings(defaults: context.defaults).menuBarHidesUnits)
+    }
+
     @MainActor
     func test设置窗口明确允许拖动边角改变大小() throws {
         let context = try makeContext()
