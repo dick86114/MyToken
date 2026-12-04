@@ -273,18 +273,28 @@ final class AppThemeTests: XCTestCase {
         }
     }
 
-    func test聚焦环点亮段数按十二段四舍五入() {
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: nil), 0)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: 0), 0)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: -8), 0)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: 1), 1)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: 4), 1)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: 5), 1)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: 50), 6)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: 54), 6)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: 96), 12)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: 100), 12)
-        XCTAssertEqual(FocusRingGeometry.litSegments(percent: 240), 12)
+    func test聚焦环点亮段数按十二段向下取整并保留部分弧() {
+        XCTAssertEqual(FocusRingGeometry.fill(percent: nil).fullSegments, 0)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: 0).fullSegments, 0)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: -8).fullSegments, 0)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: 1).fullSegments, 0)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: 4).fullSegments, 0)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: 5).fullSegments, 0)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: 50).fullSegments, 6)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: 54).fullSegments, 6)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: 96).fullSegments, 11)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: 100).fullSegments, 12)
+        XCTAssertEqual(FocusRingGeometry.fill(percent: 240).fullSegments, 12)
+        XCTAssertEqual(
+            FocusRingGeometry.fill(percent: 0.1).partialSweepDegrees,
+            1.5,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            FocusRingGeometry.fill(percent: 1).partialSweepDegrees,
+            2.172,
+            accuracy: 0.0001
+        )
     }
 
     func test刻度进度条按十二格点亮并保证最小高度() {

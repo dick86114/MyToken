@@ -4,8 +4,8 @@ import { useTheme } from '../theme/ThemeProvider'
 
 /**
  * FocusRingGeometry, byte-for-byte aligned with
- * RoutinUsage/Views/FocusRingGauge.swift and the locked UI design:
- * viewBox 0 0 64 64, 12 segments over a 270° arc starting at 135°.
+ * RoutinUsage/Views/FocusRingGauge.swift, Android UsageRing.kt and the locked
+ * UI design: viewBox 0 0 64 64, 12 segments over a 270° arc starting at 135°.
  */
 export const FOCUS_RING_GEOMETRY = {
   viewBox: 64,
@@ -15,6 +15,7 @@ export const FOCUS_RING_GEOMETRY = {
   arcSweepAngle: 270,
   segmentSweepAngle: 18.1,
   segmentGapDegrees: 2.2,
+  minPartialSweepAngle: 1.5,
   bezelRadius: 31.4,
   segmentRadius: 26,
   hubRadius: 17.2,
@@ -37,20 +38,57 @@ export function clampPercent(percent: number | null | undefined): number {
   return Math.min(100, Math.max(0, percent))
 }
 
+/** One ring fill: fully lit segments plus the trailing partial arc. */
+export interface RingFill {
+  fullSegments: number
+  partialSweepDegrees: number
+}
+
 /**
- * lit = max(1, round(clamp(p, 0, 100) / 100 * 12)); zero or non-finite → 0.
+ * full = floor(clamp(p, 0, 100) / 100 × 12); the next segment is drawn as a
+ * partial arc of clamp(frac × 18.1°, 1.5°, 18.1°). Zero or non-finite → empty.
+ * Mirrors FocusRingGeometry.fill (Swift) and UsageRingGeometry.fill (Kotlin).
  */
-export function litSegmentCount(percent: number | null | undefined): number {
-  if (percent === null || percent === undefined || !Number.isFinite(percent)) return 0
-  const clamped = clampPercent(percent)
-  if (clamped <= 0) return 0
-  return Math.max(1, Math.round((clamped / 100) * FOCUS_RING_GEOMETRY.segmentCount))
+export function ringFill(percent: number | null | undefined): RingFill {
+  const g = FOCUS_RING_GEOMETRY
+  const value = (clampPercent(percent) / 100) * g.segmentCount
+  const fullSegments = Math.min(g.segmentCount, Math.max(0, Math.floor(value)))
+  const fraction = value - fullSegments
+  const partialSweepDegrees =
+    fullSegments < g.segmentCount && fraction > 0
+      ? Math.min(
+          g.segmentSweepAngle,
+          Math.max(g.minPartialSweepAngle, fraction * g.segmentSweepAngle),
+        )
+      : 0
+  return { fullSegments, partialSweepDegrees }
 }
 
 /** 135° + i × 22.5° + 2.2° (0° at 3 o'clock, clockwise, as in SwiftUI). */
 export function segmentStartAngle(index: number): number {
   const { arcStartAngle, arcSweepAngle, segmentCount, segmentGapDegrees } = FOCUS_RING_GEOMETRY
   return arcStartAngle + index * (arcSweepAngle / segmentCount) + segmentGapDegrees
+}
+
+/** Unlit track starts where the partial arc ends (or at segment 0 when empty). */
+export function unlitTrackStartAngle(fill: RingFill): number {
+  return segmentStartAngle(fill.fullSegments) + fill.partialSweepDegrees
+}
+
+/** Unlit track runs to the last cell's end angle; none when all 12 are lit. */
+export function unlitTrackSweep(fill: RingFill): number {
+  const { arcStartAngle, arcSweepAngle, segmentGapDegrees, segmentCount } = FOCUS_RING_GEOMETRY
+  if (fill.fullSegments >= segmentCount) return 0
+  return arcStartAngle + arcSweepAngle - segmentGapDegrees - unlitTrackStartAngle(fill)
+}
+
+/** Partial highlight keeps the same 1.5° inset at both ends, or disappears. */
+export function partialHighlightSweep(partialSweepDegrees: number): number {
+  const g = FOCUS_RING_GEOMETRY
+  return Math.min(
+    g.segmentHighlightSweepAngle,
+    Math.max(0, partialSweepDegrees - 2 * g.segmentHighlightInsetDegrees),
+  )
 }
 
 export function toneForPercent(percent: number | null | undefined): GaugeTone {
@@ -92,7 +130,7 @@ export function FocusRingGaugeView({
   size = 52,
 }: FocusRingGaugeViewProps) {
   const clamped = clampPercent(percent)
-  const lit = litSegmentCount(percent)
+  const fill = ringFill(percent)
   const resolvedTone = tone ?? toneForPercent(percent)
   const litColor =
     resolvedTone === 'warning'
@@ -145,25 +183,62 @@ export function FocusRingGaugeView({
           strokeLinecap="round"
         />
 
-        {/* Layer 2: 12 ticks, lit first → unlit, with highlight arcs */}
-        {Array.from({ length: g.segmentCount }, (_, index) => {
+        {/* Layer 2: continuous unlit track, then lit full + partial arcs */}
+        {fill.fullSegments < g.segmentCount && (
+          <path
+            d={arcPath(
+              g.center,
+              g.center,
+              g.segmentRadius,
+              unlitTrackStartAngle(fill),
+              unlitTrackSweep(fill),
+            )}
+            fill="none"
+            stroke={tickColor}
+            strokeWidth={g.segmentStroke}
+            strokeLinecap="round"
+            data-focus-track
+            data-track-start={unlitTrackStartAngle(fill).toFixed(2)}
+            data-track-sweep={unlitTrackSweep(fill).toFixed(2)}
+          />
+        )}
+        {Array.from({ length: fill.fullSegments }, (_, index) => {
           const start = segmentStartAngle(index)
-          const isLit = index < lit
           return (
             <path
               key={`segment-${index}`}
               d={arcPath(g.center, g.center, g.segmentRadius, start, g.segmentSweepAngle)}
               fill="none"
-              stroke={isLit ? litColor : tickColor}
+              stroke={litColor}
               strokeWidth={g.segmentStroke}
               strokeLinecap="round"
               data-focus-segment
               data-segment-index={index}
-              data-lit={isLit ? 'true' : 'false'}
+              data-lit="true"
             />
           )
         })}
-        {Array.from({ length: lit }, (_, index) => {
+        {fill.partialSweepDegrees > 0 && (
+          <path
+            d={arcPath(
+              g.center,
+              g.center,
+              g.segmentRadius,
+              segmentStartAngle(fill.fullSegments),
+              fill.partialSweepDegrees,
+            )}
+            fill="none"
+            stroke={litColor}
+            strokeWidth={g.segmentStroke}
+            strokeLinecap="round"
+            data-focus-segment
+            data-segment-index={fill.fullSegments}
+            data-lit="true"
+            data-partial="true"
+            data-sweep={fill.partialSweepDegrees.toFixed(2)}
+          />
+        )}
+        {Array.from({ length: fill.fullSegments }, (_, index) => {
           const start = segmentStartAngle(index) + g.segmentHighlightInsetDegrees
           return (
             <path
@@ -184,6 +259,24 @@ export function FocusRingGaugeView({
             />
           )
         })}
+        {partialHighlightSweep(fill.partialSweepDegrees) > 0 && (
+          <path
+            d={arcPath(
+              g.center,
+              g.center,
+              g.segmentHighlightRadius,
+              segmentStartAngle(fill.fullSegments) + g.segmentHighlightInsetDegrees,
+              partialHighlightSweep(fill.partialSweepDegrees),
+            )}
+            fill="none"
+            stroke={palette.card}
+            strokeOpacity={0.55}
+            strokeWidth={g.hairline}
+            strokeLinecap="round"
+            data-focus-highlight
+            data-partial="true"
+          />
+        )}
 
         {/* Layer 3: hub + inner shadow */}
         <circle
