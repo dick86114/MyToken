@@ -956,6 +956,66 @@ class HomeScreenTest {
     }
 
     @Test
+    fun 供应商筛选标签随选择更新并在清除后恢复() {
+        val routinCard = card(credential("Routin 账户", ProviderId.Routin), metrics = listOf(balance(20.0)))
+        val deepSeekCard = card(credential("DeepSeek 账户", ProviderId.DeepSeek), metrics = listOf(balance(10.0)))
+        composeRule.setContent {
+            MyTokenTheme {
+                HomeScreen(
+                    state = HomeUiState(
+                        isLoading = false,
+                        cards = listOf(routinCard, deepSeekCard),
+                        groups = listOf(
+                            group(ProviderId.Routin, listOf(routinCard)),
+                            group(ProviderId.DeepSeek, listOf(deepSeekCard)),
+                        ),
+                        credentialCount = 2,
+                    ),
+                    onRefreshAll = {},
+                    onRefreshCredential = {},
+                    onOpenCredential = {},
+                    onImportFromMac = {},
+                    onAddManually = {},
+                )
+            }
+        }
+
+        // 默认只显示文字 + 箭头，没有胶囊底色；文字左沿与凭证卡片对齐。
+        composeRule.onNodeWithText("全部供应商", useUnmergedTree = true).assertIsDisplayed()
+        val labelBounds = composeRule.onNodeWithText("全部供应商", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val cardBounds = activeNode("credential_card_${routinCard.credential.id}")
+            .getUnclippedBoundsInRoot()
+        assertEquals(
+            "筛选文字左沿应与凭证卡片左沿对齐",
+            cardBounds.left.value,
+            labelBounds.left.value,
+            1f,
+        )
+
+        composeRule.onNodeWithTag("provider_filter_menu").performClick()
+        composeRule.onNodeWithTag("provider_filter_sheet", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("provider_filter_item_routin")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        // 选中后标签换成供应商名，浮层收起；「全部供应商」只存在于已关闭的浮层里。
+        composeRule.onNodeWithTag("provider_filter_sheet", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Routin", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("全部供应商", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("provider_filter_menu").assertIsSelected()
+
+        // 重新打开并选择「全部供应商」，标签恢复、选中态清除。
+        composeRule.onNodeWithTag("provider_filter_menu").performClick()
+        composeRule.onNodeWithTag("provider_filter_item_all", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("全部供应商", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("provider_filter_menu").assertIsNotSelected()
+    }
+
+    @Test
     fun resetCardChipMatchesDesignGeometry() {
         val credential = credential("重置卡账户")
         val metric = progress(42.0, 100.0).copy(

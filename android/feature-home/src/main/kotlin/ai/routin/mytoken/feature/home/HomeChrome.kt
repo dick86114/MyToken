@@ -451,43 +451,41 @@ internal fun ProviderFilter(
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
-    val palette = MyTokenThemeTokens.palette
     var expanded by remember { mutableStateOf(false) }
     val filterLabel = selectedProvider
         ?.let { ProviderCatalog.displayName(it) }
         ?: "全部供应商"
-    // 竖屏恢复改动前的紧凑尺寸（34dp 触控 / 30dp 胶囊 / label 字号）；
-    // 大屏保持当前 42dp 行与 section 字号。
+    // 竖屏保持紧凑尺寸（34dp 触控行 / label 字号）；大屏保持 42dp 行与 section 字号。
     val portrait = LocalConfiguration.current.let { it.screenHeightDp >= it.screenWidthDp }
-    val pillShape = RoundedCornerShape(MyTokenSize.switchHeight)
     val touchHeight = if (portrait) 34.dp else 42.dp
-    val pillHeight = if (portrait) 30.dp else 42.dp
+    val contentHeight = if (portrait) 30.dp else 42.dp
     val textStyle = if (portrait) MyTokenType.label else MyTokenType.section
     val contentSpacing = if (portrait) 5.dp else 7.dp
+    // 筛选控件不再套胶囊底色和描边：文字直接落在页面内容边距上，
+    // 左沿与下方凭证卡片对齐，只保留文字 + 下拉箭头。
+    // 可读性由头部那层不透明的 canvas + wash 渐变遮罩保证——筛选条位于
+    // 报告下方、始终盖在滚动列表之上，滚动时文字下方是遮罩而不是卡片；
+    // 若将来筛选取到遮罩之外，应增强顶部渐变遮罩，而不是重新加回胶囊底。
     Box(
         modifier = modifier
             .height(touchHeight)
             .widthIn(min = MyTokenSize.touch)
-            .clip(pillShape)
+            // 只收一下按下涟漪的圆角，不再有可见外框或底色。
+            .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button) { expanded = true }
             .semantics { selected = selectedProvider != null }
             .testTag("provider_filter_menu"),
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
-            modifier = Modifier
-                .height(pillHeight)
-                .clip(pillShape)
-                // 筛选条落在滚动渐变上，用主题 pillBg 做一层很轻的可读底。
-                .background(palette.pillBg)
-                .border(1.dp, palette.decStroke, pillShape)
-                .padding(horizontal = 10.dp),
+            modifier = Modifier.height(contentHeight),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(contentSpacing),
         ) {
             Text(
                 text = filterLabel,
                 style = textStyle,
+                fontWeight = FontWeight.SemiBold,
                 color = colors.ink,
                 maxLines = 1,
             )

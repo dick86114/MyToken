@@ -135,6 +135,30 @@ class MyTokenTokensTest {
     }
 
     @Test
+    fun `flat provider filter label keeps contrast on canvas and cards across themes`() {
+        fun ratio(fg: Color, bg: Color): Float {
+            val lighter = maxOf(fg.luminance(), bg.luminance())
+            val darker = minOf(fg.luminance(), bg.luminance())
+            return (lighter + 0.05f) / (darker + 0.05f)
+        }
+        // 首页筛选条去掉胶囊底色后直接落在头部遮罩（静息为 canvas）与滚动经过的
+        // 卡片 surface 上；六套主题共用中性墨色，这里逐套验证两处底色的对比度。
+        MyTokenThemes.families.forEach { family ->
+            listOf(false to "浅色", true to "深色").forEach { (dark, appearance) ->
+                val colors = if (dark) MyTokenDarkColors else MyTokenLightColors
+                assertTrue(
+                    "${family.displayName}$appearance：筛选文字在画布上对比度不足",
+                    ratio(colors.ink, colors.canvas) >= 10f,
+                )
+                assertTrue(
+                    "${family.displayName}$appearance：筛选文字压在卡片上对比度不足",
+                    ratio(colors.ink, colors.surface) >= 10f,
+                )
+            }
+        }
+    }
+
+    @Test
     fun `spacing and radius match the approved scale`() {
         assertEquals(2.dp, MyTokenSpacing.xxs)
         assertEquals(4.dp, MyTokenSpacing.xs)
