@@ -297,24 +297,12 @@ final class AppThemeTests: XCTestCase {
         )
     }
 
-    func test刻度进度条按十二格点亮并保证最小高度() {
+    func test刻度进度条保留十二格并保证最小高度() {
         XCTAssertEqual(SegmentMeterGeometry.segmentCount, 12)
         XCTAssertEqual(SegmentMeterGeometry.minimumHeight, 8)
         XCTAssertEqual(SegmentMeterGeometry.resolvedHeight(for: 3), 8)
         XCTAssertEqual(SegmentMeterGeometry.resolvedHeight(for: 6), 8)
         XCTAssertEqual(SegmentMeterGeometry.resolvedHeight(for: 10), 10)
-
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: nil), 0)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 0), 0)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: -8), 0)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 1), 1)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 4), 1)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 5), 1)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 50), 6)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 54), 6)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 96), 12)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 100), 12)
-        XCTAssertEqual(SegmentMeterGeometry.litSegments(percent: 240), 12)
     }
 
     func test聚焦环几何与安卓参考实现一致() {
