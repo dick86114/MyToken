@@ -135,26 +135,26 @@ class MyTokenTokensTest {
     }
 
     @Test
-    fun `flat provider filter label keeps contrast on canvas and cards across themes`() {
+    fun `flat provider filter label stays readable on canvas and cards`() {
         fun ratio(fg: Color, bg: Color): Float {
             val lighter = maxOf(fg.luminance(), bg.luminance())
             val darker = minOf(fg.luminance(), bg.luminance())
             return (lighter + 0.05f) / (darker + 0.05f)
         }
-        // 首页筛选条去掉胶囊底色后直接落在头部遮罩（静息为 canvas）与滚动经过的
-        // 卡片 surface 上；六套主题共用中性墨色，这里逐套验证两处底色的对比度。
-        MyTokenThemes.families.forEach { family ->
-            listOf(false to "浅色", true to "深色").forEach { (dark, appearance) ->
-                val colors = if (dark) MyTokenDarkColors else MyTokenLightColors
-                assertTrue(
-                    "${family.displayName}$appearance：筛选文字在画布上对比度不足",
-                    ratio(colors.ink, colors.canvas) >= 10f,
-                )
-                assertTrue(
-                    "${family.displayName}$appearance：筛选文字压在卡片上对比度不足",
-                    ratio(colors.ink, colors.surface) >= 10f,
-                )
-            }
+        // 筛选条去掉胶囊底色后直接落在头部那层不透明遮罩上：静息时是 canvas，
+        // 滚动列表时文字下方仍是头部遮罩，不会直接压在卡片上；wash 渐变只在
+        // 上滑收合动画里淡入，此时筛选控件正随报告离场。六套主题只改票头/渐变，
+        // 页面墨色与 canvas / 卡片 surface 共用中性 token，因此按两套外观验证。
+        listOf(false to "浅色", true to "深色").forEach { (dark, appearance) ->
+            val colors = if (dark) MyTokenDarkColors else MyTokenLightColors
+            assertTrue(
+                "$appearance：筛选文字在画布上对比度不足",
+                ratio(colors.ink, colors.canvas) >= 10f,
+            )
+            assertTrue(
+                "$appearance：筛选文字压在卡片上对比度不足",
+                ratio(colors.ink, colors.surface) >= 10f,
+            )
         }
     }
 

@@ -470,8 +470,6 @@ internal fun ProviderFilter(
         modifier = modifier
             .height(touchHeight)
             .widthIn(min = MyTokenSize.touch)
-            // 只收一下按下涟漪的圆角，不再有可见外框或底色。
-            .clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button) { expanded = true }
             .semantics { selected = selectedProvider != null }
             .testTag("provider_filter_menu"),
@@ -485,7 +483,8 @@ internal fun ProviderFilter(
             Text(
                 text = filterLabel,
                 style = textStyle,
-                fontWeight = FontWeight.SemiBold,
+                // 竖屏扁平样式下 label 字重加半粗提一点可读性；大屏沿用 section 原字重。
+                fontWeight = if (portrait) FontWeight.SemiBold else null,
                 color = colors.ink,
                 maxLines = 1,
             )
