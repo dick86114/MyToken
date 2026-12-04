@@ -70,9 +70,10 @@ DataStore 空偏好也回退到同一组，分别由 `MyTokenThemePaletteTest`�
 按竖屏 34dp 按钮尺寸计算：收合条胶囊与右侧设置/切换按钮同为 34dp 高、10dp
 圆角：[竖屏收合条对齐](screenshots/home-portrait-collapsed.png)。
 
-「全部供应商」筛选在手机竖屏恢复改动前的紧凑尺寸（34dp 触控行、30dp 胶囊、
-label 字号）：[竖屏供应商筛选](screenshots/home-provider-filter-portrait.png)；
-大屏保持 42dp 行与 section 字号。
+「全部供应商」筛选在手机竖屏保持紧凑尺寸（34dp 触控行、label 字号）：
+去掉胶囊底色与描边，只保留文字 + 下拉箭头，文字左沿与下方凭证卡片对齐；
+可读性由报告下方那层不透明的 canvas / wash 渐变遮罩承担。大屏保持 42dp 行与
+section 字号。
 
 - 主题设置页：[浅色](screenshots/theme-settings-light.png) ·
   [深色](screenshots/theme-settings-dark.png)

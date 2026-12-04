@@ -30,6 +30,24 @@ class DropdownMenuStyleTest {
         assertTrue("删除图标应使用危险红", detail.contains("tint = colors.criticalFill"))
     }
 
+    @Test
+    fun 首页供应商筛选只保留文字与箭头() {
+        val home = sourceText("HomeChrome.kt")
+        val filter = home
+            .substringAfter("internal fun ProviderFilter(")
+            .substringBefore("private fun ProviderPickerSheet")
+
+        // 主人反馈胶囊外观突兀：去掉底色/描边，也不再保留内部水平内边距，
+        // 让文字左沿与下方凭证卡片对齐。
+        assertFalse("筛选控件不再有胶囊底色", filter.contains(".background(palette.pillBg)"))
+        assertFalse("筛选控件不再有可见外框", filter.contains(".border("))
+        assertFalse("去掉胶囊后不再需要内部水平内边距", filter.contains("padding(horizontal"))
+        assertTrue("保留文字标签", filter.contains("filterLabel"))
+        assertTrue("保留下拉箭头", filter.contains("KeyboardArrowDown"))
+        assertTrue("保留点击打开底部面板", filter.contains("ProviderPickerSheet("))
+        assertTrue("保留测试标签", filter.contains(".testTag(\"provider_filter_menu\")"))
+    }
+
     private fun sourceText(name: String): String {
         val workingDir = File(System.getProperty("user.dir") ?: error("缺少 user.dir"))
         val candidates = listOf(
