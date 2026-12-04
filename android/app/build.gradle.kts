@@ -17,8 +17,8 @@ android {
         applicationId = "ai.routin.mytoken"
         minSdk = 29
         targetSdk = 34
-        versionCode = 634
-        versionName = "6.3.4"
+        versionCode = 6310
+        versionName = "6.3.10"
 
         // 只保留真机使用的 ARM 架构；x86/x86_64 仅模拟器需要，不再进入安装包。
         // 注意：Apple Silicon 模拟器是 arm64，不受影响；Intel Mac 的 x86 模拟器需临时移除该过滤。
