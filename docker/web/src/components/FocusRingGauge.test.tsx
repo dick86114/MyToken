@@ -5,14 +5,26 @@ import {
   FocusRingGaugeView,
   arcPath,
   clampPercent,
-  litSegmentCount,
+  partialHighlightSweep,
+  ringFill,
   segmentStartAngle,
   toneForPercent,
+  unlitTrackStartAngle,
+  unlitTrackSweep,
+  type RingFill,
 } from './FocusRingGauge'
 import { THEMES } from '../theme/palettes'
 
 const palette = THEMES.default.light
 const count = (markup: string, needle: string) => markup.split(needle).length - 1
+const fillOf = (percent: number) => ringFill(percent)
+const expectFill = (percent: number, fullSegments: number, partialSweepDegrees: number) => {
+  const fill = fillOf(percent)
+  expect(fill.fullSegments, `full @ ${percent}%`).toBe(fullSegments)
+  expect(fill.partialSweepDegrees, `partial @ ${percent}%`).toBeCloseTo(partialSweepDegrees, 4)
+}
+const trackStartOf = (percent: number) => unlitTrackStartAngle(fillOf(percent))
+const trackSweepOf = (percent: number) => unlitTrackSweep(fillOf(percent))
 
 describe('FocusRingGeometry', () => {
   it('locks the 12-segment 270° arc at 135°', () => {
@@ -21,6 +33,7 @@ describe('FocusRingGeometry', () => {
     expect(FOCUS_RING_GEOMETRY.arcSweepAngle).toBe(270)
     expect(FOCUS_RING_GEOMETRY.segmentSweepAngle).toBe(18.1)
     expect(FOCUS_RING_GEOMETRY.segmentGapDegrees).toBe(2.2)
+    expect(FOCUS_RING_GEOMETRY.minPartialSweepAngle).toBe(1.5)
     expect(FOCUS_RING_GEOMETRY.bezelRadius).toBe(31.4)
     expect(FOCUS_RING_GEOMETRY.segmentRadius).toBe(26)
     expect(FOCUS_RING_GEOMETRY.hubRadius).toBe(17.2)
@@ -39,23 +52,52 @@ describe('FocusRingGeometry', () => {
     expect(segmentStartAngle(11) + FOCUS_RING_GEOMETRY.segmentSweepAngle).toBeCloseTo(402.8, 6)
   })
 
-  it('fills segments with max(1, round(p/100*12))', () => {
-    expect(litSegmentCount(null)).toBe(0)
-    expect(litSegmentCount(undefined)).toBe(0)
-    expect(litSegmentCount(Number.NaN)).toBe(0)
-    expect(litSegmentCount(-5)).toBe(0)
-    expect(litSegmentCount(0)).toBe(0)
-    expect(litSegmentCount(0.1)).toBe(1)
-    expect(litSegmentCount(4.1)).toBe(1)
-    expect(litSegmentCount(4.2)).toBe(1)
-    expect(litSegmentCount(12.5)).toBe(2)
-    expect(litSegmentCount(32)).toBe(4)
-    expect(litSegmentCount(50)).toBe(6)
-    expect(litSegmentCount(79.1)).toBe(9)
-    expect(litSegmentCount(80)).toBe(10)
-    expect(litSegmentCount(95)).toBe(11)
-    expect(litSegmentCount(100)).toBe(12)
-    expect(litSegmentCount(150)).toBe(12)
+  it('fills whole segments and a proportional last arc', () => {
+    expect(ringFill(null)).toEqual({ fullSegments: 0, partialSweepDegrees: 0 })
+    expect(ringFill(undefined)).toEqual({ fullSegments: 0, partialSweepDegrees: 0 })
+    expect(ringFill(Number.NaN)).toEqual({ fullSegments: 0, partialSweepDegrees: 0 })
+    expect(ringFill(Number.POSITIVE_INFINITY)).toEqual({ fullSegments: 0, partialSweepDegrees: 0 })
+    expect(ringFill(-5)).toEqual({ fullSegments: 0, partialSweepDegrees: 0 })
+
+    expectFill(0, 0, 0)
+    expectFill(0.1, 0, 1.5)
+    expectFill(0.5, 0, 1.5)
+    expectFill(3, 0, 6.516)
+    expectFill(37, 4, 7.964)
+    expectFill(79.6, 9, 9.9912)
+    expectFill(99.9, 11, 17.8828)
+    expectFill(100, 12, 0)
+    expectFill(150, 12, 0)
+  })
+
+  it('applies the 1.5° minimum below frac ≈ 0.0829', () => {
+    expect(fillOf(0.69).partialSweepDegrees).toBeCloseTo(1.5, 4)
+    expect(fillOf(0.7).partialSweepDegrees).toBeCloseTo(1.5204, 4)
+
+    const lastSegmentMin = fillOf(92.357)
+    expect(lastSegmentMin.fullSegments).toBe(11)
+    expect(lastSegmentMin.partialSweepDegrees).toBeCloseTo(1.5, 4)
+    expect(fillOf(92.5).partialSweepDegrees).toBeCloseTo(1.81, 4)
+  })
+
+  it('starts the unlit track where the partial arc ends', () => {
+    expect(trackStartOf(0)).toBeCloseTo(137.2, 4)
+    expect(trackStartOf(0.1)).toBeCloseTo(138.7, 4)
+    expect(trackStartOf(3)).toBeCloseTo(143.716, 4)
+    expect(trackStartOf(37)).toBeCloseTo(235.164, 4)
+    expect(trackStartOf(79.6)).toBeCloseTo(349.6912, 4)
+    expect(trackStartOf(99.9)).toBeCloseTo(402.5828, 4)
+
+    expect(trackSweepOf(0)).toBeCloseTo(265.6, 4)
+    expect(trackSweepOf(0.1)).toBeCloseTo(264.1, 4)
+    expect(trackSweepOf(50)).toBeCloseTo(130.6, 4)
+    expect(trackSweepOf(100)).toBe(0)
+  })
+
+  it('keeps the track ending on the last cell for every partial fill', () => {
+    for (let percent = 0; percent < 100; percent += 0.7) {
+      expect(trackStartOf(percent) + trackSweepOf(percent)).toBeCloseTo(402.8, 4)
+    }
   })
 
   it('clamps non-finite and out-of-range percentages', () => {
@@ -64,6 +106,12 @@ describe('FocusRingGeometry', () => {
     expect(clampPercent(-10)).toBe(0)
     expect(clampPercent(42)).toBe(42)
     expect(clampPercent(140)).toBe(100)
+  })
+
+  it('insets the partial highlight at both ends', () => {
+    expect(partialHighlightSweep(1.5)).toBe(0)
+    expect(partialHighlightSweep(6.516)).toBeCloseTo(3.516, 4)
+    expect(partialHighlightSweep(18.1)).toBeCloseTo(15.1, 4)
   })
 
   it('uses warning at 80% and critical at 95%', () => {
@@ -83,29 +131,48 @@ describe('FocusRingGeometry', () => {
 })
 
 describe('FocusRingGaugeView', () => {
-  it('draws exactly 12 segments and lights four at 32%', () => {
+  it('draws a continuous track plus four lit arcs at 32%', () => {
     const markup = renderToStaticMarkup(
       <FocusRingGaugeView percent={32} palette={palette} size={52} />,
     )
     expect(markup).toContain('viewBox="0 0 64 64"')
-    expect(count(markup, 'data-focus-segment')).toBe(12)
+    // 3 full segments + 1 partial (0.84 × 18.1° ≈ 15.2°).
+    expect(count(markup, 'data-focus-track')).toBe(1)
+    expect(count(markup, 'data-focus-segment')).toBe(4)
+    expect(count(markup, 'data-partial')).toBe(2) // one segment + one highlight
     expect(count(markup, 'data-lit="true"')).toBe(4)
     expect(count(markup, 'data-focus-highlight')).toBe(4)
     expect(markup).toContain('aria-label="32%"')
     expect(markup).toContain('32%')
   })
 
-  it('draws no lit segment for zero or missing percentages', () => {
+  it('draws only the unlit track for zero or missing percentages', () => {
     const zero = renderToStaticMarkup(<FocusRingGaugeView percent={0} palette={palette} />)
-    expect(count(zero, 'data-focus-segment')).toBe(12)
+    expect(count(zero, 'data-focus-track')).toBe(1)
+    expect(count(zero, 'data-focus-segment')).toBe(0)
     expect(count(zero, 'data-lit="true"')).toBe(0)
+    expect(zero).toContain('data-track-start="137.20"')
+    expect(zero).toContain('data-track-sweep="265.60"')
+    expect(zero).toContain('0%')
+
     const missing = renderToStaticMarkup(<FocusRingGaugeView percent={null} palette={palette} />)
-    expect(count(missing, 'data-lit="true"')).toBe(0)
+    expect(count(missing, 'data-focus-segment')).toBe(0)
     expect(missing).toContain('0%')
   })
 
-  it('lights all twelve segments at 100%', () => {
+  it('gives a tiny non-zero value a visible 1.5° arc', () => {
+    const markup = renderToStaticMarkup(<FocusRingGaugeView percent={0.1} palette={palette} />)
+    expect(count(markup, 'data-focus-segment')).toBe(1)
+    expect(markup).toContain('data-partial="true"')
+    expect(markup).toContain('data-sweep="1.50"')
+    expect(markup).toContain('data-track-start="138.70"')
+    expect(count(markup, 'data-focus-highlight')).toBe(0)
+  })
+
+  it('lights all twelve segments and drops the track at 100%', () => {
     const markup = renderToStaticMarkup(<FocusRingGaugeView percent={100} palette={palette} />)
+    expect(count(markup, 'data-focus-track')).toBe(0)
+    expect(count(markup, 'data-focus-segment')).toBe(12)
     expect(count(markup, 'data-lit="true"')).toBe(12)
     expect(count(markup, 'data-focus-highlight')).toBe(12)
   })
@@ -113,7 +180,7 @@ describe('FocusRingGaugeView', () => {
   it('keeps the three-layer order: bezel, ticks, hub', () => {
     const markup = renderToStaticMarkup(<FocusRingGaugeView percent={50} palette={palette} />)
     const bezel = markup.indexOf('data-bezel')
-    const firstSegment = markup.indexOf('data-focus-segment')
+    const firstSegment = markup.indexOf('data-focus-track')
     const hub = markup.indexOf('data-hub')
     expect(bezel).toBeGreaterThanOrEqual(0)
     expect(firstSegment).toBeGreaterThan(bezel)
@@ -127,5 +194,12 @@ describe('FocusRingGaugeView', () => {
     expect(warning).toContain('#D9932E')
     const critical = renderToStaticMarkup(<FocusRingGaugeView percent={96} palette={palette} />)
     expect(critical).toContain('#E15B5B')
+  })
+})
+
+describe('RingFill type', () => {
+  it('exposes the full/partial pair', () => {
+    const fill: RingFill = { fullSegments: 4, partialSweepDegrees: 7.964 }
+    expect(unlitTrackStartAngle(fill)).toBeCloseTo(235.164, 4)
   })
 })

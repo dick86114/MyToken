@@ -297,17 +297,23 @@ class CredentialUsageSurfaceStyleTest {
         )
         assertTrue(
             "环形仪表未点亮部分画成一条连续弧",
-            ring.contains("if (litSegments < SegmentCount)"),
+            ring.contains("if (fill.fullSegments < SegmentCount)"),
         )
         assertTrue(
-            "连续弧从第 litSegments 格起点画到最后一段结束",
-            ring.contains("val trackStart = ArcStartAngle +") &&
-                ring.contains("litSegments * (ArcSweepAngle / SegmentCount)") &&
-                ring.contains("val trackEnd = ArcStartAngle + ArcSweepAngle - SegmentGapDegrees"),
+            "未点亮连续轨道从部分弧结束处画到最后一段结束",
+            ring.contains("UsageRingGeometry.unlitTrackStartAngle(fill)") &&
+                ring.contains("UsageRingGeometry.unlitTrackEndAngle") &&
+                ring.contains("sweepAngle = trackEnd - trackStart"),
         )
         assertTrue(
-            "点亮段按指标颜色逐格绘制",
-            ring.contains("repeat(litSegments)") && ring.contains("color = accent"),
+            "完整段按指标颜色逐格绘制",
+            ring.contains("repeat(fill.fullSegments)") && ring.contains("color = accent"),
+        )
+        assertTrue(
+            "最后一段按比例部分填充且保留最小弧",
+            ring.contains("UsageRingGeometry.fill(animatedPercent)") &&
+                ring.contains("sweepAngle = fill.partialSweepDegrees") &&
+                ring.contains("MinimumPartialSweepAngle = 1.5f"),
         )
         assertFalse(
             "环形仪表不再使用主题刻度色",

@@ -1,6 +1,14 @@
 import SwiftUI
 
-/// 聚焦环几何：与 Android `UsageRing.kt` 的 12 段 270° 仪表保持一致。
+/// 一次聚焦环填充结果：完整点亮的段数，以及最后一段的部分弧角度。
+/// 三端（Swift / Kotlin / TypeScript）使用同一套取整与最小弧规则。
+struct FocusRingFill: Equatable {
+    let fullSegments: Int
+    let partialSweepDegrees: Double
+}
+
+/// 聚焦环几何：与 Android `UsageRing.kt`、Web `FocusRingGauge.tsx` 的
+/// 12 段 270° 仪表保持一致。
 enum FocusRingGeometry {
     static let segmentCount = 12
     static let arcStartAngle: Double = 135
@@ -15,13 +23,37 @@ enum FocusRingGeometry {
     static let segmentHighlightRadiusRatio: CGFloat = 27.4 / 64
     static let segmentHighlightSweepAngle: Double = 15.1
     static let segmentHighlightInsetDegrees: Double = 1.5
+    /// 非零极小值也要能看到的最小部分弧（与 Android/Web 对齐）。
+    static let minimumPartialSweepAngle: Double = 1.5
 
-    /// 点亮段数 = round(percent / 100 * 12)；非正数不点亮，极小正数至少点亮一段。
-    static func litSegments(percent: Double?) -> Int {
-        guard let percent, percent.isFinite else { return 0 }
+    /// percent 先 clamp 到 0…100，value = percent / 100 × 12；
+    /// full = floor(value) 段全亮，剩余 frac 绘制为下一段的部分弧：
+    /// sweep = clamp(frac × 18.1°, 1.5°, 18.1°)。
+    /// percent = 0 时不点亮；full = 12 时整环点亮、无部分弧。
+    static func fill(percent: Double?) -> FocusRingFill {
+        guard let percent, percent.isFinite else {
+            return FocusRingFill(fullSegments: 0, partialSweepDegrees: 0)
+        }
         let clamped = min(max(percent, 0), 100)
-        guard clamped > 0 else { return 0 }
-        return max(1, Int((clamped / 100 * Double(segmentCount)).rounded()))
+        let value = clamped / 100 * Double(segmentCount)
+        let fullSegments = min(max(Int(value.rounded(.down)), 0), segmentCount)
+        let fraction = value - Double(fullSegments)
+        guard fullSegments < segmentCount, fraction > 0 else {
+            return FocusRingFill(fullSegments: fullSegments, partialSweepDegrees: 0)
+        }
+        let sweep = min(
+            max(fraction * segmentSweepAngle, minimumPartialSweepAngle),
+            segmentSweepAngle
+        )
+        return FocusRingFill(fullSegments: fullSegments, partialSweepDegrees: sweep)
+    }
+
+    /// 部分段的高光：沿用整段的两端 1.5° 内缩，空间不足时不画。
+    static func partialHighlightSweep(partialSweepDegrees: Double) -> Double {
+        min(
+            max(partialSweepDegrees - 2 * segmentHighlightInsetDegrees, 0),
+            segmentHighlightSweepAngle
+        )
     }
 
     static func segmentStartAngle(_ index: Int) -> Double {
@@ -35,11 +67,15 @@ enum FocusRingGeometry {
         arcStartAngle + arcSweepAngle - segmentGapDegrees
     }
 
-    /// 未点亮连续轨道从第 litSegments 格的起点画到最后一段结束；满分时不画。
-    static func unlitTrackSweep(litSegments: Int) -> Double {
-        let clamped = min(max(litSegments, 0), segmentCount)
-        guard clamped < segmentCount else { return 0 }
-        return unlitTrackEndAngle - segmentStartAngle(clamped)
+    /// 未点亮轨道从「部分弧结束处」开始；percent = 0 时就是第 0 格起点。
+    static func unlitTrackStartAngle(fill: FocusRingFill) -> Double {
+        segmentStartAngle(fill.fullSegments) + fill.partialSweepDegrees
+    }
+
+    /// 未点亮连续轨道画到最后一段结束；full = 12 时不画。
+    static func unlitTrackSweep(fill: FocusRingFill) -> Double {
+        guard fill.fullSegments < segmentCount else { return 0 }
+        return unlitTrackEndAngle - unlitTrackStartAngle(fill: fill)
     }
 }
 
@@ -98,24 +134,24 @@ struct FocusRingGauge: View {
             style: StrokeStyle(lineWidth: hairline, lineCap: .round)
         )
 
-        let litSegments = FocusRingGeometry.litSegments(percent: percent)
+        let fill = FocusRingGeometry.fill(percent: percent)
         let tickColor = themeFamily.focusRingTrack(dark: colorScheme == .dark).color
 
-        // 未点亮部分画成一条连续浅色弧，不再按 12 格逐段绘制。
-        if litSegments < FocusRingGeometry.segmentCount {
+        // 未点亮部分画成一条连续浅色弧，从部分弧结束处延伸到最后一个格子结束。
+        if fill.fullSegments < FocusRingGeometry.segmentCount {
             context.stroke(
                 arcPath(
                     center: center,
                     radius: segmentRadius,
-                    start: FocusRingGeometry.segmentStartAngle(litSegments),
-                    sweep: FocusRingGeometry.unlitTrackSweep(litSegments: litSegments)
+                    start: FocusRingGeometry.unlitTrackStartAngle(fill: fill),
+                    sweep: FocusRingGeometry.unlitTrackSweep(fill: fill)
                 ),
                 with: .color(tickColor),
                 style: StrokeStyle(lineWidth: segmentStroke, lineCap: .round)
             )
         }
 
-        for index in 0..<litSegments {
+        for index in 0..<fill.fullSegments {
             let start = FocusRingGeometry.segmentStartAngle(index)
             context.stroke(
                 arcPath(
@@ -137,6 +173,36 @@ struct FocusRingGauge: View {
                 with: .color(cardBackground.opacity(0.55)),
                 style: StrokeStyle(lineWidth: hairline * 0.9, lineCap: .round)
             )
+        }
+
+        // 最后一段按比例部分填充；极小非零值至少保留 1.5° 可见弧。
+        if fill.partialSweepDegrees > 0 {
+            let start = FocusRingGeometry.segmentStartAngle(fill.fullSegments)
+            context.stroke(
+                arcPath(
+                    center: center,
+                    radius: segmentRadius,
+                    start: start,
+                    sweep: fill.partialSweepDegrees
+                ),
+                with: .color(litColor),
+                style: StrokeStyle(lineWidth: segmentStroke, lineCap: .round)
+            )
+            let highlightSweep = FocusRingGeometry.partialHighlightSweep(
+                partialSweepDegrees: fill.partialSweepDegrees
+            )
+            if highlightSweep > 0 {
+                context.stroke(
+                    arcPath(
+                        center: center,
+                        radius: highlightRadius,
+                        start: start + FocusRingGeometry.segmentHighlightInsetDegrees,
+                        sweep: highlightSweep
+                    ),
+                    with: .color(cardBackground.opacity(0.55)),
+                    style: StrokeStyle(lineWidth: hairline * 0.9, lineCap: .round)
+                )
+            }
         }
 
         // 内圈轴心：卡片底 + 细描边 + 内阴影弧。
