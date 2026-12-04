@@ -23,10 +23,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.max
 import kotlin.math.roundToInt
 
-private const val SegmentCells = 12
+internal const val SegmentCells = 12
 
 /** 主机面板式分段进度条：12 格刻度，对应设计稿的硬件仪表。 */
 @Composable
@@ -53,11 +52,7 @@ internal fun UsageSegmentMeter(
         ),
         label = "usageSegmentMeter",
     )
-    val litCells = if (animatedPercent <= 0f) {
-        0
-    } else {
-        max(1, (animatedPercent / 100f * SegmentCells).roundToInt())
-    }
+    val fill = UsageSegmentMeterGeometry.fill(animatedPercent)
     val shape = RoundedCornerShape(4.dp)
     Row(
         modifier = modifier
@@ -71,13 +66,25 @@ internal fun UsageSegmentMeter(
         horizontalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         repeat(SegmentCells) { index ->
+            val cellColor = if (index < fill.fullSegments) litColor else tickColor
+            val partialFraction = if (index == fill.fullSegments) fill.partialFraction else 0f
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(1.dp))
-                    .background(if (index < litCells) litColor else tickColor),
-            )
+                    .background(cellColor),
+            ) {
+                // 部分格在格子内部裁切，从左侧按比例填充，不溢出到相邻格。
+                if (partialFraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(partialFraction)
+                            .fillMaxHeight()
+                            .background(litColor),
+                    )
+                }
+            }
         }
     }
 }
