@@ -71,7 +71,8 @@ DataStore 空偏好也回退到同一组，分别由 `MyTokenThemePaletteTest`�
 圆角：[竖屏收合条对齐](screenshots/home-portrait-collapsed.png)。
 
 「全部供应商」筛选在手机竖屏保持紧凑尺寸（34dp 触控行、label 字号）：
-去掉胶囊底色与描边，只保留文字 + 下拉箭头，文字左沿与下方凭证卡片对齐；
+去掉胶囊底色与描边，只保留文字 + 下拉箭头，文字左沿与报告正文/卡片内容
+落在同一条内容线（屏左 32dp）；
 可读性由报告下方那层不透明的 canvas / wash 渐变遮罩承担。大屏保持 42dp 行与
 section 字号。
 

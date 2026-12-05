@@ -37,11 +37,13 @@ class DropdownMenuStyleTest {
             .substringAfter("internal fun ProviderFilter(")
             .substringBefore("private fun ProviderPickerSheet")
 
-        // 主人反馈胶囊外观突兀：去掉底色/描边，也不再保留内部水平内边距，
-        // 让文字左沿与下方凭证卡片对齐。
+        // 主人反馈胶囊外观突兀：去掉底色/描边，只保留文字 + 箭头。
+        // 文字不贴在页面边距上，而是再缩进 16dp 落到 32dp 内容线，
+        // 与上方报告正文、下方凭证卡片内容左沿对齐。
         assertFalse("筛选控件不再有胶囊底色", filter.contains(".background(palette.pillBg)"))
         assertFalse("筛选控件不再有可见外框", filter.contains(".border("))
-        assertFalse("去掉胶囊后不再需要内部水平内边距", filter.contains("padding(horizontal"))
+        assertFalse("不使用左右对称的内边距", filter.contains("padding(horizontal"))
+        assertTrue("文字 + 箭头整体缩进到 32dp 内容线", filter.contains("padding(start = 16.dp)"))
         assertTrue("保留文字标签", filter.contains("filterLabel"))
         assertTrue("保留下拉箭头", filter.contains("KeyboardArrowDown"))
         assertTrue("保留点击打开底部面板", filter.contains("ProviderPickerSheet("))
