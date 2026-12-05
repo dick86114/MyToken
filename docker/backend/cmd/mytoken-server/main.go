@@ -24,6 +24,8 @@ import (
 	"github.com/mytoken/server/internal/api"
 	"github.com/mytoken/server/internal/config"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
+	"github.com/mytoken/server/internal/insights"
+	"github.com/mytoken/server/internal/llm"
 	"github.com/mytoken/server/internal/providers"
 	"github.com/mytoken/server/internal/scheduler"
 	"github.com/mytoken/server/internal/storage"
@@ -130,6 +132,26 @@ func run() error {
 	}
 	transferService := transfer.NewService(store, cipher)
 
+	var insightsService *insights.Service
+	if cfg.LLM.Enabled() {
+		llmClient, err := llm.NewClient(cfg.LLM)
+		if err != nil {
+			return err
+		}
+		insightsService, err = insights.NewService(insights.Options{
+			Client:   llmClient,
+			Provider: llmClient.Provider(),
+			Model:    llmClient.Model(),
+			Timeout:  cfg.LLM.Timeout,
+		})
+		if err != nil {
+			return err
+		}
+		slog.Info("AI insights enabled", "provider", cfg.LLM.Provider, "model", cfg.LLM.Model)
+	} else {
+		slog.Info("AI insights disabled", "reason", "not_configured")
+	}
+
 	dist, err := fs.Sub(assets.DistFS, "dist")
 	if err != nil {
 		return fmt.Errorf("open embedded frontend: %w", err)
@@ -144,6 +166,7 @@ func run() error {
 		Transfer:  transferService,
 		Analytics: analyticsService,
 		Alerts:    alertEngine,
+		Insights:  insightsService,
 		Static:    web.New(dist),
 		Version:   version,
 		UpdateChecker: updatecheck.New(updatecheck.Options{

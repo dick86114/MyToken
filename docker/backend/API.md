@@ -550,6 +550,93 @@ used_percent,min_percent,max_percent,balance,min_balance,max_balance,samples
 Cells beginning with `= + - @` are prefixed with `'` to prevent spreadsheet
 formula injection. An account with no history returns the header row only.
 
+## AI insights (read scope)
+
+### `GET /api/v1/insights`
+
+Read-only AI analysis of the same trend window used by `GET /api/v1/trends`.
+Requires a session or an API token with `read` scope. The endpoint never writes
+configuration, never switches credentials and never contacts an upstream usage
+provider; its only outbound call is to the operator-configured model service.
+
+Query parameters:
+
+| Name | Values | Notes |
+| --- | --- | --- |
+| `range` | `30m`, `2h`, `24h` (default), `3d`, `7d`, `30d`, `90d` | Same parsing as `/trends`. |
+| `windowMinutes` | `30`–`43200` | Continuous window; takes precedence over `range`. The web panel sends the scrubber value. |
+| `scope` | `all` | Cross-account analysis. Without it, pass `account_id`. |
+| `account_id` | credential UUID | Restricts the analysis to one account. `accountId` is accepted as an alias. A token that cannot read the account gets `403 account_forbidden`. |
+| `refresh` | `1` / `true` | Bypasses the 10-minute in-memory cache. |
+
+Not configured (200, no model call):
+
+```json
+{"enabled": false, "reason": "not_configured"}
+```
+
+This is returned when `MYTOKEN_LLM_PROVIDER` is empty, or when a non-Ollama
+provider has no `MYTOKEN_LLM_API_KEY`.
+
+Success (200):
+
+```json
+{
+  "enabled": true,
+  "provider": "deepseek",
+  "model": "deepseek-chat",
+  "generatedAt": 1796086400,
+  "dataWindow": {
+    "range": "24h",
+    "windowMinutes": 1440,
+    "from": 1796000000,
+    "to": 1796086400,
+    "bucketSec": 300,
+    "historyDays": 3.5
+  },
+  "summary": "GLM 主号 5 小时配额已用 88%，按当前速度约 3 小时后触顶。",
+  "highlights": [
+    {
+      "tone": "warning",
+      "title": "GLM 主号接近配额上限",
+      "detail": "当前 88%，窗口峰值 92%，过去 2 小时上升 24 个百分点。",
+      "account": "GLM 主号"
+    }
+  ],
+  "suggestions": [
+    {
+      "priority": "high",
+      "text": "在下一个窗口前暂停非必要的批量任务。",
+      "reason": "按当前消耗速度，配额将在约 3 小时后触顶。"
+    }
+  ],
+  "caveats": ["日均消耗由当前窗口线性折算，窗口越短波动越大。"],
+  "cached": false
+}
+```
+
+Contract notes:
+
+- Only aggregates are sent to the model: account name/provider/kind, primary
+  metric label and semantics, current/min/max, daily consumption, reset time,
+  whether 80%/95% was crossed, balance start/end/change, 24h uptime, global KPI
+  counters and the data window. Raw points, encrypted secrets, cookies, tokens
+  and the model API key are never included in the prompt or response.
+- `tone` is one of `good | info | warning | critical`; `priority` is one of
+  `high | medium | low`. Arrays are capped at 5 entries and every string is
+  length-limited server-side.
+- Results are cached in memory for 10 minutes per `(range, scope, account_id)`.
+  A cache hit returns the original `generatedAt` with `cached: true`.
+- When the filter matches no analyzable account, the endpoint returns 200 with
+  a deterministic summary and an empty model call.
+- The model is asked once; if its reply cannot be parsed, it is asked once more
+  with an explicit “JSON only” instruction. A second failure returns
+  `502 llm_invalid_response`; a transport/provider failure returns
+  `502 llm_unavailable`. Both messages are user-readable and scrubbed.
+- Provider calls use `MYTOKEN_LLM_TIMEOUT_SECONDS` per attempt (default 30 s);
+  the two attempts share a bounded overall context. API keys are read from the
+  environment only and never logged or echoed.
+
 ## Refresh
 
 ### `POST /api/v1/refresh`

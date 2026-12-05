@@ -7,6 +7,7 @@ import type {
   TrendsResponse,
 } from '../api/types'
 import { Icon } from '../components/Icons'
+import { InsightsPanel } from '../components/InsightsPanel'
 import { MultiTrendChart, type MultiTrendSeriesItem } from '../components/MultiTrendChart'
 import { ProviderBadge } from '../components/ProviderBadge'
 import { Segmented } from '../components/Segmented'
@@ -575,6 +576,13 @@ export function TrendsPage() {
               {exportError}
             </div>
           ) : null}
+
+          {/* Read-only AI analysis follows the page's current filter. */}
+          <InsightsPanel
+            windowMinutes={windowMinutes}
+            scope={compareView ? 'all' : undefined}
+            accountId={compareView ? undefined : selected}
+          />
 
           {compareView ? (
             <>

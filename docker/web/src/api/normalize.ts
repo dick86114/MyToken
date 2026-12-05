@@ -13,6 +13,12 @@ import type {
   CredentialTestResult,
   EmbedPolicy,
   HealthStatus,
+  InsightDataWindow,
+  InsightHighlight,
+  InsightPriority,
+  InsightSuggestion,
+  InsightsResponse,
+  InsightTone,
   MetricTone,
   RefreshResponse,
   SessionInfo,
@@ -953,5 +959,110 @@ export function normalizeTrends(raw: unknown): TrendsResponse {
     empty:
       emptyValue ??
       (points.length === 0 && accounts.length === 0 && compareRows.length === 0),
+  }
+}
+
+const INSIGHT_TONES: InsightTone[] = ['good', 'info', 'warning', 'critical']
+const INSIGHT_PRIORITIES: InsightPriority[] = ['high', 'medium', 'low']
+
+function insightText(value: unknown, maxLength: number): string {
+  if (typeof value !== 'string') return ''
+  return value.trim().slice(0, maxLength)
+}
+
+function normalizeInsightTone(value: unknown): InsightTone {
+  if (typeof value === 'string') {
+    const lowered = value.trim().toLowerCase() as InsightTone
+    if (INSIGHT_TONES.includes(lowered)) return lowered
+  }
+  return 'info'
+}
+
+function normalizeInsightPriority(value: unknown): InsightPriority {
+  if (typeof value === 'string') {
+    const lowered = value.trim().toLowerCase() as InsightPriority
+    if (INSIGHT_PRIORITIES.includes(lowered)) return lowered
+  }
+  return 'medium'
+}
+
+function normalizeInsightHighlights(raw: unknown): InsightHighlight[] {
+  if (!Array.isArray(raw)) return []
+  const highlights: InsightHighlight[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    const title = insightText(item.title, 120)
+    if (!title) continue
+    const account = insightText(item.account, 120)
+    highlights.push({
+      tone: normalizeInsightTone(item.tone),
+      title,
+      detail: insightText(item.detail, 500),
+      account: account || null,
+    })
+    if (highlights.length === 5) break
+  }
+  return highlights
+}
+
+function normalizeInsightSuggestions(raw: unknown): InsightSuggestion[] {
+  if (!Array.isArray(raw)) return []
+  const suggestions: InsightSuggestion[] = []
+  for (const item of raw) {
+    if (!isRecord(item)) continue
+    const text = insightText(item.text, 500)
+    if (!text) continue
+    suggestions.push({
+      priority: normalizeInsightPriority(item.priority),
+      text,
+      reason: insightText(item.reason, 400),
+    })
+    if (suggestions.length === 5) break
+  }
+  return suggestions
+}
+
+function normalizeInsightCaveats(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const caveats: string[] = []
+  for (const item of raw) {
+    const text = insightText(item, 300)
+    if (!text) continue
+    caveats.push(text)
+    if (caveats.length === 5) break
+  }
+  return caveats
+}
+
+function normalizeInsightDataWindow(raw: unknown): InsightDataWindow | null {
+  if (!isRecord(raw)) return null
+  return {
+    range: pickString(raw, ['range']) ?? '',
+    windowMinutes: pickNumber(raw, ['windowMinutes', 'window_minutes']) ?? 0,
+    from: pickNumber(raw, ['from']) ?? 0,
+    to: pickNumber(raw, ['to']) ?? 0,
+    bucketSec: pickNumber(raw, ['bucketSec', 'bucket_sec']) ?? 0,
+    historyDays: pickNumber(raw, ['historyDays', 'history_days']) ?? 0,
+  }
+}
+
+/** Defensively normalizes GET /api/v1/insights, clamping every model string. */
+export function normalizeInsights(raw: unknown): InsightsResponse {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const summary = insightText(payload.summary, 1000)
+  const enabledValue = pickBoolean(payload, ['enabled'])
+  return {
+    enabled: enabledValue ?? summary !== '',
+    reason: pickString(payload, ['reason']),
+    provider: pickString(payload, ['provider']) ?? '',
+    model: pickString(payload, ['model']) ?? '',
+    generatedAt: pickNumber(payload, ['generatedAt', 'generated_at']),
+    dataWindow: normalizeInsightDataWindow(pick(payload, ['dataWindow', 'data_window'])),
+    summary,
+    highlights: normalizeInsightHighlights(pick(payload, ['highlights'])),
+    suggestions: normalizeInsightSuggestions(pick(payload, ['suggestions'])),
+    caveats: normalizeInsightCaveats(pick(payload, ['caveats'])),
+    cached: pickBoolean(payload, ['cached']) ?? false,
   }
 }

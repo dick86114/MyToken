@@ -37,6 +37,41 @@ services:
       MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "false"
       # Docker Hub repository used by the header update reminder.
       MYTOKEN_UPDATE_IMAGE: "${MYTOKEN_UPDATE_IMAGE:-dick86114/mytoken}"
+      # ---------------------------------------------------------------------
+      # AI 趋势分析（可选，默认禁用）
+      # 在「趋势统计」页顶部生成只读的总结、要点与建议；未配置时页面展示配置提示。
+      # 只发送聚合数据（账户名、供应商、指标、窗口统计），不发送原始点位、凭据或密钥。
+      # 启用方式：取消下面 3 行注释，在 .env 中设置 MYTOKEN_LLM_API_KEY，然后重启容器。
+      # MYTOKEN_LLM_PROVIDER: "${MYTOKEN_LLM_PROVIDER:-deepseek}"
+      # MYTOKEN_LLM_API_KEY: "${MYTOKEN_LLM_API_KEY}"
+      # MYTOKEN_LLM_MODEL: "${MYTOKEN_LLM_MODEL:-deepseek-chat}"
+      # MYTOKEN_LLM_TIMEOUT_SECONDS: "30"
+      # MYTOKEN_LLM_MAX_TOKENS: "1500"
+      #
+      # 内置 Base URL 预设（MODEL 可省略，默认值见括号）：
+      #   deepseek -> https://api.deepseek.com/v1            (deepseek-chat)
+      #   glm      -> https://open.bigmodel.cn/api/paas/v4   (glm-4-flash)   智谱
+      #   moonshot -> https://api.moonshot.cn/v1             (moonshot-v1-8k) Kimi
+      #   qwen     -> https://dashscope.aliyuncs.com/compatible-mode/v1 (qwen-plus) 通义千问
+      #   openai   -> https://api.openai.com/v1              (gpt-4o-mini)
+      #   anthropic-> https://api.anthropic.com              (claude-haiku-5-5) Claude
+      #   gemini   -> https://generativelanguage.googleapis.com (gemini-2.0-flash)
+      #   ollama   -> http://host.docker.internal:11434/v1   (llama3.1)
+      #   custom   -> 必须显式设置 MYTOKEN_LLM_BASE_URL 与 MYTOKEN_LLM_MODEL
+      #               （OpenAI 兼容协议，适用于 New API / One API 网关）
+      # 自定义网关示例：
+      # MYTOKEN_LLM_PROVIDER: "custom"
+      # MYTOKEN_LLM_BASE_URL: "https://gateway.example.com/v1"
+      # MYTOKEN_LLM_API_KEY: "sk-..."
+      # MYTOKEN_LLM_MODEL: "gpt-4o-mini"
+      #
+      # Ollama 在 Linux 主机上还需要让容器能解析 host.docker.internal：
+      # extra_hosts:
+      #   - "host.docker.internal:host-gateway"
+      #
+      # 安全：API Key 只从环境变量读取，不会写入数据库、日志或 API 响应。
+      # 请通过 .env / secret 管理，切勿提交到仓库；分析所需聚合数据会发送到所选模型服务。
+      # ---------------------------------------------------------------------
       MYTOKEN_DATA_DIR: "/data"
       PORT: "8080"
     volumes:

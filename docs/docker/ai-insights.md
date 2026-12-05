@@ -1,0 +1,91 @@
+# AI 趋势分析部署说明
+
+「趋势统计」页顶部的 AI 分析是可选的只读能力：把当前筛选窗口的聚合数据发送给
+运维者选择的模型服务，返回总结、关键要点和可执行建议。它不会修改任何配置，也
+不会自动切换账号；所有输出都只是建议。
+
+完整供应商预设与面板行为见 [`docker/README.md`](../../docker/README.md#ai-趋势分析可选)，
+接口契约见 [`docker/backend/API.md`](../../docker/backend/API.md#ai-insights-read-scope)。
+
+## 配置
+
+在 `.env` 中设置以下变量，并取消 `docker/docker-compose.prod.yml` 中对应的
+`MYTOKEN_LLM_*` 注释：
+
+| 变量 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `MYTOKEN_LLM_PROVIDER` | 是 | 空（禁用） | `openai` / `deepseek` / `glm` / `moonshot` / `qwen` / `anthropic` / `gemini` / `ollama` / `custom` |
+| `MYTOKEN_LLM_API_KEY` | 除 Ollama 外 | 空 | 仅从环境变量读取；留空即不启用 |
+| `MYTOKEN_LLM_MODEL` | `custom` 必填 | 供应商预设 | 例如 `deepseek-chat`、`glm-4-flash`、`moonshot-v1-8k`、`qwen-plus` |
+| `MYTOKEN_LLM_BASE_URL` | `custom` 必填 | 供应商预设 | 必须为 `http(s)://host`，不能带用户信息、查询串或片段 |
+| `MYTOKEN_LLM_TIMEOUT_SECONDS` | 否 | `30` | 单次请求超时，`1..300` |
+| `MYTOKEN_LLM_MAX_TOKENS` | 否 | `1500` | 输出上限，`64..32000` |
+
+配置错误（未知供应商、`custom` 缺少 Base URL/模型、超时或 token 越界）会让
+进程在启动时失败；缺少 API Key 则视为未配置，服务正常启动，页面显示配置提示。
+
+### 常用示例
+
+DeepSeek：
+
+```dotenv
+MYTOKEN_LLM_PROVIDER=deepseek
+MYTOKEN_LLM_API_KEY=sk-...
+MYTOKEN_LLM_MODEL=deepseek-chat
+```
+
+自建 New API / One API 网关：
+
+```dotenv
+MYTOKEN_LLM_PROVIDER=custom
+MYTOKEN_LLM_BASE_URL=https://gateway.example.com/v1
+MYTOKEN_LLM_API_KEY=sk-...
+MYTOKEN_LLM_MODEL=gpt-4o-mini
+```
+
+本机 Ollama（Linux 主机还需给容器加
+`extra_hosts: ["host.docker.internal:host-gateway"]`）：
+
+```dotenv
+MYTOKEN_LLM_PROVIDER=ollama
+MYTOKEN_LLM_MODEL=llama3.1
+```
+
+## 数据与隐私
+
+发送给模型服务的只有聚合字段：
+
+- 凭证名称、供应商 ID、快照类型、健康状态、是否启用；
+- 主指标名称与语义、当前值、窗口最小/最大值、日均消耗；
+- 重置时间与剩余分钟、是否越过 80%/95%；
+- 余额窗口起止与变化、24h 可用率；
+- 全局 KPI（在用/停用数、同步成功率、活跃告警数）与数据窗口。
+
+**不会发送**原始采样点位、凭据密文、Cookie、API Token、模型 API Key 或供应商
+响应内容。日志和错误信息会脱敏 Key。
+
+注意：账户名和指标名可能含有业务信息，聚合数据会离开你的服务器。对隐私敏感的
+部署建议使用本机/内网 Ollama，或经自建网关转发，并遵守所选服务的数据保留政策。
+
+## 缓存、成本与稳定性
+
+- 结果按 `(range, scope, account_id)` 在内存缓存 10 分钟；页面「刷新」传
+  `refresh=1` 绕过缓存。切换时间窗口、对比/单账户筛选会重新请求。
+- 每次未命中缓存消耗一次模型请求；输出受 `MYTOKEN_LLM_MAX_TOKENS` 限制。
+- 模型输出会经过枚举归一化、条数上限（要点/建议各 ≤5）和长度裁剪；解析失败
+  会自动要求「只输出 JSON」重试一次，仍失败返回 502 可读错误，页面可重试。
+- 窗口短于 24 小时时，日均消耗为线性折算，prompt 会要求模型在 caveats 中说明。
+- 面板固定显示「AI 生成，仅供参考」。模型结论可能不准确，不能替代供应商账单。
+
+## 验证
+
+```bash
+# 未配置态
+curl -s -b cookies.txt http://127.0.0.1:8080/api/v1/insights?range=24h
+# {"enabled":false,"reason":"not_configured"}
+
+# 已配置但供应商不可达：页面应显示「AI 分析暂时不可用」并可重试
+```
+
+本地可在 `docker/web` 使用 `VITE_MOCK=1 pnpm dev` 查看 demo 数据；真实联调需要
+至少一个可用的模型 Key。

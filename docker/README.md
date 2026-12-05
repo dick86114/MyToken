@@ -92,11 +92,77 @@ sudo chown -R 65532:65532 data
 | `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
 | `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（Compose 开发模板默认 `true`，生产默认 `false`；无论真假恒定拦截云元数据与链路本地地址） |
 | `MYTOKEN_UPDATE_IMAGE` | `dick86114/mytoken` | Docker Hub 仓库（`namespace/repo`），用于左上角版本提醒；查询缓存 ≥1 小时、超时 3 秒，失败静默 |
+| `MYTOKEN_LLM_PROVIDER` | 空 | AI 趋势分析供应商；空表示禁用。可选 `openai` / `deepseek` / `glm` / `moonshot` / `qwen` / `anthropic` / `gemini` / `ollama` / `custom` |
+| `MYTOKEN_LLM_API_KEY` | 空 | 供应商 API Key；仅从环境变量读取，不写库、不写日志、不回传浏览器。`ollama` 可留空，其余供应商留空即视为未配置 |
+| `MYTOKEN_LLM_MODEL` | 预设默认 | 模型名；`custom` 必填。各预设默认见下方「AI 趋势分析」 |
+| `MYTOKEN_LLM_BASE_URL` | 预设默认 | 覆盖内置 Base URL；`custom` 必填。仅允许 `http`/`https`，禁止 URL 内嵌用户名密码 |
+| `MYTOKEN_LLM_TIMEOUT_SECONDS` | `30` | 单次模型请求超时（秒），范围 `1..300`；解析失败会重试一次，总时长另有上限 |
+| `MYTOKEN_LLM_MAX_TOKENS` | `1500` | 模型输出 token 上限，范围 `64..32000` |
 | `MYTOKEN_DATA_DIR` | `/data` | SQLite 与主密钥所在目录 |
 | `PORT` | `8080` | HTTP 监听端口 |
 
 环境变量非法（如主密钥长度错误、worker 超范围）时进程拒绝启动，错误信息不会
 回显密钥内容。
+
+## AI 趋势分析（可选）
+
+「趋势统计」页顶部有一个只读的 **AI 分析** 面板：它把当前筛选窗口的聚合数据
+交给大模型，生成总结、关键要点和可执行建议。建议只会提示人工操作，**不会自动
+修改配置、不会自动切换账号，也不会写回任何数据**。
+
+未配置时接口返回 `{"enabled":false,"reason":"not_configured"}`，页面展示配置
+提示，功能完全禁用。
+
+### 启用
+
+1. 在 `.env` 中设置 `MYTOKEN_LLM_API_KEY`（Ollama 可留空），并选择供应商；
+2. 取消 `docker-compose.prod.yml` 中对应的 `MYTOKEN_LLM_*` 注释；
+3. `docker compose -f docker-compose.prod.yml up -d` 重启容器。
+
+```dotenv
+MYTOKEN_LLM_PROVIDER=deepseek
+MYTOKEN_LLM_API_KEY=sk-...
+MYTOKEN_LLM_MODEL=deepseek-chat
+# 可选：MYTOKEN_LLM_BASE_URL / MYTOKEN_LLM_TIMEOUT_SECONDS / MYTOKEN_LLM_MAX_TOKENS
+```
+
+### 供应商预设
+
+| `MYTOKEN_LLM_PROVIDER` | 默认 Base URL | 默认模型 | 协议 |
+| --- | --- | --- | --- |
+| `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` | OpenAI 兼容 |
+| `deepseek` | `https://api.deepseek.com/v1` | `deepseek-chat` | OpenAI 兼容 |
+| `glm` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | OpenAI 兼容 |
+| `moonshot` | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | OpenAI 兼容 |
+| `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | OpenAI 兼容 |
+| `anthropic` | `https://api.anthropic.com` | `claude-haiku-5-5` | Anthropic Messages |
+| `gemini` | `https://generativelanguage.googleapis.com` | `gemini-2.0-flash` | Gemini generateContent |
+| `ollama` | `http://host.docker.internal:11434/v1` | `llama3.1` | OpenAI 兼容 |
+| `custom` | 必填 `MYTOKEN_LLM_BASE_URL` | 必填 `MYTOKEN_LLM_MODEL` | OpenAI 兼容（New API / One API 网关） |
+
+Linux 主机使用 Ollama 时，还需给服务增加
+`extra_hosts: ["host.docker.internal:host-gateway"]`（Compose 注释中已给出）。
+
+### 行为与成本
+
+- 只汇总**当前筛选范围**内的凭证：名称、供应商、类型、主指标、当前值、窗口
+  最小/最大值、日均消耗、重置时间与剩余时间、是否越过 80%/95%、余额起止与
+  变化、24h 可用率，以及全局在用/停用数、同步成功率、活跃告警数和数据窗口。
+- 原始点位、凭据密文、Cookie、Token 和 API Key 都不会进入 prompt 或响应。
+- 结果按 `(range, scope, account_id)` 在内存中缓存 **10 分钟**；页面「刷新」
+  传 `refresh=1` 强制重新生成。切换时间窗口、对比/单账户筛选会重新请求。
+- 每次未命中缓存会消耗一次模型请求，输出上限由 `MYTOKEN_LLM_MAX_TOKENS`
+  控制。窗口很短时日均消耗为线性折算，提示词中会明确要求模型说明该局限。
+- 模型输出会被解析、裁剪和校验（要点/建议各最多 5 条，枚举与长度受限）；
+  解析失败自动要求「只输出 JSON」重试一次，仍失败返回 `502` 可读错误。
+  面板固定标注「AI 生成，仅供参考」。
+
+### 隐私
+
+分析所需的**聚合数据会发送到所选模型服务**，请据此选择供应商：
+账户名、供应商和指标名可能包含业务信息；对隐私敏感时建议使用本机/内网
+Ollama，或经自建 New API 网关转发，并遵守对应服务的数据保留政策。API Key
+仅保存在容器环境变量中；日志与错误信息会脱敏，不会回显 Key。
 
 ## 本地开发与测试
 
@@ -344,6 +410,9 @@ docker compose -f docker-compose.prod.yml up -d
   SSE `/api/v1/events`；summary 账户含脱敏 metadata 与 `refreshIntervalSec`，
   KPI 含 `nextRefreshAt` 与按 `cache_hit_daily`/`sync_audit_logs` 估算的
   `cacheHitRate`（无数据时为 `null`）；
+- 只读 AI 趋势分析（`GET /api/v1/insights`）：支持 OpenAI 兼容、Anthropic、
+  Gemini 协议与 9 类供应商预设，10 分钟内存缓存、严格 JSON 校验与一次纠错重试；
+  只发送聚合数据，不写配置、不切换账号；
 - 设置 API：`GET/PUT /api/v1/settings`（管理员会话），持久化 `ui.theme` /
   `ui.appearance` / `ui.density`，与备份导入导出共用同一组键；
 - 8 家供应商 Adapter（routin、deepseek、glm、volcengine、newAPI、

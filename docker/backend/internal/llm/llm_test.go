@@ -1,0 +1,233 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNormalizePresets(t *testing.T) {
+	cases := map[string]struct {
+		provider   Provider
+		baseURL    string
+		model      string
+		needAPIKey bool
+	}{
+		"openai":    {ProviderOpenAI, "https://api.openai.com/v1", "gpt-4o-mini", true},
+		"deepseek":  {ProviderDeepSeek, "https://api.deepseek.com/v1", "deepseek-chat", true},
+		"glm":       {ProviderGLM, "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", true},
+		"moonshot":  {ProviderMoonshot, "https://api.moonshot.cn/v1", "moonshot-v1-8k", true},
+		"qwen":      {ProviderQwen, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", true},
+		"anthropic": {ProviderAnthropic, "https://api.anthropic.com", "claude-haiku-5-5", true},
+		"gemini":    {ProviderGemini, "https://generativelanguage.googleapis.com", "gemini-2.0-flash", true},
+		"ollama":    {ProviderOllama, "http://host.docker.internal:11434/v1", "llama3.1", false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			config, err := Normalize(Config{Provider: string(tc.provider), APIKey: "sk-test"})
+			if err != nil {
+				t.Fatalf("Normalize: %v", err)
+			}
+			if config.BaseURL != tc.baseURL || config.Model != tc.model {
+				t.Fatalf("preset = %+v, want base %q model %q", config, tc.baseURL, tc.model)
+			}
+			if config.Timeout != DefaultTimeoutSeconds*time.Second || config.MaxTokens != DefaultMaxTokens {
+				t.Fatalf("defaults = %+v", config)
+			}
+			if !config.Enabled() {
+				t.Fatal("configured provider should be enabled")
+			}
+			if !tc.needAPIKey {
+				noKey, err := Normalize(Config{Provider: string(tc.provider)})
+				if err != nil {
+					t.Fatalf("Normalize without key: %v", err)
+				}
+				if !noKey.Enabled() {
+					t.Fatal("ollama should work without an API key")
+				}
+			}
+		})
+	}
+}
+
+func TestNormalizeRejectsInvalidConfig(t *testing.T) {
+	cases := []Config{
+		{Provider: "unknown"},
+		{Provider: "custom", APIKey: "sk-test", Model: "my-model"},
+		{Provider: "custom", APIKey: "sk-test", BaseURL: "https://gateway.example.com/v1"},
+		{Provider: "openai", BaseURL: "ftp://example.com/v1"},
+		{Provider: "openai", BaseURL: "https://user:pass@example.com/v1"},
+		{Provider: "openai", Timeout: 500 * time.Second},
+		{Provider: "openai", MaxTokens: 10},
+	}
+	for _, config := range cases {
+		if _, err := Normalize(config); err == nil {
+			t.Fatalf("Normalize(%+v) should fail", config)
+		}
+	}
+}
+
+func TestNormalizeDisabledWithoutProvider(t *testing.T) {
+	config, err := Normalize(Config{APIKey: "sk-ignored"})
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	if config.Enabled() || config.Provider != "" {
+		t.Fatalf("empty provider must disable the feature: %+v", config)
+	}
+}
+
+func TestOpenAICompatibleRequest(t *testing.T) {
+	var path, auth string
+	var body openAIRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, auth = r.URL.Path, r.Header.Get("Authorization")
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"message": map[string]string{"content": "analysis"},
+			}},
+		})
+	}))
+	defer server.Close()
+
+	client, err := NewClient(Config{Provider: "deepseek", APIKey: "sk-test", BaseURL: server.URL, Model: "deepseek-chat"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	content, err := client.Complete(context.Background(), "system prompt", "user payload")
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if content != "analysis" {
+		t.Fatalf("content = %q", content)
+	}
+	if path != "/chat/completions" || auth != "Bearer sk-test" {
+		t.Fatalf("path = %q auth = %q", path, auth)
+	}
+	if body.Model != "deepseek-chat" || body.MaxTokens != DefaultMaxTokens || len(body.Messages) != 2 {
+		t.Fatalf("body = %+v", body)
+	}
+	if body.Messages[0].Role != "system" || body.Messages[1].Content != "user payload" {
+		t.Fatalf("messages = %+v", body.Messages)
+	}
+}
+
+func TestAnthropicRequest(t *testing.T) {
+	var path, apiKey, version string
+	var body anthropicRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		apiKey = r.Header.Get("x-api-key")
+		version = r.Header.Get("anthropic-version")
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"content": []map[string]string{{"type": "text", "text": "claude says"}},
+		})
+	}))
+	defer server.Close()
+
+	client, err := NewClient(Config{Provider: "anthropic", APIKey: "sk-ant", BaseURL: server.URL, Model: "claude-test", MaxTokens: 256})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	content, err := client.Complete(context.Background(), "sys", "usr")
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if content != "claude says" {
+		t.Fatalf("content = %q", content)
+	}
+	if path != "/v1/messages" || apiKey != "sk-ant" || version != "2023-06-01" {
+		t.Fatalf("path = %q apiKey = %q version = %q", path, apiKey, version)
+	}
+	if body.System != "sys" || body.MaxTokens != 256 || body.Model != "claude-test" {
+		t.Fatalf("body = %+v", body)
+	}
+}
+
+func TestGeminiRequest(t *testing.T) {
+	var path, key, method string
+	var body geminiRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, key, method = r.URL.Path, r.URL.Query().Get("key"), r.Method
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"candidates": []map[string]any{{
+				"content": map[string]any{"parts": []map[string]string{{"text": "gemini says"}}},
+			}},
+		})
+	}))
+	defer server.Close()
+
+	client, err := NewClient(Config{Provider: "gemini", APIKey: "gm-key", BaseURL: server.URL, Model: "gemini-test"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	content, err := client.Complete(context.Background(), "sys", "usr")
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if content != "gemini says" {
+		t.Fatalf("content = %q", content)
+	}
+	if path != "/v1beta/models/gemini-test:generateContent" || key != "gm-key" || method != http.MethodPost {
+		t.Fatalf("path = %q key = %q method = %q", path, key, method)
+	}
+	if body.SystemInstruction == nil || body.SystemInstruction.Parts[0].Text != "sys" {
+		t.Fatalf("system instruction = %+v", body.SystemInstruction)
+	}
+	if len(body.Contents) != 1 || body.Contents[0].Parts[0].Text != "usr" {
+		t.Fatalf("contents = %+v", body.Contents)
+	}
+}
+
+func TestErrorsNeverLeakAPIKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad key sk-secret-value for request"}}`))
+	}))
+	defer server.Close()
+
+	client, err := NewClient(Config{Provider: "openai", APIKey: "sk-secret-value", BaseURL: server.URL, Model: "gpt-test"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = client.Complete(context.Background(), "sys", "usr")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), "sk-secret-value") {
+		t.Fatalf("error leaked the API key: %v", err)
+	}
+	if !strings.Contains(err.Error(), "HTTP 500") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestCompleteHonorsContextDeadline(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(Config{Provider: "openai", APIKey: "sk-test", BaseURL: server.URL, Model: "gpt-test"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := client.Complete(ctx, "sys", "usr"); err == nil {
+		t.Fatal("expected timeout error")
+	}
+	if elapsed := time.Since(start); elapsed > 150*time.Millisecond {
+		t.Fatalf("Complete ignored the deadline: %v", elapsed)
+	}
+}

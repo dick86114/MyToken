@@ -451,6 +451,54 @@ export interface TrendQuery {
   compare?: boolean
 }
 
+export type InsightTone = 'good' | 'info' | 'warning' | 'critical'
+export type InsightPriority = 'high' | 'medium' | 'low'
+
+export interface InsightHighlight {
+  tone: InsightTone
+  title: string
+  detail: string
+  account: string | null
+}
+
+export interface InsightSuggestion {
+  priority: InsightPriority
+  text: string
+  reason: string
+}
+
+export interface InsightDataWindow {
+  range: string
+  windowMinutes: number
+  from: number
+  to: number
+  bucketSec: number
+  historyDays: number
+}
+
+/** GET /api/v1/insights. `enabled: false` means the feature is not configured. */
+export interface InsightsResponse {
+  enabled: boolean
+  reason: string | null
+  provider: string
+  model: string
+  generatedAt: number | null
+  dataWindow: InsightDataWindow | null
+  summary: string
+  highlights: InsightHighlight[]
+  suggestions: InsightSuggestion[]
+  caveats: string[]
+  cached: boolean
+}
+
+export interface InsightsQuery {
+  accountId?: string
+  range?: TrendRange
+  windowMinutes?: number
+  scope?: 'all'
+  refresh?: boolean
+}
+
 export type AlertChannelType =
   | 'feishu'
   | 'wecom'

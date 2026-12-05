@@ -16,6 +16,8 @@ import type {
   CredentialTestResult,
   EmbedOptions,
   EmbedPolicy,
+  InsightsQuery,
+  InsightsResponse,
   RefreshResponse,
   SessionInfo,
   ShareLink,
@@ -1844,5 +1846,72 @@ export function mockExportDiagnostics(): { blob: Blob; filename: string } {
   return {
     blob: new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }),
     filename: `mytoken-diagnostics-${date}.json`,
+  }
+}
+
+/** Demo-mode AI analysis. Every account name and number is fabricated. */
+export function mockInsights(query: InsightsQuery): InsightsResponse {
+  const minutes = query.windowMinutes ?? (query.range === '7d' ? 10080 : 1440)
+  const to = Math.floor(now() / 1000)
+  const from = to - minutes * 60
+  const range = query.range ?? (minutes === 10080 ? '7d' : '24h')
+  return {
+    enabled: true,
+    reason: null,
+    provider: 'deepseek',
+    model: 'deepseek-chat',
+    generatedAt: to,
+    dataWindow: {
+      range,
+      windowMinutes: minutes,
+      from,
+      to,
+      bucketSec: minutes <= 1440 ? 300 : 3600,
+      historyDays: 12.4,
+    },
+    summary:
+      '近 24 小时整体平稳；GLM 主号 5 小时配额已用 88%，按当前速度约 3 小时后触顶，是当前最需要关注的账户。',
+    highlights: [
+      {
+        tone: 'warning',
+        title: 'GLM 主号接近配额上限',
+        detail: '当前 88%，窗口峰值 92%，过去 2 小时上升 24 个百分点。',
+        account: 'GLM 主号',
+      },
+      {
+        tone: 'good',
+        title: 'DeepSeek 余额消耗放缓',
+        detail: '日均消耗 ¥6.4，较前一日下降 18%，预计仍可用 12 天。',
+        account: 'DeepSeek 主号',
+      },
+      {
+        tone: 'info',
+        title: '同步可用率稳定',
+        detail: '近 24 小时 42 次同步中 41 次成功，可用率 97.6%。',
+        account: null,
+      },
+    ],
+    suggestions: [
+      {
+        priority: 'high',
+        text: '在下一个 5 小时窗口前暂停非必要的批量任务，或临时切换到备用凭证。',
+        reason: '按当前消耗速度，配额将在约 3 小时后触顶。',
+      },
+      {
+        priority: 'medium',
+        text: '为 GLM 主号补充一条 80% 告警规则，并确认通知渠道可达。',
+        reason: '窗口峰值已达 92%，现有告警未覆盖该账户。',
+      },
+      {
+        priority: 'low',
+        text: '检查 Kimi 账户近 6 小时无新增采样的问题。',
+        reason: '该账户最近一次成功同步已超过 6 小时。',
+      },
+    ],
+    caveats: [
+      '日均消耗由当前窗口线性折算，窗口越短波动越大。',
+      '分析仅基于本地已同步的聚合数据，不包含供应商侧的实际账单。',
+    ],
+    cached: false,
   }
 }

@@ -20,6 +20,8 @@ import type {
   CredentialTestResult,
   EmbedOptions,
   EmbedPolicy,
+  InsightsQuery,
+  InsightsResponse,
   RefreshResponse,
   SessionInfo,
   ShareLink,
@@ -41,6 +43,7 @@ import {
   normalizeCredentials,
   normalizeCredentialTestResult,
   normalizeEmbedPolicy,
+  normalizeInsights,
   normalizeRefresh,
   normalizeSession,
   normalizeSettings,
@@ -66,6 +69,7 @@ import {
   mockGetEmbedPolicy,
   mockUpdateEmbedPolicy,
   mockExportDiagnostics,
+  mockInsights,
   mockLogin,
   mockRefresh,
   mockSaveSettings,
@@ -225,6 +229,22 @@ export function buildTrendQueryString(query: TrendQuery): string {
   return search.toString()
 }
 
+/** Builds the AI insights query string; exported for tests. */
+export function buildInsightsQueryString(query: InsightsQuery): string {
+  const search = new URLSearchParams()
+  if (query.accountId) search.set('account_id', query.accountId)
+  if (query.windowMinutes !== undefined) {
+    search.set('windowMinutes', String(Math.round(query.windowMinutes)))
+  } else if (query.range) {
+    search.set('range', query.range)
+  } else {
+    search.set('range', '24h')
+  }
+  if (query.scope === 'all') search.set('scope', 'all')
+  if (query.refresh) search.set('refresh', '1')
+  return search.toString()
+}
+
 function trendCsvFilename(response: Response, range: string): string {
   const disposition = response.headers.get('Content-Disposition') ?? ''
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
@@ -360,6 +380,18 @@ export const api = {
       signal,
     })
     return normalizeTrends(raw)
+  },
+
+  /**
+   * Fetches the read-only AI analysis for the current trend filter. The
+   * response is cached server-side for 10 minutes unless refresh is set.
+   */
+  async getInsights(query: InsightsQuery, signal?: AbortSignal): Promise<InsightsResponse> {
+    if (MOCK_MODE) return mockInsights(query)
+    const raw = await requestJson<unknown>(`/api/v1/insights?${buildInsightsQueryString(query)}`, {
+      signal,
+    })
+    return normalizeInsights(raw)
   },
 
   /**

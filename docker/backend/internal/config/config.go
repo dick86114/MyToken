@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/mytoken/server/internal/llm"
 )
 
 const (
@@ -51,6 +53,9 @@ type Config struct {
 	EmbedFrameAncestors   string
 	CookieSecure          string
 	UpdateImage           string
+	// LLM is the read-only AI insights provider configuration. The zero value
+	// (empty provider) means the feature is disabled.
+	LLM llm.Config
 }
 
 // MasterKeyGenerated reports whether the key was created on this startup. The
@@ -134,6 +139,26 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 
+	llmTimeoutSec, err := intEnv(getenv, "MYTOKEN_LLM_TIMEOUT_SECONDS", 0)
+	if err != nil {
+		return nil, err
+	}
+	llmMaxTokens, err := intEnv(getenv, "MYTOKEN_LLM_MAX_TOKENS", 0)
+	if err != nil {
+		return nil, err
+	}
+	llmConfig, err := llm.Normalize(llm.Config{
+		Provider:  getenv("MYTOKEN_LLM_PROVIDER"),
+		APIKey:    getenv("MYTOKEN_LLM_API_KEY"),
+		Model:     getenv("MYTOKEN_LLM_MODEL"),
+		BaseURL:   getenv("MYTOKEN_LLM_BASE_URL"),
+		Timeout:   time.Duration(llmTimeoutSec) * time.Second,
+		MaxTokens: llmMaxTokens,
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	updateImage := strings.TrimSpace(getenv("MYTOKEN_UPDATE_IMAGE"))
 	if updateImage == "" {
 		updateImage = strings.TrimSpace(getenv("MYTOKEN_IMAGE_REPOSITORY"))
@@ -166,6 +191,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		EmbedFrameAncestors:   embedFrameAncestors,
 		CookieSecure:          cookieSecure,
 		UpdateImage:           updateImage,
+		LLM:                   llmConfig,
 	}, nil
 }
 

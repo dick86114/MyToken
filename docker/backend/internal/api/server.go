@@ -16,6 +16,7 @@ import (
 	"github.com/mytoken/server/internal/analytics"
 	"github.com/mytoken/server/internal/config"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
+	"github.com/mytoken/server/internal/insights"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/scheduler"
 	"github.com/mytoken/server/internal/storage"
@@ -34,6 +35,9 @@ type Deps struct {
 	Transfer  *transfer.Service
 	Analytics *analytics.Service
 	Alerts    *alerts.Engine
+	// Insights generates the read-only AI trend analysis. Nil disables the
+	// feature and makes GET /api/v1/insights report not_configured.
+	Insights  *insights.Service
 	Static    http.Handler
 	StartedAt time.Time
 	// LANReceiver implements the mytoken-transfer://v1 pull; when nil, one is
@@ -74,6 +78,7 @@ type Server struct {
 	lanReceiver          *transfer.LANReceiver
 	analytics            *analytics.Service
 	alerts               *alerts.Engine
+	insights             *insights.Service
 	static               http.Handler
 	startedAt            time.Time
 	now                  func() time.Time
@@ -171,6 +176,7 @@ func New(deps Deps) (*Server, error) {
 		lanReceiver:          deps.LANReceiver,
 		analytics:            deps.Analytics,
 		alerts:               deps.Alerts,
+		insights:             deps.Insights,
 		static:               deps.Static,
 		startedAt:            deps.StartedAt,
 		now:                  deps.Now,
@@ -231,6 +237,7 @@ func (s *Server) Router() http.Handler {
 			router.Get("/accounts/{id}", s.handleAccount)
 			router.Get("/trends", s.handleTrends)
 			router.Get("/trends/export.csv", s.handleTrendsExportCSV)
+			router.Get("/insights", s.handleInsights)
 			router.Get("/events", s.handleEvents)
 		})
 		router.Group(func(router chi.Router) {
