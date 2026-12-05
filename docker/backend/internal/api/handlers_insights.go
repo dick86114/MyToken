@@ -164,10 +164,11 @@ func (s *Server) buildInsightsPayload(
 		activeAlerts = nil
 	}
 
+	// Daily rates are true per-day values: a 30-minute window is scaled by
+	// 1440/30. Balance consumption additionally requires at least one full day
+	// of rollup/raw coverage, so it is omitted below that and explained in the
+	// notes instead of extrapolating a whole day from a partial one.
 	windowDays := float64(window.span) / 86400
-	if windowDays < 1 {
-		windowDays = 1
-	}
 
 	visible := make([]model.Credential, 0, len(credentials))
 	kpis := InsightKPIs{ActiveAlerts: 0}
@@ -230,7 +231,7 @@ func (s *Server) buildInsightsPayload(
 
 	notes := make([]string, 0, 3)
 	if window.windowMinutes < 1440 {
-		notes = append(notes, "当前窗口短于 24 小时，日均消耗由窗口内变化线性折算，仅供趋势参考。")
+		notes = append(notes, "当前窗口短于 24 小时：百分比日均消耗按窗口内变化线性换算为每日速率，波动可能较大；余额型账户暂不估算日均消耗。")
 	}
 
 	filter := insightsFilter{Scope: "all"}
@@ -517,6 +518,11 @@ func percentDailyConsumption(points []analytics.SeriesPoint, windowDays float64)
 }
 
 func balanceDailyConsumption(ctx context.Context, s *Server, credentialID, metricID string, from, to int64, windowDays float64) *float64 {
+	if windowDays < 1 {
+		// DailyConsumption works in whole local days; scaling a partial day to a
+		// full day would fabricate a rate, so report "insufficient data".
+		return nil
+	}
 	points, err := s.analytics.DailyConsumption(ctx, credentialID, metricID, from, to)
 	if err != nil {
 		slog.Warn("insights daily consumption failed", "credential", credentialID, "error", mtcrypto.Scrub(err.Error()))
