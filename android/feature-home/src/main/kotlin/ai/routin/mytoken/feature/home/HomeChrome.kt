@@ -461,8 +461,8 @@ internal fun ProviderFilter(
     val contentHeight = if (portrait) 30.dp else 42.dp
     val textStyle = if (portrait) MyTokenType.label else MyTokenType.section
     val contentSpacing = if (portrait) 5.dp else 7.dp
-    // 筛选控件不再套胶囊底色和描边：文字直接落在页面内容边距上，
-    // 左沿与下方凭证卡片对齐，只保留文字 + 下拉箭头。
+    // 筛选控件不再套胶囊底色和描边：文字 + 下拉箭头整体内缩到 32dp
+    // 内容线上，与上方报告正文、下方凭证卡片内容左沿对齐。
     // 可读性由头部那层不透明的 canvas + wash 渐变遮罩保证——筛选条位于
     // 报告下方、始终盖在滚动列表之上，滚动时文字下方是遮罩而不是卡片；
     // 若将来筛选取到遮罩之外，应增强顶部渐变遮罩，而不是重新加回胶囊底。
@@ -476,7 +476,10 @@ internal fun ProviderFilter(
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
-            modifier = Modifier.height(contentHeight),
+            // 页面已有 16dp 页边距，这里再缩进 16dp，让文字左沿落到 32dp 内容线。
+            modifier = Modifier
+                .padding(start = 16.dp)
+                .height(contentHeight),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(contentSpacing),
         ) {

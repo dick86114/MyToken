@@ -980,15 +980,25 @@ class HomeScreenTest {
             }
         }
 
-        // 默认只显示文字 + 箭头，没有胶囊底色；文字左沿与凭证卡片对齐。
+        // 默认只显示文字 + 箭头，没有胶囊底色；文字左沿落在 32dp 内容线，
+        // 与上方报告正文、下方凭证卡片内容对齐。
         composeRule.onNodeWithText("全部供应商", useUnmergedTree = true).assertIsDisplayed()
         val labelBounds = composeRule.onNodeWithText("全部供应商", useUnmergedTree = true)
             .getUnclippedBoundsInRoot()
-        val cardBounds = activeNode("credential_card_${routinCard.credential.id}")
+        val reportTextBounds = composeRule
+            .onNodeWithText("最近同步", substring = true, useUnmergedTree = true)
             .getUnclippedBoundsInRoot()
         assertEquals(
-            "筛选文字左沿应与凭证卡片左沿对齐",
-            cardBounds.left.value,
+            "筛选文字左沿应与报告正文左沿对齐",
+            reportTextBounds.left.value,
+            labelBounds.left.value,
+            1f,
+        )
+        val cardContentBounds = activeNode("credential_avatar_${routinCard.credential.id}")
+            .getUnclippedBoundsInRoot()
+        assertEquals(
+            "筛选文字左沿应与凭证卡片内容左沿对齐",
+            cardContentBounds.left.value,
             labelBounds.left.value,
             1f,
         )
