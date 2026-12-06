@@ -184,7 +184,7 @@ curl -s -b cookies.txt -H 'Content-Type: application/json' \
   http://127.0.0.1:8080/api/v1/settings/llm/test
 # {"ok":false,"code":"llm_invalid_model","message":"模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型"}
 
-# 获取当前 Key/套餐可用的模型（不落库）
+# 获取当前 Key/套餐可用的模型（不落库；返回示例，非真实套餐列表）
 curl -s -b cookies.txt -H 'Content-Type: application/json' \
   -d '{"provider":"glm","apiKey":"sk-..."}' \
   http://127.0.0.1:8080/api/v1/settings/llm/models

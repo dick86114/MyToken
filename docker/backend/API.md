@@ -1174,6 +1174,9 @@ submitted key, without persisting anything. This is what the settings page's
 {"ok": true, "models": ["glm-4.5", "glm-4.6"]}
 ```
 
+(The model names above are illustrative; the response reflects the provider's
+actual list.)
+
 - OpenAI-compatible providers (`openai`, `deepseek`, `glm`, `moonshot`, `qwen`,
   `ollama`, `custom`): `GET {baseUrl}/models` with
   `Authorization: Bearer <key>`. Parses `data[].id`. For Ollama, if
