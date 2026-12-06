@@ -14,10 +14,14 @@
 1. 登录后打开「系统设置 → AI 分析」；
 2. 打开「启用 AI 分析」总开关；
 3. 选择供应商（9 类预设），Base URL 与模型会自动填入预设值，可手动修改；
-   模型输入框下会列出该预设的常用模型名（DeepSeek 为 `deepseek-chat` /
-   `deepseek-reasoner`），点击即可填入；`custom` 必须显式填写 Base URL 与模型；
+   点击模型输入框旁的 **「获取可用模型」** 会调用供应商的模型列表接口，列出
+   当前 Key/套餐真正可用的模型，点击即可填入；`custom` 必须显式填写 Base URL
+   与模型；
 4. 填写 API Key（Ollama 可留空），可先点「测试连接」做一次最小模型调用；
 5. 保存后立即生效，旧的 10 分钟分析缓存会被清空。
+
+页面不再展示静态「可用模型：glm-4-flash」之类的推荐；预设模型名只是初始值，
+是否在套餐内、是否单独计费，以「获取可用模型」的返回和服务商账单为准。
 
 API Key 由管理员会话提交后，使用独立的 HKDF 派生密钥以 AES-256-GCM 加密保存在
 SQLite（`system_settings` 的 `llm.api_key`）；`GET /api/v1/settings/llm` 只返回
@@ -34,7 +38,7 @@ SQLite（`system_settings` 的 `llm.api_key`）；`GET /api/v1/settings/llm` 只
 | --- | --- | --- | --- |
 | `MYTOKEN_LLM_PROVIDER` | 是 | 空（禁用） | `openai` / `deepseek` / `glm` / `moonshot` / `qwen` / `anthropic` / `gemini` / `ollama` / `custom` |
 | `MYTOKEN_LLM_API_KEY` | 除 Ollama 外 | 空 | 只存在于进程环境；留空即不启用 |
-| `MYTOKEN_LLM_MODEL` | `custom` 必填 | 供应商预设 | 例如 `deepseek-chat`、`glm-4-flash`、`moonshot-v1-8k`、`qwen-plus` |
+| `MYTOKEN_LLM_MODEL` | `custom` 必填 | 供应商预设 | 例如 `deepseek-chat`、`moonshot-v1-8k`、`qwen-plus`；GLM 等套餐制供应商请先在网页用「获取可用模型」确认套餐内模型 |
 | `MYTOKEN_LLM_BASE_URL` | `custom` 必填 | 供应商预设 | 必须为 `http(s)://host`，不能带用户信息、查询串或片段 |
 | `MYTOKEN_LLM_TIMEOUT_SECONDS` | 否 | `30` | 单次请求超时，`1..300` |
 | `MYTOKEN_LLM_MAX_TOKENS` | 否 | `1500` | 输出上限，`64..32000` |
@@ -82,7 +86,25 @@ MYTOKEN_LLM_MODEL=llama3.1
 - `PUT /api/v1/settings/llm` → 保存并立即生效；`apiKey` 可省略或留空表示保持
   现有 Key；
 - `POST /api/v1/settings/llm/test` → 用请求参数（未传 Key 时复用已保存 Key）
-  做一次最小模型调用，返回 `{ok, code?, message}`，不落库。
+  做一次最小模型调用，返回 `{ok, code?, message}`，不落库；
+- `POST /api/v1/settings/llm/models` → 按供应商协议拉取当前 Key/套餐的模型
+  列表，返回 `{ok, models: string[], message?}`；未传 Key 时复用已保存 Key，
+  再回退环境变量 Key。请求不落库，未保存的新 Key 只在本次请求中使用。
+
+「获取可用模型」的协议差异：
+
+| 供应商 | 请求 | 解析 |
+| --- | --- | --- |
+| OpenAI 兼容（`openai` / `deepseek` / `glm` / `moonshot` / `qwen` / `custom`） | `GET {base}/models`，`Authorization: Bearer <key>` | `data[].id` |
+| Ollama | 先 `GET {base}/models`；失败回退 `GET {base 去掉 /v1}/api/tags` | `data[].id` / `models[].name` |
+| Anthropic | `GET {base}/v1/models`，`x-api-key` + `anthropic-version: 2023-06-01` | `data[].id` |
+| Gemini | `GET {base}/v1beta/models?key=...` | `models[].name`（去掉 `models/` 前缀），仅保留 `supportedGenerationMethods` 含 `generateContent` 的模型 |
+
+结果会去空、去重并按字母序排序；空列表返回 `ok:true` 并提示
+「该 Key/套餐没有返回可用模型」。请求超时 15 秒，成功结果按
+provider + Base URL + Key 哈希在内存缓存 60 秒，保存配置或重启即失效；Key 不
+落盘、不回传、不写日志。401/403、限流、网络不可达等失败返回 HTTP 200 +
+`ok:false` 和与「测试连接」相同的可读、脱敏错误。
 
 ### 错误提示
 
@@ -92,18 +114,18 @@ MYTOKEN_LLM_MODEL=llama3.1
 
 | code | 提示 | 原因 |
 | --- | --- | --- |
-| `llm_invalid_model` | `模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）` | 模型名不存在或不可用；DeepSeek 等预设会附上可用模型名 |
+| `llm_invalid_model` | `模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型` | 模型名不存在或不可用；不再推荐具体模型名 |
 | `llm_unauthorized` | `API Key 无效或无权限` | 上游返回 401/403 |
 | `llm_rate_limited` | `触发限流，请稍后重试` | 上游返回 429 |
 | `llm_unreachable` | `无法连接 Base URL（地址或网络问题）` | DNS、连接失败或超时；不会回显 URL |
-| `llm_invalid_response` | `模型未返回有效内容：请检查模型名称「deepseek-flash」是否正确，或稍后重试` | 上游 2xx 但没有可用内容，或输出不是要求的分析 JSON |
+| `llm_invalid_response` | `模型未返回有效内容，请稍后重试` | 上游 2xx 但没有可用内容，或输出不是要求的分析 JSON |
 | `llm_unavailable` | `上游返回 HTTP 500：…` | 其他非 2xx；上游文本会截断并脱敏，不含 API Key |
 
 常见排查：
 
-- DeepSeek 官方模型名是 `deepseek-chat` / `deepseek-reasoner`，不要写成
-  `deepseek-flash`；网关可能把上游 400 包装成 200 空内容，此时提示会点名
-  当前模型并给出可用模型。
+- 模型名不确定时不要猜：在「系统设置 → AI 分析」点击「获取可用模型」，从当前
+  Key/套餐实际返回的列表中选择；GLM Coding Plan 等套餐可能不包含
+  `glm-4-flash` 之类的通用模型，选错会单独计费。
 - 401/403 先检查 Key 是否复制完整、是否与所选供应商匹配；429 稍后重试或
   降低分析频率；连接类错误检查 Base URL、容器 DNS/代理与超时设置。
 
@@ -160,7 +182,13 @@ curl -s -b cookies.txt -H 'Content-Type: application/json' \
 curl -s -b cookies.txt -H 'Content-Type: application/json' \
   -d '{"provider":"deepseek","model":"deepseek-flash","apiKey":"sk-..."}' \
   http://127.0.0.1:8080/api/v1/settings/llm/test
-# {"ok":false,"code":"llm_invalid_model","message":"模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）"}
+# {"ok":false,"code":"llm_invalid_model","message":"模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型"}
+
+# 获取当前 Key/套餐可用的模型（不落库）
+curl -s -b cookies.txt -H 'Content-Type: application/json' \
+  -d '{"provider":"glm","apiKey":"sk-..."}' \
+  http://127.0.0.1:8080/api/v1/settings/llm/models
+# {"ok":true,"models":["glm-4.5","glm-4.6"]}
 ```
 
 已配置但供应商不可达时，趋势页面板会显示「无法连接模型服务」及具体原因，

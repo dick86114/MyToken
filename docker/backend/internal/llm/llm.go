@@ -74,19 +74,6 @@ func UserMessage(err error) string {
 	return ""
 }
 
-// modelHints documents the model names that are known to work with each preset.
-// It is used only to make an invalid-model error actionable.
-var modelHints = map[Provider]string{
-	ProviderOpenAI:    "gpt-4o-mini",
-	ProviderDeepSeek:  "deepseek-chat / deepseek-reasoner",
-	ProviderGLM:       "glm-4-flash",
-	ProviderMoonshot:  "moonshot-v1-8k",
-	ProviderQwen:      "qwen-plus",
-	ProviderAnthropic: "claude-haiku-5-5",
-	ProviderGemini:    "gemini-2.0-flash",
-	ProviderOllama:    "llama3.1",
-}
-
 // Provider identifies one supported chat-completion protocol/preset.
 type Provider string
 
@@ -727,10 +714,11 @@ func isInvalidModel(detail providerErrorDetail, status int) bool {
 }
 
 func (c *Client) invalidModelError() *Error {
-	message := "模型不存在或不可用：" + c.model
-	if hint := modelHints[c.provider]; hint != "" {
-		message += "（可用模型：" + hint + "）"
-	}
+	// Do not name a "recommended" model here: a preset name can be outside the
+	// operator's plan (for example GLM Coding Plan does not include
+	// glm-4-flash) and would mislead users into a paid model. The settings page
+	// offers the provider's real model list instead.
+	message := "模型不存在或不可用：" + c.model + "；请在「系统设置 → AI 分析」中获取可用模型"
 	return &Error{Kind: KindInvalidModel, Message: message}
 }
 

@@ -7,6 +7,7 @@ import {
   normalizeCredentials,
   normalizeCredentialTestResult,
   normalizeEmbedPolicy,
+  normalizeLLMModelsResult,
   normalizeRefresh,
   normalizeSession,
   normalizeSettings,
@@ -478,5 +479,28 @@ describe('credential normalization', () => {
     )
     expect(normalizeSettings({ headerDecoration: 'paper' }).backgroundMaterial).toBe('cottonPaper')
     expect(normalizeSettings({ backgroundMaterial: 'unknown' }).backgroundMaterial).toBeUndefined()
+  })
+
+  it('normalizes the model list response and drops non-string entries', () => {
+    expect(
+      normalizeLLMModelsResult({
+        ok: true,
+        models: ['glm-4.6', '', 42, 'glm-4.5'],
+        message: 'ok',
+      }),
+    ).toEqual({ ok: true, models: ['glm-4.6', 'glm-4.5'], code: undefined, message: 'ok' })
+
+    expect(normalizeLLMModelsResult({ ok: false, code: 'llm_unauthorized' })).toEqual({
+      ok: false,
+      models: [],
+      code: 'llm_unauthorized',
+      message: '',
+    })
+    expect(normalizeLLMModelsResult(null)).toEqual({
+      ok: false,
+      models: [],
+      code: undefined,
+      message: '',
+    })
   })
 })

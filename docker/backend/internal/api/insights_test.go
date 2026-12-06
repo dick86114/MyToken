@@ -396,7 +396,7 @@ func TestInsightsMapsProviderErrors(t *testing.T) {
 			status:   http.StatusBadRequest,
 			errBody:  `{"error":{"message":"Model Not Exist"}}`,
 			wantCode: "llm_invalid_model",
-			wantText: []string{"模型不存在或不可用：deepseek-chat", "deepseek-chat / deepseek-reasoner"},
+			wantText: []string{"模型不存在或不可用：deepseek-chat", "获取可用模型"},
 		},
 		{
 			name:     "unauthorized",

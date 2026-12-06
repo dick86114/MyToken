@@ -265,6 +265,7 @@ func (s *Server) Router() http.Handler {
 			router.Get("/settings/llm", s.handleGetLLMSettings)
 			router.Put("/settings/llm", s.handlePutLLMSettings)
 			router.Post("/settings/llm/test", s.handleTestLLMSettings)
+			router.Post("/settings/llm/models", s.handleListLLMModels)
 			router.Get("/version", s.handleVersion)
 			router.Get("/embed/policy", s.handleGetEmbedPolicy)
 			router.Put("/embed/policy", s.handlePutEmbedPolicy)

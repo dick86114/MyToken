@@ -118,11 +118,14 @@ sudo chown -R 65532:65532 data
 推荐直接在网页配置，**无需改 compose、无需重启容器**：
 
 1. 打开「系统设置 → AI 分析」；
-2. 启用总开关，选择供应商，按需修改 Base URL 与模型；模型输入框下会列出该
-   预设的常用模型名（如 DeepSeek 的 `deepseek-chat` / `deepseek-reasoner`），
-   点击即可填入；
+2. 启用总开关，选择供应商，按需修改 Base URL；模型输入框旁的
+   **「获取可用模型」** 会调用供应商的模型列表接口，列出当前 Key/套餐真正可用的
+   模型，点击即可填入（也可手动填写）。列表只在页面内使用，不会保存；
 3. 填写 API Key（Ollama 可留空），可先点「测试连接」确认可用；
 4. 保存后立即生效，旧的 10 分钟分析缓存会被清空。
+
+> 页面不再硬编码「可用模型：glm-4-flash」之类的推荐。预设模型名只作为初始值，
+> 是否在套餐内、是否额外计费，请以「获取可用模型」返回的列表和服务商账单为准。
 
 API Key 由管理员会话提交后，使用独立 HKDF 派生密钥以 AES-256-GCM 加密保存在
 SQLite 中；`GET /api/v1/settings/llm` 只返回掩码（如 `sk-****abcd`），留空保存
@@ -157,6 +160,13 @@ MYTOKEN_LLM_MODEL=deepseek-chat
 Linux 主机使用 Ollama 时，还需给服务增加
 `extra_hosts: ["host.docker.internal:host-gateway"]`（Compose 注释中已给出）。
 
+「获取可用模型」按供应商协议调用模型列表接口：OpenAI 兼容供应商走
+`GET {base}/models`（Ollama 失败时回退 `/api/tags`）；Anthropic 走
+`GET {base}/v1/models`；Gemini 走 `GET {base}/v1beta/models` 并只保留支持
+`generateContent` 的模型。请求超时 15 秒，结果在内存缓存 60 秒（保存配置即
+失效），Key 不落盘、不回传、不写日志。空列表会提示「该 Key/套餐没有返回可用
+模型」；上游失败沿用「测试连接」的可读错误分类。
+
 ### 行为与成本
 
 - 只汇总**当前筛选范围**内的凭证：名称、供应商、类型、主指标、当前值、窗口
@@ -177,7 +187,8 @@ Linux 主机使用 Ollama 时，还需给服务增加
 - 模型输出会被解析、裁剪和校验（要点/建议各最多 5 条，枚举与长度受限）；
   解析失败自动要求「只输出 JSON」重试一次，仍失败返回 `502` 可读错误。
   模型名错误、Key 无效、限流、无法连接和上游异常都会映射为具体提示
-  （`llm_invalid_model` 等），并附带可用模型名或脱敏后的上游原因。空响应不会
+  （`llm_invalid_model` 等），并附脱敏后的上游原因；不会再推荐任何具体模型名，
+  请用「获取可用模型」查询当前 Key/套餐的模型列表。空响应不会
   默认提示「检查模型名称」；模型名提示只出现在上游明确返回 404/400
   model not found 时。思考占满输出上限时会明确提示 `max_tokens` 与重试建议。
   面板固定标注「AI 生成，仅供参考」。
@@ -438,9 +449,12 @@ docker compose -f docker-compose.prod.yml up -d
   `cacheHitRate`（无数据时为 `null`）；
 - 只读 AI 趋势分析（`GET /api/v1/insights`）：支持 OpenAI 兼容、Anthropic、
   Gemini 协议与 9 类供应商预设，10 分钟内存缓存、严格 JSON 校验与一次纠错重试；
-  配置在网页「系统设置 → AI 分析」中保存（`GET/PUT /api/v1/settings/llm` 与
-  `POST /api/v1/settings/llm/test`，管理员会话），环境变量仅作兜底；保存后清空
-  缓存并立即生效。只发送聚合数据，不写配置、不切换账号；
+  配置在网页「系统设置 → AI 分析」中保存（`GET/PUT /api/v1/settings/llm`、
+  `POST /api/v1/settings/llm/test` 与 `POST /api/v1/settings/llm/models`，管理员
+  会话），环境变量仅作兜底；保存后清空缓存并立即生效。「获取可用模型」按供应商
+  协议拉取当前 Key/套餐的模型列表（OpenAI 兼容 / Anthropic / Gemini，Ollama
+  回退 `/api/tags`），15 秒超时、60 秒内存缓存，不落库。只发送聚合数据，不写
+  配置、不切换账号；
 - 设置 API：`GET/PUT /api/v1/settings`（管理员会话），持久化 `ui.theme` /
   `ui.appearance` / `ui.density`，与备份导入导出共用同一组键；AI 配置保存在
   `system_settings` 的 `llm.config` 与 `llm.api_key`（加密密钥）中；
