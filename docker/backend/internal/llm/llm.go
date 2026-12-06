@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -25,6 +26,66 @@ var (
 	urlInError      = regexp.MustCompile(`https?://\S+`)
 	keyQueryInError = regexp.MustCompile(`(?i)(key=)[^&\s]+`)
 )
+
+// ErrorKind is the machine-readable classification of a failed model call. The
+// API forwards it verbatim so the web panel can show a reason per case.
+type ErrorKind string
+
+const (
+	KindInvalidModel    ErrorKind = "llm_invalid_model"
+	KindUnauthorized    ErrorKind = "llm_unauthorized"
+	KindRateLimited     ErrorKind = "llm_rate_limited"
+	KindUnreachable     ErrorKind = "llm_unreachable"
+	KindInvalidResponse ErrorKind = "llm_invalid_response"
+	KindUnavailable     ErrorKind = "llm_unavailable"
+)
+
+// Error is a classified model-call failure. Message is already scrubbed of the
+// API key and URL-shaped content, so it is safe to return over HTTP and to log.
+type Error struct {
+	Kind       ErrorKind
+	StatusCode int
+	Message    string
+}
+
+func (e *Error) Error() string {
+	if e.StatusCode > 0 {
+		return fmt.Sprintf("llm: %s (HTTP %d)", e.Message, e.StatusCode)
+	}
+	return "llm: " + e.Message
+}
+
+// KindOf reports the classified kind of a failed call.
+func KindOf(err error) (ErrorKind, bool) {
+	var llmErr *Error
+	if errors.As(err, &llmErr) {
+		return llmErr.Kind, true
+	}
+	return "", false
+}
+
+// UserMessage returns the sanitized, user-facing failure text. It is empty for
+// errors this package did not classify.
+func UserMessage(err error) string {
+	var llmErr *Error
+	if errors.As(err, &llmErr) {
+		return llmErr.Message
+	}
+	return ""
+}
+
+// modelHints documents the model names that are known to work with each preset.
+// It is used only to make an invalid-model error actionable.
+var modelHints = map[Provider]string{
+	ProviderOpenAI:    "gpt-4o-mini",
+	ProviderDeepSeek:  "deepseek-chat / deepseek-reasoner",
+	ProviderGLM:       "glm-4-flash",
+	ProviderMoonshot:  "moonshot-v1-8k",
+	ProviderQwen:      "qwen-plus",
+	ProviderAnthropic: "claude-haiku-5-5",
+	ProviderGemini:    "gemini-2.0-flash",
+	ProviderOllama:    "llama3.1",
+}
 
 // Provider identifies one supported chat-completion protocol/preset.
 type Provider string
@@ -312,14 +373,14 @@ func (c *Client) completeOpenAICompatible(ctx context.Context, system, user stri
 		return "", err
 	}
 	if response.Error != nil && response.Error.Message != "" {
-		return "", c.sanitizedError(0, response.Error.Message)
+		return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
 	}
 	if len(response.Choices) == 0 {
-		return "", errors.New("llm: provider returned no choices")
+		return "", c.emptyContentError()
 	}
 	content := strings.TrimSpace(response.Choices[0].Message.Content)
 	if content == "" {
-		return "", errors.New("llm: provider returned empty content")
+		return "", c.emptyContentError()
 	}
 	return content, nil
 }
@@ -358,7 +419,7 @@ func (c *Client) completeAnthropic(ctx context.Context, system, user string) (st
 		return "", err
 	}
 	if response.Error != nil && response.Error.Message != "" {
-		return "", c.sanitizedError(0, response.Error.Message)
+		return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
 	}
 	var builder strings.Builder
 	for _, part := range response.Content {
@@ -368,7 +429,7 @@ func (c *Client) completeAnthropic(ctx context.Context, system, user string) (st
 	}
 	content := strings.TrimSpace(builder.String())
 	if content == "" {
-		return "", errors.New("llm: provider returned empty content")
+		return "", c.emptyContentError()
 	}
 	return content, nil
 }
@@ -420,7 +481,7 @@ func (c *Client) completeGemini(ctx context.Context, system, user string) (strin
 		return "", err
 	}
 	if response.Error != nil && response.Error.Message != "" {
-		return "", c.sanitizedError(0, response.Error.Message)
+		return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
 	}
 	var builder strings.Builder
 	if len(response.Candidates) > 0 {
@@ -430,7 +491,7 @@ func (c *Client) completeGemini(ctx context.Context, system, user string) (strin
 	}
 	content := strings.TrimSpace(builder.String())
 	if content == "" {
-		return "", errors.New("llm: provider returned empty content")
+		return "", c.emptyContentError()
 	}
 	return content, nil
 }
@@ -444,7 +505,7 @@ func (c *Client) postJSON(ctx context.Context, endpoint string, headers map[stri
 	if err != nil {
 		// Do not wrap the underlying error: net/url includes the full URL, which
 		// carries the Gemini key.
-		return errors.New("llm: could not build request")
+		return &Error{Kind: KindUnreachable, Message: "无法连接 Base URL（地址或网络问题）"}
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
@@ -454,62 +515,200 @@ func (c *Client) postJSON(ctx context.Context, endpoint string, headers map[stri
 
 	response, err := c.http.Do(request)
 	if err != nil {
-		return c.sanitizedError(0, err.Error())
+		return c.transportError(err)
 	}
 	defer response.Body.Close()
 
 	limited := io.LimitReader(response.Body, maxResponseBytes)
 	raw, readErr := io.ReadAll(limited)
 	if readErr != nil {
-		return errors.New("llm: could not read provider response")
+		return &Error{Kind: KindInvalidResponse, Message: "模型服务响应读取失败，请稍后重试"}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return c.sanitizedError(response.StatusCode, extractProviderMessage(raw))
+		return c.upstreamError(response.StatusCode, extractProviderError(raw, true))
+	}
+	// Some OpenAI-compatible gateways return an error object with HTTP 200 and
+	// an empty choices array. Treat that as the upstream error it is instead of
+	// reporting a generic "empty content".
+	if detail := extractProviderError(raw, false); detail.Message != "" {
+		return c.upstreamError(0, detail)
 	}
 	if err := json.Unmarshal(raw, destination); err != nil {
-		return errors.New("llm: provider returned invalid JSON")
+		return &Error{Kind: KindInvalidResponse, Message: "模型服务返回了无法解析的响应：请检查 Base URL 是否指向兼容的模型接口"}
 	}
 	return nil
 }
 
-// extractProviderMessage pulls a human-readable error message without assuming
-// one provider's error envelope.
-func extractProviderMessage(raw []byte) string {
-	var envelope struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-		Message string `json:"message"`
+// providerErrorDetail is the provider-neutral part of an upstream error body.
+type providerErrorDetail struct {
+	Message string
+	Type    string
+	Code    string
+	Param   string
+}
+
+// extractProviderError pulls a human-readable error without assuming one
+// provider's envelope. includeTopLevel also accepts a top-level message for
+// non-2xx bodies; for 2xx bodies only the explicit error object counts, so a
+// successful response that happens to contain "message" is not misread.
+func extractProviderError(raw []byte, includeTopLevel bool) providerErrorDetail {
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return providerErrorDetail{}
 	}
-	if err := json.Unmarshal(raw, &envelope); err == nil {
-		if envelope.Error.Message != "" {
-			return envelope.Error.Message
+	var detail providerErrorDetail
+	if errorRaw, ok := root["error"]; ok && len(errorRaw) > 0 && string(errorRaw) != "null" {
+		var object struct {
+			Message string          `json:"message"`
+			Type    string          `json:"type"`
+			Code    json.RawMessage `json:"code"`
+			Param   string          `json:"param"`
 		}
-		if envelope.Message != "" {
-			return envelope.Message
+		if err := json.Unmarshal(errorRaw, &object); err == nil {
+			detail.Message = object.Message
+			detail.Type = object.Type
+			detail.Code = rawScalar(object.Code)
+			detail.Param = object.Param
+		} else {
+			var text string
+			if err := json.Unmarshal(errorRaw, &text); err == nil {
+				detail.Message = text
+			}
 		}
+	}
+	if detail.Message == "" && includeTopLevel {
+		var message string
+		if err := json.Unmarshal(root["message"], &message); err == nil {
+			detail.Message = message
+		}
+	}
+	if detail.Code == "" {
+		detail.Code = rawScalar(root["code"])
+	}
+	if detail.Type == "" {
+		detail.Type = rawScalar(root["type"])
+	}
+	return detail
+}
+
+// rawScalar decodes a JSON string or number into a string. Provider error
+// envelopes use both for the code field.
+func rawScalar(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return text
+	}
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err == nil {
+		return number.String()
 	}
 	return ""
 }
 
-// sanitizedError strips the API key and URL-shaped content from provider text
-// and bounds its length before it can reach a log line or the HTTP response.
-func (c *Client) sanitizedError(status int, message string) error {
+// transportError classifies a failure from http.Client.Do. The underlying error
+// is deliberately not included: it can contain the request URL, which carries
+// the Gemini API key as a query parameter.
+func (c *Client) transportError(err error) *Error {
+	message := "无法连接 Base URL（地址或网络问题）"
+	var netErr net.Error
+	if errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !(errors.As(err, &netErr) && netErr.Timeout()) {
+		message = "请求已取消，请稍后重试"
+	}
+	return &Error{Kind: KindUnreachable, Message: message}
+}
+
+// upstreamError maps a provider response to a readable, classified error.
+func (c *Client) upstreamError(status int, detail providerErrorDetail) *Error {
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		return &Error{Kind: KindUnauthorized, StatusCode: status, Message: "API Key 无效或无权限"}
+	case status == http.StatusTooManyRequests:
+		return &Error{Kind: KindRateLimited, StatusCode: status, Message: "触发限流，请稍后重试"}
+	case isInvalidModel(detail, status):
+		err := c.invalidModelError()
+		err.StatusCode = status
+		return err
+	case status > 0:
+		message := c.sanitize(detail.Message)
+		if message == "" {
+			message = fmt.Sprintf("上游返回 HTTP %d（无错误详情）", status)
+		} else {
+			message = fmt.Sprintf("上游返回 HTTP %d：%s", status, message)
+		}
+		return &Error{Kind: KindUnavailable, StatusCode: status, Message: message}
+	default:
+		message := c.sanitize(detail.Message)
+		if isInvalidModel(detail, 0) {
+			return c.invalidModelError()
+		}
+		if message == "" {
+			message = "模型服务返回了错误，请稍后重试"
+		}
+		return &Error{Kind: KindUnavailable, Message: message}
+	}
+}
+
+// isInvalidModel recognizes the model-name failures reported by the supported
+// providers: DeepSeek "Model Not Exist", OpenAI "The model ... does not exist",
+// Gemini "models/... is not found" and Anthropic "not_found_error". Markers are
+// deliberately model-specific: a generic "not found" for a wrong endpoint path
+// must stay llm_unavailable.
+func isInvalidModel(detail providerErrorDetail, status int) bool {
+	if strings.EqualFold(strings.TrimSpace(detail.Param), "model") {
+		return true
+	}
+	haystack := strings.ToLower(strings.Join([]string{detail.Message, detail.Type, detail.Code, detail.Param}, " "))
+	if !strings.Contains(haystack, "model") && !strings.Contains(haystack, "模型") {
+		return false
+	}
+	markers := []string{
+		"model_not_exist", "model not exist", "model_not_found", "model not found",
+		"invalid_model", "invalid model", "unknown model", "unsupported model",
+		"no such model", "model is not supported", "model_not_available",
+		"model not available", "model does not exist", "model is not found",
+		"is not found", "does not exist", "not_found_error",
+		"模型不存在", "模型不可用",
+	}
+	for _, marker := range markers {
+		if strings.Contains(haystack, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Client) invalidModelError() *Error {
+	message := "模型不存在或不可用：" + c.model
+	if hint := modelHints[c.provider]; hint != "" {
+		message += "（可用模型：" + hint + "）"
+	}
+	return &Error{Kind: KindInvalidModel, Message: message}
+}
+
+// emptyContentError is returned when a provider answers 2xx but no usable text
+// is present. In practice this is most often a wrong model name through a
+// gateway that hides the upstream 400, so the message says so explicitly.
+func (c *Client) emptyContentError() *Error {
+	message := fmt.Sprintf("模型未返回有效内容：请检查模型名称「%s」是否正确，或稍后重试", c.model)
+	if hint := modelHints[c.provider]; hint != "" {
+		message += "（可用模型：" + hint + "）"
+	}
+	return &Error{Kind: KindInvalidResponse, Message: message}
+}
+
+// sanitize strips the API key and URL-shaped content from provider text and
+// bounds its length before it can reach a log line or the HTTP response.
+func (c *Client) sanitize(message string) string {
 	message = strings.ReplaceAll(message, c.apiKey, "[redacted]")
 	message = urlInError.ReplaceAllString(message, "[url]")
 	message = keyQueryInError.ReplaceAllString(message, "${1}[redacted]")
 	message = strings.Join(strings.Fields(message), " ")
-	if len(message) > 240 {
-		message = message[:240] + "…"
+	runes := []rune(message)
+	if len(runes) > 240 {
+		message = string(runes[:240]) + "…"
 	}
-	switch {
-	case status > 0 && message != "":
-		return fmt.Errorf("llm: provider returned HTTP %d: %s", status, message)
-	case status > 0:
-		return fmt.Errorf("llm: provider returned HTTP %d", status)
-	case message != "":
-		return fmt.Errorf("llm: %s", message)
-	default:
-		return errors.New("llm: request failed")
-	}
+	return message
 }

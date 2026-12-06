@@ -1872,6 +1872,30 @@ function mockMaskSecret(secret: string): string {
   return `${prefix}****${payload.slice(-4)}`
 }
 
+/**
+ * Demo-mode model validation. Only DeepSeek has a fixed, well-known model list,
+ * so a name like "deepseek-flash" reproduces the production invalid-model error
+ * for the settings test and the insights panel.
+ */
+function mockModelError(
+  provider: string,
+  model: string,
+): { code: string; message: string } | null {
+  const trimmed = model.trim()
+  if (
+    provider === 'deepseek' &&
+    trimmed &&
+    trimmed !== 'deepseek-chat' &&
+    trimmed !== 'deepseek-reasoner'
+  ) {
+    return {
+      code: 'llm_invalid_model',
+      message: `模型不存在或不可用：${trimmed}（可用模型：deepseek-chat / deepseek-reasoner）`,
+    }
+  }
+  return null
+}
+
 export function mockGetLLMSettings(): LLMSettings {
   return { ...mockLLMSettingsState }
 }
@@ -1900,6 +1924,10 @@ export function mockTestLLMSettings(input: LLMSettingsInput): LLMTestResult {
   if (input.provider !== 'ollama' && !input.apiKey?.trim() && !mockLLMSettingsState.apiKeyMasked) {
     return { ok: false, message: '请填写 API Key' }
   }
+  const modelProblem = mockModelError(input.provider, input.model)
+  if (modelProblem) {
+    return { ok: false, ...modelProblem }
+  }
   return { ok: true, message: '连接成功，模型已响应' }
 }
 
@@ -1919,7 +1947,15 @@ export function mockInsights(query: InsightsQuery): InsightsResponse {
       caveats: [],
       cached: false,
     }
-  }  const minutes = query.windowMinutes ?? (query.range === '7d' ? 10080 : 1440)
+  }
+  const modelProblem = mockModelError(
+    mockLLMSettingsState.provider,
+    mockLLMSettingsState.model,
+  )
+  if (modelProblem) {
+    throw new ApiError(502, modelProblem.message, { code: modelProblem.code })
+  }
+  const minutes = query.windowMinutes ?? (query.range === '7d' ? 10080 : 1440)
   const to = Math.floor(now() / 1000)
   const from = to - minutes * 60
   const range = query.range ?? (minutes === 10080 ? '7d' : '24h')

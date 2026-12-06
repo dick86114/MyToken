@@ -85,6 +85,22 @@ func (s *Snapshot) Normalize() {
 	}
 }
 
+// EffectiveHealth is the single source of truth for the dashboard health of a
+// credential. Disabled credentials are always "disabled"; enabled credentials
+// keep a valid snapshot status and fall back to "stale" when no snapshot exists
+// or its status is not part of the normalized set. Insights aggregates health
+// from this function so its counters can never disagree with /summary and the
+// per-account health field.
+func EffectiveHealth(enabled bool, snapshot *Snapshot) HealthStatus {
+	if !enabled {
+		return HealthDisabled
+	}
+	if snapshot == nil || !snapshot.HealthStatus.Valid() {
+		return HealthStale
+	}
+	return snapshot.HealthStatus
+}
+
 // Credential is the persisted account record. EncryptedSecret contains the
 // AES-256-GCM envelope (nonce + ciphertext) and is never returned by the API.
 type Credential struct {

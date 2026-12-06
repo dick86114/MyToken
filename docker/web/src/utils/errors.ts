@@ -32,7 +32,10 @@ export function describeApiError(error: unknown): string {
     if (code === 'embed_disabled') return '公开嵌入未启用'
     if (code === 'invalid_embed_policy') return error.message || '嵌入安全策略参数无效'
     if (code === 'invalid_reorder') return '凭证排序列表不完整或已过期，请刷新后重试'
-    if (code === 'llm_unavailable' || code === 'llm_invalid_response') {
+    // AI analysis failures carry a specific, already-sanitized reason from the
+    // backend (invalid model, bad key, rate limit, unreachable, bad response,
+    // or generic upstream failure). Never replace it with the 5xx fallback.
+    if (code.startsWith('llm_')) {
       return error.message || 'AI 分析服务暂时不可用，请稍后重试'
     }
     if (code === 'not_found' && /token/i.test(error.message)) return 'Token 不存在或已删除'

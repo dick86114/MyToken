@@ -95,9 +95,12 @@ type View struct {
 	Source       string `json:"source"` // db | env | none
 }
 
-// TestResult reports the outcome of a minimal model call.
+// TestResult reports the outcome of a minimal model call. Code is a
+// machine-readable failure class (llm_invalid_model, llm_unauthorized, ...)
+// and is empty on success.
 type TestResult struct {
 	OK      bool   `json:"ok"`
+	Code    string `json:"code,omitempty"`
 	Message string `json:"message"`
 }
 
@@ -328,7 +331,15 @@ func (s *Service) Test(ctx context.Context, input Input) (TestResult, error) {
 		"You are a connectivity test. Reply with the single word OK.",
 		"OK",
 	); err != nil {
-		return TestResult{OK: false, Message: mtcrypto.Scrub(err.Error())}, nil
+		kind, classified := llm.KindOf(err)
+		if !classified {
+			return TestResult{OK: false, Message: mtcrypto.Scrub(err.Error())}, nil
+		}
+		message := llm.UserMessage(err)
+		if message == "" {
+			message = mtcrypto.Scrub(err.Error())
+		}
+		return TestResult{OK: false, Code: string(kind), Message: message}, nil
 	}
 	return TestResult{OK: true, Message: "连接成功，模型已响应"}, nil
 }

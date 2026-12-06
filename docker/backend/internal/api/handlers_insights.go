@@ -24,6 +24,27 @@ const (
 	insightCriticalPct = 95.0
 )
 
+// insightLLMError is the 502 contract. The nested error object is kept for
+// existing clients; code and message are also mirrored at the top level so
+// callers can branch on the failure without depending on the envelope.
+type insightLLMError struct {
+	Error   apiError `json:"error"`
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+}
+
+func writeInsightLLMError(w http.ResponseWriter, kind llm.ErrorKind, message string) {
+	if kind == "" {
+		kind = llm.KindUnavailable
+	}
+	code := string(kind)
+	writeJSON(w, http.StatusBadGateway, insightLLMError{
+		Error:   apiError{Code: code, Message: message},
+		Code:    code,
+		Message: message,
+	})
+}
+
 // handleInsights serves GET /api/v1/insights. It aggregates local trend data,
 // sends only that aggregate to the configured model and returns a validated,
 // read-only analysis. Nothing here writes configuration or switches accounts.
@@ -117,11 +138,16 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, insights.ErrInvalidOutput) {
 			slog.Warn("insights model response invalid", "error", mtcrypto.Scrub(err.Error()))
-			writeAPIError(w, http.StatusBadGateway, "llm_invalid_response", "模型返回内容无法解析，请稍后重试或更换模型")
+			writeInsightLLMError(w, llm.KindInvalidResponse, "模型返回内容无法解析，请稍后重试或更换模型")
 			return
 		}
 		slog.Warn("insights model request failed", "error", mtcrypto.Scrub(err.Error()))
-		writeAPIError(w, http.StatusBadGateway, "llm_unavailable", "AI 分析服务暂时不可用，请稍后重试")
+		kind, _ := llm.KindOf(err)
+		message := llm.UserMessage(err)
+		if message == "" {
+			message = "AI 分析服务暂时不可用，请稍后重试"
+		}
+		writeInsightLLMError(w, kind, message)
 		return
 	}
 
@@ -222,14 +248,6 @@ func (s *Server) buildInsightsPayload(
 		} else {
 			kpis.DisabledAccounts++
 		}
-		if snapshot, ok := snapshots[credential.ID]; ok {
-			switch snapshot.HealthStatus {
-			case model.HealthWarning:
-				kpis.WarningAccounts++
-			case model.HealthCritical:
-				kpis.CriticalAccounts++
-			}
-		}
 	}
 	for _, alert := range activeAlerts {
 		if principal.AllowsCredential(alert.CredentialID) {
@@ -280,7 +298,7 @@ func (s *Server) buildInsightsPayload(
 	}
 
 	accounts := make([]insightAccount, 0, len(visible))
-	skipped := 0
+	skippedAccounts := make([]insightSkippedAccount, 0)
 	for _, credential := range visible {
 		if accountID != "" && scope != "all" && credential.ID != accountID {
 			continue
@@ -297,14 +315,26 @@ func (s *Server) buildInsightsPayload(
 		}
 		metric := insightPrimaryMetric(ctx, s, credential.ID, snapshotPtr, from)
 		if metric == nil || (metric.Semantic != model.SemanticUsedQuota && metric.Semantic != model.SemanticBalance) {
-			skipped++
+			kpis.SkippedAccounts++
+			skippedAccounts = append(skippedAccounts, insightSkippedAccount{
+				Name:     credential.Name,
+				Provider: credential.ProviderID,
+				Enabled:  credential.Enabled,
+				Reason:   "当前窗口没有可分析的主指标（配额或余额）",
+			})
 			continue
 		}
 
 		series, seriesErr := s.queryTrendSeries(ctx, credential.ID, metric.ID, window, from, to)
 		if seriesErr != nil {
 			slog.Warn("insights series failed", "credential", credential.ID, "error", mtcrypto.Scrub(seriesErr.Error()))
-			skipped++
+			kpis.SkippedAccounts++
+			skippedAccounts = append(skippedAccounts, insightSkippedAccount{
+				Name:     credential.Name,
+				Provider: credential.ProviderID,
+				Enabled:  credential.Enabled,
+				Reason:   "趋势序列读取失败",
+			})
 			continue
 		}
 		points := series.Points
@@ -315,21 +345,28 @@ func (s *Server) buildInsightsPayload(
 		account := insightAccount{
 			Name:         credential.Name,
 			Provider:     credential.ProviderID,
-			Health:       string(model.HealthStale),
+			Health:       string(model.EffectiveHealth(credential.Enabled, snapshotPtr)),
 			Enabled:      credential.Enabled,
 			MetricLabel:  metric.Label,
 			Semantic:     string(metric.Semantic),
 			SamplePoints: len(points),
 		}
-		if snapshotPtr != nil && credential.Enabled && snapshotPtr.HealthStatus.Valid() {
-			account.Health = string(snapshotPtr.HealthStatus)
-		}
-		if !credential.Enabled {
-			account.Health = string(model.HealthDisabled)
-		}
 		if snapshotPtr != nil {
 			account.Kind = string(snapshotPtr.Kind)
 		}
+		// Health counters are derived from exactly the status shown on this
+		// account, and only for accounts included in the analysis. Accounts
+		// without an analyzable metric are reported separately in Skipped and
+		// never inflate warning/critical.
+		switch model.HealthStatus(account.Health) {
+		case model.HealthWarning:
+			kpis.WarningAccounts++
+		case model.HealthCritical:
+			kpis.CriticalAccounts++
+		case model.HealthStale:
+			kpis.StaleAccounts++
+		}
+		kpis.AnalyzedAccounts++
 
 		switch metric.Semantic {
 		case model.SemanticUsedQuota:
@@ -373,8 +410,8 @@ func (s *Server) buildInsightsPayload(
 		accounts = append(accounts, account)
 	}
 
-	if skipped > 0 {
-		notes = append(notes, fmt.Sprintf("%d 个凭证在当前窗口没有可分析的主指标（配额或余额），已跳过。", skipped))
+	if len(skippedAccounts) > 0 {
+		notes = append(notes, fmt.Sprintf("%d 个凭证在当前窗口没有可分析的主指标或趋势数据，已单独列在 skipped 中，未计入健康计数。", len(skippedAccounts)))
 	}
 	if len(accounts) == 0 {
 		notes = append(notes, "没有可分析的主指标数据。")
@@ -395,6 +432,7 @@ func (s *Server) buildInsightsPayload(
 		DataWindow:  dataWindow,
 		KPIs:        kpis,
 		Accounts:    accounts,
+		Skipped:     skippedAccounts,
 		Notes:       notes,
 	}
 	return payload, dataWindow, nil

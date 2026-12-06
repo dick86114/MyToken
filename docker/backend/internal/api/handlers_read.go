@@ -243,13 +243,7 @@ func (s *Server) buildAccount(credential model.Credential, snapshot *model.Snaps
 		return account
 	}
 	snapshot.Normalize()
-	health := snapshot.HealthStatus
-	if !credential.Enabled {
-		health = model.HealthDisabled
-	} else if !health.Valid() {
-		health = model.HealthStale
-	}
-	account.HealthStatus = health
+	account.HealthStatus = model.EffectiveHealth(credential.Enabled, snapshot)
 	account.Kind = snapshot.Kind
 	account.PlanName = snapshot.PlanName
 	account.StatusText = snapshot.StatusText

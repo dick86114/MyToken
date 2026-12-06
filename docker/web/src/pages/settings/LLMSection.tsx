@@ -9,6 +9,8 @@ interface Preset {
   label: string
   baseUrl: string
   model: string
+  /** Known-good model names shown under the model field. */
+  models: string[]
   needsKey: boolean
 }
 
@@ -17,54 +19,63 @@ export const LLM_PRESETS: Record<LLMProvider, Preset> = {
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
+    models: ['gpt-4o-mini'],
     needsKey: true,
   },
   deepseek: {
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
     model: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
     needsKey: true,
   },
   glm: {
     label: '智谱 GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     model: 'glm-4-flash',
+    models: ['glm-4-flash'],
     needsKey: true,
   },
   moonshot: {
     label: 'Moonshot',
     baseUrl: 'https://api.moonshot.cn/v1',
     model: 'moonshot-v1-8k',
+    models: ['moonshot-v1-8k'],
     needsKey: true,
   },
   qwen: {
     label: '通义千问',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     model: 'qwen-plus',
+    models: ['qwen-plus'],
     needsKey: true,
   },
   anthropic: {
     label: 'Anthropic',
     baseUrl: 'https://api.anthropic.com',
     model: 'claude-haiku-5-5',
+    models: ['claude-haiku-5-5'],
     needsKey: true,
   },
   gemini: {
     label: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com',
     model: 'gemini-2.0-flash',
+    models: ['gemini-2.0-flash'],
     needsKey: true,
   },
   ollama: {
     label: 'Ollama（本地）',
     baseUrl: 'http://host.docker.internal:11434/v1',
     model: 'llama3.1',
+    models: ['llama3.1'],
     needsKey: false,
   },
   custom: {
     label: '自定义（OpenAI 兼容）',
     baseUrl: '',
     model: '',
+    models: [],
     needsKey: true,
   },
 }
@@ -318,6 +329,38 @@ export function LLMSection() {
             placeholder={preset.model || '例如 gpt-4o-mini'}
             className={inputClass}
           />
+          <span
+            className="block text-xs leading-relaxed"
+            style={{ color: palette.sub }}
+            data-testid="model-presets"
+          >
+            {preset.models.length > 0 ? (
+              <>
+                预设模型（点击填入）：
+                {preset.models.map((name, index) => (
+                  <span key={name}>
+                    {index > 0 ? ' / ' : ''}
+                    <button
+                      type="button"
+                      aria-label={`使用模型 ${name}`}
+                      onClick={() => {
+                        setModel(name)
+                        setTestResult(null)
+                        resetStatus()
+                      }}
+                      className="underline decoration-dotted underline-offset-2"
+                      style={{ color: palette.accent }}
+                    >
+                      {name}
+                    </button>
+                  </span>
+                ))}
+                。请与服务商文档中的模型名称完全一致。
+              </>
+            ) : (
+              '填写服务端支持的模型名称，必须与服务商文档完全一致。'
+            )}
+          </span>
         </label>
       </div>
 

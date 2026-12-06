@@ -356,6 +356,89 @@ func TestLLMSettingsTestUsesStoredKeyWhenBlank(t *testing.T) {
 	}
 }
 
+// TestLLMSettingsTestMapsProviderErrors ensures the test-connection endpoint
+// returns the same readable, classified messages as the insights endpoint.
+func TestLLMSettingsTestMapsProviderErrors(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		errBody  string
+		model    string
+		wantCode string
+		wantText []string
+	}{
+		{
+			name:     "invalid model",
+			status:   http.StatusBadRequest,
+			errBody:  `{"error":{"message":"Model Not Exist"}}`,
+			model:    "deepseek-flash",
+			wantCode: "llm_invalid_model",
+			wantText: []string{"模型不存在或不可用：deepseek-flash", "deepseek-chat / deepseek-reasoner"},
+		},
+		{
+			name:     "unauthorized",
+			status:   http.StatusUnauthorized,
+			errBody:  `{"error":{"message":"bad key ` + llmSettingsTestKey + `"}}`,
+			model:    "deepseek-chat",
+			wantCode: "llm_unauthorized",
+			wantText: []string{"API Key 无效或无权限"},
+		},
+		{
+			name:     "rate limited",
+			status:   http.StatusTooManyRequests,
+			errBody:  `{"error":{"message":"too many requests"}}`,
+			model:    "deepseek-chat",
+			wantCode: "llm_rate_limited",
+			wantText: []string{"触发限流，请稍后重试"},
+		},
+		{
+			name:     "invalid response",
+			status:   http.StatusOK,
+			errBody:  `{"choices":[]}`,
+			model:    "deepseek-flash",
+			wantCode: "llm_invalid_response",
+			wantText: []string{"模型未返回有效内容", "deepseek-flash"},
+		},
+		{
+			name:     "other upstream error",
+			status:   http.StatusInternalServerError,
+			errBody:  `{"error":{"message":"upstream boom"}}`,
+			model:    "deepseek-chat",
+			wantCode: "llm_unavailable",
+			wantText: []string{"上游返回 HTTP 500", "upstream boom"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeLLMServer{status: tc.status, errBody: tc.errBody}
+			server := fake.start(t)
+			env := newLLMSettingsEnv(t, llm.Config{})
+			cookie := env.setupAdmin()
+
+			body := `{"provider":"deepseek","baseUrl":"` + server.URL + `","model":"` + tc.model + `","apiKey":"` + llmSettingsTestKey + `"}`
+			recorder := env.do(http.MethodPost, "/api/v1/settings/llm/test", []byte(body), cookie)
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d body = %s", recorder.Code, recorder.Body.String())
+			}
+			result := decodeResponse[llmconfig.TestResult](t, recorder)
+			if result.OK {
+				t.Fatalf("result = %+v", result)
+			}
+			if result.Code != tc.wantCode {
+				t.Fatalf("code = %q, want %q (message %q)", result.Code, tc.wantCode, result.Message)
+			}
+			for _, want := range tc.wantText {
+				if !strings.Contains(result.Message, want) {
+					t.Fatalf("message %q missing %q", result.Message, want)
+				}
+			}
+			if strings.Contains(recorder.Body.String(), llmSettingsTestKey) {
+				t.Fatalf("response leaked the key: %s", recorder.Body.String())
+			}
+		})
+	}
+}
+
 // TestLLMSettingsStoredKeyIsEncrypted ensures the raw settings value is not the
 // API key and that it decrypts back for calls.
 func TestLLMSettingsStoredKeyIsEncrypted(t *testing.T) {
