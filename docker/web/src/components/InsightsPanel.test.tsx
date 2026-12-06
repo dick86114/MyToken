@@ -134,7 +134,7 @@ describe('InsightsPanel', () => {
 
   it('shows the specific reason and a retry for an invalid model', async () => {
     const message =
-      '模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）'
+      '模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型'
     vi.spyOn(api, 'getInsights').mockRejectedValue(
       new ApiError(502, message, { code: 'llm_invalid_model' }),
     )
@@ -144,7 +144,8 @@ describe('InsightsPanel', () => {
     const text = container.textContent ?? ''
     expect(text).toContain('模型配置有误')
     expect(text).toContain('模型不存在或不可用：deepseek-flash')
-    expect(text).toContain('deepseek-chat / deepseek-reasoner')
+    expect(text).toContain('获取可用模型')
+    expect(text).not.toContain('可用模型：deepseek-chat')
     expect(text).not.toContain('AI 分析服务暂时不可用，请稍后重试')
     expect(findButton('重试')).toBeTruthy()
   })

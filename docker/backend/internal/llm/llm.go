@@ -74,19 +74,6 @@ func UserMessage(err error) string {
 	return ""
 }
 
-// modelHints documents the model names that are known to work with each preset.
-// It is used only to make an invalid-model error actionable.
-var modelHints = map[Provider]string{
-	ProviderOpenAI:    "gpt-4o-mini",
-	ProviderDeepSeek:  "deepseek-chat / deepseek-reasoner",
-	ProviderGLM:       "glm-4-flash",
-	ProviderMoonshot:  "moonshot-v1-8k",
-	ProviderQwen:      "qwen-plus",
-	ProviderAnthropic: "claude-haiku-5-5",
-	ProviderGemini:    "gemini-2.0-flash",
-	ProviderOllama:    "llama3.1",
-}
-
 // Provider identifies one supported chat-completion protocol/preset.
 type Provider string
 
@@ -105,12 +92,19 @@ const (
 // Defaults applied when the corresponding environment variable is empty.
 const (
 	DefaultTimeoutSeconds = 30
-	DefaultMaxTokens      = 1500
-	MinTimeoutSeconds     = 1
-	MaxTimeoutSeconds     = 300
-	MinMaxTokens          = 64
-	MaxMaxTokens          = 32000
-	maxResponseBytes      = 1 << 20
+	// DefaultMaxTokens leaves room for the analysis JSON plus the reasoning
+	// tokens of thinking models (glm-5.3, deepseek-reasoner, ...). It applies to
+	// both the web-configured path and the environment fallback.
+	DefaultMaxTokens = 4096
+	// TestMaxTokens is the output budget of the "test connection" call. It must
+	// stay well above a single-word reply so a thinking model can answer after
+	// spending tokens on its reasoning.
+	TestMaxTokens     = 1024
+	MinTimeoutSeconds = 1
+	MaxTimeoutSeconds = 300
+	MinMaxTokens      = 64
+	MaxMaxTokens      = 32000
+	maxResponseBytes  = 1 << 20
 )
 
 // Preset is the built-in base URL and suggested model for a provider.
@@ -129,8 +123,10 @@ var presets = map[Provider]Preset{
 		DefaultModel: "deepseek-chat",
 	},
 	ProviderGLM: {
-		BaseURL:      "https://open.bigmodel.cn/api/paas/v4",
-		DefaultModel: "glm-4-flash",
+		BaseURL: "https://open.bigmodel.cn/api/paas/v4",
+		// No default model: plans differ (for example, a GLM Coding Plan may not
+		// include general-purpose models and would bill them separately), so the
+		// operator must fetch the list for the current key or enter a plan model.
 	},
 	ProviderMoonshot: {
 		BaseURL:      "https://api.moonshot.cn/v1",
@@ -228,7 +224,7 @@ func Normalize(c Config) (Config, error) {
 		model = preset.DefaultModel
 	}
 	if model == "" {
-		return Config{}, errors.New("model is required when provider=custom")
+		return Config{}, errors.New("请填写或获取模型（点击「获取可用模型」用当前 Key 查询）")
 	}
 
 	timeout := c.Timeout
@@ -349,40 +345,79 @@ type openAIResponse struct {
 	Choices []struct {
 		Message struct {
 			Content string `json:"content"`
+			// reasoning_content carries the visible thinking trace of models such
+			// as glm-5.3 or deepseek-reasoner. It is not the final answer, but a
+			// non-empty value alongside empty content means the output limit was
+			// consumed by thinking.
+			ReasoningContent string `json:"reasoning_content"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
+	// Usage is decoded for diagnostics; it is never echoed in a user-facing
+	// error beyond the max_tokens number already shown.
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
 
 func (c *Client) completeOpenAICompatible(ctx context.Context, system, user string) (string, error) {
-	payload := openAIRequest{
-		Model: c.model,
-		Messages: []openAIMessage{
-			{Role: "system", Content: system},
-			{Role: "user", Content: user},
-		},
-		Temperature: 0.2,
-		MaxTokens:   c.maxTokens,
-	}
-	var response openAIResponse
-	if err := c.postJSON(ctx, strings.TrimRight(c.baseURL, "/")+"/chat/completions", map[string]string{
-		"Authorization": "Bearer " + c.apiKey,
-	}, payload, &response); err != nil {
-		return "", err
-	}
-	if response.Error != nil && response.Error.Message != "" {
-		return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
-	}
-	if len(response.Choices) == 0 {
+	maxTokens := c.maxTokens
+	retried := false
+	for {
+		payload := openAIRequest{
+			Model: c.model,
+			Messages: []openAIMessage{
+				{Role: "system", Content: system},
+				{Role: "user", Content: user},
+			},
+			Temperature: 0.2,
+			MaxTokens:   maxTokens,
+		}
+		// No thinking parameter is ever sent: glm-5.3 rejects
+		// thinking.type=disabled with HTTP 400 and enabling thinking for other
+		// GLM models (glm-4.5/4.6) changes their behavior, which is not wanted
+		// here. The retry below handles an exhausted thinking budget instead.
+		var response openAIResponse
+		if err := c.postJSON(ctx, strings.TrimRight(c.baseURL, "/")+"/chat/completions", map[string]string{
+			"Authorization": "Bearer " + c.apiKey,
+		}, payload, &response); err != nil {
+			return "", err
+		}
+		if response.Error != nil && response.Error.Message != "" {
+			return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
+		}
+		if len(response.Choices) == 0 {
+			return "", c.emptyContentError()
+		}
+		choice := response.Choices[0]
+		content := strings.TrimSpace(choice.Message.Content)
+		if content != "" {
+			return content, nil
+		}
+
+		// Empty content with a truncated reply or a non-empty reasoning trace:
+		// the model spent its whole budget thinking and never produced the final
+		// answer. Retry once with a larger budget instead of blaming the model
+		// name.
+		if choice.FinishReason == "length" || strings.TrimSpace(choice.Message.ReasoningContent) != "" {
+			retryTokens := maxTokens * 2
+			if retryTokens > MaxMaxTokens {
+				retryTokens = MaxMaxTokens
+			}
+			if !retried && retryTokens > maxTokens {
+				retried = true
+				maxTokens = retryTokens
+				continue
+			}
+			return "", c.thinkingExhaustedError(maxTokens)
+		}
 		return "", c.emptyContentError()
 	}
-	content := strings.TrimSpace(response.Choices[0].Message.Content)
-	if content == "" {
-		return "", c.emptyContentError()
-	}
-	return content, nil
 }
 
 type anthropicRequest struct {
@@ -681,22 +716,34 @@ func isInvalidModel(detail providerErrorDetail, status int) bool {
 }
 
 func (c *Client) invalidModelError() *Error {
-	message := "模型不存在或不可用：" + c.model
-	if hint := modelHints[c.provider]; hint != "" {
-		message += "（可用模型：" + hint + "）"
-	}
+	// Do not name a "recommended" model here: a default name can be outside the
+	// operator's plan (for example a GLM Coding Plan may exclude general-purpose
+	// models) and would mislead users into a paid model. The settings page
+	// offers the provider's real model list instead.
+	message := "模型不存在或不可用：" + c.model + "；请在「系统设置 → AI 分析」中获取可用模型"
 	return &Error{Kind: KindInvalidModel, Message: message}
 }
 
 // emptyContentError is returned when a provider answers 2xx but no usable text
-// is present. In practice this is most often a wrong model name through a
-// gateway that hides the upstream 400, so the message says so explicitly.
+// is present and the response carries no sign of an exhausted thinking budget.
+// It deliberately does not suggest checking the model name: a wrong model is
+// reported by invalidModelError from an explicit provider error, while an empty
+// 2xx body has many other causes (gateway, prompt, provider outage).
 func (c *Client) emptyContentError() *Error {
-	message := fmt.Sprintf("模型未返回有效内容：请检查模型名称「%s」是否正确，或稍后重试", c.model)
-	if hint := modelHints[c.provider]; hint != "" {
-		message += "（可用模型：" + hint + "）"
+	return &Error{Kind: KindInvalidResponse, Message: "模型未返回有效内容，请稍后重试"}
+}
+
+// thinkingExhaustedError is returned when the model spent its whole output
+// budget on reasoning (finish_reason=length or a non-empty reasoning_content)
+// and never produced the final answer. maxTokens is the last attempted limit.
+func (c *Client) thinkingExhaustedError(maxTokens int) *Error {
+	return &Error{
+		Kind: KindInvalidResponse,
+		Message: fmt.Sprintf(
+			"模型思考占用了输出上限（max_tokens=%d），未生成最终答案；请重试或换用非思考模型",
+			maxTokens,
+		),
 	}
-	return &Error{Kind: KindInvalidResponse, Message: message}
 }
 
 // sanitize strips the API key and URL-shaped content from provider text and

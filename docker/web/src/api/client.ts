@@ -23,6 +23,8 @@ import type {
   InsightsQuery,
   InsightsResponse,
   LLMSettings,
+  LLMModelsInput,
+  LLMModelsResult,
   LLMSettingsInput,
   LLMTestResult,
   RefreshResponse,
@@ -48,6 +50,7 @@ import {
   normalizeEmbedPolicy,
   normalizeInsights,
   normalizeLLMSettings,
+  normalizeLLMModelsResult,
   normalizeLLMTestResult,
   normalizeRefresh,
   normalizeSession,
@@ -75,6 +78,7 @@ import {
   mockUpdateEmbedPolicy,
   mockExportDiagnostics,
   mockGetLLMSettings,
+  mockListLLMModels,
   mockInsights,
   mockLogin,
   mockRefresh,
@@ -660,6 +664,19 @@ export const api = {
       body: input,
     })
     return normalizeLLMTestResult(raw)
+  },
+
+  /**
+   * Lists the models visible to the submitted provider/key without saving.
+   * An unsaved key travels only in this request body.
+   */
+  async listLLMModels(input: LLMModelsInput): Promise<LLMModelsResult> {
+    if (MOCK_MODE) return mockListLLMModels(input)
+    const raw = await requestJson<unknown>('/api/v1/settings/llm/models', {
+      method: 'POST',
+      body: input,
+    })
+    return normalizeLLMModelsResult(raw)
   },
 
   async listAlertChannels(): Promise<AlertChannel[]> {

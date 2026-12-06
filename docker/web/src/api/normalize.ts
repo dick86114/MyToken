@@ -20,6 +20,7 @@ import type {
   InsightsResponse,
   InsightTone,
   LLMSettings,
+  LLMModelsResult,
   LLMTestResult,
   MetricTone,
   RefreshResponse,
@@ -1090,6 +1091,22 @@ export function normalizeLLMTestResult(raw: unknown): LLMTestResult {
   const payload = unwrapData(root)
   return {
     ok: pickBoolean(payload, ['ok']) ?? false,
+    code: pickString(payload, ['code']) ?? undefined,
+    message: pickString(payload, ['message']) ?? '',
+  }
+}
+
+/** Normalizes POST /api/v1/settings/llm/models. Unknown shapes mean failure. */
+export function normalizeLLMModelsResult(raw: unknown): LLMModelsResult {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const rawModels = payload.models
+  const models = Array.isArray(rawModels)
+    ? rawModels.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    : []
+  return {
+    ok: pickBoolean(payload, ['ok']) ?? false,
+    models,
     code: pickString(payload, ['code']) ?? undefined,
     message: pickString(payload, ['message']) ?? '',
   }

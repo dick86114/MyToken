@@ -540,6 +540,26 @@ export interface LLMTestResult {
   message: string
 }
 
+/**
+ * POST /api/v1/settings/llm/models. Lists the models visible to a provider key
+ * without persisting anything. An unsaved `apiKey` is carried only in this
+ * request; when omitted the backend reuses the stored or environment key.
+ */
+export interface LLMModelsInput {
+  provider: string
+  baseUrl: string
+  apiKey?: string
+}
+
+/** Provider failures are ok=false with a readable, scrubbed message. */
+export interface LLMModelsResult {
+  ok: boolean
+  models: string[]
+  /** Machine-readable failure class, empty or absent on success. */
+  code?: string
+  message?: string
+}
+
 export type AlertChannelType =
   | 'feishu'
   | 'wecom'

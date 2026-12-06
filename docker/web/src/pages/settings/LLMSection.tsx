@@ -9,8 +9,10 @@ interface Preset {
   label: string
   baseUrl: string
   model: string
-  /** Known-good model names shown under the model field. */
-  models: string[]
+  /** Placeholder for providers whose preset has no default model. */
+  modelPlaceholder?: string
+  /** Optional provider-specific hint shown under the model field. */
+  note?: string
   needsKey: boolean
 }
 
@@ -19,63 +21,58 @@ export const LLM_PRESETS: Record<LLMProvider, Preset> = {
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
-    models: ['gpt-4o-mini'],
     needsKey: true,
   },
   deepseek: {
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
     model: 'deepseek-chat',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
     needsKey: true,
   },
   glm: {
     label: '智谱 GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    model: 'glm-4-flash',
-    models: ['glm-4-flash'],
+    // Plans differ: a GLM Coding Plan may not include general-purpose models
+    // and would bill them separately, so never prefill a model here.
+    model: '',
+    modelPlaceholder: '点击获取可用模型，或手动填写套餐内模型',
+    note: 'glm-5.3 系列为思考模型，输出上限已自动提高。套餐内可用模型请点击「获取可用模型」用当前 Key 确认，或手动填写套餐内模型。',
     needsKey: true,
   },
   moonshot: {
     label: 'Moonshot',
     baseUrl: 'https://api.moonshot.cn/v1',
     model: 'moonshot-v1-8k',
-    models: ['moonshot-v1-8k'],
     needsKey: true,
   },
   qwen: {
     label: '通义千问',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     model: 'qwen-plus',
-    models: ['qwen-plus'],
     needsKey: true,
   },
   anthropic: {
     label: 'Anthropic',
     baseUrl: 'https://api.anthropic.com',
     model: 'claude-haiku-5-5',
-    models: ['claude-haiku-5-5'],
     needsKey: true,
   },
   gemini: {
     label: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com',
     model: 'gemini-2.0-flash',
-    models: ['gemini-2.0-flash'],
     needsKey: true,
   },
   ollama: {
     label: 'Ollama（本地）',
     baseUrl: 'http://host.docker.internal:11434/v1',
     model: 'llama3.1',
-    models: ['llama3.1'],
     needsKey: false,
   },
   custom: {
     label: '自定义（OpenAI 兼容）',
     baseUrl: '',
     model: '',
-    models: [],
     needsKey: true,
   },
 }
@@ -116,9 +113,16 @@ export function LLMSection() {
   const [statusText, setStatusText] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<LLMTestResult | null>(null)
+  const [modelOptions, setModelOptions] = useState<string[] | null>(null)
+  const [modelsLoading, setModelsLoading] = useState(false)
+  const [modelsError, setModelsError] = useState<string | null>(null)
+  const [modelsMessage, setModelsMessage] = useState<string | null>(null)
+  const [modelsOpen, setModelsOpen] = useState(false)
+  const [modelsQuery, setModelsQuery] = useState('')
   const focusOnLoad = useRef(
     typeof window !== 'undefined' && window.location.hash.includes('section=llm'),
   )
+  const modelsRequestId = useRef(0)
 
   useEffect(() => {
     let cancelled = false
@@ -163,6 +167,17 @@ export function LLMSection() {
     setStatusText(null)
   }
 
+  /** Drops a fetched list when the provider or endpoint no longer matches it. */
+  function clearModels() {
+    modelsRequestId.current += 1
+    setModelOptions(null)
+    setModelsLoading(false)
+    setModelsError(null)
+    setModelsMessage(null)
+    setModelsOpen(false)
+    setModelsQuery('')
+  }
+
   function chooseProvider(next: LLMProvider) {
     const preset = LLM_PRESETS[next]
     setProvider(next)
@@ -170,6 +185,7 @@ export function LLMSection() {
     setBaseUrl(preset.baseUrl)
     setModel(preset.model)
     setTestResult(null)
+    clearModels()
     resetStatus()
   }
 
@@ -187,6 +203,7 @@ export function LLMSection() {
   function validate(): string | null {
     if (provider === 'custom' && !baseUrl.trim()) return '自定义供应商必须填写 Base URL'
     if (provider === 'custom' && !model.trim()) return '自定义供应商必须填写模型名称'
+    if (!model.trim()) return '请填写模型，或点击「获取可用模型」从当前 Key 的模型列表中选择'
     return null
   }
 
@@ -229,6 +246,56 @@ export function LLMSection() {
     }
   }
 
+  async function fetchModels() {
+    if (provider === 'custom' && !baseUrl.trim()) {
+      setModelsError('自定义供应商必须填写 Base URL')
+      return
+    }
+    const requestId = ++modelsRequestId.current
+    setModelsLoading(true)
+    setModelsError(null)
+    setModelsMessage(null)
+    setModelsOpen(false)
+    try {
+      const trimmedKey = apiKey.trim()
+      const result = await api.listLLMModels({
+        provider,
+        baseUrl: baseUrl.trim(),
+        // An unsaved key is used only for this request; it is never persisted.
+        ...(trimmedKey ? { apiKey: trimmedKey } : {}),
+      })
+      if (requestId !== modelsRequestId.current) return
+      if (!result.ok) {
+        setModelOptions(null)
+        setModelsError(result.message || '获取可用模型失败')
+        return
+      }
+      setModelOptions(result.models)
+      setModelsMessage(
+        result.message ||
+          (result.models.length === 0 ? '该 Key/套餐没有返回可用模型' : null),
+      )
+      setModelsOpen(result.models.length > 0)
+      setModelsQuery('')
+    } catch (cause) {
+      if (requestId !== modelsRequestId.current) return
+      setModelOptions(null)
+      setModelsError(describeApiError(cause))
+    } finally {
+      if (requestId === modelsRequestId.current) {
+        setModelsLoading(false)
+      }
+    }
+  }
+
+  function chooseModel(name: string) {
+    setModel(name)
+    setModelsOpen(false)
+    setModelsQuery('')
+    setTestResult(null)
+    resetStatus()
+  }
+
   const preset = LLM_PRESETS[provider]
   const keyConfigured = masked !== ''
   const keyStatus = keyConfigured
@@ -243,6 +310,11 @@ export function LLMSection() {
       : source === 'db'
         ? '当前使用网页保存的配置，修改后立即生效。'
         : '尚未配置，填写并保存后即可在「趋势统计」页看到 AI 分析。'
+
+  const normalizedQuery = modelsQuery.trim().toLowerCase()
+  const filteredModels = (modelOptions ?? []).filter((name) =>
+    name.toLowerCase().includes(normalizedQuery),
+  )
 
   if (loading) {
     return (
@@ -314,54 +386,115 @@ export function LLMSection() {
           </select>
         </label>
 
-        <label className="block min-w-0 space-y-1">
+        <div className="block min-w-0 space-y-1">
           <span className="text-xs font-medium" style={{ color: palette.sub }}>
             模型
           </span>
-          <input
-            aria-label="模型"
-            value={model}
-            onChange={(event) => {
-              setModel(event.target.value)
-              setTestResult(null)
-              resetStatus()
-            }}
-            placeholder={preset.model || '例如 gpt-4o-mini'}
-            className={inputClass}
-          />
+          <div className="flex items-stretch gap-2">
+            <input
+              aria-label="模型"
+              value={model}
+              onChange={(event) => {
+                setModel(event.target.value)
+                setTestResult(null)
+                resetStatus()
+              }}
+              placeholder={preset.model || preset.modelPlaceholder || '例如 gpt-4o-mini'}
+              className={`${inputClass} flex-1`}
+            />
+            <button
+              type="button"
+              aria-label="获取可用模型"
+              onClick={() => void fetchModels()}
+              disabled={modelsLoading || status === 'saving'}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-line px-3 text-xs font-semibold disabled:opacity-50"
+              style={{ background: palette.card, color: palette.ink }}
+            >
+              <Icon name={modelsLoading ? 'loader' : 'refresh'} size={14} />
+              <span>{modelsLoading ? '获取中…' : '获取可用模型'}</span>
+            </button>
+          </div>
           <span
             className="block text-xs leading-relaxed"
             style={{ color: palette.sub }}
-            data-testid="model-presets"
+            data-testid="model-hint"
           >
-            {preset.models.length > 0 ? (
-              <>
-                预设模型（点击填入）：
-                {preset.models.map((name, index) => (
-                  <span key={name}>
-                    {index > 0 ? ' / ' : ''}
+            点击「获取可用模型」拉取当前 Key/套餐实际可用的模型；也可手动填写。
+          </span>
+          {modelsError ? (
+            <span
+              className="block text-xs leading-relaxed"
+              role="alert"
+              data-testid="model-error"
+              style={{ color: 'var(--mt-crit)' }}
+            >
+              {modelsError}
+            </span>
+          ) : null}
+          {!modelsError && modelOptions !== null && modelOptions.length === 0 && modelsMessage ? (
+            <span
+              className="block text-xs leading-relaxed"
+              data-testid="model-empty"
+              style={{ color: palette.sub }}
+            >
+              {modelsMessage}
+            </span>
+          ) : null}
+          {modelOptions !== null && modelOptions.length > 0 && modelsOpen ? (
+            <div
+              className="rounded-xl border border-line p-2 shadow-lg"
+              data-testid="model-options"
+              style={{ background: palette.card }}
+            >
+              <input
+                aria-label="搜索模型"
+                value={modelsQuery}
+                onChange={(event) => setModelsQuery(event.target.value)}
+                placeholder="搜索模型…"
+                className={inputClass}
+              />
+              <ul
+                role="listbox"
+                aria-label="可用模型列表"
+                className="mt-2 max-h-56 space-y-0.5 overflow-auto"
+              >
+                {filteredModels.map((name) => (
+                  <li key={name}>
                     <button
                       type="button"
-                      aria-label={`使用模型 ${name}`}
-                      onClick={() => {
-                        setModel(name)
-                        setTestResult(null)
-                        resetStatus()
+                      role="option"
+                      aria-selected={model === name}
+                      aria-label={`选择模型 ${name}`}
+                      onClick={() => chooseModel(name)}
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs"
+                      style={{
+                        background: model === name ? palette.tile : 'transparent',
+                        color: palette.ink,
                       }}
-                      className="underline decoration-dotted underline-offset-2"
-                      style={{ color: palette.accent }}
                     >
-                      {name}
+                      <span className="truncate">{name}</span>
+                      {model === name ? <Icon name="check" size={13} active /> : null}
                     </button>
-                  </span>
+                  </li>
                 ))}
-                。请与服务商文档中的模型名称完全一致。
-              </>
-            ) : (
-              '填写服务端支持的模型名称，必须与服务商文档完全一致。'
-            )}
-          </span>
-        </label>
+              </ul>
+              {filteredModels.length === 0 ? (
+                <p className="mt-2 px-1 text-xs" style={{ color: palette.sub }}>
+                  没有匹配的模型
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {preset.note ? (
+            <span
+              className="block text-xs leading-relaxed"
+              style={{ color: palette.sub }}
+              data-testid="model-note"
+            >
+              {preset.note}
+            </span>
+          ) : null}
+        </div>
       </div>
 
       <label className="block min-w-0 space-y-1">
@@ -374,6 +507,7 @@ export function LLMSection() {
           onChange={(event) => {
             setBaseUrl(event.target.value)
             setTestResult(null)
+            clearModels()
             resetStatus()
           }}
           placeholder={preset.baseUrl || 'https://gateway.example.com/v1'}

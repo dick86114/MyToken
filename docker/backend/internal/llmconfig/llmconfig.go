@@ -9,10 +9,13 @@ package llmconfig
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	mtcrypto "github.com/mytoken/server/internal/crypto"
@@ -28,6 +31,11 @@ const (
 
 	// DefaultTestTimeout bounds the "test connection" model call.
 	DefaultTestTimeout = 20 * time.Second
+
+	// modelsCacheTTL keeps a successful model list in memory long enough for a
+	// user to switch fields, without serving a stale plan list for long. The
+	// cache is never written to disk and is keyed by a hash of the API key.
+	modelsCacheTTL = 60 * time.Second
 )
 
 // ValidationError marks a request the caller should reject with 400.
@@ -54,6 +62,14 @@ type Service struct {
 	cipher *mtcrypto.Cipher
 	env    llm.Config
 	now    func() time.Time
+
+	modelsMu    sync.Mutex
+	modelsCache map[string]modelsCacheEntry
+}
+
+type modelsCacheEntry struct {
+	models  []string
+	expires time.Time
 }
 
 // New validates dependencies.
@@ -69,10 +85,11 @@ func New(options Options) (*Service, error) {
 		now = time.Now
 	}
 	return &Service{
-		store:  options.Store,
-		cipher: options.Cipher,
-		env:    options.Env,
-		now:    now,
+		store:       options.Store,
+		cipher:      options.Cipher,
+		env:         options.Env,
+		now:         now,
+		modelsCache: make(map[string]modelsCacheEntry),
 	}, nil
 }
 
@@ -102,6 +119,15 @@ type TestResult struct {
 	OK      bool   `json:"ok"`
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message"`
+}
+
+// ModelsResult is the browser-facing outcome of a model-list request. Models is
+// always an array (never null) so the picker can render an empty state.
+type ModelsResult struct {
+	OK      bool     `json:"ok"`
+	Models  []string `json:"models"`
+	Code    string   `json:"code,omitempty"`
+	Message string   `json:"message,omitempty"`
 }
 
 type storedConfig struct {
@@ -279,6 +305,8 @@ func (s *Service) Save(ctx context.Context, input Input) (View, error) {
 	if err != nil {
 		return View{}, fmt.Errorf("save LLM settings: %w", err)
 	}
+	// A saved provider/base URL/key change must not serve the previous list.
+	s.clearModelsCache()
 
 	return View{
 		Enabled:      stored.Enabled,
@@ -318,7 +346,7 @@ func (s *Service) Test(ctx context.Context, input Input) (TestResult, error) {
 		Model:     normalized.Model,
 		APIKey:    key,
 		Timeout:   DefaultTestTimeout,
-		MaxTokens: llm.MinMaxTokens,
+		MaxTokens: llm.TestMaxTokens,
 	})
 	if err != nil {
 		return TestResult{}, ValidationError{Message: err.Error()}
@@ -342,6 +370,102 @@ func (s *Service) Test(ctx context.Context, input Input) (TestResult, error) {
 		return TestResult{OK: false, Code: string(kind), Message: message}, nil
 	}
 	return TestResult{OK: true, Message: "连接成功，模型已响应"}, nil
+}
+
+// Models lists the model identifiers visible to the configured key without
+// persisting anything. A blank input.APIKey falls back to the stored key and
+// then to the environment key, exactly like Test. Validation failures are
+// returned as ValidationError; provider failures come back as OK=false with a
+// scrubbed message. Successful lists are cached in memory for a minute.
+func (s *Service) Models(ctx context.Context, input Input) (ModelsResult, error) {
+	target, err := llm.NormalizeModelsTarget(input.Provider, input.BaseURL, "", llm.DefaultModelsTimeout)
+	if err != nil {
+		return ModelsResult{}, ValidationError{Message: err.Error()}
+	}
+
+	key := strings.TrimSpace(input.APIKey)
+	if key == "" {
+		storedKey, _, keyErr := s.decryptKey(ctx)
+		if keyErr != nil {
+			return emptyModelsResult("已保存的 API Key 无法读取，请重新填写"), nil
+		}
+		key = storedKey
+	}
+	if key == "" && s.env.Enabled() {
+		key = strings.TrimSpace(s.env.APIKey)
+	}
+	target, err = llm.NormalizeModelsTarget(input.Provider, input.BaseURL, key, llm.DefaultModelsTimeout)
+	if err != nil {
+		return ModelsResult{}, ValidationError{Message: err.Error()}
+	}
+
+	cacheKey := modelsCacheKey(target)
+	if cached, ok := s.cachedModels(cacheKey); ok {
+		return modelsResult(cached), nil
+	}
+
+	models, err := llm.ListModels(ctx, target)
+	if err != nil {
+		kind, classified := llm.KindOf(err)
+		result := emptyModelsResult(llm.UserMessage(err))
+		if result.Message == "" {
+			result.Message = mtcrypto.Scrub(err.Error())
+		}
+		if classified {
+			result.Code = string(kind)
+		}
+		return result, nil
+	}
+
+	s.storeModels(cacheKey, models)
+	return modelsResult(models), nil
+}
+
+func modelsResult(models []string) ModelsResult {
+	result := ModelsResult{OK: true, Models: append([]string{}, models...)}
+	if len(result.Models) == 0 {
+		result.Models = []string{}
+		result.Message = "该 Key/套餐没有返回可用模型"
+	}
+	return result
+}
+
+func emptyModelsResult(message string) ModelsResult {
+	return ModelsResult{OK: false, Models: []string{}, Message: message}
+}
+
+func modelsCacheKey(target llm.ModelsTarget) string {
+	sum := sha256.Sum256([]byte(string(target.Provider) + "\x00" + target.BaseURL + "\x00" + target.APIKey))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Service) cachedModels(key string) ([]string, bool) {
+	s.modelsMu.Lock()
+	defer s.modelsMu.Unlock()
+	entry, ok := s.modelsCache[key]
+	if !ok {
+		return nil, false
+	}
+	if s.now().After(entry.expires) {
+		delete(s.modelsCache, key)
+		return nil, false
+	}
+	return append([]string{}, entry.models...), true
+}
+
+func (s *Service) storeModels(key string, models []string) {
+	s.modelsMu.Lock()
+	defer s.modelsMu.Unlock()
+	s.modelsCache[key] = modelsCacheEntry{
+		models:  append([]string{}, models...),
+		expires: s.now().Add(modelsCacheTTL),
+	}
+}
+
+func (s *Service) clearModelsCache() {
+	s.modelsMu.Lock()
+	defer s.modelsMu.Unlock()
+	s.modelsCache = make(map[string]modelsCacheEntry)
 }
 
 func normalizeInput(input Input) (llm.Config, error) {

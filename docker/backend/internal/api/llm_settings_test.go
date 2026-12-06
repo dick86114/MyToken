@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,6 +88,7 @@ func TestLLMSettingsEndpointsRequireAdmin(t *testing.T) {
 		{http.MethodGet, "/api/v1/settings/llm", nil},
 		{http.MethodPut, "/api/v1/settings/llm", []byte(`{"enabled":true,"provider":"deepseek"}`)},
 		{http.MethodPost, "/api/v1/settings/llm/test", []byte(`{"provider":"deepseek"}`)},
+		{http.MethodPost, "/api/v1/settings/llm/models", []byte(`{"provider":"deepseek"}`)},
 	} {
 		recorder := env.do(request.method, request.path, request.body, nil)
 		if recorder.Code != http.StatusUnauthorized {
@@ -175,6 +180,43 @@ func TestLLMSettingsValidation(t *testing.T) {
 		if payload.Error.Code != "invalid_llm_settings" {
 			t.Fatalf("body %q error code = %q", body, payload.Error.Code)
 		}
+	}
+}
+
+func TestLLMSettingsGLMRequiresExplicitModel(t *testing.T) {
+	env := newLLMSettingsEnv(t, llm.Config{})
+	cookie := env.setupAdmin()
+
+	cases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPut, "/api/v1/settings/llm"},
+		{http.MethodPost, "/api/v1/settings/llm/test"},
+	}
+	for _, tc := range cases {
+		body := `{"enabled":true,"provider":"glm","apiKey":"` + llmSettingsTestKey + `"}`
+		recorder := env.do(tc.method, tc.path, []byte(body), cookie)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s %s with an empty glm model = %d, want 400 (%s)", tc.method, tc.path, recorder.Code, recorder.Body.String())
+		}
+		payload := decodeResponse[errorPayload](t, recorder)
+		if payload.Error.Code != "invalid_llm_settings" {
+			t.Fatalf("%s error code = %q", tc.path, payload.Error.Code)
+		}
+		if !strings.Contains(payload.Error.Message, "请填写或获取模型") {
+			t.Fatalf("%s error message = %q", tc.path, payload.Error.Message)
+		}
+		if strings.Contains(recorder.Body.String(), "glm-4-flash") {
+			t.Fatalf("%s response recommends glm-4-flash: %s", tc.path, recorder.Body.String())
+		}
+	}
+
+	// An explicit plan model is accepted and kept as-is.
+	save := `{"enabled":true,"provider":"glm","model":"glm-5.3-flash","apiKey":"` + llmSettingsTestKey + `"}`
+	saved := decodeResponse[llmconfig.View](t, env.do(http.MethodPut, "/api/v1/settings/llm", []byte(save), cookie))
+	if saved.Provider != "glm" || saved.Model != "glm-5.3-flash" {
+		t.Fatalf("saved glm view = %+v", saved)
 	}
 }
 
@@ -304,6 +346,9 @@ func TestLLMSettingsTestConnection(t *testing.T) {
 	if fake.callCount() != 1 {
 		t.Fatalf("test calls = %d", fake.callCount())
 	}
+	if got := fake.maxTokens(); got != llm.TestMaxTokens {
+		t.Fatalf("test connection max_tokens = %d, want %d", got, llm.TestMaxTokens)
+	}
 
 	// The test endpoint never persists configuration.
 	view := decodeResponse[llmconfig.View](t, env.do(http.MethodGet, "/api/v1/settings/llm", nil, cookie))
@@ -373,7 +418,7 @@ func TestLLMSettingsTestMapsProviderErrors(t *testing.T) {
 			errBody:  `{"error":{"message":"Model Not Exist"}}`,
 			model:    "deepseek-flash",
 			wantCode: "llm_invalid_model",
-			wantText: []string{"模型不存在或不可用：deepseek-flash", "deepseek-chat / deepseek-reasoner"},
+			wantText: []string{"模型不存在或不可用：deepseek-flash", "获取可用模型"},
 		},
 		{
 			name:     "unauthorized",
@@ -397,7 +442,7 @@ func TestLLMSettingsTestMapsProviderErrors(t *testing.T) {
 			errBody:  `{"choices":[]}`,
 			model:    "deepseek-flash",
 			wantCode: "llm_invalid_response",
-			wantText: []string{"模型未返回有效内容", "deepseek-flash"},
+			wantText: []string{"模型未返回有效内容"},
 		},
 		{
 			name:     "other upstream error",
@@ -458,5 +503,396 @@ func TestLLMSettingsStoredKeyIsEncrypted(t *testing.T) {
 	}
 	if strings.Contains(raw, "sk-") {
 		t.Fatalf("API key row contains a key prefix: %s", raw)
+	}
+}
+
+// fakeModelsServer records the model-list request shape and serves scripted
+// responses per path, so the protocol differences (and the Ollama fallback) can
+// be asserted without inventing a parallel abstraction.
+type fakeModelsServer struct {
+	mu                sync.Mutex
+	calls             int
+	paths             []string
+	authorizations    []string
+	apiKeys           []string
+	anthropicVersions []string
+	queryKeys         []string
+	respond           func(path string) (int, string)
+}
+
+func (f *fakeModelsServer) start(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		f.calls++
+		f.paths = append(f.paths, r.URL.Path)
+		f.authorizations = append(f.authorizations, r.Header.Get("Authorization"))
+		f.apiKeys = append(f.apiKeys, r.Header.Get("x-api-key"))
+		f.anthropicVersions = append(f.anthropicVersions, r.Header.Get("anthropic-version"))
+		f.queryKeys = append(f.queryKeys, r.URL.Query().Get("key"))
+		f.mu.Unlock()
+
+		status, body := http.StatusOK, `{"data":[]}`
+		if f.respond != nil {
+			status, body = f.respond(r.URL.Path)
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func (f *fakeModelsServer) snapshot() (calls int, paths, authorizations, apiKeys, versions, queryKeys []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls,
+		append([]string{}, f.paths...),
+		append([]string{}, f.authorizations...),
+		append([]string{}, f.apiKeys...),
+		append([]string{}, f.anthropicVersions...),
+		append([]string{}, f.queryKeys...)
+}
+
+func (f *fakeModelsServer) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+func postModels(t *testing.T, env *testEnv, cookie *http.Cookie, body string) (int, string) {
+	t.Helper()
+	recorder := env.do(http.MethodPost, "/api/v1/settings/llm/models", []byte(body), cookie)
+	return recorder.Code, recorder.Body.String()
+}
+
+func TestLLMSettingsModelsOpenAICompatible(t *testing.T) {
+	fake := &fakeModelsServer{respond: func(string) (int, string) {
+		return http.StatusOK, `{"data":[{"id":"gpt-c"},{"id":"gpt-a"},{"id":"gpt-a"},{"id":" "},{"id":"gpt-b"}]}`
+	}}
+	server := fake.start(t)
+	env := newLLMSettingsEnv(t, llm.Config{})
+	cookie := env.setupAdmin()
+
+	body := `{"provider":"openai","baseUrl":"` + server.URL + `","apiKey":"` + llmSettingsTestKey + `"}`
+	status, raw := postModels(t, env, cookie, body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body = %s", status, raw)
+	}
+	if strings.Contains(raw, llmSettingsTestKey) {
+		t.Fatalf("models response leaked the key: %s", raw)
+	}
+	var decoded llmconfig.ModelsResult
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatalf("decode: %v (%s)", err, raw)
+	}
+	if !decoded.OK || strings.Join(decoded.Models, ",") != "gpt-a,gpt-b,gpt-c" {
+		t.Fatalf("result = %+v", decoded)
+	}
+
+	calls, paths, authorizations, apiKeys, versions, queryKeys := fake.snapshot()
+	if calls != 1 || strings.Join(paths, ",") != "/models" {
+		t.Fatalf("calls = %d paths = %v", calls, paths)
+	}
+	if authorizations[0] != "Bearer "+llmSettingsTestKey {
+		t.Fatalf("authorization = %q", authorizations[0])
+	}
+	if apiKeys[0] != "" || versions[0] != "" || queryKeys[0] != "" {
+		t.Fatalf("unexpected headers: %v %v %v", apiKeys, versions, queryKeys)
+	}
+
+	// Listing models must not persist the submitted key or configuration.
+	view := decodeResponse[llmconfig.View](t, env.do(http.MethodGet, "/api/v1/settings/llm", nil, cookie))
+	if view.Source != "none" || view.APIKeyMasked != "" {
+		t.Fatalf("models request persisted settings: %+v", view)
+	}
+}
+
+func TestLLMSettingsModelsAnthropicAndGeminiShapes(t *testing.T) {
+	t.Run("anthropic", func(t *testing.T) {
+		fake := &fakeModelsServer{respond: func(string) (int, string) {
+			return http.StatusOK, `{"data":[{"id":"claude-b"},{"id":"claude-a"}]}`
+		}}
+		server := fake.start(t)
+		env := newLLMSettingsEnv(t, llm.Config{})
+		cookie := env.setupAdmin()
+
+		body := `{"provider":"anthropic","baseUrl":"` + server.URL + `","apiKey":"` + llmSettingsTestKey + `"}`
+		status, raw := postModels(t, env, cookie, body)
+		var decoded llmconfig.ModelsResult
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil || status != http.StatusOK {
+			t.Fatalf("status = %d decode = %v body = %s", status, err, raw)
+		}
+		if !decoded.OK || strings.Join(decoded.Models, ",") != "claude-a,claude-b" {
+			t.Fatalf("result = %+v", decoded)
+		}
+		_, paths, authorizations, apiKeys, versions, queryKeys := fake.snapshot()
+		if strings.Join(paths, ",") != "/v1/models" {
+			t.Fatalf("paths = %v", paths)
+		}
+		if apiKeys[0] != llmSettingsTestKey || versions[0] != "2023-06-01" {
+			t.Fatalf("anthropic headers = %v / %v", apiKeys, versions)
+		}
+		if authorizations[0] != "" || queryKeys[0] != "" {
+			t.Fatalf("anthropic request used the wrong auth: %v / %v", authorizations, queryKeys)
+		}
+	})
+
+	t.Run("gemini", func(t *testing.T) {
+		fake := &fakeModelsServer{respond: func(string) (int, string) {
+			return http.StatusOK, `{"models":[
+				{"name":"models/gemini-b","supportedGenerationMethods":["generateContent"]},
+				{"name":"models/embedding-001","supportedGenerationMethods":["embedContent"]},
+				{"name":"models/gemini-a","supportedGenerationMethods":["generateContent","countTokens"]}
+			]}`
+		}}
+		server := fake.start(t)
+		env := newLLMSettingsEnv(t, llm.Config{})
+		cookie := env.setupAdmin()
+
+		body := `{"provider":"gemini","baseUrl":"` + server.URL + `","apiKey":"` + llmSettingsTestKey + `"}`
+		status, raw := postModels(t, env, cookie, body)
+		var decoded llmconfig.ModelsResult
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil || status != http.StatusOK {
+			t.Fatalf("status = %d decode = %v body = %s", status, err, raw)
+		}
+		if !decoded.OK || strings.Join(decoded.Models, ",") != "gemini-a,gemini-b" {
+			t.Fatalf("result = %+v", decoded)
+		}
+		_, paths, authorizations, apiKeys, versions, queryKeys := fake.snapshot()
+		if strings.Join(paths, ",") != "/v1beta/models" {
+			t.Fatalf("paths = %v", paths)
+		}
+		if queryKeys[0] != llmSettingsTestKey {
+			t.Fatalf("query key = %q", queryKeys[0])
+		}
+		if authorizations[0] != "" || apiKeys[0] != "" || versions[0] != "" {
+			t.Fatalf("gemini request used the wrong auth: %v %v %v", authorizations, apiKeys, versions)
+		}
+	})
+}
+
+func TestLLMSettingsModelsOllamaFallback(t *testing.T) {
+	fake := &fakeModelsServer{respond: func(path string) (int, string) {
+		if path == "/v1/models" {
+			return http.StatusNotFound, `{"error":{"message":"not found"}}`
+		}
+		return http.StatusOK, `{"models":[{"name":"qwen2.5"},{"name":"llama3.1:latest"}]}`
+	}}
+	server := fake.start(t)
+	env := newLLMSettingsEnv(t, llm.Config{})
+	cookie := env.setupAdmin()
+
+	body := `{"provider":"ollama","baseUrl":"` + server.URL + `/v1"}`
+	status, raw := postModels(t, env, cookie, body)
+	var decoded llmconfig.ModelsResult
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || status != http.StatusOK {
+		t.Fatalf("status = %d decode = %v body = %s", status, err, raw)
+	}
+	if !decoded.OK || strings.Join(decoded.Models, ",") != "llama3.1:latest,qwen2.5" {
+		t.Fatalf("result = %+v", decoded)
+	}
+	_, paths, _, _, _, _ := fake.snapshot()
+	if strings.Join(paths, ",") != "/v1/models,/api/tags" {
+		t.Fatalf("paths = %v", paths)
+	}
+}
+
+func TestLLMSettingsModelsEmptyList(t *testing.T) {
+	fake := &fakeModelsServer{respond: func(string) (int, string) {
+		return http.StatusOK, `{"data":[]}`
+	}}
+	server := fake.start(t)
+	env := newLLMSettingsEnv(t, llm.Config{})
+	cookie := env.setupAdmin()
+
+	body := `{"provider":"openai","baseUrl":"` + server.URL + `","apiKey":"` + llmSettingsTestKey + `"}`
+	status, raw := postModels(t, env, cookie, body)
+	var decoded llmconfig.ModelsResult
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil || status != http.StatusOK {
+		t.Fatalf("status = %d decode = %v body = %s", status, err, raw)
+	}
+	if !decoded.OK || decoded.Models == nil || len(decoded.Models) != 0 {
+		t.Fatalf("result = %+v", decoded)
+	}
+	if !strings.Contains(decoded.Message, "没有返回可用模型") {
+		t.Fatalf("message = %q", decoded.Message)
+	}
+}
+
+func TestLLMSettingsModelsUsesStoredAndEnvKeys(t *testing.T) {
+	t.Run("stored key", func(t *testing.T) {
+		fake := &fakeModelsServer{respond: func(string) (int, string) {
+			return http.StatusOK, `{"data":[{"id":"model-a"}]}`
+		}}
+		server := fake.start(t)
+		env := newLLMSettingsEnv(t, llm.Config{})
+		cookie := env.setupAdmin()
+
+		save := `{"enabled":true,"provider":"openai","baseUrl":"` + server.URL + `","model":"gpt-4o-mini","apiKey":"` + llmSettingsTestKey + `"}`
+		if recorder := env.do(http.MethodPut, "/api/v1/settings/llm", []byte(save), cookie); recorder.Code != http.StatusOK {
+			t.Fatalf("save = %d body = %s", recorder.Code, recorder.Body.String())
+		}
+		body := `{"provider":"openai","baseUrl":"` + server.URL + `"}`
+		status, raw := postModels(t, env, cookie, body)
+		var decoded llmconfig.ModelsResult
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil || status != http.StatusOK || !decoded.OK {
+			t.Fatalf("status = %d result = %+v body = %s", status, decoded, raw)
+		}
+		_, _, authorizations, _, _, _ := fake.snapshot()
+		if authorizations[0] != "Bearer "+llmSettingsTestKey {
+			t.Fatalf("authorization = %q, want the stored key", authorizations[0])
+		}
+	})
+
+	t.Run("env key", func(t *testing.T) {
+		fake := &fakeModelsServer{respond: func(string) (int, string) {
+			return http.StatusOK, `{"data":[{"id":"model-a"}]}`
+		}}
+		server := fake.start(t)
+		env := newLLMSettingsEnv(t, envLLMConfig("http://env-config.invalid", "env-model"))
+		cookie := env.setupAdmin()
+
+		body := `{"provider":"openai","baseUrl":"` + server.URL + `"}`
+		status, raw := postModels(t, env, cookie, body)
+		var decoded llmconfig.ModelsResult
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil || status != http.StatusOK || !decoded.OK {
+			t.Fatalf("status = %d result = %+v body = %s", status, decoded, raw)
+		}
+		_, _, authorizations, _, _, _ := fake.snapshot()
+		if authorizations[0] != "Bearer sk-env-fallback-9999wxyz" {
+			t.Fatalf("authorization = %q, want the env key", authorizations[0])
+		}
+	})
+}
+
+func TestLLMSettingsModelsProviderErrors(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		wantCode string
+	}{
+		{name: "unauthorized", status: http.StatusUnauthorized, body: `{"error":{"message":"bad key ` + llmSettingsTestKey + `"}}`, wantCode: "llm_unauthorized"},
+		{name: "rate limited", status: http.StatusTooManyRequests, body: `{"error":{"message":"slow down"}}`, wantCode: "llm_rate_limited"},
+		{name: "upstream error", status: http.StatusInternalServerError, body: `{"error":{"message":"boom ` + llmSettingsTestKey + `"}}`, wantCode: "llm_unavailable"},
+		{name: "invalid response", status: http.StatusOK, body: `not-json`, wantCode: "llm_invalid_response"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeModelsServer{respond: func(string) (int, string) {
+				return tc.status, tc.body
+			}}
+			server := fake.start(t)
+			env := newLLMSettingsEnv(t, llm.Config{})
+			cookie := env.setupAdmin()
+
+			body := `{"provider":"openai","baseUrl":"` + server.URL + `","apiKey":"` + llmSettingsTestKey + `"}`
+			status, raw := postModels(t, env, cookie, body)
+			if status != http.StatusOK {
+				t.Fatalf("status = %d body = %s", status, raw)
+			}
+			if strings.Contains(raw, llmSettingsTestKey) {
+				t.Fatalf("response leaked the key: %s", raw)
+			}
+			var decoded llmconfig.ModelsResult
+			if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if decoded.OK || decoded.Code != tc.wantCode || decoded.Message == "" {
+				t.Fatalf("result = %+v", decoded)
+			}
+		})
+	}
+
+	t.Run("unreachable", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		url := server.URL
+		server.Close()
+		env := newLLMSettingsEnv(t, llm.Config{})
+		cookie := env.setupAdmin()
+
+		body := `{"provider":"openai","baseUrl":"` + url + `","apiKey":"` + llmSettingsTestKey + `"}`
+		status, raw := postModels(t, env, cookie, body)
+		var decoded llmconfig.ModelsResult
+		if err := json.Unmarshal([]byte(raw), &decoded); err != nil || status != http.StatusOK {
+			t.Fatalf("status = %d body = %s", status, raw)
+		}
+		if decoded.OK || decoded.Code != "llm_unreachable" {
+			t.Fatalf("result = %+v", decoded)
+		}
+	})
+}
+
+func TestLLMSettingsModelsValidation(t *testing.T) {
+	env := newLLMSettingsEnv(t, llm.Config{})
+	cookie := env.setupAdmin()
+	for _, body := range []string{
+		``,
+		`{"provider":"bogus"}`,
+		`{"provider":"custom"}`,
+		`{"provider":"openai","baseUrl":"ftp://example.com"}`,
+	} {
+		recorder := env.do(http.MethodPost, "/api/v1/settings/llm/models", []byte(body), cookie)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("body %q = %d (%s)", body, recorder.Code, recorder.Body.String())
+		}
+		payload := decodeResponse[errorPayload](t, recorder)
+		if payload.Error.Code != "invalid_llm_settings" {
+			t.Fatalf("body %q code = %q", body, payload.Error.Code)
+		}
+	}
+}
+
+func TestLLMSettingsModelsCachingAndSaveInvalidation(t *testing.T) {
+	fake := &fakeModelsServer{respond: func(string) (int, string) {
+		return http.StatusOK, `{"data":[{"id":"model-a"}]}`
+	}}
+	server := fake.start(t)
+	env := newLLMSettingsEnv(t, llm.Config{})
+	cookie := env.setupAdmin()
+
+	body := `{"provider":"openai","baseUrl":"` + server.URL + `","apiKey":"` + llmSettingsTestKey + `"}`
+	for i := 0; i < 2; i++ {
+		if status, raw := postModels(t, env, cookie, body); status != http.StatusOK {
+			t.Fatalf("request %d = %d body = %s", i, status, raw)
+		}
+	}
+	if calls := fake.callCount(); calls != 1 {
+		t.Fatalf("upstream calls = %d, want the 60s cache to absorb the second request", calls)
+	}
+
+	save := `{"enabled":true,"provider":"openai","model":"gpt-4o-mini"}`
+	if recorder := env.do(http.MethodPut, "/api/v1/settings/llm", []byte(save), cookie); recorder.Code != http.StatusOK {
+		t.Fatalf("save = %d body = %s", recorder.Code, recorder.Body.String())
+	}
+	if status, raw := postModels(t, env, cookie, body); status != http.StatusOK {
+		t.Fatalf("post-save = %d body = %s", status, raw)
+	}
+	if calls := fake.callCount(); calls != 2 {
+		t.Fatalf("upstream calls = %d, want the save to clear the cache", calls)
+	}
+}
+
+func TestLLMSettingsModelsLogsAreScrubbed(t *testing.T) {
+	var logs bytes.Buffer
+	original := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(original) })
+
+	fake := &fakeModelsServer{respond: func(string) (int, string) {
+		return http.StatusUnauthorized, `{"error":{"message":"bad key ` + llmSettingsTestKey + `"}}`
+	}}
+	server := fake.start(t)
+	env := newLLMSettingsEnv(t, llm.Config{})
+	cookie := env.setupAdmin()
+	body := `{"provider":"openai","baseUrl":"` + server.URL + `","apiKey":"` + llmSettingsTestKey + `"}`
+	if status, raw := postModels(t, env, cookie, body); status != http.StatusOK || strings.Contains(raw, llmSettingsTestKey) {
+		t.Fatalf("status = %d body = %s", status, raw)
+	}
+	if strings.Contains(logs.String(), llmSettingsTestKey) {
+		t.Fatalf("log leaked the API key: %s", logs.String())
 	}
 }

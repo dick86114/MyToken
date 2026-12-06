@@ -19,6 +19,8 @@ import type {
   InsightsQuery,
   InsightsResponse,
   LLMSettings,
+  LLMModelsInput,
+  LLMModelsResult,
   LLMSettingsInput,
   LLMTestResult,
   RefreshResponse,
@@ -1890,7 +1892,7 @@ function mockModelError(
   ) {
     return {
       code: 'llm_invalid_model',
-      message: `模型不存在或不可用：${trimmed}（可用模型：deepseek-chat / deepseek-reasoner）`,
+      message: `模型不存在或不可用：${trimmed}；请在「系统设置 → AI 分析」中获取可用模型`,
     }
   }
   return null
@@ -1929,6 +1931,39 @@ export function mockTestLLMSettings(input: LLMSettingsInput): LLMTestResult {
     return { ok: false, ...modelProblem }
   }
   return { ok: true, message: '连接成功，模型已响应' }
+}
+
+/**
+ * Demo-mode model lists. These mirror what a provider's /models endpoint would
+ * return; the settings page itself never hard-codes a model recommendation.
+ */
+const MOCK_MODEL_LISTS: Record<string, string[]> = {
+  openai: ['gpt-4o', 'gpt-4o-mini'],
+  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+  glm: ['glm-4.5', 'glm-4.6', 'glm-5.3'],
+  moonshot: ['moonshot-v1-8k', 'moonshot-v1-32k'],
+  qwen: ['qwen-plus', 'qwen-turbo'],
+  anthropic: ['claude-haiku-5-5', 'claude-sonnet-5-5'],
+  gemini: ['gemini-2.0-flash', 'gemini-2.5-pro'],
+  ollama: ['llama3.1', 'qwen2.5'],
+  custom: ['gpt-4o-mini', 'my-model'],
+}
+
+export function mockListLLMModels(input: LLMModelsInput): LLMModelsResult {
+  if (!input.provider.trim()) {
+    return { ok: false, models: [], message: '请选择供应商' }
+  }
+  if (input.provider === 'custom' && !input.baseUrl.trim()) {
+    return { ok: false, models: [], message: 'custom 供应商必须填写 Base URL' }
+  }
+  if (input.provider !== 'ollama' && !input.apiKey?.trim() && !mockLLMSettingsState.apiKeyMasked) {
+    return { ok: false, models: [], message: '请填写 API Key' }
+  }
+  const models = [...(MOCK_MODEL_LISTS[input.provider] ?? [])].sort()
+  if (models.length === 0) {
+    return { ok: true, models: [], message: '该 Key/套餐没有返回可用模型' }
+  }
+  return { ok: true, models }
 }
 
 /** Demo-mode AI analysis. Every account name and number is fabricated. */

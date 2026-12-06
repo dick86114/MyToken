@@ -648,29 +648,34 @@ Contract notes:
 
   | code | typical message | meaning |
   | --- | --- | --- |
-  | `llm_invalid_model` | `模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）` | The provider rejected the configured model name. |
+  | `llm_invalid_model` | `模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型` | The provider rejected the configured model name. |
   | `llm_unauthorized` | `API Key 无效或无权限` | HTTP 401/403 from the provider. |
   | `llm_rate_limited` | `触发限流，请稍后重试` | HTTP 429 from the provider. |
   | `llm_unreachable` | `无法连接 Base URL（地址或网络问题）` | DNS, connection or timeout failure; the URL is never echoed. |
-  | `llm_invalid_response` | `模型未返回有效内容：请检查模型名称「deepseek-flash」是否正确，或稍后重试` | 2xx with no usable content, or output that is not the required analysis JSON. |
+  | `llm_invalid_response` | `模型未返回有效内容，请稍后重试` | 2xx with no usable content, or output that is not the required analysis JSON. A thinking model that spent the whole budget on `reasoning_content` (or returned `finish_reason=length`) instead reports `模型思考占用了输出上限（max_tokens=N），未生成最终答案；请重试或换用非思考模型` after one internal retry with a doubled `max_tokens`. |
   | `llm_unavailable` | `上游返回 HTTP 500：…` | Any other non-2xx response; the upstream message is truncated, scrubbed and never contains the API key. |
 
   ```json
   {
     "error": {
       "code": "llm_invalid_model",
-      "message": "模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）"
+      "message": "模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型"
     },
     "code": "llm_invalid_model",
-    "message": "模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）"
+    "message": "模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型"
   }
   ```
 
   Messages are generated server-side; the panel shows them as plain text and
   offers a retry.
-- Provider calls use `MYTOKEN_LLM_TIMEOUT_SECONDS` per attempt (default 30 s)
-  on the environment fallback path, or the built-in 30 s default for
-  web-configured providers; the two attempts share a bounded overall context.
+- Provider calls use `MYTOKEN_LLM_TIMEOUT_SECONDS` per call (default 30 s) on
+  the environment fallback path, or the built-in 30 s default for
+  web-configured providers; the two parse attempts share a bounded overall
+  context. When a thinking model returns empty content with
+  `finish_reason=length` or a non-empty `reasoning_content`, the client retries
+  once with `max_tokens` doubled (capped at 32000) before reporting
+  `llm_invalid_response`. No `thinking` request parameter is ever sent, because
+  `glm-5.3` rejects `thinking.type=disabled` with HTTP 400.
   API keys are resolved from the web settings (encrypted at rest) or the
   environment fallback and are never logged or echoed.
 
@@ -1099,14 +1104,16 @@ the in-memory insights cache.
 }
 ```
 
-- `provider` must be one of the nine presets. Preset base URLs and models are
-  filled when omitted; `custom` requires both `baseUrl` and `model`.
-  Presets and their default model names: `openai` → `gpt-4o-mini`,
-  `deepseek` → `deepseek-chat` (also `deepseek-reasoner`), `glm` →
-  `glm-4-flash`, `moonshot` → `moonshot-v1-8k`, `qwen` → `qwen-plus`,
+- `provider` must be one of the nine presets. Preset base URLs are filled when
+  omitted. `model` is required for `glm` (its plans differ, so there is no
+  preset default); the other presets fill their default when `model` is
+  omitted. Use `POST /api/v1/settings/llm/models` to list what the current
+  key/plan can use; `custom` requires both `baseUrl` and `model`. Preset
+  default model names: `openai` → `gpt-4o-mini`, `deepseek` → `deepseek-chat`,
+  `moonshot` → `moonshot-v1-8k`, `qwen` → `qwen-plus`,
   `anthropic` → `claude-haiku-5-5`, `gemini` → `gemini-2.0-flash`,
-  `ollama` → `llama3.1`. The web settings page shows these names under the
-  model field and fills the field on click.
+  `ollama` → `llama3.1`. The web settings page uses these only as an initial
+  value; it no longer lists model names as recommendations.
 - `apiKey` is optional: omitted or empty keeps the stored key. A new key is
   sealed with AES-256-GCM under a dedicated HKDF key and stored in
   `system_settings`; only its mask is ever returned.
@@ -1136,7 +1143,7 @@ A provider/transport failure returns `200` with `ok:false`, a machine-readable
 {
   "ok": false,
   "code": "llm_invalid_model",
-  "message": "模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）"
+  "message": "模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型"
 }
 ```
 
@@ -1152,6 +1159,54 @@ A provider/transport failure returns `200` with `ok:false`, a machine-readable
 Invalid provider/base-URL/model values return `400 invalid_llm_settings`
 (validation happens before any upstream call). Requires the admin session
 cookie.
+
+### `POST /api/v1/settings/llm/models`
+
+Lists the model identifiers exposed by the provider's model-list API for the
+submitted key, without persisting anything. This is what the settings page's
+「获取可用模型」 button calls. An unsaved key is used only for this request; when
+`apiKey` is omitted or empty the stored key is reused, then the environment key.
+
+```json
+{"provider": "glm", "baseUrl": "https://open.bigmodel.cn/api/paas/v4", "apiKey": "sk-..."}
+```
+
+```json
+{"ok": true, "models": ["glm-4.5", "glm-4.6"]}
+```
+
+(The model names above are illustrative; the response reflects the provider's
+actual list.)
+
+- OpenAI-compatible providers (`openai`, `deepseek`, `glm`, `moonshot`, `qwen`,
+  `ollama`, `custom`): `GET {baseUrl}/models` with
+  `Authorization: Bearer <key>`. Parses `data[].id`. For Ollama, if
+  `/v1/models` fails, retries `GET {baseUrl without /v1}/api/tags` and parses
+  `models[].name`.
+- Anthropic: `GET {baseUrl}/v1/models` with `x-api-key` and
+  `anthropic-version: 2023-06-01`. Parses `data[].id`.
+- Gemini: `GET {baseUrl}/v1beta/models?key=...`. Parses `models[].name`
+  (stripping the `models/` prefix) and keeps only entries whose
+  `supportedGenerationMethods` contain `generateContent`.
+- Names are trimmed, deduplicated and sorted alphabetically. An empty list is
+  still `ok: true`, with `message` set to `该 Key/套餐没有返回可用模型`.
+- The upstream call times out after 15 seconds. Successful lists are cached in
+  memory for 60 seconds per provider + base URL + key hash; saving settings
+  clears the cache. Nothing is written to disk and the key is never returned or
+  logged.
+- Provider failures return `200` with `ok:false`, the same machine-readable
+  `code` values as the test endpoint, and a readable, scrubbed `message`
+  (401/403, 429, network, invalid response). Validation errors (unknown
+  provider, bad base URL, `custom` without a base URL, undecodable body) return
+  `400 invalid_llm_settings`. Requires the admin session cookie.
+
+```json
+{"ok": false, "models": [], "code": "llm_unauthorized", "message": "API Key 无效或无权限"}
+```
+
+Response `models` is always an array. The endpoint returns only what the
+provider lists for that key: a gateway or coding-plan endpoint may omit models
+the plan includes, or list models that are billed separately.
 
 ## Version (admin session only)
 
