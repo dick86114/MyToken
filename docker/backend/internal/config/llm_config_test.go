@@ -94,6 +94,9 @@ func TestLoadLLMRejectsInvalidConfig(t *testing.T) {
 		if strings.Contains(err.Error(), "sk-secret-value") {
 			t.Fatalf("config error leaked the API key: %v", err)
 		}
+		if !strings.Contains(err.Error(), "MYTOKEN_LLM") {
+			t.Fatalf("config error lost the env variable context: %v", err)
+		}
 	}
 }
 

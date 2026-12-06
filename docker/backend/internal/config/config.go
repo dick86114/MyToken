@@ -156,7 +156,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		MaxTokens: llmMaxTokens,
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("MYTOKEN_LLM_*: %w", err)
 	}
 
 	updateImage := strings.TrimSpace(getenv("MYTOKEN_UPDATE_IMAGE"))
