@@ -209,6 +209,8 @@ func run() error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		// WriteTimeout is intentionally unset: SSE connections are long-lived.
+		// IdleTimeout only covers the gap between requests, so it does not cut an
+		// active AI analysis; the handler's own context bounds that (240s).
 	}
 	serverErrors := make(chan error, 1)
 	go func() {

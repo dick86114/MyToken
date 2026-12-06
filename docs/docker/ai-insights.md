@@ -40,8 +40,8 @@ SQLite（`system_settings` 的 `llm.api_key`）；`GET /api/v1/settings/llm` 只
 | `MYTOKEN_LLM_API_KEY` | 除 Ollama 外 | 空 | 只存在于进程环境；留空即不启用 |
 | `MYTOKEN_LLM_MODEL` | `custom` 必填 | 供应商预设 | 例如 `deepseek-chat`、`moonshot-v1-8k`、`qwen-plus`；GLM 等套餐制供应商请先在网页用「获取可用模型」确认套餐内模型 |
 | `MYTOKEN_LLM_BASE_URL` | `custom` 必填 | 供应商预设 | 必须为 `http(s)://host`，不能带用户信息、查询串或片段 |
-| `MYTOKEN_LLM_TIMEOUT_SECONDS` | 否 | `30` | 单次请求超时，`1..300` |
-| `MYTOKEN_LLM_MAX_TOKENS` | 否 | `1500` | 输出上限，`64..32000` |
+| `MYTOKEN_LLM_TIMEOUT_SECONDS` | 否 | `120` | 单次模型 HTTP 请求超时（秒），`1..300`；网页配置路径固定 120 秒，不受此变量影响 |
+| `MYTOKEN_LLM_MAX_TOKENS` | 否 | `4096` | 输出上限，`64..32000` |
 
 兜底配置错误（未知供应商、`custom` 缺少 Base URL/模型、超时或 token 越界）会让
 进程在启动时失败；缺少 API Key 则视为未配置，服务正常启动，页面显示「去设置」。
@@ -117,9 +117,26 @@ provider + Base URL + Key 哈希在内存缓存 60 秒，保存配置或重启�
 | `llm_invalid_model` | `模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型` | 模型名不存在或不可用；不再推荐具体模型名 |
 | `llm_unauthorized` | `API Key 无效或无权限` | 上游返回 401/403 |
 | `llm_rate_limited` | `触发限流，请稍后重试` | 上游返回 429 |
-| `llm_unreachable` | `无法连接 Base URL（地址或网络问题）` | DNS、连接失败或超时；不会回显 URL |
+| `llm_unreachable` | `无法连接 Base URL（地址或网络问题）` | DNS、连接被拒、TLS 等真正的连接失败；不会回显 URL |
+| `llm_timeout` | `模型响应超时（超过 120 秒），请稍后重试或换用更快的模型` | 单次请求超过超时预算（`context.DeadlineExceeded` / `net.Error.Timeout`）；思考模型慢不再误报为「无法连接」 |
 | `llm_invalid_response` | `模型未返回有效内容，请稍后重试` | 上游 2xx 但没有可用内容，或输出不是要求的分析 JSON |
 | `llm_unavailable` | `上游返回 HTTP 500：…` | 其他非 2xx；上游文本会截断并脱敏，不含 API Key |
+
+### 超时与重试
+
+- 每次模型 HTTP 请求独立计时 **120 秒**：网页配置路径固定 120 秒；环境变量兜底
+  路径由 `MYTOKEN_LLM_TIMEOUT_SECONDS` 控制（默认 120 秒，`1..300`）。
+- 一次分析最多调用模型两次（首次回答 + 一次 JSON 纠错重试），整体上限为
+  **2 × 单次超时 = 240 秒**。思考模型内部因输出上限被思考占满而翻倍
+  `max_tokens` 的重试也计入这 240 秒。
+- 「测试连接」保持 20 秒；「获取可用模型」保持 15 秒。
+- 服务端未设置 `WriteTimeout`，不会在 240 秒前主动断开；但反向代理的读超时
+  常默认为 60 秒。若通过 nginx / Caddy / Traefik 暴露服务，请把上游读超时调高
+  到 **≥ 250 秒**（例如 nginx `proxy_read_timeout 300s`、Caddy
+  `reverse_proxy` 配 `transport http { read_timeout 300s }`）。浏览器 `fetch`
+  默认没有总超时，长请求会一直等待结果。
+- 超时与连接失败已分开归类：只有 DNS、连接被拒、TLS 等真正的连接问题才返回
+  `llm_unreachable`；模型太慢返回 `llm_timeout`。
 
 常见排查：
 
@@ -127,7 +144,9 @@ provider + Base URL + Key 哈希在内存缓存 60 秒，保存配置或重启�
   Key/套餐实际返回的列表中选择；GLM Coding Plan 等套餐可能不包含
   `glm-4-flash` 之类的通用模型，选错会单独计费。
 - 401/403 先检查 Key 是否复制完整、是否与所选供应商匹配；429 稍后重试或
-  降低分析频率；连接类错误检查 Base URL、容器 DNS/代理与超时设置。
+  降低分析频率；`llm_unreachable` 检查 Base URL、容器 DNS/代理与网络；
+  `llm_timeout` 可稍后重试或换用更快的非思考模型，并确认反向代理读超时
+  不低于 250 秒。
 
 ## 数据与隐私
 

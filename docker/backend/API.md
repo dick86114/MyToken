@@ -651,7 +651,8 @@ Contract notes:
   | `llm_invalid_model` | `模型不存在或不可用：deepseek-flash；请在「系统设置 → AI 分析」中获取可用模型` | The provider rejected the configured model name. |
   | `llm_unauthorized` | `API Key 无效或无权限` | HTTP 401/403 from the provider. |
   | `llm_rate_limited` | `触发限流，请稍后重试` | HTTP 429 from the provider. |
-  | `llm_unreachable` | `无法连接 Base URL（地址或网络问题）` | DNS, connection or timeout failure; the URL is never echoed. |
+  | `llm_unreachable` | `无法连接 Base URL（地址或网络问题）` | DNS, connection-refused, TLS or other dial failure; the URL is never echoed. |
+  | `llm_timeout` | `模型响应超时（超过 120 秒），请稍后重试或换用更快的模型` | The provider did not answer within the per-request timeout (`context.DeadlineExceeded` / `net.Error.Timeout`). A slow thinking model is reported here, never as `llm_unreachable`. |
   | `llm_invalid_response` | `模型未返回有效内容，请稍后重试` | 2xx with no usable content, or output that is not the required analysis JSON. A thinking model that spent the whole budget on `reasoning_content` (or returned `finish_reason=length`) instead reports `模型思考占用了输出上限（max_tokens=N），未生成最终答案；请重试或换用非思考模型` after one internal retry with a doubled `max_tokens`. |
   | `llm_unavailable` | `上游返回 HTTP 500：…` | Any other non-2xx response; the upstream message is truncated, scrubbed and never contains the API key. |
 
@@ -668,14 +669,25 @@ Contract notes:
 
   Messages are generated server-side; the panel shows them as plain text and
   offers a retry.
-- Provider calls use `MYTOKEN_LLM_TIMEOUT_SECONDS` per call (default 30 s) on
-  the environment fallback path, or the built-in 30 s default for
-  web-configured providers; the two parse attempts share a bounded overall
-  context. When a thinking model returns empty content with
-  `finish_reason=length` or a non-empty `reasoning_content`, the client retries
-  once with `max_tokens` doubled (capped at 32000) before reporting
-  `llm_invalid_response`. No `thinking` request parameter is ever sent, because
-  `glm-5.3` rejects `thinking.type=disabled` with HTTP 400.
+- Timeouts: every provider HTTP request has its own 120 s budget. The web
+  settings (database) path always uses 120 s; the environment fallback uses
+  `MYTOKEN_LLM_TIMEOUT_SECONDS` (default 120 s, range 1–300). An analysis makes
+  at most two calls (the answer plus one corrective retry) under a single
+  overall deadline of `2 × per-request timeout` (240 s at the default), so a
+  thinking model's internal `max_tokens` retry cannot extend it further. The
+  "test connection" call keeps a 20 s budget and the model-list call 15 s.
+  `context.DeadlineExceeded` and `net.Error.Timeout` map to `llm_timeout`;
+  dial/DNS/TLS failures stay `llm_unreachable`. When a thinking model returns
+  empty content with `finish_reason=length` or a non-empty
+  `reasoning_content`, the client retries once with `max_tokens` doubled
+  (capped at 32000) before reporting `llm_invalid_response`. No `thinking`
+  request parameter is ever sent, because `glm-5.3` rejects
+  `thinking.type=disabled` with HTTP 400.
+  Long analyses need a reverse proxy whose read/upstream timeout is above
+  250 s (for example nginx `proxy_read_timeout 300s`, Caddy
+  `reverse_proxy` with `transport http { read_timeout 300s }`); the server
+  itself sets no `WriteTimeout` so it never cuts a response before the
+  analysis budget is exhausted.
   API keys are resolved from the web settings (encrypted at rest) or the
   environment fallback and are never logged or echoed.
 
@@ -1152,7 +1164,8 @@ A provider/transport failure returns `200` with `ok:false`, a machine-readable
 | `llm_invalid_model` | The provider rejected the model name (for example a 400 “model not exist”, or a 2xx with an error envelope). |
 | `llm_unauthorized` | HTTP 401/403: the API key is invalid or lacks permission. |
 | `llm_rate_limited` | HTTP 429: retry later. |
-| `llm_unreachable` | DNS, connection or timeout failure; check the Base URL and network. |
+| `llm_unreachable` | DNS, connection-refused or TLS failure; check the Base URL and network. |
+| `llm_timeout` | The provider did not answer within the request budget (`模型响应超时（超过 N 秒）…`). The test call uses 20 s; a real analysis uses 120 s per request. |
 | `llm_invalid_response` | The provider answered without usable content (often a bad model name through a gateway) or returned unparseable JSON. |
 | `llm_unavailable` | Any other non-2xx response; `message` carries the truncated, scrubbed upstream text. |
 

@@ -260,6 +260,53 @@ func TestLLMSettingsDBTakesPriorityOverEnv(t *testing.T) {
 	}
 }
 
+func TestLLMSettingsDBPathUsesAnalysisTimeout(t *testing.T) {
+	env := newLLMSettingsEnv(t, llm.Config{})
+	key := bytes.Repeat([]byte{0x44}, 32)
+	llmCipher, err := mtcrypto.NewCipherWithInfo(key, mtcrypto.LLMConfigKeyInfo)
+	if err != nil {
+		t.Fatalf("NewCipherWithInfo: %v", err)
+	}
+	// A low env fallback must not leak into the db path.
+	envConfig, err := llm.Normalize(llm.Config{
+		Provider: "openai",
+		APIKey:   "sk-env-fallback",
+		BaseURL:  "https://api.openai.com/v1",
+		Model:    "gpt-test",
+		Timeout:  time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	service, err := llmconfig.New(llmconfig.Options{
+		Store:  env.store,
+		Cipher: llmCipher,
+		Env:    envConfig,
+		Now:    func() time.Time { return env.now },
+	})
+	if err != nil {
+		t.Fatalf("llmconfig.New: %v", err)
+	}
+	if _, err := service.Save(context.Background(), llmconfig.Input{
+		Enabled:  true,
+		Provider: "deepseek",
+		APIKey:   "sk-db-timeout-1234",
+	}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	config, source, err := service.Resolve(context.Background())
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if source != "db" || !config.Enabled() {
+		t.Fatalf("source = %q config = %+v", source, config)
+	}
+	if config.Timeout != 120*time.Second {
+		t.Fatalf("db timeout = %v, want 120s", config.Timeout)
+	}
+}
+
 func TestLLMSettingsEnvFallback(t *testing.T) {
 	fake := &fakeLLMServer{replies: []string{analysisReply("环境变量兜底分析。")}}
 	server := fake.start(t)

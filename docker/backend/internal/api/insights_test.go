@@ -26,6 +26,7 @@ type fakeLLMServer struct {
 	replies       []string
 	status        int
 	errBody       string
+	delay         time.Duration
 	lastUser      string
 	lastMaxTokens int
 }
@@ -50,6 +51,7 @@ func (f *fakeLLMServer) start(t *testing.T) *httptest.Server {
 		}
 		status := f.status
 		errBody := f.errBody
+		delay := f.delay
 		reply := ""
 		if len(f.replies) > 0 {
 			reply = f.replies[0]
@@ -58,6 +60,10 @@ func (f *fakeLLMServer) start(t *testing.T) *httptest.Server {
 			}
 		}
 		f.mu.Unlock()
+
+		if delay > 0 {
+			time.Sleep(delay)
+		}
 
 		if status != 0 {
 			w.WriteHeader(status)
@@ -387,6 +393,7 @@ func TestInsightsMapsProviderErrors(t *testing.T) {
 		status      int
 		errBody     string
 		replies     []string
+		delay       time.Duration
 		closeServer bool
 		wantCode    string
 		wantText    []string
@@ -426,6 +433,12 @@ func TestInsightsMapsProviderErrors(t *testing.T) {
 			wantText: []string{"上游返回 HTTP 500", "upstream boom"},
 		},
 		{
+			name:     "timeout",
+			delay:    1500 * time.Millisecond,
+			wantCode: "llm_timeout",
+			wantText: []string{"模型响应超时"},
+		},
+		{
 			name:        "unreachable",
 			closeServer: true,
 			wantCode:    "llm_unreachable",
@@ -434,7 +447,7 @@ func TestInsightsMapsProviderErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := &fakeLLMServer{status: tc.status, errBody: tc.errBody, replies: tc.replies}
+			fake := &fakeLLMServer{status: tc.status, errBody: tc.errBody, replies: tc.replies, delay: tc.delay}
 			server := fake.start(t)
 			url := server.URL
 			if tc.closeServer {

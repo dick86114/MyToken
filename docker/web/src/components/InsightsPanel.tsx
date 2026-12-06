@@ -51,6 +51,7 @@ const ERROR_TITLES: Record<string, string> = {
   llm_unauthorized: '模型认证失败',
   llm_rate_limited: '模型触发限流',
   llm_unreachable: '无法连接模型服务',
+  llm_timeout: '模型响应超时',
   llm_invalid_response: '模型返回内容异常',
   llm_unavailable: 'AI 分析暂时不可用',
 }

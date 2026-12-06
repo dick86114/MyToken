@@ -209,6 +209,26 @@ func TestListModelsUnreachable(t *testing.T) {
 	}
 }
 
+func TestListModelsTimeoutIsNotUnreachable(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer server.Close()
+
+	target, err := NormalizeModelsTarget("openai", server.URL, modelsTestKey, 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("NormalizeModelsTarget: %v", err)
+	}
+	_, err = ListModels(context.Background(), target)
+	if kind, ok := KindOf(err); !ok || kind != KindTimeout {
+		t.Fatalf("kind = %q (%v), error = %v", kind, ok, err)
+	}
+	if message := UserMessage(err); !strings.Contains(message, "模型响应超时") {
+		t.Fatalf("message = %q", message)
+	}
+}
+
 func TestListModelsRequiresKeyExceptOllama(t *testing.T) {
 	_, err := ListModels(context.Background(), mustModelsTarget(t, "openai", "https://example.com/v1", ""))
 	if err == nil {

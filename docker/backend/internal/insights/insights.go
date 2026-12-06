@@ -23,6 +23,10 @@ var ErrNoClient = errors.New("insights: llm client is required")
 
 const (
 	DefaultCacheTTL = 10 * time.Minute
+	// DefaultTimeout is the per-attempt budget used when neither the caller nor
+	// the Completer specifies one. It matches llm.DefaultTimeoutSeconds (120s),
+	// which leaves room for a thinking model's reasoning before it answers.
+	DefaultTimeout  = 120 * time.Second
 	maxHighlights   = 5
 	maxSuggestions  = 5
 	maxCaveats      = 5
@@ -100,7 +104,7 @@ type cacheEntry struct {
 func NewService(options Options) (*Service, error) {
 	timeout := options.Timeout
 	if timeout <= 0 {
-		timeout = 30 * time.Second
+		timeout = DefaultTimeout
 	}
 	ttl := options.CacheTTL
 	if ttl <= 0 {
@@ -127,6 +131,18 @@ func (s *Service) Provider() string { return s.provider }
 // Model returns the configured model name.
 func (s *Service) Model() string { return s.model }
 
+// attemptTimeout reports the budget of one model call. A client that exposes
+// its own timeout (llm.Client does) wins over the service option so a
+// db-configured 120s request is never cut short by a lower env fallback value.
+func (s *Service) attemptTimeout(client Completer) time.Duration {
+	if aware, ok := client.(interface{ Timeout() time.Duration }); ok {
+		if timeout := aware.Timeout(); timeout > 0 {
+			return timeout
+		}
+	}
+	return s.timeout
+}
+
 // Analyze returns a cached or freshly generated analysis using the static
 // client supplied to NewService.
 func (s *Service) Analyze(ctx context.Context, key string, payload any, refresh bool) (Result, bool, int64, error) {
@@ -151,9 +167,13 @@ func (s *Service) AnalyzeWith(ctx context.Context, client Completer, key string,
 		return Result{}, false, 0, err
 	}
 
-	// One attempt may consume the full provider timeout; the retry is bounded
-	// by the same per-attempt timeout, plus a small margin.
-	overall, cancel := context.WithTimeout(ctx, 2*s.timeout+5*time.Second)
+	// The model is asked at most twice: the answer, then one corrective retry
+	// when its output cannot be parsed. Each individual request is bounded by
+	// the llm client's per-attempt timeout; this overall deadline caps the whole
+	// analysis at two attempts, including a thinking model's internal retry
+	// with a larger max_tokens.
+	attempt := s.attemptTimeout(client)
+	overall, cancel := context.WithTimeout(ctx, 2*attempt)
 	defer cancel()
 
 	raw, err := client.Complete(overall, system, user)

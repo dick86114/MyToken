@@ -221,6 +221,9 @@ func normalizeModelNames(models []string) []string {
 // upstream failures and never includes the request URL (which carries the
 // Gemini key) in an error.
 func (c *Client) getJSON(ctx context.Context, endpoint string, headers map[string]string, destination any) error {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return &Error{Kind: KindUnreachable, Message: "无法连接 Base URL（地址或网络问题）"}
@@ -238,6 +241,9 @@ func (c *Client) getJSON(ctx context.Context, endpoint string, headers map[strin
 
 	raw, readErr := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
 	if readErr != nil {
+		if isTimeoutError(readErr) {
+			return c.transportError(readErr)
+		}
 		return &Error{Kind: KindInvalidResponse, Message: "模型服务响应读取失败，请稍后重试"}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {

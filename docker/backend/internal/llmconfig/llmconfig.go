@@ -182,6 +182,11 @@ func (s *Service) configFromStored(ctx context.Context, stored storedConfig) (ll
 		BaseURL:  stored.BaseURL,
 		Model:    stored.Model,
 		APIKey:   key,
+		// The web settings row stores no timeout of its own. Analysis calls are
+		// long-running for thinking models, so the db path always uses the
+		// analysis default (120s), independently of MYTOKEN_LLM_TIMEOUT_SECONDS
+		// which only tunes the env fallback.
+		Timeout: llm.DefaultTimeout,
 	})
 }
 
