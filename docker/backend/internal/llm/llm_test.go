@@ -231,3 +231,171 @@ func TestCompleteHonorsContextDeadline(t *testing.T) {
 		t.Fatalf("Complete ignored the deadline: %v", elapsed)
 	}
 }
+
+func TestClassifiedProviderErrors(t *testing.T) {
+	const secret = "sk-classified-secret"
+	cases := []struct {
+		name     string
+		provider string
+		status   int
+		body     string
+		model    string
+		wantKind ErrorKind
+		wantText []string
+	}{
+		{
+			name:     "deepseek model not exist",
+			provider: "deepseek",
+			status:   http.StatusBadRequest,
+			body:     `{"error":{"message":"Model Not Exist","type":"invalid_request_error","code":"invalid_request_error"}}`,
+			model:    "deepseek-flash",
+			wantKind: KindInvalidModel,
+			wantText: []string{"模型不存在或不可用：deepseek-flash", "deepseek-chat / deepseek-reasoner"},
+		},
+		{
+			name:     "openai model does not exist",
+			provider: "openai",
+			status:   http.StatusNotFound,
+			body:     `{"error":{"message":"The model 'gpt-nope' does not exist","code":"model_not_found"}}`,
+			model:    "gpt-nope",
+			wantKind: KindInvalidModel,
+			wantText: []string{"模型不存在或不可用：gpt-nope", "gpt-4o-mini"},
+		},
+		{
+			name:     "gateway hides model error behind 200",
+			status:   http.StatusOK,
+			body:     `{"error":{"message":"Model Not Exist"}}`,
+			model:    "deepseek-flash",
+			wantKind: KindInvalidModel,
+			wantText: []string{"模型不存在或不可用：deepseek-flash"},
+		},
+		{
+			name:     "unauthorized",
+			status:   http.StatusUnauthorized,
+			body:     `{"error":{"message":"bad key ` + secret + ` at https://api.example.com/v1"}}`,
+			model:    "deepseek-chat",
+			wantKind: KindUnauthorized,
+			wantText: []string{"API Key 无效或无权限"},
+		},
+		{
+			name:     "forbidden",
+			status:   http.StatusForbidden,
+			body:     `{"error":{"message":"forbidden"}}`,
+			model:    "deepseek-chat",
+			wantKind: KindUnauthorized,
+			wantText: []string{"API Key 无效或无权限"},
+		},
+		{
+			name:     "rate limited",
+			status:   http.StatusTooManyRequests,
+			body:     `{"error":{"message":"slow down"}}`,
+			model:    "deepseek-chat",
+			wantKind: KindRateLimited,
+			wantText: []string{"触发限流，请稍后重试"},
+		},
+		{
+			name:     "other non-2xx keeps the sanitized upstream message",
+			status:   http.StatusInternalServerError,
+			body:     `{"error":{"message":"boom key ` + secret + ` at https://api.example.com/v1"}}`,
+			model:    "deepseek-chat",
+			wantKind: KindUnavailable,
+			wantText: []string{"上游返回 HTTP 500", "boom", "[redacted]", "[url]"},
+		},
+		{
+			name:     "empty content names the model",
+			status:   http.StatusOK,
+			body:     `{"choices":[]}`,
+			model:    "deepseek-flash",
+			wantKind: KindInvalidResponse,
+			wantText: []string{"模型未返回有效内容", "deepseek-flash", "deepseek-chat / deepseek-reasoner"},
+		},
+		{
+			name:     "invalid json",
+			status:   http.StatusOK,
+			body:     `not-json`,
+			model:    "deepseek-chat",
+			wantKind: KindInvalidResponse,
+			wantText: []string{"无法解析的响应"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			provider := tc.provider
+			if provider == "" {
+				provider = "deepseek"
+			}
+			client, err := NewClient(Config{
+				Provider: provider,
+				APIKey:   secret,
+				BaseURL:  server.URL,
+				Model:    tc.model,
+			})
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			_, err = client.Complete(context.Background(), "sys", "usr")
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			kind, ok := KindOf(err)
+			if !ok || kind != tc.wantKind {
+				t.Fatalf("kind = %q (%v), want %q; error = %v", kind, ok, tc.wantKind, err)
+			}
+			message := UserMessage(err)
+			for _, want := range tc.wantText {
+				if !strings.Contains(message, want) {
+					t.Fatalf("message %q missing %q", message, want)
+				}
+			}
+			if strings.Contains(message, secret) || strings.Contains(err.Error(), secret) {
+				t.Fatalf("error leaked the API key: %v", err)
+			}
+		})
+	}
+}
+
+func TestConnectionFailuresAreUnreachable(t *testing.T) {
+	// A closed listener refuses connections.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := server.URL
+	server.Close()
+
+	client, err := NewClient(Config{Provider: "openai", APIKey: "sk-test", BaseURL: url, Model: "gpt-test"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = client.Complete(context.Background(), "sys", "usr")
+	if err == nil {
+		t.Fatal("expected a connection error")
+	}
+	kind, ok := KindOf(err)
+	if !ok || kind != KindUnreachable {
+		t.Fatalf("kind = %q (%v), want %q", kind, ok, KindUnreachable)
+	}
+	if message := UserMessage(err); !strings.Contains(message, "无法连接 Base URL") {
+		t.Fatalf("message = %q", message)
+	}
+
+	// A deadline is reported the same way; the raw URL never leaks.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+	}))
+	defer slow.Close()
+	client, err = NewClient(Config{Provider: "openai", APIKey: "sk-test", BaseURL: slow.URL, Model: "gpt-test"})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err = client.Complete(ctx, "sys", "usr")
+	if kind, ok := KindOf(err); !ok || kind != KindUnreachable {
+		t.Fatalf("timeout kind = %q (%v), error = %v", kind, ok, err)
+	}
+}

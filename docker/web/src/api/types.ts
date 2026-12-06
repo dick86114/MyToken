@@ -535,6 +535,8 @@ export interface LLMSettingsInput {
 /** POST /api/v1/settings/llm/test. Provider failures are ok=false. */
 export interface LLMTestResult {
   ok: boolean
+  /** Machine-readable failure class, empty or absent on success. */
+  code?: string
   message: string
 }
 

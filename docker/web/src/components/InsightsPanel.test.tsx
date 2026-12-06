@@ -132,6 +132,39 @@ describe('InsightsPanel', () => {
     expect(spy.mock.calls[1][0]).toMatchObject({ windowMinutes: 1440, refresh: false })
   })
 
+  it('shows the specific reason and a retry for an invalid model', async () => {
+    const message =
+      '模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）'
+    vi.spyOn(api, 'getInsights').mockRejectedValue(
+      new ApiError(502, message, { code: 'llm_invalid_model' }),
+    )
+
+    await mount({ windowMinutes: 1440 })
+
+    const text = container.textContent ?? ''
+    expect(text).toContain('模型配置有误')
+    expect(text).toContain('模型不存在或不可用：deepseek-flash')
+    expect(text).toContain('deepseek-chat / deepseek-reasoner')
+    expect(text).not.toContain('AI 分析服务暂时不可用，请稍后重试')
+    expect(findButton('重试')).toBeTruthy()
+  })
+
+  it('maps unreachable, rate limit and auth failures to distinct headings', async () => {
+    const cases = [
+      ['llm_unreachable', '无法连接 Base URL（地址或网络问题）', '无法连接模型服务'],
+      ['llm_rate_limited', '触发限流，请稍后重试', '模型触发限流'],
+      ['llm_unauthorized', 'API Key 无效或无权限', '模型认证失败'],
+    ] as const
+    for (const [code, message, title] of cases) {
+      vi.spyOn(api, 'getInsights').mockRejectedValueOnce(new ApiError(502, message, { code }))
+      await mount({ windowMinutes: 1440 })
+      expect(container.textContent).toContain(title)
+      expect(container.textContent).toContain(message)
+      act(() => root.unmount())
+      root = createRoot(container)
+    }
+  })
+
   it('renders the full analysis contract with tones, priorities and caveats', async () => {
     vi.spyOn(api, 'getInsights').mockResolvedValue(makeInsights())
     await mount({ windowMinutes: 1440 })

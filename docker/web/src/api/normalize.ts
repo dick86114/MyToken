@@ -1090,6 +1090,7 @@ export function normalizeLLMTestResult(raw: unknown): LLMTestResult {
   const payload = unwrapData(root)
   return {
     ok: pickBoolean(payload, ['ok']) ?? false,
+    code: pickString(payload, ['code']) ?? undefined,
     message: pickString(payload, ['message']) ?? '',
   }
 }

@@ -167,7 +167,11 @@ describe('LLMSection', () => {
     const testSpy = vi
       .spyOn(api, 'testLLMSettings')
       .mockResolvedValueOnce({ ok: true, message: '连接成功，模型已响应' })
-      .mockResolvedValueOnce({ ok: false, message: 'llm: provider returned HTTP 401' })
+      .mockResolvedValueOnce({
+        ok: false,
+        code: 'llm_unauthorized',
+        message: 'API Key 无效或无权限',
+      })
     const saveSpy = vi.spyOn(api, 'saveLLMSettings')
     await mount()
 
@@ -182,7 +186,46 @@ describe('LLMSection', () => {
       button('测试连接').click()
       await Promise.resolve()
     })
-    expect(container.textContent).toContain('连接失败：llm: provider returned HTTP 401')
+    expect(container.textContent).toContain('连接失败：API Key 无效或无权限')
     expect(saveSpy).not.toHaveBeenCalled()
+  })
+
+  it('shows preset model names and fills the field when one is clicked', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(makeSettings())
+    await mount()
+
+    const hint = container.querySelector('[data-testid="model-presets"]')
+    expect(hint?.textContent).toContain('deepseek-chat')
+    expect(hint?.textContent).toContain('deepseek-reasoner')
+
+    await act(async () => {
+      button('deepseek-reasoner').click()
+      await Promise.resolve()
+    })
+    expect(field('模型').value).toBe('deepseek-reasoner')
+  })
+
+  it('shows the default model for other presets and a free-form hint for custom', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(
+      makeSettings({ provider: '', baseUrl: '', model: '', apiKeyMasked: '', source: 'none' }),
+    )
+    await mount()
+
+    const select = field('供应商') as unknown as HTMLSelectElement
+    await act(async () => {
+      select.value = 'openai'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="model-presets"]')?.textContent).toContain(
+      'gpt-4o-mini',
+    )
+
+    await act(async () => {
+      select.value = 'custom'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="model-presets"]')?.textContent).toContain(
+      '必须与服务商文档完全一致',
+    )
   })
 })

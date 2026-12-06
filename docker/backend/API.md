@@ -635,8 +635,39 @@ Contract notes:
   a deterministic summary and an empty model call.
 - The model is asked once; if its reply cannot be parsed, it is asked once more
   with an explicit “JSON only” instruction. A second failure returns
-  `502 llm_invalid_response`; a transport/provider failure returns
-  `502 llm_unavailable`. Both messages are user-readable and scrubbed.
+  `502 llm_invalid_response`.
+- `kpis.warningAccounts`, `kpis.criticalAccounts` and `kpis.staleAccounts` count
+  only the accounts present in `accounts` and use exactly the `health` value of
+  those accounts. Disabled accounts are `disabled` and are never counted as
+  warning/critical. Credentials with no analyzable primary metric (quota or
+  balance) are listed separately in `skipped` and counted in
+  `skippedAccounts`; they never contribute to health counters. When every
+  visible account is analyzable these counters match `GET /api/v1/summary`.
+- Model-call failures return `502` with a machine-readable `code`, also mirrored
+  inside `error.code` for older clients, plus a readable, scrubbed `message`:
+
+  | code | typical message | meaning |
+  | --- | --- | --- |
+  | `llm_invalid_model` | `模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）` | The provider rejected the configured model name. |
+  | `llm_unauthorized` | `API Key 无效或无权限` | HTTP 401/403 from the provider. |
+  | `llm_rate_limited` | `触发限流，请稍后重试` | HTTP 429 from the provider. |
+  | `llm_unreachable` | `无法连接 Base URL（地址或网络问题）` | DNS, connection or timeout failure; the URL is never echoed. |
+  | `llm_invalid_response` | `模型未返回有效内容：请检查模型名称「deepseek-flash」是否正确，或稍后重试` | 2xx with no usable content, or output that is not the required analysis JSON. |
+  | `llm_unavailable` | `上游返回 HTTP 500：…` | Any other non-2xx response; the upstream message is truncated, scrubbed and never contains the API key. |
+
+  ```json
+  {
+    "error": {
+      "code": "llm_invalid_model",
+      "message": "模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）"
+    },
+    "code": "llm_invalid_model",
+    "message": "模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）"
+  }
+  ```
+
+  Messages are generated server-side; the panel shows them as plain text and
+  offers a retry.
 - Provider calls use `MYTOKEN_LLM_TIMEOUT_SECONDS` per attempt (default 30 s)
   on the environment fallback path, or the built-in 30 s default for
   web-configured providers; the two attempts share a bounded overall context.
@@ -1070,6 +1101,12 @@ the in-memory insights cache.
 
 - `provider` must be one of the nine presets. Preset base URLs and models are
   filled when omitted; `custom` requires both `baseUrl` and `model`.
+  Presets and their default model names: `openai` → `gpt-4o-mini`,
+  `deepseek` → `deepseek-chat` (also `deepseek-reasoner`), `glm` →
+  `glm-4-flash`, `moonshot` → `moonshot-v1-8k`, `qwen` → `qwen-plus`,
+  `anthropic` → `claude-haiku-5-5`, `gemini` → `gemini-2.0-flash`,
+  `ollama` → `llama3.1`. The web settings page shows these names under the
+  model field and fills the field on click.
 - `apiKey` is optional: omitted or empty keeps the stored key. A new key is
   sealed with AES-256-GCM under a dedicated HKDF key and stored in
   `system_settings`; only its mask is ever returned.
@@ -1091,9 +1128,30 @@ model/base-URL change can be tested without re-entering the secret.
 {"ok": true, "message": "连接成功，模型已响应"}
 ```
 
-Provider/transport failures return `200` with `ok:false` and a scrubbed,
-human-readable `message`; invalid provider/base-URL/model values return `400
-invalid_llm_settings`. Requires the admin session cookie.
+A provider/transport failure returns `200` with `ok:false`, a machine-readable
+`code`, and the same readable, scrubbed `message` used by
+`GET /api/v1/insights`:
+
+```json
+{
+  "ok": false,
+  "code": "llm_invalid_model",
+  "message": "模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）"
+}
+```
+
+| code | meaning |
+| --- | --- |
+| `llm_invalid_model` | The provider rejected the model name (for example a 400 “model not exist”, or a 2xx with an error envelope). |
+| `llm_unauthorized` | HTTP 401/403: the API key is invalid or lacks permission. |
+| `llm_rate_limited` | HTTP 429: retry later. |
+| `llm_unreachable` | DNS, connection or timeout failure; check the Base URL and network. |
+| `llm_invalid_response` | The provider answered without usable content (often a bad model name through a gateway) or returned unparseable JSON. |
+| `llm_unavailable` | Any other non-2xx response; `message` carries the truncated, scrubbed upstream text. |
+
+Invalid provider/base-URL/model values return `400 invalid_llm_settings`
+(validation happens before any upstream call). Requires the admin session
+cookie.
 
 ## Version (admin session only)
 

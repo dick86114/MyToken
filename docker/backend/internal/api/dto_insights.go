@@ -11,13 +11,20 @@ type InsightDataWindow struct {
 	HistoryDays   float64 `json:"historyDays"`
 }
 
-// InsightKPIs is the global snapshot included in the prompt.
+// InsightKPIs is the global snapshot included in the prompt. Health counters
+// (warning/critical/stale) cover only the accounts included in the analysis,
+// and therefore always equal the health values in Accounts. Accounts without an
+// analyzable metric are counted in SkippedAccounts and listed in Skipped; they
+// never contribute to warning/critical.
 type InsightKPIs struct {
 	TotalAccounts      int      `json:"totalAccounts"`
 	EnabledAccounts    int      `json:"enabledAccounts"`
 	DisabledAccounts   int      `json:"disabledAccounts"`
+	AnalyzedAccounts   int      `json:"analyzedAccounts"`
+	SkippedAccounts    int      `json:"skippedAccounts"`
 	WarningAccounts    int      `json:"warningAccounts"`
 	CriticalAccounts   int      `json:"criticalAccounts"`
+	StaleAccounts      int      `json:"staleAccounts"`
 	SyncSuccessRate24h *float64 `json:"syncSuccessRate24h"`
 	SyncTotal24h       int64    `json:"syncTotal24h"`
 	SyncFailed24h      int64    `json:"syncFailed24h"`
@@ -63,18 +70,29 @@ type insightsDisabledResponse struct {
 // insightsPayload is the aggregate sent to the model. It intentionally never
 // contains raw series points, secrets or error bodies.
 type insightsPayload struct {
-	GeneratedAt int64             `json:"generatedAt"`
-	Filter      insightsFilter    `json:"filter"`
-	DataWindow  InsightDataWindow `json:"dataWindow"`
-	KPIs        InsightKPIs       `json:"kpis"`
-	Accounts    []insightAccount  `json:"accounts"`
-	Notes       []string          `json:"notes"`
+	GeneratedAt int64                   `json:"generatedAt"`
+	Filter      insightsFilter          `json:"filter"`
+	DataWindow  InsightDataWindow       `json:"dataWindow"`
+	KPIs        InsightKPIs             `json:"kpis"`
+	Accounts    []insightAccount        `json:"accounts"`
+	Skipped     []insightSkippedAccount `json:"skipped"`
+	Notes       []string                `json:"notes"`
 }
 
 type insightsFilter struct {
 	Scope     string `json:"scope"`
 	AccountID string `json:"accountId,omitempty"`
 	Account   string `json:"account,omitempty"`
+}
+
+// insightSkippedAccount is a visible credential that has no analyzable metric
+// in this window. It is reported apart from the health counters so the model
+// cannot mistake "no data" for "critical".
+type insightSkippedAccount struct {
+	Name     string `json:"name"`
+	Provider string `json:"provider"`
+	Enabled  bool   `json:"enabled"`
+	Reason   string `json:"reason"`
 }
 
 type insightAccount struct {

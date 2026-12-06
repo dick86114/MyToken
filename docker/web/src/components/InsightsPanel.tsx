@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '../api/client'
+import { ApiError } from '../api/errors'
 import type {
   InsightPriority,
   InsightsResponse,
@@ -14,7 +15,7 @@ import { formatDateTime } from '../utils/time'
 export type InsightsPanelState =
   | { kind: 'loading' }
   | { kind: 'not_configured' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string; code?: string | null }
   | { kind: 'success'; data: InsightsResponse }
 
 export interface InsightsPanelProps {
@@ -42,6 +43,20 @@ const PRIORITY_LABELS: Record<InsightPriority, string> = {
   high: '高',
   medium: '中',
   low: '低',
+}
+
+/** Maps a backend llm_* code to a short, specific panel heading. */
+const ERROR_TITLES: Record<string, string> = {
+  llm_invalid_model: '模型配置有误',
+  llm_unauthorized: '模型认证失败',
+  llm_rate_limited: '模型触发限流',
+  llm_unreachable: '无法连接模型服务',
+  llm_invalid_response: '模型返回内容异常',
+  llm_unavailable: 'AI 分析暂时不可用',
+}
+
+function insightErrorTitle(code?: string | null): string {
+  return (code && ERROR_TITLES[code]) || 'AI 分析暂时不可用'
 }
 
 function PanelHeader({
@@ -156,7 +171,7 @@ export function InsightsPanelView({ state, onRefresh, onRetry }: InsightsPanelVi
         style={{ background: palette.tile }}
       >
         <p className="text-sm font-semibold" style={{ color: palette.ink }}>
-          AI 分析暂时不可用
+          {insightErrorTitle(state.code)}
         </p>
         <p className="whitespace-pre-wrap break-words text-xs" style={{ color: 'var(--mt-crit)' }}>
           {state.message}
@@ -384,7 +399,11 @@ export function InsightsPanel({ windowMinutes, scope, accountId }: InsightsPanel
       })
       .catch((cause) => {
         if (controller.signal.aborted) return
-        setState({ kind: 'error', message: describeApiError(cause) })
+        setState({
+          kind: 'error',
+          message: describeApiError(cause),
+          code: cause instanceof ApiError ? cause.code : null,
+        })
       })
       .finally(() => {
         refreshRef.current = false

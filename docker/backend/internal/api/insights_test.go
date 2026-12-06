@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -300,9 +301,12 @@ func TestInsightsUpstreamErrorIsSanitized(t *testing.T) {
 	if strings.Contains(recorder.Body.String(), insightsTestKey) {
 		t.Fatalf("response leaked the API key: %s", recorder.Body.String())
 	}
-	payload := decodeResponse[errorPayload](t, recorder)
-	if payload.Error.Code != "llm_unavailable" || payload.Error.Message == "" {
-		t.Fatalf("error = %+v", payload.Error)
+	payload := decodeResponse[insightLLMError](t, recorder)
+	if payload.Code != "llm_unauthorized" || payload.Error.Code != "llm_unauthorized" {
+		t.Fatalf("error = %+v", payload)
+	}
+	if payload.Message != "API Key 无效或无权限" || payload.Error.Message != payload.Message {
+		t.Fatalf("readable message = %+v", payload)
 	}
 }
 
@@ -363,5 +367,251 @@ func TestInsightsAcceptsContinuousWindow(t *testing.T) {
 	}
 	if !strings.Contains(fake.lastPrompt(), "短于 24 小时") {
 		t.Fatalf("prompt missing short-window note: %s", fake.lastPrompt())
+	}
+}
+
+func TestInsightsMapsProviderErrors(t *testing.T) {
+	cases := []struct {
+		name        string
+		status      int
+		errBody     string
+		replies     []string
+		closeServer bool
+		wantCode    string
+		wantText    []string
+	}{
+		{
+			name:     "invalid model",
+			status:   http.StatusBadRequest,
+			errBody:  `{"error":{"message":"Model Not Exist"}}`,
+			wantCode: "llm_invalid_model",
+			wantText: []string{"模型不存在或不可用：deepseek-chat", "deepseek-chat / deepseek-reasoner"},
+		},
+		{
+			name:     "unauthorized",
+			status:   http.StatusUnauthorized,
+			errBody:  `{"error":{"message":"bad key ` + insightsTestKey + `"}}`,
+			wantCode: "llm_unauthorized",
+			wantText: []string{"API Key 无效或无权限"},
+		},
+		{
+			name:     "rate limited",
+			status:   http.StatusTooManyRequests,
+			errBody:  `{"error":{"message":"too many requests"}}`,
+			wantCode: "llm_rate_limited",
+			wantText: []string{"触发限流，请稍后重试"},
+		},
+		{
+			name:     "invalid response",
+			replies:  []string{""},
+			wantCode: "llm_invalid_response",
+			wantText: []string{"模型未返回有效内容", "deepseek-chat"},
+		},
+		{
+			name:     "other upstream error",
+			status:   http.StatusInternalServerError,
+			errBody:  `{"error":{"message":"upstream boom"}}`,
+			wantCode: "llm_unavailable",
+			wantText: []string{"上游返回 HTTP 500", "upstream boom"},
+		},
+		{
+			name:        "unreachable",
+			closeServer: true,
+			wantCode:    "llm_unreachable",
+			wantText:    []string{"无法连接 Base URL"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeLLMServer{status: tc.status, errBody: tc.errBody, replies: tc.replies}
+			server := fake.start(t)
+			url := server.URL
+			if tc.closeServer {
+				server.Close()
+			} else {
+				defer server.Close()
+			}
+			env := newInsightsEnv(t, url, nil)
+			env.setupAdmin()
+			seedInsightsAccounts(t, env)
+
+			recorder := env.do(http.MethodGet, "/api/v1/insights?range=24h&scope=all", nil, env.cookie)
+			if recorder.Code != http.StatusBadGateway {
+				t.Fatalf("status = %d body = %s", recorder.Code, recorder.Body.String())
+			}
+			payload := decodeResponse[insightLLMError](t, recorder)
+			if payload.Code != tc.wantCode || payload.Error.Code != tc.wantCode {
+				t.Fatalf("codes = %q / %q, want %q (body %s)", payload.Code, payload.Error.Code, tc.wantCode, recorder.Body.String())
+			}
+			for _, want := range tc.wantText {
+				if !strings.Contains(payload.Message, want) {
+					t.Fatalf("message %q missing %q", payload.Message, want)
+				}
+			}
+			if payload.Error.Message != payload.Message {
+				t.Fatalf("nested message = %q, top message = %q", payload.Error.Message, payload.Message)
+			}
+			if strings.Contains(recorder.Body.String(), insightsTestKey) {
+				t.Fatalf("response leaked the API key: %s", recorder.Body.String())
+			}
+		})
+	}
+}
+
+func seedInsightSnapshot(t *testing.T, env *testEnv, credentialID string, health model.HealthStatus, metrics []model.NormalizedUsageMetric) {
+	t.Helper()
+	if err := env.store.UpsertLatestSnapshot(context.Background(), model.Snapshot{
+		CredentialID: credentialID,
+		HealthStatus: health,
+		Kind:         model.KindPeriodic,
+		Metrics:      metrics,
+		FetchedAt:    env.now.Unix(),
+	}); err != nil {
+		t.Fatalf("UpsertLatestSnapshot: %v", err)
+	}
+}
+
+func decodeInsightsPrompt(t *testing.T, prompt string) insightsPayload {
+	t.Helper()
+	start := strings.Index(prompt, "{")
+	end := strings.LastIndex(prompt, "}")
+	if start < 0 || end < start {
+		t.Fatalf("prompt has no JSON payload: %s", prompt)
+	}
+	var payload insightsPayload
+	if err := json.Unmarshal([]byte(prompt[start:end+1]), &payload); err != nil {
+		t.Fatalf("decode prompt: %v", err)
+	}
+	return payload
+}
+
+func TestInsightsKPIsMatchAccountHealthAndSeparateSkipped(t *testing.T) {
+	fake := &fakeLLMServer{replies: []string{analysisReply("KPI 一致性分析。")}}
+	server := fake.start(t)
+	env := newInsightsEnv(t, server.URL, nil)
+	env.setupAdmin()
+	resetAt := env.now.Add(2 * time.Hour).Unix()
+
+	normal := seedTrendCredential(t, env, "正常账户", "deepseek")
+	seedInsightSnapshot(t, env, normal.ID, model.HealthNormal, []model.NormalizedUsageMetric{percentTrendMetric(20, resetAt)})
+
+	warning := seedTrendCredential(t, env, "警告账户", "deepseek")
+	seedInsightSnapshot(t, env, warning.ID, model.HealthWarning, []model.NormalizedUsageMetric{percentTrendMetric(85, resetAt)})
+
+	critical := seedTrendCredential(t, env, "严重账户", "deepseek")
+	seedInsightSnapshot(t, env, critical.ID, model.HealthCritical, []model.NormalizedUsageMetric{percentTrendMetric(96, resetAt)})
+
+	// No snapshot: the raw sample still makes it analyzable, and its health is
+	// stale, exactly as /summary reports it.
+	stale := seedTrendCredential(t, env, "过期账户", "deepseek")
+	seedTrendSample(t, env, stale.ID, percentTrendMetric(50, resetAt), env.now.Add(-time.Hour).Unix())
+
+	// A disabled account with a critical snapshot must show disabled and must
+	// not contribute to criticalAccounts.
+	disabledCritical := seedTrendCredential(t, env, "停用严重账户", "deepseek")
+	disabledCritical.Enabled = false
+	if err := env.store.UpdateCredential(context.Background(), &disabledCritical); err != nil {
+		t.Fatalf("UpdateCredential: %v", err)
+	}
+	seedInsightSnapshot(t, env, disabledCritical.ID, model.HealthCritical, []model.NormalizedUsageMetric{percentTrendMetric(97, resetAt)})
+
+	// No analyzable primary metric: must be reported as skipped, never counted
+	// as critical.
+	valueOnly := seedTrendCredential(t, env, "仅数值账户", "deepseek")
+	value := 1.0
+	seedInsightSnapshot(t, env, valueOnly.ID, model.HealthCritical, []model.NormalizedUsageMetric{{
+		ID: "value", Label: "数值", Semantic: model.SemanticValue, Value: &value,
+	}})
+	noMetric := seedTrendCredential(t, env, "无指标账户", "deepseek")
+
+	recorder := env.do(http.MethodGet, "/api/v1/insights?range=24h&scope=all", nil, env.cookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body = %s", recorder.Code, recorder.Body.String())
+	}
+	payload := decodeInsightsPrompt(t, fake.lastPrompt())
+
+	if payload.KPIs.TotalAccounts != 7 || payload.KPIs.EnabledAccounts != 6 || payload.KPIs.DisabledAccounts != 1 {
+		t.Fatalf("account totals = %+v", payload.KPIs)
+	}
+	if payload.KPIs.AnalyzedAccounts != len(payload.Accounts) || payload.KPIs.AnalyzedAccounts != 5 {
+		t.Fatalf("analyzed = %d, accounts = %d", payload.KPIs.AnalyzedAccounts, len(payload.Accounts))
+	}
+	if payload.KPIs.SkippedAccounts != len(payload.Skipped) || payload.KPIs.SkippedAccounts != 2 {
+		t.Fatalf("skipped = %d, list = %d (%+v)", payload.KPIs.SkippedAccounts, len(payload.Skipped), payload.Skipped)
+	}
+	if payload.KPIs.WarningAccounts != 1 || payload.KPIs.CriticalAccounts != 1 || payload.KPIs.StaleAccounts != 1 {
+		t.Fatalf("health counters = %+v", payload.KPIs)
+	}
+
+	healthCounts := map[string]int{}
+	for _, account := range payload.Accounts {
+		healthCounts[account.Health]++
+	}
+	if healthCounts["warning"] != payload.KPIs.WarningAccounts ||
+		healthCounts["critical"] != payload.KPIs.CriticalAccounts ||
+		healthCounts["stale"] != payload.KPIs.StaleAccounts {
+		t.Fatalf("counters %+v do not match account health %+v", payload.KPIs, healthCounts)
+	}
+	if healthCounts["disabled"] != 1 {
+		t.Fatalf("disabled account health = %+v", healthCounts)
+	}
+
+	skippedNames := map[string]bool{}
+	for _, account := range payload.Skipped {
+		skippedNames[account.Name] = true
+	}
+	if !skippedNames[valueOnly.Name] || !skippedNames[noMetric.Name] {
+		t.Fatalf("skipped names = %+v", skippedNames)
+	}
+	if !strings.Contains(strings.Join(payload.Notes, " "), "未计入健康计数") {
+		t.Fatalf("notes do not explain skipped accounts: %+v", payload.Notes)
+	}
+}
+
+func TestInsightsKPIsMatchSummaryWhenAllAccountsAreAnalyzed(t *testing.T) {
+	fake := &fakeLLMServer{replies: []string{analysisReply("与 summary 对齐。")}}
+	server := fake.start(t)
+	env := newInsightsEnv(t, server.URL, nil)
+	env.setupAdmin()
+	resetAt := env.now.Add(2 * time.Hour).Unix()
+
+	normal := seedTrendCredential(t, env, "正常账户", "deepseek")
+	seedInsightSnapshot(t, env, normal.ID, model.HealthNormal, []model.NormalizedUsageMetric{percentTrendMetric(20, resetAt)})
+	warning := seedTrendCredential(t, env, "警告账户", "deepseek")
+	seedInsightSnapshot(t, env, warning.ID, model.HealthWarning, []model.NormalizedUsageMetric{percentTrendMetric(85, resetAt)})
+	critical := seedTrendCredential(t, env, "严重账户", "deepseek")
+	seedInsightSnapshot(t, env, critical.ID, model.HealthCritical, []model.NormalizedUsageMetric{percentTrendMetric(96, resetAt)})
+	stale := seedTrendCredential(t, env, "过期账户", "deepseek")
+	seedTrendSample(t, env, stale.ID, percentTrendMetric(50, resetAt), env.now.Add(-time.Hour).Unix())
+	disabledCritical := seedTrendCredential(t, env, "停用严重账户", "deepseek")
+	disabledCritical.Enabled = false
+	if err := env.store.UpdateCredential(context.Background(), &disabledCritical); err != nil {
+		t.Fatalf("UpdateCredential: %v", err)
+	}
+	seedInsightSnapshot(t, env, disabledCritical.ID, model.HealthCritical, []model.NormalizedUsageMetric{percentTrendMetric(97, resetAt)})
+
+	insightsRecorder := env.do(http.MethodGet, "/api/v1/insights?range=24h&scope=all", nil, env.cookie)
+	if insightsRecorder.Code != http.StatusOK {
+		t.Fatalf("insights status = %d body = %s", insightsRecorder.Code, insightsRecorder.Body.String())
+	}
+	payload := decodeInsightsPrompt(t, fake.lastPrompt())
+	if payload.KPIs.SkippedAccounts != 0 || len(payload.Skipped) != 0 {
+		t.Fatalf("unexpected skipped accounts: %+v", payload.Skipped)
+	}
+
+	summaryRecorder := env.do(http.MethodGet, "/api/v1/summary", nil, env.cookie)
+	if summaryRecorder.Code != http.StatusOK {
+		t.Fatalf("summary status = %d body = %s", summaryRecorder.Code, summaryRecorder.Body.String())
+	}
+	summary := decodeResponse[SummaryResponse](t, summaryRecorder)
+	if payload.KPIs.TotalAccounts != summary.KPIs.Total ||
+		payload.KPIs.EnabledAccounts != summary.KPIs.Enabled ||
+		payload.KPIs.WarningAccounts != summary.KPIs.Warning ||
+		payload.KPIs.CriticalAccounts != summary.KPIs.Critical ||
+		payload.KPIs.StaleAccounts != summary.KPIs.Stale {
+		t.Fatalf("insights KPIs %+v do not match summary KPIs %+v", payload.KPIs, summary.KPIs)
+	}
+	if payload.KPIs.CriticalAccounts != 1 {
+		t.Fatalf("critical = %d, want only the enabled critical account", payload.KPIs.CriticalAccounts)
 	}
 }

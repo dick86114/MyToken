@@ -14,7 +14,8 @@
 1. 登录后打开「系统设置 → AI 分析」；
 2. 打开「启用 AI 分析」总开关；
 3. 选择供应商（9 类预设），Base URL 与模型会自动填入预设值，可手动修改；
-   `custom` 必须显式填写 Base URL 与模型；
+   模型输入框下会列出该预设的常用模型名（DeepSeek 为 `deepseek-chat` /
+   `deepseek-reasoner`），点击即可填入；`custom` 必须显式填写 Base URL 与模型；
 4. 填写 API Key（Ollama 可留空），可先点「测试连接」做一次最小模型调用；
 5. 保存后立即生效，旧的 10 分钟分析缓存会被清空。
 
@@ -81,7 +82,30 @@ MYTOKEN_LLM_MODEL=llama3.1
 - `PUT /api/v1/settings/llm` → 保存并立即生效；`apiKey` 可省略或留空表示保持
   现有 Key；
 - `POST /api/v1/settings/llm/test` → 用请求参数（未传 Key 时复用已保存 Key）
-  做一次最小模型调用，返回 `{ok, message}`，不落库。
+  做一次最小模型调用，返回 `{ok, code?, message}`，不落库。
+
+### 错误提示
+
+「测试连接」和趋势页 AI 面板使用同一套错误分类。失败时接口返回可读、脱敏的
+`message`；趋势页的 `502` 还会带机器可读的 `code`（旧的 `error.code` /
+`error.message` 字段保留）：
+
+| code | 提示 | 原因 |
+| --- | --- | --- |
+| `llm_invalid_model` | `模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）` | 模型名不存在或不可用；DeepSeek 等预设会附上可用模型名 |
+| `llm_unauthorized` | `API Key 无效或无权限` | 上游返回 401/403 |
+| `llm_rate_limited` | `触发限流，请稍后重试` | 上游返回 429 |
+| `llm_unreachable` | `无法连接 Base URL（地址或网络问题）` | DNS、连接失败或超时；不会回显 URL |
+| `llm_invalid_response` | `模型未返回有效内容：请检查模型名称「deepseek-flash」是否正确，或稍后重试` | 上游 2xx 但没有可用内容，或输出不是要求的分析 JSON |
+| `llm_unavailable` | `上游返回 HTTP 500：…` | 其他非 2xx；上游文本会截断并脱敏，不含 API Key |
+
+常见排查：
+
+- DeepSeek 官方模型名是 `deepseek-chat` / `deepseek-reasoner`，不要写成
+  `deepseek-flash`；网关可能把上游 400 包装成 200 空内容，此时提示会点名
+  当前模型并给出可用模型。
+- 401/403 先检查 Key 是否复制完整、是否与所选供应商匹配；429 稍后重试或
+  降低分析频率；连接类错误检查 Base URL、容器 DNS/代理与超时设置。
 
 ## 数据与隐私
 
@@ -91,7 +115,11 @@ MYTOKEN_LLM_MODEL=llama3.1
 - 主指标名称与语义、当前值、窗口最小/最大值、日均消耗；
 - 重置时间与剩余分钟、是否越过 80%/95%；
 - 余额窗口起止与变化、24h 可用率；
-- 全局 KPI（在用/停用数、同步成功率、活跃告警数）与数据窗口。
+- 全局 KPI（总数、在用/停用数、已分析/跳过数、健康计数、同步成功率、
+  活跃告警数）与数据窗口。健康计数只统计 `accounts` 数组中、与该账户
+  `health` 字段一致的账户；停用账户记为 `disabled`，不会计入 warning /
+  critical。当前窗口没有可分析主指标（配额或余额）的账户会单独列入
+  `skipped` 和 `skippedAccounts`，不会被当作 critical 账户。
 
 **不会发送**原始采样点位、凭据密文、Cookie、API Token、模型 API Key 或供应商
 响应内容。网页保存的模型 Key 以 AES-256-GCM 加密保存在 SQLite，环境变量 Key
@@ -128,8 +156,16 @@ curl -s -b cookies.txt -H 'Content-Type: application/json' \
   http://127.0.0.1:8080/api/v1/settings/llm/test
 # {"ok":true,"message":"连接成功，模型已响应"}
 
-# 已配置但供应商不可达：页面应显示「AI 分析暂时不可用」并可重试
+# 测试连接失败（模型名错误；不落库）
+curl -s -b cookies.txt -H 'Content-Type: application/json' \
+  -d '{"provider":"deepseek","model":"deepseek-flash","apiKey":"sk-..."}' \
+  http://127.0.0.1:8080/api/v1/settings/llm/test
+# {"ok":false,"code":"llm_invalid_model","message":"模型不存在或不可用：deepseek-flash（可用模型：deepseek-chat / deepseek-reasoner）"}
 ```
+
+已配置但供应商不可达时，趋势页面板会显示「无法连接模型服务」及具体原因，
+并提供「重试」按钮；其他错误（认证、限流、模型名、返回内容）会显示对应的
+标题与可读 message。
 
 本地可在 `docker/web` 使用 `VITE_MOCK=1 pnpm dev` 查看 demo 数据；真实联调需要
 至少一个可用的模型 Key。
