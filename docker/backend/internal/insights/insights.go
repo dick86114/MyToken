@@ -17,6 +17,10 @@ import (
 // the required JSON shape, even after one corrective retry.
 var ErrInvalidOutput = errors.New("insights: model output is not valid analysis JSON")
 
+// ErrNoClient means Analyze was called on a service without a static client,
+// i.e. one that expects AnalyzeWith to be given the resolved client.
+var ErrNoClient = errors.New("insights: llm client is required")
+
 const (
 	DefaultCacheTTL = 10 * time.Minute
 	maxHighlights   = 5
@@ -91,11 +95,9 @@ type cacheEntry struct {
 	expiresAt   time.Time
 }
 
-// NewService validates dependencies.
+// NewService validates dependencies. Client may be nil when the caller always
+// uses AnalyzeWith with a per-request client (the web settings configuration).
 func NewService(options Options) (*Service, error) {
-	if options.Client == nil {
-		return nil, errors.New("insights: llm client is required")
-	}
 	timeout := options.Timeout
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -125,10 +127,18 @@ func (s *Service) Provider() string { return s.provider }
 // Model returns the configured model name.
 func (s *Service) Model() string { return s.model }
 
-// Analyze returns a cached or freshly generated analysis. cached reports
-// whether the result came from the in-memory cache; generatedAt is the Unix
-// second at which the analysis was generated (not when it was read).
+// Analyze returns a cached or freshly generated analysis using the static
+// client supplied to NewService.
 func (s *Service) Analyze(ctx context.Context, key string, payload any, refresh bool) (Result, bool, int64, error) {
+	return s.AnalyzeWith(ctx, s.client, key, payload, refresh)
+}
+
+// AnalyzeWith is Analyze with an explicit client. The API uses this with the
+// configuration resolved from the database (or env fallback) on each request.
+func (s *Service) AnalyzeWith(ctx context.Context, client Completer, key string, payload any, refresh bool) (Result, bool, int64, error) {
+	if client == nil {
+		return Result{}, false, 0, ErrNoClient
+	}
 	now := s.now()
 	if !refresh {
 		if entry, ok := s.lookup(key, now); ok {
@@ -146,13 +156,13 @@ func (s *Service) Analyze(ctx context.Context, key string, payload any, refresh 
 	overall, cancel := context.WithTimeout(ctx, 2*s.timeout+5*time.Second)
 	defer cancel()
 
-	raw, err := s.client.Complete(overall, system, user)
+	raw, err := client.Complete(overall, system, user)
 	if err != nil {
 		return Result{}, false, 0, err
 	}
 	result, parseErr := Parse(raw)
 	if parseErr != nil {
-		retryRaw, retryErr := s.client.Complete(overall, system, user+"\n\n"+RetryInstruction)
+		retryRaw, retryErr := client.Complete(overall, system, user+"\n\n"+RetryInstruction)
 		if retryErr != nil {
 			return Result{}, false, 0, retryErr
 		}
@@ -165,6 +175,15 @@ func (s *Service) Analyze(ctx context.Context, key string, payload any, refresh 
 	generatedAt := now.Unix()
 	s.store(key, cacheEntry{result: result, generatedAt: generatedAt, expiresAt: now.Add(s.cacheTTL)})
 	return result, false, generatedAt, nil
+}
+
+// ClearCache discards every cached analysis. The settings API calls it after a
+// configuration change so the next request never returns the old provider's
+// result.
+func (s *Service) ClearCache() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cache = make(map[string]cacheEntry)
 }
 
 func (s *Service) lookup(key string, now time.Time) (cacheEntry, bool) {

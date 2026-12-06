@@ -1,0 +1,188 @@
+// @vitest-environment jsdom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../../api/client'
+import type { LLMSettings } from '../../api/types'
+import { ThemeProvider } from '../../theme/ThemeProvider'
+import { LLMSection } from './LLMSection'
+
+function makeSettings(overrides: Partial<LLMSettings> = {}): LLMSettings {
+  return {
+    enabled: true,
+    provider: 'deepseek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    apiKeyMasked: 'sk-****abcd',
+    source: 'db',
+    ...overrides,
+  }
+}
+
+let container: HTMLDivElement
+let root: Root
+
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  window.location.hash = ''
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => root.unmount())
+  container.remove()
+  vi.restoreAllMocks()
+})
+
+async function mount() {
+  await act(async () => {
+    root.render(
+      <ThemeProvider>
+        <LLMSection />
+      </ThemeProvider>,
+    )
+    await Promise.resolve()
+  })
+}
+
+function field(label: string): HTMLInputElement {
+  const element = container.querySelector(`[aria-label="${label}"]`)
+  if (!element) throw new Error(`field ${label} not found`)
+  return element as HTMLInputElement
+}
+
+function button(label: string): HTMLButtonElement {
+  const element = Array.from(container.querySelectorAll('button')).find((item) =>
+    item.textContent?.includes(label),
+  )
+  if (!element) throw new Error(`button ${label} not found`)
+  return element as HTMLButtonElement
+}
+
+function setInputValue(element: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    'value',
+  )?.set
+  setter?.call(element, value)
+  element.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+describe('LLMSection', () => {
+  it('shows the masked key and current model for a saved configuration', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(makeSettings())
+    await mount()
+
+    expect(container.textContent).toContain('已配置（sk-****abcd）')
+    expect(field('模型').value).toBe('deepseek-chat')
+    expect(field('Base URL').value).toBe('https://api.deepseek.com/v1')
+    expect(field('供应商').value).toBe('deepseek')
+    expect(container.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(container.textContent).toContain('当前使用网页保存的配置')
+  })
+
+  it('autofills the base URL and model when the preset changes', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(
+      makeSettings({ provider: '', baseUrl: '', model: '', apiKeyMasked: '', source: 'none' }),
+    )
+    await mount()
+
+    const select = field('供应商') as unknown as HTMLSelectElement
+    await act(async () => {
+      select.value = 'openai'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(field('Base URL').value).toBe('https://api.openai.com/v1')
+    expect(field('模型').value).toBe('gpt-4o-mini')
+
+    await act(async () => {
+      select.value = 'custom'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(field('Base URL').value).toBe('')
+    expect(field('模型').value).toBe('')
+  })
+
+  it('saves the configuration and omits a blank API key to keep the stored one', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(makeSettings())
+    const saveSpy = vi
+      .spyOn(api, 'saveLLMSettings')
+      .mockResolvedValue(makeSettings({ model: 'deepseek-reasoner', apiKeyMasked: 'sk-****abcd' }))
+    await mount()
+
+    await act(async () => {
+      setInputValue(field('模型'), 'deepseek-reasoner')
+    })
+    await act(async () => {
+      button('保存 AI 配置').click()
+      await Promise.resolve()
+    })
+
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    const sent = saveSpy.mock.calls[0][0] as unknown as Record<string, unknown>
+    expect(sent).toEqual({
+      enabled: true,
+      provider: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-reasoner',
+    })
+    expect('apiKey' in sent).toBe(false)
+    expect(container.textContent).toContain('已保存并立即生效')
+
+    await act(async () => {
+      setInputValue(field('API Key'), 'sk-new-secret-9876wxyz')
+    })
+    await act(async () => {
+      button('保存 AI 配置').click()
+      await Promise.resolve()
+    })
+    const withKey = saveSpy.mock.calls[1][0] as unknown as Record<string, unknown>
+    expect(withKey.apiKey).toBe('sk-new-secret-9876wxyz')
+  })
+
+  it('blocks saving a custom provider without a base URL or model', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(
+      makeSettings({ provider: '', baseUrl: '', model: '', apiKeyMasked: '', source: 'none' }),
+    )
+    const saveSpy = vi.spyOn(api, 'saveLLMSettings')
+    await mount()
+
+    const select = field('供应商') as unknown as HTMLSelectElement
+    await act(async () => {
+      select.value = 'custom'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      button('保存 AI 配置').click()
+      await Promise.resolve()
+    })
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('自定义供应商必须填写 Base URL')
+  })
+
+  it('reports test connection success and failure without saving', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(makeSettings())
+    const testSpy = vi
+      .spyOn(api, 'testLLMSettings')
+      .mockResolvedValueOnce({ ok: true, message: '连接成功，模型已响应' })
+      .mockResolvedValueOnce({ ok: false, message: 'llm: provider returned HTTP 401' })
+    const saveSpy = vi.spyOn(api, 'saveLLMSettings')
+    await mount()
+
+    await act(async () => {
+      button('测试连接').click()
+      await Promise.resolve()
+    })
+    expect(testSpy).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain('连接成功：连接成功，模型已响应')
+
+    await act(async () => {
+      button('测试连接').click()
+      await Promise.resolve()
+    })
+    expect(container.textContent).toContain('连接失败：llm: provider returned HTTP 401')
+    expect(saveSpy).not.toHaveBeenCalled()
+  })
+})

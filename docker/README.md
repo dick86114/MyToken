@@ -92,12 +92,12 @@ sudo chown -R 65532:65532 data
 | `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
 | `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（Compose 开发模板默认 `true`，生产默认 `false`；无论真假恒定拦截云元数据与链路本地地址） |
 | `MYTOKEN_UPDATE_IMAGE` | `dick86114/mytoken` | Docker Hub 仓库（`namespace/repo`），用于左上角版本提醒；查询缓存 ≥1 小时、超时 3 秒，失败静默 |
-| `MYTOKEN_LLM_PROVIDER` | 空 | AI 趋势分析供应商；空表示禁用。可选 `openai` / `deepseek` / `glm` / `moonshot` / `qwen` / `anthropic` / `gemini` / `ollama` / `custom` |
-| `MYTOKEN_LLM_API_KEY` | 空 | 供应商 API Key；仅从环境变量读取，不写库、不写日志、不回传浏览器。`ollama` 可留空，其余供应商留空即视为未配置 |
-| `MYTOKEN_LLM_MODEL` | 预设默认 | 模型名；`custom` 必填。各预设默认见下方「AI 趋势分析」 |
-| `MYTOKEN_LLM_BASE_URL` | 预设默认 | 覆盖内置 Base URL；`custom` 必填。仅允许 `http`/`https`，禁止 URL 内嵌用户名密码 |
-| `MYTOKEN_LLM_TIMEOUT_SECONDS` | `30` | 单次模型请求超时（秒），范围 `1..300`；解析失败会重试一次，总时长另有上限 |
-| `MYTOKEN_LLM_MAX_TOKENS` | `1500` | 模型输出 token 上限，范围 `64..32000` |
+| `MYTOKEN_LLM_PROVIDER` | 空 | 可选兜底：AI 趋势分析供应商。推荐在网页「系统设置 → AI 分析」配置；仅当网页未保存配置时生效。可选 `openai` / `deepseek` / `glm` / `moonshot` / `qwen` / `anthropic` / `gemini` / `ollama` / `custom` |
+| `MYTOKEN_LLM_API_KEY` | 空 | 可选兜底 Key；网页配置优先。网页保存的 Key 以 AES-256-GCM 加密写入 SQLite，只回传掩码；环境变量 Key 只存在于进程环境。两者都不会写日志 |
+| `MYTOKEN_LLM_MODEL` | 预设默认 | 可选兜底模型名；网页配置优先。`custom` 必填 |
+| `MYTOKEN_LLM_BASE_URL` | 预设默认 | 可选兜底 Base URL；网页配置优先。仅允许 `http`/`https`，禁止 URL 内嵌用户名密码 |
+| `MYTOKEN_LLM_TIMEOUT_SECONDS` | `30` | 环境变量兜底路径的单次模型请求超时（秒），范围 `1..300`；解析失败会重试一次 |
+| `MYTOKEN_LLM_MAX_TOKENS` | `1500` | 环境变量兜底路径的模型输出 token 上限，范围 `64..32000` |
 | `MYTOKEN_DATA_DIR` | `/data` | SQLite 与主密钥所在目录 |
 | `PORT` | `8080` | HTTP 监听端口 |
 
@@ -115,9 +115,21 @@ sudo chown -R 65532:65532 data
 
 ### 启用
 
-1. 在 `.env` 中设置 `MYTOKEN_LLM_API_KEY`（Ollama 可留空），并选择供应商；
-2. 取消 `docker-compose.prod.yml` 中对应的 `MYTOKEN_LLM_*` 注释；
-3. `docker compose -f docker-compose.prod.yml up -d` 重启容器。
+推荐直接在网页配置，**无需改 compose、无需重启容器**：
+
+1. 打开「系统设置 → AI 分析」；
+2. 启用总开关，选择供应商，按需修改 Base URL 与模型；
+3. 填写 API Key（Ollama 可留空），可先点「测试连接」确认可用；
+4. 保存后立即生效，旧的 10 分钟分析缓存会被清空。
+
+API Key 由管理员会话提交后，使用独立 HKDF 派生密钥以 AES-256-GCM 加密保存在
+SQLite 中；`GET /api/v1/settings/llm` 只返回掩码（如 `sk-****abcd`），留空保存
+表示保持现有 Key 不变。
+
+环境变量保留为**可选兜底**：只有当网页从未保存过 AI 配置时才读取。优先级为
+「网页配置 > 环境变量」；在网页关闭总开关后，即使环境变量仍配置，AI 分析也会
+停用。需要继续用环境变量时，取消 `docker-compose.prod.yml` 中对应的
+`MYTOKEN_LLM_*` 注释即可：
 
 ```dotenv
 MYTOKEN_LLM_PROVIDER=deepseek
@@ -128,7 +140,7 @@ MYTOKEN_LLM_MODEL=deepseek-chat
 
 ### 供应商预设
 
-| `MYTOKEN_LLM_PROVIDER` | 默认 Base URL | 默认模型 | 协议 |
+| 供应商 | 默认 Base URL | 默认模型 | 协议 |
 | --- | --- | --- | --- |
 | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` | OpenAI 兼容 |
 | `deepseek` | `https://api.deepseek.com/v1` | `deepseek-chat` | OpenAI 兼容 |
@@ -138,7 +150,7 @@ MYTOKEN_LLM_MODEL=deepseek-chat
 | `anthropic` | `https://api.anthropic.com` | `claude-haiku-5-5` | Anthropic Messages |
 | `gemini` | `https://generativelanguage.googleapis.com` | `gemini-2.0-flash` | Gemini generateContent |
 | `ollama` | `http://host.docker.internal:11434/v1` | `llama3.1` | OpenAI 兼容 |
-| `custom` | 必填 `MYTOKEN_LLM_BASE_URL` | 必填 `MYTOKEN_LLM_MODEL` | OpenAI 兼容（New API / One API 网关） |
+| `custom` | 必填 Base URL | 必填模型 | OpenAI 兼容（New API / One API 网关） |
 
 Linux 主机使用 Ollama 时，还需给服务增加
 `extra_hosts: ["host.docker.internal:host-gateway"]`（Compose 注释中已给出）。
@@ -162,8 +174,9 @@ Linux 主机使用 Ollama 时，还需给服务增加
 
 分析所需的**聚合数据会发送到所选模型服务**，请据此选择供应商：
 账户名、供应商和指标名可能包含业务信息；对隐私敏感时建议使用本机/内网
-Ollama，或经自建 New API 网关转发，并遵守对应服务的数据保留政策。API Key
-仅保存在容器环境变量中；日志与错误信息会脱敏，不会回显 Key。
+Ollama，或经自建 New API 网关转发，并遵守对应服务的数据保留政策。网页保存的
+API Key 以 AES-256-GCM 加密保存在 SQLite；环境变量兜底 Key 只存在于进程环境。
+两种方式都不会在日志或接口响应中出现明文，接口只返回掩码。
 
 ## 本地开发与测试
 
@@ -413,9 +426,12 @@ docker compose -f docker-compose.prod.yml up -d
   `cacheHitRate`（无数据时为 `null`）；
 - 只读 AI 趋势分析（`GET /api/v1/insights`）：支持 OpenAI 兼容、Anthropic、
   Gemini 协议与 9 类供应商预设，10 分钟内存缓存、严格 JSON 校验与一次纠错重试；
-  只发送聚合数据，不写配置、不切换账号；
+  配置在网页「系统设置 → AI 分析」中保存（`GET/PUT /api/v1/settings/llm` 与
+  `POST /api/v1/settings/llm/test`，管理员会话），环境变量仅作兜底；保存后清空
+  缓存并立即生效。只发送聚合数据，不写配置、不切换账号；
 - 设置 API：`GET/PUT /api/v1/settings`（管理员会话），持久化 `ui.theme` /
-  `ui.appearance` / `ui.density`，与备份导入导出共用同一组键；
+  `ui.appearance` / `ui.density`，与备份导入导出共用同一组键；AI 配置保存在
+  `system_settings` 的 `llm.config` 与 `llm.api_key`（加密密钥）中；
 - 8 家供应商 Adapter（routin、deepseek、glm、volcengine、newAPI、
   commandCode、xiaomi、opencode），含火山方舟 HMAC-SHA256 签名、15s 超时
   （CommandCode `/subscriptions` 30s）与 401/403、429、5xx 统一错误映射；

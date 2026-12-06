@@ -24,6 +24,9 @@ const (
 	// AlertConfigKeyInfo is the HKDF info string for notification channel
 	// configuration (webhook URLs, bot tokens and SMTP passwords).
 	AlertConfigKeyInfo = "mytoken-alerts-v1"
+	// LLMConfigKeyInfo is the HKDF info string for the web-configured AI
+	// insights model API key.
+	LLMConfigKeyInfo = "mytoken-llm-config-v1"
 
 	keyBytes = 32
 )

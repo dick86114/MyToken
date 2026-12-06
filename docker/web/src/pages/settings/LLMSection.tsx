@@ -1,0 +1,423 @@
+import { useEffect, useRef, useState } from 'react'
+import { api } from '../../api/client'
+import type { LLMProvider, LLMSettings, LLMSettingsInput, LLMTestResult } from '../../api/types'
+import { Icon } from '../../components/Icons'
+import { useTheme } from '../../theme/ThemeProvider'
+import { describeApiError } from '../../utils/errors'
+
+interface Preset {
+  label: string
+  baseUrl: string
+  model: string
+  needsKey: boolean
+}
+
+export const LLM_PRESETS: Record<LLMProvider, Preset> = {
+  openai: {
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    needsKey: true,
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    needsKey: true,
+  },
+  glm: {
+    label: '智谱 GLM',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    model: 'glm-4-flash',
+    needsKey: true,
+  },
+  moonshot: {
+    label: 'Moonshot',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'moonshot-v1-8k',
+    needsKey: true,
+  },
+  qwen: {
+    label: '通义千问',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus',
+    needsKey: true,
+  },
+  anthropic: {
+    label: 'Anthropic',
+    baseUrl: 'https://api.anthropic.com',
+    model: 'claude-haiku-5-5',
+    needsKey: true,
+  },
+  gemini: {
+    label: 'Google Gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    model: 'gemini-2.0-flash',
+    needsKey: true,
+  },
+  ollama: {
+    label: 'Ollama（本地）',
+    baseUrl: 'http://host.docker.internal:11434/v1',
+    model: 'llama3.1',
+    needsKey: false,
+  },
+  custom: {
+    label: '自定义（OpenAI 兼容）',
+    baseUrl: '',
+    model: '',
+    needsKey: true,
+  },
+}
+
+const PROVIDER_ORDER: LLMProvider[] = [
+  'deepseek',
+  'openai',
+  'glm',
+  'moonshot',
+  'qwen',
+  'anthropic',
+  'gemini',
+  'ollama',
+  'custom',
+]
+
+function asProvider(value: string): LLMProvider {
+  return value in LLM_PRESETS ? (value as LLMProvider) : 'deepseek'
+}
+
+const inputClass =
+  'h-9 w-full min-w-0 rounded-xl border border-line bg-tile px-3 text-[13px] text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent'
+
+type Status = 'idle' | 'saving' | 'saved' | 'error'
+
+export function LLMSection() {
+  const { palette } = useTheme()
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [source, setSource] = useState<LLMSettings['source']>('none')
+  const [enabled, setEnabled] = useState(false)
+  const [provider, setProvider] = useState<LLMProvider>('deepseek')
+  const [baseUrl, setBaseUrl] = useState(LLM_PRESETS.deepseek.baseUrl)
+  const [model, setModel] = useState(LLM_PRESETS.deepseek.model)
+  const [apiKey, setApiKey] = useState('')
+  const [masked, setMasked] = useState('')
+  const [status, setStatus] = useState<Status>('idle')
+  const [statusText, setStatusText] = useState<string | null>(null)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<LLMTestResult | null>(null)
+  const focusOnLoad = useRef(
+    typeof window !== 'undefined' && window.location.hash.includes('section=llm'),
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .getLLMSettings()
+      .then((settings) => {
+        if (cancelled) return
+        applySettings(settings)
+        setLoading(false)
+      })
+      .catch((cause) => {
+        if (cancelled) return
+        setLoadError(describeApiError(cause))
+        setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (loading || loadError || !focusOnLoad.current) return
+    focusOnLoad.current = false
+    const node = document.getElementById('settings-llm')
+    node?.querySelector<HTMLElement>('[role="switch"]')?.focus({ preventScroll: true })
+  }, [loading, loadError])
+
+  function applySettings(settings: LLMSettings) {
+    const nextProvider = asProvider(settings.provider)
+    const preset = LLM_PRESETS[nextProvider]
+    setSource(settings.source)
+    setEnabled(settings.source === 'none' ? false : settings.enabled)
+    setProvider(nextProvider)
+    setBaseUrl(settings.baseUrl || preset.baseUrl)
+    setModel(settings.model || preset.model)
+    setMasked(settings.apiKeyMasked)
+    setApiKey('')
+  }
+
+  function resetStatus() {
+    setStatus('idle')
+    setStatusText(null)
+  }
+
+  function chooseProvider(next: LLMProvider) {
+    const preset = LLM_PRESETS[next]
+    setProvider(next)
+    // Switching a preset refills both fields; they stay editable afterwards.
+    setBaseUrl(preset.baseUrl)
+    setModel(preset.model)
+    setTestResult(null)
+    resetStatus()
+  }
+
+  function input(): LLMSettingsInput {
+    const trimmedKey = apiKey.trim()
+    return {
+      enabled,
+      provider,
+      baseUrl: baseUrl.trim(),
+      model: model.trim(),
+      ...(trimmedKey ? { apiKey: trimmedKey } : {}),
+    }
+  }
+
+  function validate(): string | null {
+    if (provider === 'custom' && !baseUrl.trim()) return '自定义供应商必须填写 Base URL'
+    if (provider === 'custom' && !model.trim()) return '自定义供应商必须填写模型名称'
+    return null
+  }
+
+  async function save() {
+    const problem = validate()
+    if (problem) {
+      setStatus('error')
+      setStatusText(problem)
+      return
+    }
+    setStatus('saving')
+    setStatusText(null)
+    setTestResult(null)
+    try {
+      const saved = await api.saveLLMSettings(input())
+      applySettings(saved)
+      setSource('db')
+      setStatus('saved')
+      setStatusText('已保存并立即生效')
+    } catch (cause) {
+      setStatus('error')
+      setStatusText(describeApiError(cause))
+    }
+  }
+
+  async function test() {
+    const problem = validate()
+    if (problem) {
+      setTestResult({ ok: false, message: problem })
+      return
+    }
+    setTesting(true)
+    setTestResult(null)
+    try {
+      setTestResult(await api.testLLMSettings(input()))
+    } catch (cause) {
+      setTestResult({ ok: false, message: describeApiError(cause) })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  const preset = LLM_PRESETS[provider]
+  const keyConfigured = masked !== ''
+  const keyStatus = keyConfigured
+    ? `已配置（${masked}）`
+    : preset.needsKey
+      ? '未配置'
+      : 'Ollama 无需 API Key'
+
+  const sourceNote =
+    source === 'env'
+      ? '当前使用环境变量兜底配置；保存后将改用网页配置。'
+      : source === 'db'
+        ? '当前使用网页保存的配置，修改后立即生效。'
+        : '尚未配置，填写并保存后即可在「趋势统计」页看到 AI 分析。'
+
+  if (loading) {
+    return (
+      <p className="text-xs" style={{ color: palette.sub }} role="status">
+        正在读取 AI 配置…
+      </p>
+    )
+  }
+
+  if (loadError) {
+    return (
+      <div className="space-y-1 text-xs" role="alert">
+        <p style={{ color: 'var(--mt-crit)' }}>读取 AI 配置失败：{loadError}</p>
+        <p style={{ color: palette.sub }}>请刷新页面重试。</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-3.5" data-testid="llm-settings">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-xs font-medium" style={{ color: palette.ink }}>
+            启用 AI 分析
+          </div>
+          <p className="mt-0.5 text-xs" style={{ color: palette.sub }}>
+            {sourceNote}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label="启用 AI 分析"
+          onClick={() => {
+            setEnabled((value) => !value)
+            resetStatus()
+          }}
+          className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors"
+          style={{
+            background: enabled ? palette.accent : palette.tile,
+            borderColor: enabled ? palette.accent : palette.border,
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className="inline-block h-4 w-4 rounded-full bg-white shadow transition-transform"
+            style={{ transform: enabled ? 'translateX(22px)' : 'translateX(3px)' }}
+          />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <label className="block min-w-0 space-y-1">
+          <span className="text-xs font-medium" style={{ color: palette.sub }}>
+            供应商
+          </span>
+          <select
+            aria-label="供应商"
+            value={provider}
+            onChange={(event) => chooseProvider(asProvider(event.target.value))}
+            className={inputClass}
+          >
+            {PROVIDER_ORDER.map((id) => (
+              <option key={id} value={id}>
+                {LLM_PRESETS[id].label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="block min-w-0 space-y-1">
+          <span className="text-xs font-medium" style={{ color: palette.sub }}>
+            模型
+          </span>
+          <input
+            aria-label="模型"
+            value={model}
+            onChange={(event) => {
+              setModel(event.target.value)
+              setTestResult(null)
+              resetStatus()
+            }}
+            placeholder={preset.model || '例如 gpt-4o-mini'}
+            className={inputClass}
+          />
+        </label>
+      </div>
+
+      <label className="block min-w-0 space-y-1">
+        <span className="text-xs font-medium" style={{ color: palette.sub }}>
+          Base URL
+        </span>
+        <input
+          aria-label="Base URL"
+          value={baseUrl}
+          onChange={(event) => {
+            setBaseUrl(event.target.value)
+            setTestResult(null)
+            resetStatus()
+          }}
+          placeholder={preset.baseUrl || 'https://gateway.example.com/v1'}
+          spellCheck={false}
+          className={`${inputClass} font-mono`}
+        />
+        <span className="block text-xs" style={{ color: palette.sub }}>
+          切换供应商会自动填入预设地址，可手动修改；仅支持 http / https。
+        </span>
+      </label>
+
+      <label className="block min-w-0 space-y-1">
+        <span className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-medium" style={{ color: palette.sub }}>
+            API Key
+          </span>
+          <span style={{ color: keyConfigured ? 'var(--mt-ok)' : palette.muted }}>
+            {keyStatus}
+          </span>
+        </span>
+        <input
+          aria-label="API Key"
+          type="password"
+          autoComplete="new-password"
+          value={apiKey}
+          onChange={(event) => {
+            setApiKey(event.target.value)
+            setTestResult(null)
+            resetStatus()
+          }}
+          placeholder={
+            keyConfigured ? `留空表示保持现有 Key 不变（${masked}）` : '请输入 API Key'
+          }
+          className={`${inputClass} font-mono`}
+        />
+        <span className="block text-xs" style={{ color: palette.sub }}>
+          Key 只加密保存在服务器端，不会回传给浏览器，也不会写入日志；留空保存表示保持现有 Key 不变。
+        </span>
+      </label>
+
+      <div className="rounded-xl border border-line p-3 text-xs" style={{ background: palette.tile }}>
+        <div className="flex items-center gap-1.5 font-semibold" style={{ color: palette.ink }}>
+          <Icon name="shield" size={14} active />
+          <span>隐私提示</span>
+        </div>
+        <p className="mt-1 leading-relaxed" style={{ color: palette.sub }}>
+          分析所需的聚合数据（账户名、供应商、指标与窗口统计）会发送到你所选的模型服务，请据此选择供应商；对隐私敏感时建议使用本机或内网 Ollama。原始采样点、凭据密文和 Cookie 不会发送。
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+        <div className="min-w-0 text-xs" role="status">
+          {testResult ? (
+            <span style={{ color: testResult.ok ? 'var(--mt-ok)' : 'var(--mt-crit)' }}>
+              {testResult.ok ? '连接成功：' : '连接失败：'}
+              {testResult.message}
+            </span>
+          ) : statusText ? (
+            <span style={{ color: status === 'error' ? 'var(--mt-crit)' : 'var(--mt-ok)' }}>
+              {statusText}
+            </span>
+          ) : (
+            <span style={{ color: palette.muted }}>测试连接不会保存配置。</span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void test()}
+            disabled={testing || status === 'saving'}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line px-3.5 text-xs font-semibold disabled:opacity-50"
+            style={{ background: palette.card, color: palette.ink }}
+          >
+            <Icon name="link" size={14} />
+            <span>{testing ? '测试中…' : '测试连接'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void save()}
+            disabled={status === 'saving' || testing}
+            className="inline-flex h-9 items-center rounded-xl px-4 text-xs font-semibold disabled:opacity-50"
+            style={{ background: palette.accent, color: palette.accentFg }}
+          >
+            {status === 'saving' ? '保存中…' : '保存 AI 配置'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

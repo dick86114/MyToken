@@ -575,8 +575,12 @@ Not configured (200, no model call):
 {"enabled": false, "reason": "not_configured"}
 ```
 
-This is returned when `MYTOKEN_LLM_PROVIDER` is empty, or when a non-Ollama
-provider has no `MYTOKEN_LLM_API_KEY`.
+This is returned when no AI configuration has been saved from the web settings
+page and the environment fallback is absent or incomplete (empty
+`MYTOKEN_LLM_PROVIDER`, or a non-Ollama provider without
+`MYTOKEN_LLM_API_KEY`). A configuration saved from the web is authoritative: a
+saved config with `enabled:false` disables the feature even when the env
+fallback is present.
 
 Success (200):
 
@@ -633,9 +637,11 @@ Contract notes:
   with an explicit “JSON only” instruction. A second failure returns
   `502 llm_invalid_response`; a transport/provider failure returns
   `502 llm_unavailable`. Both messages are user-readable and scrubbed.
-- Provider calls use `MYTOKEN_LLM_TIMEOUT_SECONDS` per attempt (default 30 s);
-  the two attempts share a bounded overall context. API keys are read from the
-  environment only and never logged or echoed.
+- Provider calls use `MYTOKEN_LLM_TIMEOUT_SECONDS` per attempt (default 30 s)
+  on the environment fallback path, or the built-in 30 s default for
+  web-configured providers; the two attempts share a bounded overall context.
+  API keys are resolved from the web settings (encrypted at rest) or the
+  environment fallback and are never logged or echoed.
 
 ## Refresh
 
@@ -1026,6 +1032,68 @@ after a settings change round-trips losslessly.
 Returns `200` with the full settings object. Invalid values return `400
 invalid_settings`; an empty body returns `400 invalid_settings`. Requires the
 admin session cookie (API tokens cannot change settings).
+
+### `GET /api/v1/settings/llm`
+
+Returns the effective AI analysis configuration. The API key is never returned
+in plaintext, only as a mask:
+
+```json
+{
+  "enabled": true,
+  "provider": "deepseek",
+  "baseUrl": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",
+  "apiKeyMasked": "sk-****abcd",
+  "source": "db"
+}
+```
+
+`source` is `db` when a configuration was saved from this endpoint, `env` when
+the process environment fallback is active, and `none` when neither is
+configured. A saved `db` configuration takes precedence over the environment.
+
+### `PUT /api/v1/settings/llm`
+
+Validates and saves the configuration, then applies it immediately and clears
+the in-memory insights cache.
+
+```json
+{
+  "enabled": true,
+  "provider": "deepseek",
+  "baseUrl": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",
+  "apiKey": "sk-..."
+}
+```
+
+- `provider` must be one of the nine presets. Preset base URLs and models are
+  filled when omitted; `custom` requires both `baseUrl` and `model`.
+- `apiKey` is optional: omitted or empty keeps the stored key. A new key is
+  sealed with AES-256-GCM under a dedicated HKDF key and stored in
+  `system_settings`; only its mask is ever returned.
+- Successful saves return the same shape as `GET`. Validation failures return
+  `400 invalid_llm_settings`; storage failures return `500 internal_error`.
+- Requires the admin session cookie.
+
+### `POST /api/v1/settings/llm/test`
+
+Performs one minimal chat-completion call with the submitted values and never
+persists them. When `apiKey` is omitted or empty, the stored key is reused so a
+model/base-URL change can be tested without re-entering the secret.
+
+```json
+{"provider": "deepseek", "baseUrl": "https://api.deepseek.com/v1", "model": "deepseek-chat"}
+```
+
+```json
+{"ok": true, "message": "连接成功，模型已响应"}
+```
+
+Provider/transport failures return `200` with `ok:false` and a scrubbed,
+human-readable `message`; invalid provider/base-URL/model values return `400
+invalid_llm_settings`. Requires the admin session cookie.
 
 ## Version (admin session only)
 

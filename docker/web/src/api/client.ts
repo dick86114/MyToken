@@ -22,6 +22,9 @@ import type {
   EmbedPolicy,
   InsightsQuery,
   InsightsResponse,
+  LLMSettings,
+  LLMSettingsInput,
+  LLMTestResult,
   RefreshResponse,
   SessionInfo,
   ShareLink,
@@ -44,6 +47,8 @@ import {
   normalizeCredentialTestResult,
   normalizeEmbedPolicy,
   normalizeInsights,
+  normalizeLLMSettings,
+  normalizeLLMTestResult,
   normalizeRefresh,
   normalizeSession,
   normalizeSettings,
@@ -69,10 +74,13 @@ import {
   mockGetEmbedPolicy,
   mockUpdateEmbedPolicy,
   mockExportDiagnostics,
+  mockGetLLMSettings,
   mockInsights,
   mockLogin,
   mockRefresh,
+  mockSaveLLMSettings,
   mockSaveSettings,
+  mockTestLLMSettings,
   mockSession,
   mockSummary,
   mockTokens,
@@ -622,6 +630,36 @@ export const api = {
       return
     }
     await requestJson<unknown>('/api/v1/settings', { method: 'PUT', body: settings })
+  },
+
+  /**
+   * Web-configured AI analysis settings. GET returns the saved values (or the
+   * env fallback shape); PUT saves and applies immediately; test performs one
+   * minimal model call without persisting anything. The API key is only ever
+   * represented by a mask.
+   */
+  async getLLMSettings(): Promise<LLMSettings> {
+    if (MOCK_MODE) return mockGetLLMSettings()
+    const raw = await requestJson<unknown>('/api/v1/settings/llm')
+    return normalizeLLMSettings(raw)
+  },
+
+  async saveLLMSettings(input: LLMSettingsInput): Promise<LLMSettings> {
+    if (MOCK_MODE) return mockSaveLLMSettings(input)
+    const raw = await requestJson<unknown>('/api/v1/settings/llm', {
+      method: 'PUT',
+      body: input,
+    })
+    return normalizeLLMSettings(raw)
+  },
+
+  async testLLMSettings(input: LLMSettingsInput): Promise<LLMTestResult> {
+    if (MOCK_MODE) return mockTestLLMSettings(input)
+    const raw = await requestJson<unknown>('/api/v1/settings/llm/test', {
+      method: 'POST',
+      body: input,
+    })
+    return normalizeLLMTestResult(raw)
   },
 
   async listAlertChannels(): Promise<AlertChannel[]> {

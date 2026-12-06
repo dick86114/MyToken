@@ -13,6 +13,7 @@ import (
 	"github.com/mytoken/server/internal/analytics"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/insights"
+	"github.com/mytoken/server/internal/llm"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/storage"
 )
@@ -30,6 +31,37 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	if s.insights == nil {
 		writeJSON(w, http.StatusOK, insightsDisabledResponse{Enabled: false, Reason: "not_configured"})
 		return
+	}
+
+	// Resolve the effective provider for this request. The web settings row (if
+	// any) wins; otherwise the env fallback baked into the resolver is used.
+	providerName := s.insights.Provider()
+	modelName := s.insights.Model()
+	var runtimeClient *llm.Client
+	configFingerprint := ""
+	if s.llmConfig != nil {
+		config, _, err := s.llmConfig.Resolve(r.Context())
+		if err != nil {
+			slog.Error("resolve LLM settings failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read AI configuration")
+			return
+		}
+		if !config.Enabled() || strings.TrimSpace(config.Provider) == "" {
+			writeJSON(w, http.StatusOK, insightsDisabledResponse{Enabled: false, Reason: "not_configured"})
+			return
+		}
+		client, clientErr := llm.NewClient(config)
+		if clientErr != nil {
+			slog.Warn("LLM settings are invalid; AI insights disabled", "error", mtcrypto.Scrub(clientErr.Error()))
+			writeJSON(w, http.StatusOK, insightsDisabledResponse{Enabled: false, Reason: "not_configured"})
+			return
+		}
+		runtimeClient = client
+		providerName = client.Provider()
+		modelName = client.Model()
+		// Include the provider configuration in the cache key so a provider
+		// change can never be served from the previous provider's cache entry.
+		configFingerprint = "|" + providerName + "|" + modelName + "|" + config.BaseURL
 	}
 
 	now := s.now()
@@ -59,8 +91,8 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 		// explicitly instead.
 		response := InsightsResponse{
 			Enabled:     true,
-			Provider:    s.insights.Provider(),
-			Model:       s.insights.Model(),
+			Provider:    providerName,
+			Model:       modelName,
 			GeneratedAt: now.Unix(),
 			DataWindow:  &dataWindow,
 			Summary:     "当前筛选条件下没有可分析的凭证数据。请先在「凭证」页添加账户，并等待一次同步完成后再试。",
@@ -73,8 +105,15 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cacheKey := fmt.Sprintf("%s|%d|%s|%s", window.key, window.windowMinutes, scope, accountID)
-	result, cached, generatedAt, err := s.insights.Analyze(r.Context(), cacheKey, payload, refresh)
+	cacheKey := fmt.Sprintf("%s|%d|%s|%s%s", window.key, window.windowMinutes, scope, accountID, configFingerprint)
+	var result insights.Result
+	var cached bool
+	var generatedAt int64
+	if runtimeClient != nil {
+		result, cached, generatedAt, err = s.insights.AnalyzeWith(r.Context(), runtimeClient, cacheKey, payload, refresh)
+	} else {
+		result, cached, generatedAt, err = s.insights.Analyze(r.Context(), cacheKey, payload, refresh)
+	}
 	if err != nil {
 		if errors.Is(err, insights.ErrInvalidOutput) {
 			slog.Warn("insights model response invalid", "error", mtcrypto.Scrub(err.Error()))
@@ -116,8 +155,8 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, InsightsResponse{
 		Enabled:     true,
-		Provider:    s.insights.Provider(),
-		Model:       s.insights.Model(),
+		Provider:    providerName,
+		Model:       modelName,
 		GeneratedAt: generatedAt,
 		DataWindow:  &responseWindow,
 		Summary:     result.Summary,

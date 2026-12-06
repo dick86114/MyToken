@@ -32,6 +32,8 @@ services:
       MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "true"
       # Docker Hub repository used by the header update reminder.
       MYTOKEN_UPDATE_IMAGE: "${MYTOKEN_UPDATE_IMAGE:-dick86114/mytoken}"
+      # AI 趋势分析请在网页「系统设置 → AI 分析」中配置，保存后立即生效。
+      # 生产模板中的 MYTOKEN_LLM_* 仅作可选兜底（网页配置优先），本地开发无需设置。
       MYTOKEN_DATA_DIR: "/data"
       PORT: "8080"
     volumes:

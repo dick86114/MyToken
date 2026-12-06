@@ -48,6 +48,7 @@ let root: Root
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  window.location.hash = ''
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -92,7 +93,7 @@ describe('InsightsPanel', () => {
     expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
   })
 
-  it('explains how to configure the feature when the backend reports not_configured', async () => {
+  it('links to the settings page when the backend reports not_configured', async () => {
     vi.spyOn(api, 'getInsights').mockResolvedValue({
       ...makeInsights(),
       enabled: false,
@@ -101,9 +102,13 @@ describe('InsightsPanel', () => {
     })
     await mount({ windowMinutes: 1440 })
     expect(container.textContent).toContain('AI 分析尚未启用')
-    expect(container.textContent).toContain('MYTOKEN_LLM_PROVIDER')
-    expect(container.textContent).toContain('deepseek-chat')
-    expect(container.textContent).toContain('不会写入数据库')
+    expect(container.textContent).toContain('系统设置 → AI 分析')
+    expect(container.textContent).toContain('API Key 只加密保存在服务器端')
+
+    await act(async () => {
+      findButton('去设置').click()
+    })
+    expect(window.location.hash).toBe('#/settings?section=llm')
   })
 
   it('renders a readable error and retries successfully', async () => {

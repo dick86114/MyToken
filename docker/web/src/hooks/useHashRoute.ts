@@ -33,6 +33,13 @@ export function navigateTo(route: Route): void {
   if (window.location.hash !== target) window.location.hash = target
 }
 
+/** Deep link to the AI analysis block of the settings page. */
+export const LLM_SETTINGS_HASH = '#/settings?section=llm'
+
+export function navigateToLLMSettings(): void {
+  window.location.hash = LLM_SETTINGS_HASH
+}
+
 export function useHashRoute(): Route {
   const [route, setRoute] = useState<Route>(() => routeFromHash(window.location.hash))
 

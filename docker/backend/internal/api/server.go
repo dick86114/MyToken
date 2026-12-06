@@ -17,6 +17,7 @@ import (
 	"github.com/mytoken/server/internal/config"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/insights"
+	"github.com/mytoken/server/internal/llmconfig"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/scheduler"
 	"github.com/mytoken/server/internal/storage"
@@ -37,7 +38,10 @@ type Deps struct {
 	Alerts    *alerts.Engine
 	// Insights generates the read-only AI trend analysis. Nil disables the
 	// feature and makes GET /api/v1/insights report not_configured.
-	Insights  *insights.Service
+	Insights *insights.Service
+	// LLMConfig resolves the web-configured model settings, falling back to the
+	// environment. When set, it takes precedence over Insights' static client.
+	LLMConfig *llmconfig.Service
 	Static    http.Handler
 	StartedAt time.Time
 	// LANReceiver implements the mytoken-transfer://v1 pull; when nil, one is
@@ -79,6 +83,7 @@ type Server struct {
 	analytics            *analytics.Service
 	alerts               *alerts.Engine
 	insights             *insights.Service
+	llmConfig            *llmconfig.Service
 	static               http.Handler
 	startedAt            time.Time
 	now                  func() time.Time
@@ -177,6 +182,7 @@ func New(deps Deps) (*Server, error) {
 		analytics:            deps.Analytics,
 		alerts:               deps.Alerts,
 		insights:             deps.Insights,
+		llmConfig:            deps.LLMConfig,
 		static:               deps.Static,
 		startedAt:            deps.StartedAt,
 		now:                  deps.Now,
@@ -256,6 +262,9 @@ func (s *Server) Router() http.Handler {
 			router.Post("/credentials/{id}/test", s.handleTestCredential)
 			router.Get("/settings", s.handleGetSettings)
 			router.Put("/settings", s.handleUpdateSettings)
+			router.Get("/settings/llm", s.handleGetLLMSettings)
+			router.Put("/settings/llm", s.handlePutLLMSettings)
+			router.Post("/settings/llm/test", s.handleTestLLMSettings)
 			router.Get("/version", s.handleVersion)
 			router.Get("/embed/policy", s.handleGetEmbedPolicy)
 			router.Put("/embed/policy", s.handlePutEmbedPolicy)

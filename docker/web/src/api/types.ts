@@ -499,6 +499,45 @@ export interface InsightsQuery {
   refresh?: boolean
 }
 
+export type LLMProvider =
+  | 'openai'
+  | 'deepseek'
+  | 'glm'
+  | 'moonshot'
+  | 'qwen'
+  | 'anthropic'
+  | 'gemini'
+  | 'ollama'
+  | 'custom'
+
+/**
+ * GET/PUT /api/v1/settings/llm. The API key never leaves the backend in
+ * plaintext: `apiKeyMasked` is the only key-derived value returned.
+ */
+export interface LLMSettings {
+  enabled: boolean
+  provider: LLMProvider | string
+  baseUrl: string
+  model: string
+  apiKeyMasked: string
+  source: 'db' | 'env' | 'none' | string
+}
+
+export interface LLMSettingsInput {
+  enabled: boolean
+  provider: string
+  baseUrl: string
+  model: string
+  /** Omitted or empty keeps the stored key. */
+  apiKey?: string
+}
+
+/** POST /api/v1/settings/llm/test. Provider failures are ok=false. */
+export interface LLMTestResult {
+  ok: boolean
+  message: string
+}
+
 export type AlertChannelType =
   | 'feishu'
   | 'wecom'

@@ -5,6 +5,7 @@ import type {
   InsightsResponse,
   InsightTone,
 } from '../api/types'
+import { navigateToLLMSettings } from '../hooks/useHashRoute'
 import { Icon } from './Icons'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
@@ -131,19 +132,20 @@ export function InsightsPanelView({ state, onRefresh, onRetry }: InsightsPanelVi
           AI 分析尚未启用
         </p>
         <p className="whitespace-pre-wrap break-words text-xs leading-relaxed" style={{ color: palette.sub }}>
-          在 docker-compose 的 environment 中配置以下变量并重启容器，即可在当前页获得总结与建议：
+          在「系统设置 → AI 分析」中配置供应商、模型与 API Key，保存后立即生效，无需重启容器。
         </p>
-        <pre
-          className="overflow-x-auto rounded-lg border border-line p-2.5 font-mono text-xs leading-relaxed"
-          style={{ background: palette.card, color: palette.ink }}
+        <button
+          type="button"
+          onClick={() => navigateToLLMSettings()}
+          className="inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
+          style={{ background: palette.accent, color: palette.accentFg }}
         >
-{`MYTOKEN_LLM_PROVIDER: "deepseek"
-MYTOKEN_LLM_API_KEY: "sk-..."
-MYTOKEN_LLM_MODEL: "deepseek-chat"`}
-        </pre>
+          <Icon name="settings" size={14} />
+          <span>去设置</span>
+        </button>
         <p className="break-words text-xs" style={{ color: palette.sub }}>
-          也支持 openai、glm、moonshot、qwen、anthropic、gemini、ollama、custom。
-          API Key 只从服务端环境变量读取，不会写入数据库或返回浏览器。
+          支持 openai、deepseek、glm、moonshot、qwen、anthropic、gemini、ollama、custom。
+          API Key 只加密保存在服务器端，不会返回浏览器或写入日志。
         </p>
       </div>
     )

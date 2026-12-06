@@ -18,6 +18,9 @@ import type {
   EmbedPolicy,
   InsightsQuery,
   InsightsResponse,
+  LLMSettings,
+  LLMSettingsInput,
+  LLMTestResult,
   RefreshResponse,
   SessionInfo,
   ShareLink,
@@ -1849,9 +1852,74 @@ export function mockExportDiagnostics(): { blob: Blob; filename: string } {
   }
 }
 
+let mockLLMSettingsState: LLMSettings = {
+  enabled: true,
+  provider: 'deepseek',
+  baseUrl: 'https://api.deepseek.com/v1',
+  model: 'deepseek-chat',
+  apiKeyMasked: 'sk-****demo',
+  source: 'db',
+}
+
+function mockMaskSecret(secret: string): string {
+  const trimmed = secret.trim()
+  if (!trimmed) return ''
+  if (trimmed.length <= 8) return '****'
+  const prefix =
+    ['sk-', 'tp-', 'rt-', 'oc-', 'mt_', 'plan-'].find((item) => trimmed.startsWith(item)) ?? ''
+  const payload = trimmed.slice(prefix.length)
+  if (payload.length <= 4) return `${prefix}****`
+  return `${prefix}****${payload.slice(-4)}`
+}
+
+export function mockGetLLMSettings(): LLMSettings {
+  return { ...mockLLMSettingsState }
+}
+
+export function mockSaveLLMSettings(input: LLMSettingsInput): LLMSettings {
+  mockLLMSettingsState = {
+    enabled: input.enabled,
+    provider: input.provider,
+    baseUrl: input.baseUrl,
+    model: input.model,
+    apiKeyMasked: input.apiKey?.trim()
+      ? mockMaskSecret(input.apiKey)
+      : mockLLMSettingsState.apiKeyMasked,
+    source: 'db',
+  }
+  return { ...mockLLMSettingsState }
+}
+
+export function mockTestLLMSettings(input: LLMSettingsInput): LLMTestResult {
+  if (!input.provider.trim()) {
+    return { ok: false, message: '请选择供应商' }
+  }
+  if (input.provider === 'custom' && !input.baseUrl.trim()) {
+    return { ok: false, message: 'custom 供应商必须填写 Base URL' }
+  }
+  if (input.provider !== 'ollama' && !input.apiKey?.trim() && !mockLLMSettingsState.apiKeyMasked) {
+    return { ok: false, message: '请填写 API Key' }
+  }
+  return { ok: true, message: '连接成功，模型已响应' }
+}
+
 /** Demo-mode AI analysis. Every account name and number is fabricated. */
 export function mockInsights(query: InsightsQuery): InsightsResponse {
-  const minutes = query.windowMinutes ?? (query.range === '7d' ? 10080 : 1440)
+  if (!mockLLMSettingsState.enabled) {
+    return {
+      enabled: false,
+      reason: 'not_configured',
+      provider: '',
+      model: '',
+      generatedAt: null,
+      dataWindow: null,
+      summary: '',
+      highlights: [],
+      suggestions: [],
+      caveats: [],
+      cached: false,
+    }
+  }  const minutes = query.windowMinutes ?? (query.range === '7d' ? 10080 : 1440)
   const to = Math.floor(now() / 1000)
   const from = to - minutes * 60
   const range = query.range ?? (minutes === 10080 ? '7d' : '24h')

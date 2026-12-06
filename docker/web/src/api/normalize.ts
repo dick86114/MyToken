@@ -19,6 +19,8 @@ import type {
   InsightSuggestion,
   InsightsResponse,
   InsightTone,
+  LLMSettings,
+  LLMTestResult,
   MetricTone,
   RefreshResponse,
   SessionInfo,
@@ -1064,5 +1066,30 @@ export function normalizeInsights(raw: unknown): InsightsResponse {
     suggestions: normalizeInsightSuggestions(pick(payload, ['suggestions'])),
     caveats: normalizeInsightCaveats(pick(payload, ['caveats'])),
     cached: pickBoolean(payload, ['cached']) ?? false,
+  }
+}
+
+/** Defensively normalizes GET/PUT /api/v1/settings/llm. */
+export function normalizeLLMSettings(raw: unknown): LLMSettings {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const source = pickString(payload, ['source'])
+  return {
+    enabled: pickBoolean(payload, ['enabled']) ?? false,
+    provider: pickString(payload, ['provider']) ?? '',
+    baseUrl: pickString(payload, ['baseUrl', 'base_url']) ?? '',
+    model: pickString(payload, ['model']) ?? '',
+    apiKeyMasked: pickString(payload, ['apiKeyMasked', 'api_key_masked']) ?? '',
+    source: source === 'db' || source === 'env' ? source : 'none',
+  }
+}
+
+/** Normalizes POST /api/v1/settings/llm/test. Unknown shapes mean failure. */
+export function normalizeLLMTestResult(raw: unknown): LLMTestResult {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  return {
+    ok: pickBoolean(payload, ['ok']) ?? false,
+    message: pickString(payload, ['message']) ?? '',
   }
 }

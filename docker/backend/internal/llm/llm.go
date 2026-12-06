@@ -146,7 +146,7 @@ func Normalize(c Config) (Config, error) {
 		for _, item := range SupportedProviders {
 			names = append(names, string(item))
 		}
-		return Config{}, fmt.Errorf("MYTOKEN_LLM_PROVIDER must be one of %s", strings.Join(names, ", "))
+		return Config{}, fmt.Errorf("provider must be one of %s", strings.Join(names, ", "))
 	}
 
 	rawBase := strings.TrimSpace(c.BaseURL)
@@ -155,10 +155,10 @@ func Normalize(c Config) (Config, error) {
 		baseURL = preset.BaseURL
 	}
 	if baseURL == "" {
-		return Config{}, errors.New("MYTOKEN_LLM_BASE_URL is required when MYTOKEN_LLM_PROVIDER=custom")
+		return Config{}, errors.New("baseUrl is required when provider=custom")
 	}
 	if err := validateBaseURL(baseURL); err != nil {
-		return Config{}, fmt.Errorf("MYTOKEN_LLM_BASE_URL: %w", err)
+		return Config{}, fmt.Errorf("baseUrl: %w", err)
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
 
@@ -167,7 +167,7 @@ func Normalize(c Config) (Config, error) {
 		model = preset.DefaultModel
 	}
 	if model == "" {
-		return Config{}, errors.New("MYTOKEN_LLM_MODEL is required when MYTOKEN_LLM_PROVIDER=custom")
+		return Config{}, errors.New("model is required when provider=custom")
 	}
 
 	timeout := c.Timeout
@@ -175,7 +175,7 @@ func Normalize(c Config) (Config, error) {
 		timeout = DefaultTimeoutSeconds * time.Second
 	}
 	if timeout < MinTimeoutSeconds*time.Second || timeout > MaxTimeoutSeconds*time.Second {
-		return Config{}, fmt.Errorf("MYTOKEN_LLM_TIMEOUT_SECONDS must be between %d and %d", MinTimeoutSeconds, MaxTimeoutSeconds)
+		return Config{}, fmt.Errorf("timeout must be between %d and %d seconds", MinTimeoutSeconds, MaxTimeoutSeconds)
 	}
 
 	maxTokens := c.MaxTokens
@@ -183,7 +183,7 @@ func Normalize(c Config) (Config, error) {
 		maxTokens = DefaultMaxTokens
 	}
 	if maxTokens < MinMaxTokens || maxTokens > MaxMaxTokens {
-		return Config{}, fmt.Errorf("MYTOKEN_LLM_MAX_TOKENS must be between %d and %d", MinMaxTokens, MaxMaxTokens)
+		return Config{}, fmt.Errorf("maxTokens must be between %d and %d", MinMaxTokens, MaxMaxTokens)
 	}
 
 	return Config{
