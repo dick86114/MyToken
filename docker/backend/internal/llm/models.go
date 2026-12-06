@@ -49,7 +49,7 @@ func NormalizeModelsTarget(provider, baseURL, apiKey string, timeout time.Durati
 		base = preset.BaseURL
 	}
 	if base == "" {
-		return ModelsTarget{}, errors.New("baseUrl is required when provider=custom")
+		return ModelsTarget{}, fmt.Errorf("baseUrl is required when provider=%s", normalizedProvider)
 	}
 	if err := validateBaseURL(base); err != nil {
 		return ModelsTarget{}, fmt.Errorf("baseUrl: %w", err)

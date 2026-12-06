@@ -19,6 +19,7 @@ beforeEach(() => {
     baseUrl: 'https://api.deepseek.com/v1',
     model: 'deepseek-chat',
     apiKeyMasked: 'sk-****demo',
+    cacheTtlMinutes: 10,
     source: 'db',
   })
   container = document.createElement('div')

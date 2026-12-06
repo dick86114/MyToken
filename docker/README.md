@@ -92,9 +92,9 @@ sudo chown -R 65532:65532 data
 | `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
 | `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（Compose 开发模板默认 `true`，生产默认 `false`；无论真假恒定拦截云元数据与链路本地地址） |
 | `MYTOKEN_UPDATE_IMAGE` | `dick86114/mytoken` | Docker Hub 仓库（`namespace/repo`），用于左上角版本提醒；查询缓存 ≥1 小时、超时 3 秒，失败静默 |
-| `MYTOKEN_LLM_PROVIDER` | 空 | 可选兜底：AI 趋势分析供应商。推荐在网页「系统设置 → AI 分析」配置；仅当网页未保存配置时生效。可选 `openai` / `deepseek` / `glm` / `moonshot` / `qwen` / `anthropic` / `gemini` / `ollama` / `custom` |
+| `MYTOKEN_LLM_PROVIDER` | 空 | 可选兜底：AI 趋势分析供应商。推荐在网页「系统设置 → AI 分析」配置；仅当网页未保存配置时生效。可选 `deepseek` / `glm` / `xiaomi` / `volcengine` / `newapi` / `openai` / `anthropic` / `gemini` / `moonshot` / `qwen` / `ollama` / `custom` |
 | `MYTOKEN_LLM_API_KEY` | 空 | 可选兜底 Key；网页配置优先。网页保存的 Key 以 AES-256-GCM 加密写入 SQLite，只回传掩码；环境变量 Key 只存在于进程环境。两者都不会写日志 |
-| `MYTOKEN_LLM_MODEL` | 预设默认 | 可选兜底模型名；网页配置优先。`custom` 必填 |
+| `MYTOKEN_LLM_MODEL` | 预设默认 | 可选兜底模型名；网页配置优先。`glm` / `xiaomi` / `volcengine` / `newapi` / `custom` 必填 |
 | `MYTOKEN_LLM_BASE_URL` | 预设默认 | 可选兜底 Base URL；网页配置优先。仅允许 `http`/`https`，禁止 URL 内嵌用户名密码 |
 | `MYTOKEN_LLM_TIMEOUT_SECONDS` | `120` | 环境变量兜底路径的单次模型 HTTP 请求超时（秒），范围 `1..300`；网页配置路径固定 120 秒。一次分析最多两次调用，整体上限 240 秒；解析失败或思考占满输出上限都会自动重试一次 |
 | `MYTOKEN_LLM_MAX_TOKENS` | `4096` | 环境变量兜底路径的模型输出 token 上限，范围 `64..32000`。思考模型占满上限时内部翻倍重试一次（最高 `32000`） |
@@ -118,15 +118,19 @@ sudo chown -R 65532:65532 data
 推荐直接在网页配置，**无需改 compose、无需重启容器**：
 
 1. 打开「系统设置 → AI 分析」；
-2. 启用总开关，选择供应商，按需修改 Base URL；模型输入框旁的
-   **「获取可用模型」** 会调用供应商的模型列表接口，列出当前 Key/套餐真正可用的
-   模型，点击即可填入（也可手动填写）。列表只在页面内使用，不会保存；
-3. 填写 API Key（Ollama 可留空），可先点「测试连接」确认可用；
-4. 保存后立即生效，旧的 10 分钟分析缓存会被清空。
+2. 启用总开关，按 **供应商 → Base URL → API Key → 模型 → 分析刷新间隔** 的
+   顺序填写；模型输入框旁的 **「获取可用模型」** 会调用供应商的模型列表接口，
+   列出当前 Key/套餐真正可用的模型，点击即可填入（也可手动填写）。列表只在
+   页面内使用，不会保存；
+3. 选择「分析刷新间隔」：5 / 10 / 30 / 60 分钟，或「手动」（只有点击 AI 分析
+   面板的「刷新」才重新生成）；
+4. 填好 API Key（Ollama 可留空）后先点「测试连接」确认可用，最后保存；
+5. 保存后立即生效，旧的分析缓存会被清空。
 
 > 页面不再硬编码任何供应商的「可用模型」推荐。预设模型名只作为初始值，
 > 是否在套餐内、是否额外计费，请以「获取可用模型」返回的列表和服务商账单为准。
-> GLM 预设不预填模型：套餐差异较大，请用当前 Key 获取可用模型或手动填写套餐内模型。
+> GLM、小米 MiMo、火山方舟和 New API 不预填模型：套餐、endpoint id 与网关差异
+> 较大，请用当前 Key 获取可用模型或手动填写。
 
 API Key 由管理员会话提交后，使用独立 HKDF 派生密钥以 AES-256-GCM 加密保存在
 SQLite 中；`GET /api/v1/settings/llm` 只返回掩码（如 `sk-****abcd`），留空保存
@@ -146,17 +150,30 @@ MYTOKEN_LLM_MODEL=deepseek-chat
 
 ### 供应商预设
 
-| 供应商 | 默认 Base URL | 默认模型 | 协议 |
-| --- | --- | --- | --- |
-| `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` | OpenAI 兼容 |
-| `deepseek` | `https://api.deepseek.com/v1` | `deepseek-chat` | OpenAI 兼容 |
-| `glm` | `https://open.bigmodel.cn/api/paas/v4` | 无默认，需填写或获取 | OpenAI 兼容 |
-| `moonshot` | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | OpenAI 兼容 |
-| `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | OpenAI 兼容 |
-| `anthropic` | `https://api.anthropic.com` | `claude-haiku-5-5` | Anthropic Messages |
-| `gemini` | `https://generativelanguage.googleapis.com` | `gemini-2.0-flash` | Gemini generateContent |
-| `ollama` | `http://host.docker.internal:11434/v1` | `llama3.1` | OpenAI 兼容 |
-| `custom` | 必填 Base URL | 必填模型 | OpenAI 兼容（New API / One API 网关） |
+设置页按 MyToken 自身的供应商顺序分组：**MyToken 供应商** 在前，**其他** 在后。
+`CommandCode` / `OpenCode` / `Routin` 只有用量读取接口、没有对话接口，因此不在
+LLM 供应商列表中；需要时可用「自定义」接任意 OpenAI 兼容网关。
+
+| 分组 | 供应商 | 默认 Base URL | 默认模型 | 协议 |
+| --- | --- | --- | --- | --- |
+| MyToken | `deepseek` | `https://api.deepseek.com/v1` | `deepseek-chat` | OpenAI 兼容 |
+| MyToken | `glm` | `https://open.bigmodel.cn/api/paas/v4` | 无默认，需填写或获取 | OpenAI 兼容 |
+| MyToken | `xiaomi` | `https://api.xiaomimimo.com/v1` | 无默认，需填写或获取 | OpenAI 兼容 |
+| MyToken | `volcengine` | `https://ark.cn-beijing.volces.com/api/v3` | 无默认，需填写或获取 | OpenAI 兼容 |
+| MyToken | `newapi` | 必填 Base URL | 无默认，需填写或获取 | OpenAI 兼容 |
+| 其他 | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` | OpenAI 兼容 |
+| 其他 | `anthropic` | `https://api.anthropic.com` | `claude-haiku-5-5` | Anthropic Messages |
+| 其他 | `gemini` | `https://generativelanguage.googleapis.com` | `gemini-2.0-flash` | Gemini generateContent |
+| 其他 | `moonshot` | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | OpenAI 兼容 |
+| 其他 | `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | OpenAI 兼容 |
+| 其他 | `ollama` | `http://host.docker.internal:11434/v1` | `llama3.1` | OpenAI 兼容 |
+| 其他 | `custom` | 必填 Base URL | 必填模型 | OpenAI 兼容（任意网关） |
+
+- 小米 MiMo 的 token-plan 变体使用
+  `https://token-plan-cn.xiaomimimo.com/v1`，选择 `xiaomi` 后手动改 Base URL 即可。
+- 火山方舟常用 endpoint id（形如 `ep-...`）作为模型名，请手动填写或获取。
+- New API / One API 网关没有默认地址，必须填写自己的 Base URL。旧的 `custom`
+  配置与已有保存值完全兼容。
 
 Linux 主机使用 Ollama 时，还需给服务增加
 `extra_hosts: ["host.docker.internal:host-gateway"]`（Compose 注释中已给出）。
@@ -174,8 +191,17 @@ Linux 主机使用 Ollama 时，还需给服务增加
   最小/最大值、日均消耗、重置时间与剩余时间、是否越过 80%/95%、余额起止与
   变化、24h 可用率，以及全局在用/停用数、同步成功率、活跃告警数和数据窗口。
 - 原始点位、凭据密文、Cookie、Token 和 API Key 都不会进入 prompt 或响应。
-- 结果按 `(range, scope, account_id)` 在内存中缓存 **10 分钟**；页面「刷新」
-  传 `refresh=1` 强制重新生成。切换时间窗口、对比/单账户筛选会重新请求。
+- 结果按 `(时间窗口, scope, account_id, 供应商, 模型, Base URL)` 在内存中缓存，
+  TTL 取设置里的「分析刷新间隔」（5/10/30/60 分钟，默认 10 分钟）；「手动」模式
+  下缓存不会自动过期，只有面板「刷新」传 `refresh=1` 才重新生成。保存 AI 设置会
+  清空缓存。运行中的分析不随浏览器断开而取消：离开页面后仍会完成并写入缓存，
+  回来时直接命中。
+- 面板还会按筛选条件把上次结果写入浏览器 `sessionStorage`：重新进入页面或切换
+  标签回来时先立即显示上次结果，并按同一 TTL 判断是否在后台刷新；「手动」模式
+  不会自动刷新。页面会保留上次的时间范围，避免 key 无谓变化。
+- 每次结果附带生成指标：`stats.durationMs`、输入/输出/合计 tokens、实际
+  `provider`/`model`、`cached` 与 `generatedAt`；面板底部展示耗时、tokens 和
+  「缓存 · X 分钟前生成」。缓存命中沿用原 stats。
 - 每次未命中缓存会消耗一次模型请求，网页配置与环境变量兜底路径默认输出上限
   都是 `4096`（环境变量可用 `MYTOKEN_LLM_MAX_TOKENS` 覆盖）。思考模型（如
   `glm-5.3` / `glm-5.3-flash`）先输出思考内容、再输出最终答案；若思考占满上限
@@ -187,7 +213,8 @@ Linux 主机使用 Ollama 时，还需给服务增加
 - 「测试连接」使用 `max_tokens=1024` 的单轮请求，给思考模型留出思考与作答空间，
   超时保持 20 秒（获取模型列表 15 秒）。
 - 分析请求每次独立 120 秒（网页配置）或 `MYTOKEN_LLM_TIMEOUT_SECONDS`（环境变量
-  兜底，默认 120 秒）；首次回答 + 一次纠错重试的整体上限为 240 秒。服务端不设
+  兜底，默认 120 秒）；首次回答 + 一次纠错重试的整体上限为 240 秒，该上限与
+  浏览器连接无关：客户端断开不会取消已开始的分析。服务端不设
   `WriteTimeout`，但反向代理默认读超时通常是 60 秒，经 nginx/Caddy/Traefik
   暴露时请把上游读超时调到 ≥ 250 秒（nginx `proxy_read_timeout 300s`）。
 - 超时与连接失败分开：模型太慢返回 `llm_timeout`（「模型响应超时」），只有
@@ -456,7 +483,8 @@ docker compose -f docker-compose.prod.yml up -d
   KPI 含 `nextRefreshAt` 与按 `cache_hit_daily`/`sync_audit_logs` 估算的
   `cacheHitRate`（无数据时为 `null`）；
 - 只读 AI 趋势分析（`GET /api/v1/insights`）：支持 OpenAI 兼容、Anthropic、
-  Gemini 协议与 9 类供应商预设，10 分钟内存缓存、严格 JSON 校验与一次纠错重试；
+  Gemini 协议与 12 类供应商预设，可配置刷新间隔（5/10/30/60 分钟或手动）、
+  断开连接仍完成并缓存、生成指标（耗时/tokens）、严格 JSON 校验与一次纠错重试；
   配置在网页「系统设置 → AI 分析」中保存（`GET/PUT /api/v1/settings/llm`、
   `POST /api/v1/settings/llm/test` 与 `POST /api/v1/settings/llm/models`，管理员
   会话），环境变量仅作兜底；保存后清空缓存并立即生效。「获取可用模型」按供应商

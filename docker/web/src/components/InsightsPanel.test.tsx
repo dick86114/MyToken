@@ -39,6 +39,8 @@ function makeInsights(overrides: Partial<InsightsResponse> = {}): InsightsRespon
     ],
     caveats: ['日均消耗为窗口线性折算。'],
     cached: false,
+    cacheTtlMinutes: 10,
+    stats: null,
     ...overrides,
   }
 }
@@ -49,6 +51,7 @@ let root: Root
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.location.hash = ''
+  window.sessionStorage.clear()
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -205,7 +208,8 @@ describe('InsightsPanel', () => {
     expect(spy).toHaveBeenCalledTimes(2)
     expect(spy.mock.calls[1][0]).toMatchObject({ windowMinutes: 1440, refresh: true })
     expect(container.textContent).toContain('刷新后的分析。')
-    expect(container.textContent).toContain('缓存结果')
+    expect(container.textContent).toContain('缓存 ·')
+    expect(container.textContent).toContain('生成')
   })
 
   it('reloads when the window, scope or account filter changes', async () => {
@@ -234,6 +238,86 @@ describe('InsightsPanel', () => {
     })
     expect(spy).toHaveBeenCalledTimes(3)
     expect(spy.mock.calls[2][0]).toMatchObject({ windowMinutes: 360, accountId: 'cred-glm' })
+  })
+
+  it('renders generation stats in the footer', async () => {
+    const generatedAt = Math.floor(Date.now() / 1000) - 120
+    vi.spyOn(api, 'getInsights').mockResolvedValue(
+      makeInsights({
+        generatedAt,
+        stats: {
+          durationMs: 2450,
+          inputTokens: 900,
+          outputTokens: 300,
+          totalTokens: 1200,
+          provider: 'deepseek',
+          model: 'deepseek-chat',
+          cached: false,
+          generatedAt,
+        },
+      }),
+    )
+    await mount({ windowMinutes: 1440 })
+
+    const text = container.textContent ?? ''
+    expect(text).toContain('耗时 2.5 s')
+    expect(text).toContain('tokens 1200（输入 900 / 输出 300）')
+    expect(text).toContain('deepseek · deepseek-chat')
+  })
+
+  it('restores the last result from sessionStorage on remount without refetching within TTL', async () => {
+    const spy = vi.spyOn(api, 'getInsights').mockResolvedValue(
+      makeInsights({ generatedAt: Math.floor(Date.now() / 1000) - 60 }),
+    )
+    await mount({ windowMinutes: 1440 })
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain('GLM 主号配额已用 88%')
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    await mount({ windowMinutes: 1440 })
+
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(container.textContent).toContain('GLM 主号配额已用 88%')
+    expect(container.textContent).toContain('缓存 · 1 分钟前生成')
+  })
+
+  it('revalidates a stale sessionStorage result in the background', async () => {
+    const spy = vi.spyOn(api, 'getInsights').mockResolvedValue(
+      makeInsights({ generatedAt: Math.floor(Date.now() / 1000) - 3600 }),
+    )
+    await mount({ windowMinutes: 1440 })
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    await mount({ windowMinutes: 1440 })
+
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls[1][0]).toMatchObject({ windowMinutes: 1440, refresh: false })
+  })
+
+  it('does not revalidate in manual mode until the user refreshes', async () => {
+    const spy = vi.spyOn(api, 'getInsights').mockResolvedValue(
+      makeInsights({
+        generatedAt: Math.floor(Date.now() / 1000) - 48 * 3600,
+        cacheTtlMinutes: 0,
+      }),
+    )
+    await mount({ windowMinutes: 1440 })
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    act(() => root.unmount())
+    root = createRoot(container)
+    await mount({ windowMinutes: 1440 })
+    expect(spy).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      findButton('刷新').click()
+      await Promise.resolve()
+    })
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(spy.mock.calls[1][0]).toMatchObject({ windowMinutes: 1440, refresh: true })
   })
 
   it('renders model text as plain text, preserving newlines without HTML injection', async () => {

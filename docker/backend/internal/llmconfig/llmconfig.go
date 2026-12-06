@@ -32,11 +32,19 @@ const (
 	// DefaultTestTimeout bounds the "test connection" model call.
 	DefaultTestTimeout = 20 * time.Second
 
+	// DefaultCacheTTLMinutes is the analysis refresh interval when the stored
+	// row predates the setting or the env fallback is in use. Zero means
+	// "manual": the cached analysis only regenerates on an explicit refresh.
+	DefaultCacheTTLMinutes = 10
+
 	// modelsCacheTTL keeps a successful model list in memory long enough for a
 	// user to switch fields, without serving a stale plan list for long. The
 	// cache is never written to disk and is keyed by a hash of the API key.
 	modelsCacheTTL = 60 * time.Second
 )
+
+// validCacheTTLMinutes is the accepted refresh interval set exposed in the UI.
+var validCacheTTLMinutes = map[int]bool{0: true, 5: true, 10: true, 30: true, 60: true}
 
 // ValidationError marks a request the caller should reject with 400.
 type ValidationError struct {
@@ -94,22 +102,26 @@ func New(options Options) (*Service, error) {
 }
 
 // Input is the save/test payload. An empty APIKey keeps the stored key.
+// CacheTTLMinutes nil preserves the stored interval (default 10); the value 0
+// selects manual refresh (only refresh=1 regenerates).
 type Input struct {
-	Enabled  bool
-	Provider string
-	BaseURL  string
-	Model    string
-	APIKey   string
+	Enabled         bool
+	Provider        string
+	BaseURL         string
+	Model           string
+	APIKey          string
+	CacheTTLMinutes *int
 }
 
 // View is the browser-facing shape. APIKeyMasked is empty when no key is stored.
 type View struct {
-	Enabled      bool   `json:"enabled"`
-	Provider     string `json:"provider"`
-	BaseURL      string `json:"baseUrl"`
-	Model        string `json:"model"`
-	APIKeyMasked string `json:"apiKeyMasked"`
-	Source       string `json:"source"` // db | env | none
+	Enabled         bool   `json:"enabled"`
+	Provider        string `json:"provider"`
+	BaseURL         string `json:"baseUrl"`
+	Model           string `json:"model"`
+	APIKeyMasked    string `json:"apiKeyMasked"`
+	CacheTTLMinutes int    `json:"cacheTtlMinutes"`
+	Source          string `json:"source"` // db | env | none
 }
 
 // TestResult reports the outcome of a minimal model call. Code is a
@@ -131,12 +143,20 @@ type ModelsResult struct {
 }
 
 type storedConfig struct {
-	Enabled      bool   `json:"enabled"`
-	Provider     string `json:"provider"`
-	BaseURL      string `json:"baseUrl"`
-	Model        string `json:"model"`
-	APIKeyMasked string `json:"apiKeyMasked,omitempty"`
-	UpdatedAt    int64  `json:"updatedAt"`
+	Enabled         bool   `json:"enabled"`
+	Provider        string `json:"provider"`
+	BaseURL         string `json:"baseUrl"`
+	Model           string `json:"model"`
+	APIKeyMasked    string `json:"apiKeyMasked,omitempty"`
+	CacheTTLMinutes *int   `json:"cacheTtlMinutes,omitempty"`
+	UpdatedAt       int64  `json:"updatedAt"`
+}
+
+func storedCacheTTL(stored storedConfig) int {
+	if stored.CacheTTLMinutes == nil {
+		return DefaultCacheTTLMinutes
+	}
+	return *stored.CacheTTLMinutes
 }
 
 func (s *Service) loadStored(ctx context.Context) (storedConfig, bool, error) {
@@ -199,25 +219,46 @@ func (s *Service) View(ctx context.Context) (View, error) {
 	}
 	if exists {
 		return View{
-			Enabled:      stored.Enabled,
-			Provider:     stored.Provider,
-			BaseURL:      stored.BaseURL,
-			Model:        stored.Model,
-			APIKeyMasked: stored.APIKeyMasked,
-			Source:       "db",
+			Enabled:         stored.Enabled,
+			Provider:        stored.Provider,
+			BaseURL:         stored.BaseURL,
+			Model:           stored.Model,
+			APIKeyMasked:    stored.APIKeyMasked,
+			CacheTTLMinutes: storedCacheTTL(stored),
+			Source:          "db",
 		}, nil
 	}
 	if s.env.Enabled() {
 		return View{
-			Enabled:      true,
-			Provider:     s.env.Provider,
-			BaseURL:      s.env.BaseURL,
-			Model:        s.env.Model,
-			APIKeyMasked: mtcrypto.MaskSecret(s.env.APIKey),
-			Source:       "env",
+			Enabled:         true,
+			Provider:        s.env.Provider,
+			BaseURL:         s.env.BaseURL,
+			Model:           s.env.Model,
+			APIKeyMasked:    mtcrypto.MaskSecret(s.env.APIKey),
+			CacheTTLMinutes: DefaultCacheTTLMinutes,
+			Source:          "env",
 		}, nil
 	}
-	return View{Source: "none"}, nil
+	return View{Source: "none", CacheTTLMinutes: DefaultCacheTTLMinutes}, nil
+}
+
+// CacheTTLMinutes returns the refresh interval of the effective configuration.
+// The env fallback has no interval setting and uses the default. A corrupt or
+// out-of-range stored value also falls back to the default instead of inventing
+// a refresh policy.
+func (s *Service) CacheTTLMinutes(ctx context.Context) (int, error) {
+	stored, exists, err := s.loadStored(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !exists {
+		return DefaultCacheTTLMinutes, nil
+	}
+	value := storedCacheTTL(stored)
+	if !validCacheTTLMinutes[value] {
+		return DefaultCacheTTLMinutes, nil
+	}
+	return value, nil
 }
 
 // Resolve returns the effective configuration and its source. A zero Config
@@ -289,13 +330,25 @@ func (s *Service) Save(ctx context.Context, input Input) (View, error) {
 		masked = mtcrypto.MaskSecret(key)
 	}
 
+	cacheTTL := DefaultCacheTTLMinutes
+	if exists && existing.CacheTTLMinutes != nil {
+		cacheTTL = *existing.CacheTTLMinutes
+	}
+	if input.CacheTTLMinutes != nil {
+		cacheTTL = *input.CacheTTLMinutes
+	}
+	if !validCacheTTLMinutes[cacheTTL] {
+		return View{}, invalid("分析刷新间隔必须是 5、10、30、60 分钟或手动")
+	}
+
 	stored := storedConfig{
-		Enabled:      input.Enabled,
-		Provider:     normalized.Provider,
-		BaseURL:      normalized.BaseURL,
-		Model:        normalized.Model,
-		APIKeyMasked: masked,
-		UpdatedAt:    s.now().Unix(),
+		Enabled:         input.Enabled,
+		Provider:        normalized.Provider,
+		BaseURL:         normalized.BaseURL,
+		Model:           normalized.Model,
+		APIKeyMasked:    masked,
+		CacheTTLMinutes: &cacheTTL,
+		UpdatedAt:       s.now().Unix(),
 	}
 
 	err = s.store.WithTx(ctx, func(tx *storage.Tx) error {
@@ -314,12 +367,13 @@ func (s *Service) Save(ctx context.Context, input Input) (View, error) {
 	s.clearModelsCache()
 
 	return View{
-		Enabled:      stored.Enabled,
-		Provider:     stored.Provider,
-		BaseURL:      stored.BaseURL,
-		Model:        stored.Model,
-		APIKeyMasked: stored.APIKeyMasked,
-		Source:       "db",
+		Enabled:         stored.Enabled,
+		Provider:        stored.Provider,
+		BaseURL:         stored.BaseURL,
+		Model:           stored.Model,
+		APIKeyMasked:    stored.APIKeyMasked,
+		CacheTTLMinutes: cacheTTL,
+		Source:          "db",
 	}, nil
 }
 

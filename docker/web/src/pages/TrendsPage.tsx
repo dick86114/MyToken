@@ -26,6 +26,7 @@ import { formatDateTime, formatRelativeTime } from '../utils/time'
 import {
   COMPARE_ACCOUNT_ID,
   DEFAULT_WINDOW_MINUTES,
+  clampWindowMinutes,
   formatAlertWatermark,
   formatBurnRate,
   formatEtaDays,
@@ -240,6 +241,26 @@ function EmptyCard({ message, palette }: { message: string; palette: ThemePalett
   )
 }
 
+/**
+ * Remembers the trend window across route/tab remounts so returning to
+ * 「历史趋势」 keeps the filter the user picked. Keeping the same window also
+ * keeps the AI analysis cache key stable, so the panel does not regenerate a
+ * different analysis just because the page was reopened.
+ */
+const TRENDS_WINDOW_STORAGE_KEY = 'mytoken.trends.windowMinutes.v1'
+
+export function readStoredWindowMinutes(): number {
+  try {
+    const raw = window.sessionStorage.getItem(TRENDS_WINDOW_STORAGE_KEY)
+    if (!raw) return DEFAULT_WINDOW_MINUTES
+    const value = Number.parseInt(raw, 10)
+    if (!Number.isFinite(value)) return DEFAULT_WINDOW_MINUTES
+    return clampWindowMinutes(value)
+  } catch {
+    return DEFAULT_WINDOW_MINUTES
+  }
+}
+
 export function TrendsPage() {
   const { palette, mode } = useTheme()
   const { summary } = useSummary()
@@ -248,8 +269,8 @@ export function TrendsPage() {
 
   const [showDisabled, setShowDisabled] = useState(false)
   const [selected, setSelected] = useState(COMPARE_ACCOUNT_ID)
-  const [windowMinutes, setWindowMinutes] = useState(DEFAULT_WINDOW_MINUTES)
-  const [liveWindowMinutes, setLiveWindowMinutes] = useState(DEFAULT_WINDOW_MINUTES)
+  const [windowMinutes, setWindowMinutes] = useState(readStoredWindowMinutes)
+  const [liveWindowMinutes, setLiveWindowMinutes] = useState(readStoredWindowMinutes)
   const [focusedIds, setFocusedIds] = useState<string[]>([])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [metricId, setMetricId] = useState('')
@@ -260,6 +281,14 @@ export function TrendsPage() {
   const [exportError, setExportError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(TRENDS_WINDOW_STORAGE_KEY, String(windowMinutes))
+    } catch {
+      // Storage can be blocked; the page still works with the in-memory window.
+    }
+  }, [windowMinutes])
 
   const disabledCount = useMemo(
     () =>

@@ -46,19 +46,36 @@ type InsightSuggestion struct {
 	Reason   string `json:"reason"`
 }
 
+// InsightStats describes how the analysis was produced. A cache hit keeps the
+// original generation metrics and flips cached to true.
+type InsightStats struct {
+	DurationMs   int64  `json:"durationMs"`
+	InputTokens  int    `json:"inputTokens"`
+	OutputTokens int    `json:"outputTokens"`
+	TotalTokens  int    `json:"totalTokens"`
+	Provider     string `json:"provider"`
+	Model        string `json:"model"`
+	Cached       bool   `json:"cached"`
+	GeneratedAt  int64  `json:"generatedAt"`
+}
+
 // InsightsResponse is the GET /api/v1/insights contract for a configured
-// provider. generatedAt is Unix seconds.
+// provider. generatedAt is Unix seconds. cacheTtlMinutes is the effective
+// refresh interval (0 = manual) so the browser can decide when to revalidate
+// without a second settings request.
 type InsightsResponse struct {
-	Enabled     bool                `json:"enabled"`
-	Provider    string              `json:"provider"`
-	Model       string              `json:"model"`
-	GeneratedAt int64               `json:"generatedAt"`
-	DataWindow  *InsightDataWindow  `json:"dataWindow"`
-	Summary     string              `json:"summary"`
-	Highlights  []InsightHighlight  `json:"highlights"`
-	Suggestions []InsightSuggestion `json:"suggestions"`
-	Caveats     []string            `json:"caveats"`
-	Cached      bool                `json:"cached"`
+	Enabled         bool                `json:"enabled"`
+	Provider        string              `json:"provider"`
+	Model           string              `json:"model"`
+	GeneratedAt     int64               `json:"generatedAt"`
+	DataWindow      *InsightDataWindow  `json:"dataWindow"`
+	Summary         string              `json:"summary"`
+	Highlights      []InsightHighlight  `json:"highlights"`
+	Suggestions     []InsightSuggestion `json:"suggestions"`
+	Caveats         []string            `json:"caveats"`
+	Cached          bool                `json:"cached"`
+	CacheTTLMinutes int                 `json:"cacheTtlMinutes"`
+	Stats           *InsightStats       `json:"stats"`
 }
 
 // insightsDisabledResponse matches the documented not-configured body exactly.

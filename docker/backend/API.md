@@ -567,7 +567,7 @@ Query parameters:
 | `windowMinutes` | `30`–`43200` | Continuous window; takes precedence over `range`. The web panel sends the scrubber value. |
 | `scope` | `all` | Cross-account analysis. Without it, pass `account_id`. |
 | `account_id` | credential UUID | Restricts the analysis to one account. `accountId` is accepted as an alias. A token that cannot read the account gets `403 account_forbidden`. |
-| `refresh` | `1` / `true` | Bypasses the 10-minute in-memory cache. |
+| `refresh` | `1` / `true` | Regenerates the analysis and overwrites the cache, bypassing the configured refresh interval. In manual mode this is the only way to regenerate. |
 
 Not configured (200, no model call):
 
@@ -615,7 +615,18 @@ Success (200):
     }
   ],
   "caveats": ["日均消耗由当前窗口线性折算，窗口越短波动越大。"],
-  "cached": false
+  "cached": false,
+  "cacheTtlMinutes": 10,
+  "stats": {
+    "durationMs": 2450,
+    "inputTokens": 1200,
+    "outputTokens": 340,
+    "totalTokens": 1540,
+    "provider": "deepseek",
+    "model": "deepseek-chat",
+    "cached": false,
+    "generatedAt": 1796086400
+  }
 }
 ```
 
@@ -629,10 +640,25 @@ Contract notes:
 - `tone` is one of `good | info | warning | critical`; `priority` is one of
   `high | medium | low`. Arrays are capped at 5 entries and every string is
   length-limited server-side.
-- Results are cached in memory for 10 minutes per `(range, scope, account_id)`.
-  A cache hit returns the original `generatedAt` with `cached: true`.
+- `stats` reports how the analysis was produced: total model-call duration in
+  milliseconds, input/output/total tokens normalized across the three
+  protocols, the provider/model that actually served it, the cache flag and the
+  generation timestamp. A cache hit returns the original stats with
+  `cached: true` (and the original `generatedAt`) in both the top-level fields
+  and `stats`.
+- Results are cached in memory per `(windowMinutes, scope, account_id,
+  provider, model, baseURL)`. The TTL is the `cacheTtlMinutes` interval saved in
+  the AI settings (5/10/30/60 minutes, default 10, or `0` for manual). In manual
+  mode a cached result never expires on its own: only `refresh=1` regenerates
+  it, and saving the settings clears the cache. `cacheTtlMinutes` is echoed in
+  every success response so the browser can decide when to revalidate.
+- Generation is detached from the browser request: once a model call starts it
+  ignores client disconnects, keeps the same `2 × per-request timeout` overall
+  budget, and still writes the result to the cache. Leaving the page therefore
+  does not waste the in-flight analysis, and a later request returns it as a
+  cache hit.
 - When the filter matches no analyzable account, the endpoint returns 200 with
-  a deterministic summary and an empty model call.
+  a deterministic summary, `stats: null` and no model call.
 - The model is asked once; if its reply cannot be parsed, it is asked once more
   with an explicit “JSON only” instruction. A second failure returns
   `502 llm_invalid_response`.
@@ -687,7 +713,9 @@ Contract notes:
   250 s (for example nginx `proxy_read_timeout 300s`, Caddy
   `reverse_proxy` with `transport http { read_timeout 300s }`); the server
   itself sets no `WriteTimeout` so it never cuts a response before the
-  analysis budget is exhausted.
+  analysis budget is exhausted. The overall deadline is independent of the
+  client connection, so a disconnect does not cancel an analysis that already
+  started.
   API keys are resolved from the web settings (encrypted at rest) or the
   environment fallback and are never logged or echoed.
 
@@ -1093,6 +1121,7 @@ in plaintext, only as a mask:
   "baseUrl": "https://api.deepseek.com/v1",
   "model": "deepseek-chat",
   "apiKeyMasked": "sk-****abcd",
+  "cacheTtlMinutes": 10,
   "source": "db"
 }
 ```
@@ -1112,20 +1141,33 @@ the in-memory insights cache.
   "provider": "deepseek",
   "baseUrl": "https://api.deepseek.com/v1",
   "model": "deepseek-chat",
-  "apiKey": "sk-..."
+  "apiKey": "sk-...",
+  "cacheTtlMinutes": 10
 }
 ```
 
-- `provider` must be one of the nine presets. Preset base URLs are filled when
-  omitted. `model` is required for `glm` (its plans differ, so there is no
-  preset default); the other presets fill their default when `model` is
-  omitted. Use `POST /api/v1/settings/llm/models` to list what the current
-  key/plan can use; `custom` requires both `baseUrl` and `model`. Preset
-  default model names: `openai` → `gpt-4o-mini`, `deepseek` → `deepseek-chat`,
-  `moonshot` → `moonshot-v1-8k`, `qwen` → `qwen-plus`,
-  `anthropic` → `claude-haiku-5-5`, `gemini` → `gemini-2.0-flash`,
-  `ollama` → `llama3.1`. The web settings page uses these only as an initial
-  value; it no longer lists model names as recommendations.
+- `provider` must be one of the twelve presets: `deepseek`, `glm`, `xiaomi`,
+  `volcengine`, `newapi`, `openai`, `anthropic`, `gemini`, `moonshot`, `qwen`,
+  `ollama`, `custom`. Preset base URLs are filled when omitted. `model` is
+  required for `glm`, `xiaomi`, `volcengine`, `newapi` and `custom` (their
+  plans/endpoints differ, so there is no safe preset default); the other
+  presets fill their default when `model` is omitted. Use
+  `POST /api/v1/settings/llm/models` to list what the current key/plan can use.
+  `newapi` has no default Base URL and requires both `baseUrl` and `model`;
+  `xiaomi` uses `https://api.xiaomimimo.com/v1` (the token-plan variant is
+  entered by the operator as `https://token-plan-cn.xiaomimimo.com/v1`), and
+  `volcengine` uses `https://ark.cn-beijing.volces.com/api/v3` (Ark often needs
+  an `ep-...` endpoint id as the model). Preset default model names:
+  `openai` → `gpt-4o-mini`, `deepseek` → `deepseek-chat`, `moonshot` →
+  `moonshot-v1-8k`, `qwen` → `qwen-plus`, `anthropic` → `claude-haiku-5-5`,
+  `gemini` → `gemini-2.0-flash`, `ollama` → `llama3.1`. The web settings page
+  uses these only as an initial value; it no longer lists model names as
+  recommendations.
+- `cacheTtlMinutes` is the analysis refresh interval: `5`, `10`, `30`, `60`, or
+  `0` for manual. Omitted keeps the stored value; the default for a stored row
+  without the field and for the environment fallback is `10`. Any other value
+  returns `400 invalid_llm_settings`. Saving clears the in-memory insights
+  cache.
 - `apiKey` is optional: omitted or empty keeps the stored key. A new key is
   sealed with AES-256-GCM under a dedicated HKDF key and stored in
   `system_settings`; only its mask is ever returned.
@@ -1191,8 +1233,9 @@ submitted key, without persisting anything. This is what the settings page's
 (The model names above are illustrative; the response reflects the provider's
 actual list.)
 
-- OpenAI-compatible providers (`openai`, `deepseek`, `glm`, `moonshot`, `qwen`,
-  `ollama`, `custom`): `GET {baseUrl}/models` with
+- OpenAI-compatible providers (`openai`, `deepseek`, `glm`, `xiaomi`,
+  `volcengine`, `newapi`, `moonshot`, `qwen`, `ollama`, `custom`):
+  `GET {baseUrl}/models` with
   `Authorization: Bearer <key>`. Parses `data[].id`. For Ollama, if
   `/v1/models` fails, retries `GET {baseUrl without /v1}/api/tags` and parses
   `models[].name`.

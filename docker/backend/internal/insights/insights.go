@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/mytoken/server/internal/llm"
 )
 
 // ErrInvalidOutput means the model replied but its text could not be parsed as
@@ -54,6 +56,20 @@ type Suggestion struct {
 	Reason   string `json:"reason"`
 }
 
+// Stats describes how one analysis was produced. It is stored with the cached
+// result so a cache hit keeps the original generation metrics. Manual cache
+// mode (never expiring) is represented by GeneratedAt plus Cached, not here.
+type Stats struct {
+	DurationMs   int64  `json:"durationMs"`
+	InputTokens  int    `json:"inputTokens"`
+	OutputTokens int    `json:"outputTokens"`
+	TotalTokens  int    `json:"totalTokens"`
+	Provider     string `json:"provider"`
+	Model        string `json:"model"`
+	Cached       bool   `json:"cached"`
+	GeneratedAt  int64  `json:"generatedAt"`
+}
+
 // Result is the validated analysis contract stored in the cache and returned
 // by the API.
 type Result struct {
@@ -61,6 +77,19 @@ type Result struct {
 	Highlights  []Highlight  `json:"highlights"`
 	Suggestions []Suggestion `json:"suggestions"`
 	Caveats     []string     `json:"caveats"`
+	Stats       Stats        `json:"stats"`
+}
+
+// statsCompleter is implemented by llm.Client. Callers that only provide
+// Complete still work; their stats carry zero tokens and a measured duration.
+type statsCompleter interface {
+	CompleteWithStats(ctx context.Context, system, user string) (llm.Completion, error)
+}
+
+// namedCompleter reports the provider/model that actually served the request.
+type namedCompleter interface {
+	Provider() string
+	Model() string
 }
 
 // Completer is the provider call used by Generate (implemented by llm.Client).
@@ -143,28 +172,78 @@ func (s *Service) attemptTimeout(client Completer) time.Duration {
 	return s.timeout
 }
 
+// Request describes one analysis call. CacheTTL zero uses the service default;
+// a negative value means "manual": a cached result never expires on its own and
+// only an explicit Refresh regenerates it.
+type Request struct {
+	Client   Completer
+	Key      string
+	Payload  any
+	Refresh  bool
+	CacheTTL time.Duration
+	Provider string
+	Model    string
+}
+
 // Analyze returns a cached or freshly generated analysis using the static
 // client supplied to NewService.
 func (s *Service) Analyze(ctx context.Context, key string, payload any, refresh bool) (Result, bool, int64, error) {
-	return s.AnalyzeWith(ctx, s.client, key, payload, refresh)
+	result, err := s.AnalyzeRequest(ctx, Request{Key: key, Payload: payload, Refresh: refresh})
+	if err != nil {
+		return Result{}, false, 0, err
+	}
+	return result, result.Stats.Cached, result.Stats.GeneratedAt, nil
 }
 
 // AnalyzeWith is Analyze with an explicit client. The API uses this with the
 // configuration resolved from the database (or env fallback) on each request.
 func (s *Service) AnalyzeWith(ctx context.Context, client Completer, key string, payload any, refresh bool) (Result, bool, int64, error) {
-	if client == nil {
-		return Result{}, false, 0, ErrNoClient
+	result, err := s.AnalyzeRequest(ctx, Request{
+		Client:  client,
+		Key:     key,
+		Payload: payload,
+		Refresh: refresh,
+	})
+	if err != nil {
+		return Result{}, false, 0, err
 	}
+	return result, result.Stats.Cached, result.Stats.GeneratedAt, nil
+}
+
+// AnalyzeRequest is the full form used by the API: it can override the client,
+// the cache TTL and the reported provider/model per request.
+//
+// Once generation starts it deliberately detaches from the caller's context:
+// a browser that leaves the page must not abort a model call that has already
+// been paid for, so the analysis still finishes and lands in the cache. The
+// detached call keeps its own overall deadline (two per-attempt budgets).
+func (s *Service) AnalyzeRequest(ctx context.Context, request Request) (Result, error) {
+	client := request.Client
+	if client == nil {
+		client = s.client
+	}
+	if client == nil {
+		return Result{}, ErrNoClient
+	}
+
+	cacheTTL := request.CacheTTL
+	if cacheTTL == 0 {
+		cacheTTL = s.cacheTTL
+	}
+	manual := cacheTTL < 0
+
 	now := s.now()
-	if !refresh {
-		if entry, ok := s.lookup(key, now); ok {
-			return entry.result, true, entry.generatedAt, nil
+	if !request.Refresh {
+		if entry, ok := s.lookup(request.Key, now); ok {
+			result := entry.result
+			result.Stats.Cached = true
+			return result, nil
 		}
 	}
 
-	system, user, err := BuildPrompt(payload)
+	system, user, err := BuildPrompt(request.Payload)
 	if err != nil {
-		return Result{}, false, 0, err
+		return Result{}, err
 	}
 
 	// The model is asked at most twice: the answer, then one corrective retry
@@ -173,28 +252,100 @@ func (s *Service) AnalyzeWith(ctx context.Context, client Completer, key string,
 	// analysis at two attempts, including a thinking model's internal retry
 	// with a larger max_tokens.
 	attempt := s.attemptTimeout(client)
-	overall, cancel := context.WithTimeout(ctx, 2*attempt)
+	detached := context.WithoutCancel(ctx)
+	overall, cancel := context.WithTimeout(detached, 2*attempt)
 	defer cancel()
 
-	raw, err := client.Complete(overall, system, user)
+	var (
+		totalUsage    llm.Usage
+		totalDuration time.Duration
+	)
+	raw, usage, duration, err := s.complete(overall, client, system, user)
+	totalUsage = addUsage(totalUsage, usage)
+	totalDuration += duration
 	if err != nil {
-		return Result{}, false, 0, err
+		return Result{}, err
 	}
 	result, parseErr := Parse(raw)
 	if parseErr != nil {
-		retryRaw, retryErr := client.Complete(overall, system, user+"\n\n"+RetryInstruction)
+		retryRaw, retryUsage, retryDuration, retryErr := s.complete(
+			overall, client, system, user+"\n\n"+RetryInstruction,
+		)
+		totalUsage = addUsage(totalUsage, retryUsage)
+		totalDuration += retryDuration
 		if retryErr != nil {
-			return Result{}, false, 0, retryErr
+			return Result{}, retryErr
 		}
 		result, parseErr = Parse(retryRaw)
 		if parseErr != nil {
-			return Result{}, false, 0, fmt.Errorf("%w: %v", ErrInvalidOutput, parseErr)
+			return Result{}, fmt.Errorf("%w: %v", ErrInvalidOutput, parseErr)
 		}
 	}
 
+	provider, model := s.reportNames(client, request)
 	generatedAt := now.Unix()
-	s.store(key, cacheEntry{result: result, generatedAt: generatedAt, expiresAt: now.Add(s.cacheTTL)})
-	return result, false, generatedAt, nil
+	result.Stats = Stats{
+		DurationMs:   totalDuration.Milliseconds(),
+		InputTokens:  totalUsage.InputTokens,
+		OutputTokens: totalUsage.OutputTokens,
+		TotalTokens:  totalUsage.TotalTokens,
+		Provider:     provider,
+		Model:        model,
+		Cached:       false,
+		GeneratedAt:  generatedAt,
+	}
+
+	entry := cacheEntry{result: result, generatedAt: generatedAt}
+	if !manual {
+		entry.expiresAt = now.Add(cacheTTL)
+	}
+	s.store(request.Key, entry)
+	return result, nil
+}
+
+// complete runs one model call, using the richer client interface when
+// available so tokens and durations are reported. A plain Completer gets a
+// measured duration and zero tokens.
+func (s *Service) complete(ctx context.Context, client Completer, system, user string) (string, llm.Usage, time.Duration, error) {
+	if metered, ok := client.(statsCompleter); ok {
+		completion, err := metered.CompleteWithStats(ctx, system, user)
+		return completion.Text, completion.Usage, completion.Duration, err
+	}
+	started := time.Now()
+	text, err := client.Complete(ctx, system, user)
+	return text, llm.Usage{}, time.Since(started), err
+}
+
+func (s *Service) reportNames(client Completer, request Request) (string, string) {
+	provider := request.Provider
+	if provider == "" {
+		provider = s.provider
+	}
+	model := request.Model
+	if model == "" {
+		model = s.model
+	}
+	if named, ok := client.(namedCompleter); ok {
+		if value := named.Provider(); value != "" {
+			provider = value
+		}
+		if value := named.Model(); value != "" {
+			model = value
+		}
+	}
+	return provider, model
+}
+
+func addUsage(left, right llm.Usage) llm.Usage {
+	total := left.TotalTokens + right.TotalTokens
+	if total <= 0 {
+		total = left.InputTokens + right.InputTokens + left.OutputTokens + right.OutputTokens
+	}
+	return llm.Usage{
+		InputTokens:  left.InputTokens + right.InputTokens,
+		OutputTokens: left.OutputTokens + right.OutputTokens,
+		TotalTokens:  total,
+	}
 }
 
 // ClearCache discards every cached analysis. The settings API calls it after a
@@ -213,7 +364,9 @@ func (s *Service) lookup(key string, now time.Time) (cacheEntry, bool) {
 	if !ok {
 		return cacheEntry{}, false
 	}
-	if !entry.expiresAt.After(now) {
+	// A zero expiry is manual mode: the entry stays until a settings change
+	// clears the cache or a request asks for a refresh.
+	if !entry.expiresAt.IsZero() && !entry.expiresAt.After(now) {
 		delete(s.cache, key)
 		return cacheEntry{}, false
 	}
@@ -224,7 +377,7 @@ func (s *Service) store(key string, entry cacheEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for existingKey, existing := range s.cache {
-		if !existing.expiresAt.After(s.now()) {
+		if !existing.expiresAt.IsZero() && !existing.expiresAt.After(s.now()) {
 			delete(s.cache, existingKey)
 		}
 	}
