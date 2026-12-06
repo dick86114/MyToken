@@ -318,7 +318,7 @@ func (s *Service) Test(ctx context.Context, input Input) (TestResult, error) {
 		Model:     normalized.Model,
 		APIKey:    key,
 		Timeout:   DefaultTestTimeout,
-		MaxTokens: llm.MinMaxTokens,
+		MaxTokens: llm.TestMaxTokens,
 	})
 	if err != nil {
 		return TestResult{}, ValidationError{Message: err.Error()}

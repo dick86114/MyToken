@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,26 +21,30 @@ import (
 const insightsTestKey = "sk-insights-test-secret"
 
 type fakeLLMServer struct {
-	mu       sync.Mutex
-	calls    int
-	replies  []string
-	status   int
-	errBody  string
-	lastUser string
+	mu            sync.Mutex
+	calls         int
+	replies       []string
+	status        int
+	errBody       string
+	lastUser      string
+	lastMaxTokens int
 }
 
 func (f *fakeLLMServer) start(t *testing.T) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
 		var request struct {
-			Messages []struct {
+			MaxTokens int `json:"max_tokens"`
+			Messages  []struct {
 				Role    string `json:"role"`
 				Content string `json:"content"`
 			} `json:"messages"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&request)
+		_ = json.Unmarshal(raw, &request)
 		f.mu.Lock()
 		f.calls++
+		f.lastMaxTokens = request.MaxTokens
 		if len(request.Messages) > 1 {
 			f.lastUser = request.Messages[len(request.Messages)-1].Content
 		}
@@ -79,6 +84,12 @@ func (f *fakeLLMServer) lastPrompt() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.lastUser
+}
+
+func (f *fakeLLMServer) maxTokens() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastMaxTokens
 }
 
 func analysisReply(summary string) string {
@@ -405,7 +416,7 @@ func TestInsightsMapsProviderErrors(t *testing.T) {
 			name:     "invalid response",
 			replies:  []string{""},
 			wantCode: "llm_invalid_response",
-			wantText: []string{"模型未返回有效内容", "deepseek-chat"},
+			wantText: []string{"模型未返回有效内容"},
 		},
 		{
 			name:     "other upstream error",

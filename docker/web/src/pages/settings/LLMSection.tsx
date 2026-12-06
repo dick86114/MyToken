@@ -11,6 +11,8 @@ interface Preset {
   model: string
   /** Known-good model names shown under the model field. */
   models: string[]
+  /** Optional provider-specific hint shown under the model field. */
+  note?: string
   needsKey: boolean
 }
 
@@ -34,6 +36,7 @@ export const LLM_PRESETS: Record<LLMProvider, Preset> = {
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     model: 'glm-4-flash',
     models: ['glm-4-flash'],
+    note: 'glm-5.3 系列为思考模型，输出上限已自动提高。',
     needsKey: true,
   },
   moonshot: {
@@ -361,6 +364,15 @@ export function LLMSection() {
               '填写服务端支持的模型名称，必须与服务商文档完全一致。'
             )}
           </span>
+          {preset.note ? (
+            <span
+              className="block text-xs leading-relaxed"
+              style={{ color: palette.sub }}
+              data-testid="model-note"
+            >
+              {preset.note}
+            </span>
+          ) : null}
         </label>
       </div>
 

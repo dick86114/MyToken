@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -235,13 +236,14 @@ func TestCompleteHonorsContextDeadline(t *testing.T) {
 func TestClassifiedProviderErrors(t *testing.T) {
 	const secret = "sk-classified-secret"
 	cases := []struct {
-		name     string
-		provider string
-		status   int
-		body     string
-		model    string
-		wantKind ErrorKind
-		wantText []string
+		name       string
+		provider   string
+		status     int
+		body       string
+		model      string
+		wantKind   ErrorKind
+		wantText   []string
+		wantAbsent []string
 	}{
 		{
 			name:     "deepseek model not exist",
@@ -329,12 +331,13 @@ func TestClassifiedProviderErrors(t *testing.T) {
 			wantText: []string{"上游返回 HTTP 500", "boom", "[redacted]", "[url]"},
 		},
 		{
-			name:     "empty content names the model",
-			status:   http.StatusOK,
-			body:     `{"choices":[]}`,
-			model:    "deepseek-flash",
-			wantKind: KindInvalidResponse,
-			wantText: []string{"模型未返回有效内容", "deepseek-flash", "deepseek-chat / deepseek-reasoner"},
+			name:       "empty content is generic and does not blame the model",
+			status:     http.StatusOK,
+			body:       `{"choices":[]}`,
+			model:      "deepseek-flash",
+			wantKind:   KindInvalidResponse,
+			wantText:   []string{"模型未返回有效内容"},
+			wantAbsent: []string{"deepseek-flash", "检查模型名称", "deepseek-chat / deepseek-reasoner"},
 		},
 		{
 			name:     "invalid json",
@@ -381,10 +384,217 @@ func TestClassifiedProviderErrors(t *testing.T) {
 					t.Fatalf("message %q missing %q", message, want)
 				}
 			}
+			for _, absent := range tc.wantAbsent {
+				if strings.Contains(message, absent) {
+					t.Fatalf("message %q must not contain %q", message, absent)
+				}
+			}
 			if strings.Contains(message, secret) || strings.Contains(err.Error(), secret) {
 				t.Fatalf("error leaked the API key: %v", err)
 			}
 		})
+	}
+}
+
+// newChatRepliesServer serves the given raw chat-completion bodies in order and
+// records every decoded request body.
+func newChatRepliesServer(t *testing.T, replies ...string) (*httptest.Server, func() []map[string]any) {
+	t.Helper()
+	var mu sync.Mutex
+	var bodies []map[string]any
+	index := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		mu.Lock()
+		bodies = append(bodies, body)
+		reply := ""
+		if index < len(replies) {
+			reply = replies[index]
+		}
+		index++
+		mu.Unlock()
+		_, _ = w.Write([]byte(reply))
+	}))
+	t.Cleanup(server.Close)
+	return server, func() []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		copied := make([]map[string]any, len(bodies))
+		copy(copied, bodies)
+		return copied
+	}
+}
+
+func assertNoThinkingParams(t *testing.T, bodies []map[string]any) {
+	t.Helper()
+	for _, body := range bodies {
+		for _, key := range []string{"thinking", "thinking_config", "enable_thinking"} {
+			if _, ok := body[key]; ok {
+				t.Fatalf("request body must not contain %q: %v", key, body)
+			}
+		}
+	}
+}
+
+func TestOpenAICompatibleThinkingModelRetriesWithLargerBudget(t *testing.T) {
+	server, bodies := newChatRepliesServer(t,
+		`{"choices":[{"message":{"content":""},"finish_reason":"length"}],"usage":{"prompt_tokens":10,"completion_tokens":2000,"total_tokens":2010}}`,
+		`{"choices":[{"message":{"content":"analysis","reasoning_content":"思考完成"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":100,"total_tokens":110}}`,
+	)
+	client, err := NewClient(Config{
+		Provider:  "glm",
+		APIKey:    "sk-test",
+		BaseURL:   server.URL,
+		Model:     "glm-5.3-flash",
+		MaxTokens: 2000,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	content, err := client.Complete(context.Background(), "sys", "usr")
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if content != "analysis" {
+		t.Fatalf("content = %q", content)
+	}
+	requests := bodies()
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want 2 (one retry)", len(requests))
+	}
+	if got := int(requests[0]["max_tokens"].(float64)); got != 2000 {
+		t.Fatalf("first max_tokens = %d", got)
+	}
+	if got := int(requests[1]["max_tokens"].(float64)); got != 4000 {
+		t.Fatalf("retry max_tokens = %d, want 4000", got)
+	}
+	assertNoThinkingParams(t, requests)
+}
+
+func TestOpenAICompatibleReasoningOnlyRetries(t *testing.T) {
+	server, bodies := newChatRepliesServer(t,
+		`{"choices":[{"message":{"content":"","reasoning_content":"先想想……"},"finish_reason":"stop"}]}`,
+		`{"choices":[{"message":{"content":"final answer"},"finish_reason":"stop"}]}`,
+	)
+	client, err := NewClient(Config{
+		Provider:  "glm",
+		APIKey:    "sk-test",
+		BaseURL:   server.URL,
+		Model:     "glm-5.3-flash",
+		MaxTokens: 1024,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	content, err := client.Complete(context.Background(), "sys", "usr")
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if content != "final answer" {
+		t.Fatalf("content = %q", content)
+	}
+	requests := bodies()
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(requests))
+	}
+	if got := int(requests[1]["max_tokens"].(float64)); got != 2048 {
+		t.Fatalf("retry max_tokens = %d, want 2048", got)
+	}
+	assertNoThinkingParams(t, requests)
+}
+
+func TestOpenAICompatibleThinkingModelRetryRespectsCap(t *testing.T) {
+	reply := `{"choices":[{"message":{"content":"","reasoning_content":"一直思考"},"finish_reason":"length"}]}`
+	server, bodies := newChatRepliesServer(t, reply, reply)
+	client, err := NewClient(Config{
+		Provider:  "glm",
+		APIKey:    "sk-test",
+		BaseURL:   server.URL,
+		Model:     "glm-5.3-flash",
+		MaxTokens: 20000,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = client.Complete(context.Background(), "sys", "usr")
+	if err == nil {
+		t.Fatal("expected a thinking-budget error")
+	}
+	if kind, ok := KindOf(err); !ok || kind != KindInvalidResponse {
+		t.Fatalf("kind = %q (%v), error = %v", kind, ok, err)
+	}
+	message := UserMessage(err)
+	for _, want := range []string{"模型思考占用了输出上限", "max_tokens=32000", "换用非思考模型"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("message %q missing %q", message, want)
+		}
+	}
+	requests := bodies()
+	if len(requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(requests))
+	}
+	if got := int(requests[1]["max_tokens"].(float64)); got != 32000 {
+		t.Fatalf("retry max_tokens = %d, want the 32000 cap", got)
+	}
+	assertNoThinkingParams(t, requests)
+}
+
+func TestOpenAICompatibleThinkingModelAtCapDoesNotRetry(t *testing.T) {
+	reply := `{"choices":[{"message":{"content":"","reasoning_content":"一直思考"},"finish_reason":"length"}]}`
+	server, bodies := newChatRepliesServer(t, reply)
+	client, err := NewClient(Config{
+		Provider:  "glm",
+		APIKey:    "sk-test",
+		BaseURL:   server.URL,
+		Model:     "glm-5.3-flash",
+		MaxTokens: MaxMaxTokens,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = client.Complete(context.Background(), "sys", "usr")
+	if err == nil {
+		t.Fatal("expected a thinking-budget error")
+	}
+	if message := UserMessage(err); !strings.Contains(message, "max_tokens=32000") {
+		t.Fatalf("message = %q", message)
+	}
+	if got := len(bodies()); got != 1 {
+		t.Fatalf("requests = %d, want no retry at the cap", got)
+	}
+}
+
+func TestOpenAICompatibleEmptyContentWithoutThinkingIsNotRetried(t *testing.T) {
+	server, bodies := newChatRepliesServer(t,
+		`{"choices":[{"message":{"content":""},"finish_reason":"stop"}]}`,
+	)
+	client, err := NewClient(Config{
+		Provider: "deepseek",
+		APIKey:   "sk-test",
+		BaseURL:  server.URL,
+		Model:    "deepseek-flash",
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = client.Complete(context.Background(), "sys", "usr")
+	if err == nil {
+		t.Fatal("expected an empty-content error")
+	}
+	message := UserMessage(err)
+	if !strings.Contains(message, "模型未返回有效内容") {
+		t.Fatalf("message = %q", message)
+	}
+	for _, absent := range []string{"检查模型名称", "deepseek-flash", "deepseek-chat / deepseek-reasoner"} {
+		if strings.Contains(message, absent) {
+			t.Fatalf("message %q must not contain %q", message, absent)
+		}
+	}
+	if got := len(bodies()); got != 1 {
+		t.Fatalf("requests = %d, want no retry", got)
 	}
 }
 

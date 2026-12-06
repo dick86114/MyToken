@@ -105,12 +105,19 @@ const (
 // Defaults applied when the corresponding environment variable is empty.
 const (
 	DefaultTimeoutSeconds = 30
-	DefaultMaxTokens      = 1500
-	MinTimeoutSeconds     = 1
-	MaxTimeoutSeconds     = 300
-	MinMaxTokens          = 64
-	MaxMaxTokens          = 32000
-	maxResponseBytes      = 1 << 20
+	// DefaultMaxTokens leaves room for the analysis JSON plus the reasoning
+	// tokens of thinking models (glm-5.3, deepseek-reasoner, ...). It applies to
+	// both the web-configured path and the environment fallback.
+	DefaultMaxTokens = 4096
+	// TestMaxTokens is the output budget of the "test connection" call. It must
+	// stay well above a single-word reply so a thinking model can answer after
+	// spending tokens on its reasoning.
+	TestMaxTokens     = 1024
+	MinTimeoutSeconds = 1
+	MaxTimeoutSeconds = 300
+	MinMaxTokens      = 64
+	MaxMaxTokens      = 32000
+	maxResponseBytes  = 1 << 20
 )
 
 // Preset is the built-in base URL and suggested model for a provider.
@@ -349,40 +356,79 @@ type openAIResponse struct {
 	Choices []struct {
 		Message struct {
 			Content string `json:"content"`
+			// reasoning_content carries the visible thinking trace of models such
+			// as glm-5.3 or deepseek-reasoner. It is not the final answer, but a
+			// non-empty value alongside empty content means the output limit was
+			// consumed by thinking.
+			ReasoningContent string `json:"reasoning_content"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
+	// Usage is decoded for diagnostics; it is never echoed in a user-facing
+	// error beyond the max_tokens number already shown.
+	Usage *struct {
+		PromptTokens     int `json:"prompt_tokens"`
+		CompletionTokens int `json:"completion_tokens"`
+		TotalTokens      int `json:"total_tokens"`
+	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
 
 func (c *Client) completeOpenAICompatible(ctx context.Context, system, user string) (string, error) {
-	payload := openAIRequest{
-		Model: c.model,
-		Messages: []openAIMessage{
-			{Role: "system", Content: system},
-			{Role: "user", Content: user},
-		},
-		Temperature: 0.2,
-		MaxTokens:   c.maxTokens,
-	}
-	var response openAIResponse
-	if err := c.postJSON(ctx, strings.TrimRight(c.baseURL, "/")+"/chat/completions", map[string]string{
-		"Authorization": "Bearer " + c.apiKey,
-	}, payload, &response); err != nil {
-		return "", err
-	}
-	if response.Error != nil && response.Error.Message != "" {
-		return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
-	}
-	if len(response.Choices) == 0 {
+	maxTokens := c.maxTokens
+	retried := false
+	for {
+		payload := openAIRequest{
+			Model: c.model,
+			Messages: []openAIMessage{
+				{Role: "system", Content: system},
+				{Role: "user", Content: user},
+			},
+			Temperature: 0.2,
+			MaxTokens:   maxTokens,
+		}
+		// No thinking parameter is ever sent: glm-5.3 rejects
+		// thinking.type=disabled with HTTP 400 and enabling thinking for other
+		// GLM models (glm-4.5/4.6) changes their behavior, which is not wanted
+		// here. The retry below handles an exhausted thinking budget instead.
+		var response openAIResponse
+		if err := c.postJSON(ctx, strings.TrimRight(c.baseURL, "/")+"/chat/completions", map[string]string{
+			"Authorization": "Bearer " + c.apiKey,
+		}, payload, &response); err != nil {
+			return "", err
+		}
+		if response.Error != nil && response.Error.Message != "" {
+			return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
+		}
+		if len(response.Choices) == 0 {
+			return "", c.emptyContentError()
+		}
+		choice := response.Choices[0]
+		content := strings.TrimSpace(choice.Message.Content)
+		if content != "" {
+			return content, nil
+		}
+
+		// Empty content with a truncated reply or a non-empty reasoning trace:
+		// the model spent its whole budget thinking and never produced the final
+		// answer. Retry once with a larger budget instead of blaming the model
+		// name.
+		if choice.FinishReason == "length" || strings.TrimSpace(choice.Message.ReasoningContent) != "" {
+			retryTokens := maxTokens * 2
+			if retryTokens > MaxMaxTokens {
+				retryTokens = MaxMaxTokens
+			}
+			if !retried && retryTokens > maxTokens {
+				retried = true
+				maxTokens = retryTokens
+				continue
+			}
+			return "", c.thinkingExhaustedError(maxTokens)
+		}
 		return "", c.emptyContentError()
 	}
-	content := strings.TrimSpace(response.Choices[0].Message.Content)
-	if content == "" {
-		return "", c.emptyContentError()
-	}
-	return content, nil
 }
 
 type anthropicRequest struct {
@@ -689,14 +735,25 @@ func (c *Client) invalidModelError() *Error {
 }
 
 // emptyContentError is returned when a provider answers 2xx but no usable text
-// is present. In practice this is most often a wrong model name through a
-// gateway that hides the upstream 400, so the message says so explicitly.
+// is present and the response carries no sign of an exhausted thinking budget.
+// It deliberately does not suggest checking the model name: a wrong model is
+// reported by invalidModelError from an explicit provider error, while an empty
+// 2xx body has many other causes (gateway, prompt, provider outage).
 func (c *Client) emptyContentError() *Error {
-	message := fmt.Sprintf("模型未返回有效内容：请检查模型名称「%s」是否正确，或稍后重试", c.model)
-	if hint := modelHints[c.provider]; hint != "" {
-		message += "（可用模型：" + hint + "）"
+	return &Error{Kind: KindInvalidResponse, Message: "模型未返回有效内容，请稍后重试"}
+}
+
+// thinkingExhaustedError is returned when the model spent its whole output
+// budget on reasoning (finish_reason=length or a non-empty reasoning_content)
+// and never produced the final answer. maxTokens is the last attempted limit.
+func (c *Client) thinkingExhaustedError(maxTokens int) *Error {
+	return &Error{
+		Kind: KindInvalidResponse,
+		Message: fmt.Sprintf(
+			"模型思考占用了输出上限（max_tokens=%d），未生成最终答案；请重试或换用非思考模型",
+			maxTokens,
+		),
 	}
-	return &Error{Kind: KindInvalidResponse, Message: message}
 }
 
 // sanitize strips the API key and URL-shaped content from provider text and

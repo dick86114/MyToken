@@ -304,6 +304,9 @@ func TestLLMSettingsTestConnection(t *testing.T) {
 	if fake.callCount() != 1 {
 		t.Fatalf("test calls = %d", fake.callCount())
 	}
+	if got := fake.maxTokens(); got != llm.TestMaxTokens {
+		t.Fatalf("test connection max_tokens = %d, want %d", got, llm.TestMaxTokens)
+	}
 
 	// The test endpoint never persists configuration.
 	view := decodeResponse[llmconfig.View](t, env.do(http.MethodGet, "/api/v1/settings/llm", nil, cookie))
@@ -397,7 +400,7 @@ func TestLLMSettingsTestMapsProviderErrors(t *testing.T) {
 			errBody:  `{"choices":[]}`,
 			model:    "deepseek-flash",
 			wantCode: "llm_invalid_response",
-			wantText: []string{"模型未返回有效内容", "deepseek-flash"},
+			wantText: []string{"模型未返回有效内容"},
 		},
 		{
 			name:     "other upstream error",

@@ -221,11 +221,20 @@ describe('LLMSection', () => {
     )
 
     await act(async () => {
+      select.value = 'glm'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="model-note"]')?.textContent).toContain(
+      'glm-5.3 系列为思考模型，输出上限已自动提高',
+    )
+
+    await act(async () => {
       select.value = 'custom'
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(container.querySelector('[data-testid="model-presets"]')?.textContent).toContain(
       '必须与服务商文档完全一致',
     )
+    expect(container.querySelector('[data-testid="model-note"]')).toBeNull()
   })
 })
