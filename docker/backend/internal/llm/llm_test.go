@@ -640,20 +640,140 @@ func TestConnectionFailuresAreUnreachable(t *testing.T) {
 	if message := UserMessage(err); !strings.Contains(message, "无法连接 Base URL") {
 		t.Fatalf("message = %q", message)
 	}
+}
 
-	// A deadline is reported the same way; the raw URL never leaks.
+func TestModelCallTimeoutIsNotUnreachable(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(1500 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"late"}}]}`))
 	}))
 	defer slow.Close()
-	client, err = NewClient(Config{Provider: "openai", APIKey: "sk-test", BaseURL: slow.URL, Model: "gpt-test"})
+
+	client, err := NewClient(Config{
+		Provider: "openai", APIKey: "sk-test", BaseURL: slow.URL, Model: "gpt-test",
+		Timeout: time.Second,
+	})
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	_, err = client.Complete(ctx, "sys", "usr")
-	if kind, ok := KindOf(err); !ok || kind != KindUnreachable {
+	_, err = client.Complete(context.Background(), "sys", "usr")
+	kind, ok := KindOf(err)
+	if !ok || kind != KindTimeout {
 		t.Fatalf("timeout kind = %q (%v), error = %v", kind, ok, err)
+	}
+	message := UserMessage(err)
+	if !strings.Contains(message, "模型响应超时") {
+		t.Fatalf("message = %q", message)
+	}
+	if strings.Contains(message, "无法连接 Base URL") {
+		t.Fatalf("timeout must not be reported as unreachable: %q", message)
+	}
+	if strings.Contains(message, slow.URL) {
+		t.Fatalf("message leaked the request URL: %q", message)
+	}
+}
+
+func TestTimeoutMessageUsesConfiguredSeconds(t *testing.T) {
+	client := &Client{timeout: 120 * time.Second}
+	err := client.transportError(context.DeadlineExceeded)
+	if err.Kind != KindTimeout {
+		t.Fatalf("kind = %q", err.Kind)
+	}
+	if !strings.Contains(err.Message, "超过 120 秒") {
+		t.Fatalf("message = %q", err.Message)
+	}
+}
+
+type timeoutNetError struct{}
+
+func (timeoutNetError) Error() string   { return "i/o timeout" }
+func (timeoutNetError) Timeout() bool   { return true }
+func (timeoutNetError) Temporary() bool { return true }
+
+func TestNetworkTimeoutIsClassifiedAsTimeout(t *testing.T) {
+	client := &Client{timeout: 15 * time.Second}
+	err := client.transportError(timeoutNetError{})
+	if err.Kind != KindTimeout {
+		t.Fatalf("kind = %q", err.Kind)
+	}
+	if !strings.Contains(err.Message, "超过 15 秒") {
+		t.Fatalf("message = %q", err.Message)
+	}
+}
+
+func TestBodyReadTimeoutIsClassifiedAsTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		time.Sleep(1500 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"choices":[]}`))
+	}))
+	defer server.Close()
+
+	client, err := NewClient(Config{
+		Provider: "openai", APIKey: "sk-test", BaseURL: server.URL, Model: "gpt-test",
+		Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = client.Complete(context.Background(), "sys", "usr")
+	if kind, ok := KindOf(err); !ok || kind != KindTimeout {
+		t.Fatalf("body-read timeout kind = %q (%v), error = %v", kind, ok, err)
+	}
+}
+
+func TestThinkingRetryGetsIndependentAttemptTimeout(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		call := calls
+		mu.Unlock()
+
+		// Each request takes 700ms. A single 1s budget for the whole Complete
+		// would cut the retry off; independent per-request budgets let both
+		// requests finish even though their sum exceeds 1s.
+		time.Sleep(700 * time.Millisecond)
+		if call == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"message":       map[string]string{"content": "", "reasoning_content": "thinking..."},
+					"finish_reason": "length",
+				}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"message":       map[string]string{"content": "ok"},
+				"finish_reason": "stop",
+			}},
+		})
+	}))
+	defer server.Close()
+
+	client, err := NewClient(Config{
+		Provider: "glm", APIKey: "sk-test", BaseURL: server.URL, Model: "glm-5.3-flash",
+		Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	content, err := client.Complete(context.Background(), "sys", "usr")
+	if err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	if content != "ok" {
+		t.Fatalf("content = %q", content)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("calls = %d, want one thinking retry", calls)
 	}
 }

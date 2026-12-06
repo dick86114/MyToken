@@ -36,6 +36,7 @@ const (
 	KindUnauthorized    ErrorKind = "llm_unauthorized"
 	KindRateLimited     ErrorKind = "llm_rate_limited"
 	KindUnreachable     ErrorKind = "llm_unreachable"
+	KindTimeout         ErrorKind = "llm_timeout"
 	KindInvalidResponse ErrorKind = "llm_invalid_response"
 	KindUnavailable     ErrorKind = "llm_unavailable"
 )
@@ -91,7 +92,13 @@ const (
 
 // Defaults applied when the corresponding environment variable is empty.
 const (
-	DefaultTimeoutSeconds = 30
+	// DefaultTimeoutSeconds is the per-request model-call timeout. It must be
+	// generous enough for a thinking model (glm-5.3-flash and similar) to spend
+	// tokens on reasoning_content and still emit the final answer. The web
+	// settings path uses the same value; the env fallback reads
+	// MYTOKEN_LLM_TIMEOUT_SECONDS.
+	DefaultTimeoutSeconds = 120
+	DefaultTimeout        = DefaultTimeoutSeconds * time.Second
 	// DefaultMaxTokens leaves room for the analysis JSON plus the reasoning
 	// tokens of thinking models (glm-5.3, deepseek-reasoner, ...). It applies to
 	// both the web-configured path and the environment fallback.
@@ -229,7 +236,7 @@ func Normalize(c Config) (Config, error) {
 
 	timeout := c.Timeout
 	if timeout <= 0 {
-		timeout = DefaultTimeoutSeconds * time.Second
+		timeout = DefaultTimeout
 	}
 	if timeout < MinTimeoutSeconds*time.Second || timeout > MaxTimeoutSeconds*time.Second {
 		return Config{}, fmt.Errorf("timeout must be between %d and %d seconds", MinTimeoutSeconds, MaxTimeoutSeconds)
@@ -313,11 +320,17 @@ func (c *Client) Provider() string { return string(c.provider) }
 // Model returns the configured model name.
 func (c *Client) Model() string { return c.model }
 
-// Complete sends one system+user turn and returns the assistant text.
-func (c *Client) Complete(ctx context.Context, system, user string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
+// Timeout returns the per-request model-call timeout. Callers that impose an
+// overall deadline (the insights service) use it to bound their total budget.
+func (c *Client) Timeout() time.Duration { return c.timeout }
 
+// Complete sends one system+user turn and returns the assistant text.
+//
+// The timeout is applied per HTTP request inside postJSON, not to the whole
+// call: a thinking model may need one retry with a larger max_tokens, and each
+// attempt gets its own full budget. Callers that need an overall cap (the
+// insights service) pass a context with a deadline.
+func (c *Client) Complete(ctx context.Context, system, user string) (string, error) {
 	switch c.provider {
 	case ProviderAnthropic:
 		return c.completeAnthropic(ctx, system, user)
@@ -532,6 +545,12 @@ func (c *Client) completeGemini(ctx context.Context, system, user string) (strin
 }
 
 func (c *Client) postJSON(ctx context.Context, endpoint string, headers map[string]string, payload, destination any) error {
+	// Every attempt gets its own timeout budget. A thinking model's retry with
+	// a doubled max_tokens must not inherit the time already spent by the
+	// previous attempt; the caller's overall deadline (if any) still applies.
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("llm: encode request: %w", err)
@@ -557,6 +576,9 @@ func (c *Client) postJSON(ctx context.Context, endpoint string, headers map[stri
 	limited := io.LimitReader(response.Body, maxResponseBytes)
 	raw, readErr := io.ReadAll(limited)
 	if readErr != nil {
+		if isTimeoutError(readErr) {
+			return c.transportError(readErr)
+		}
 		return &Error{Kind: KindInvalidResponse, Message: "模型服务响应读取失败，请稍后重试"}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -643,13 +665,34 @@ func rawScalar(raw json.RawMessage) string {
 	return ""
 }
 
-// transportError classifies a failure from http.Client.Do. The underlying error
-// is deliberately not included: it can contain the request URL, which carries
-// the Gemini API key as a query parameter.
-func (c *Client) transportError(err error) *Error {
-	message := "无法连接 Base URL（地址或网络问题）"
+// isTimeoutError reports whether err is a deadline or network timeout. It is
+// checked before the generic connection classification so a slow thinking
+// model is never reported as an unreachable Base URL.
+func isTimeoutError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
 	var netErr net.Error
-	if errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && !(errors.As(err, &netErr) && netErr.Timeout()) {
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// transportError classifies a failure from http.Client.Do or from reading the
+// response body. The underlying error is deliberately not included: it can
+// contain the request URL, which carries the Gemini API key as a query
+// parameter.
+func (c *Client) transportError(err error) *Error {
+	if isTimeoutError(err) {
+		seconds := int(c.timeout / time.Second)
+		if seconds < 1 {
+			seconds = 1
+		}
+		return &Error{
+			Kind:    KindTimeout,
+			Message: fmt.Sprintf("模型响应超时（超过 %d 秒），请稍后重试或换用更快的模型", seconds),
+		}
+	}
+	message := "无法连接 Base URL（地址或网络问题）"
+	if errors.Is(err, context.Canceled) {
 		message = "请求已取消，请稍后重试"
 	}
 	return &Error{Kind: KindUnreachable, Message: message}

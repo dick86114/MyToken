@@ -150,9 +150,14 @@ describe('InsightsPanel', () => {
     expect(findButton('重试')).toBeTruthy()
   })
 
-  it('maps unreachable, rate limit and auth failures to distinct headings', async () => {
+  it('maps unreachable, timeout, rate limit and auth failures to distinct headings', async () => {
     const cases = [
       ['llm_unreachable', '无法连接 Base URL（地址或网络问题）', '无法连接模型服务'],
+      [
+        'llm_timeout',
+        '模型响应超时（超过 120 秒），请稍后重试或换用更快的模型',
+        '模型响应超时',
+      ],
       ['llm_rate_limited', '触发限流，请稍后重试', '模型触发限流'],
       ['llm_unauthorized', 'API Key 无效或无权限', '模型认证失败'],
     ] as const
@@ -161,6 +166,7 @@ describe('InsightsPanel', () => {
       await mount({ windowMinutes: 1440 })
       expect(container.textContent).toContain(title)
       expect(container.textContent).toContain(message)
+      expect(findButton('重试')).toBeTruthy()
       act(() => root.unmount())
       root = createRoot(container)
     }
