@@ -653,28 +653,31 @@ func (c *Client) upstreamError(status int, detail providerErrorDetail) *Error {
 
 // isInvalidModel recognizes the model-name failures reported by the supported
 // providers: DeepSeek "Model Not Exist", OpenAI "The model ... does not exist",
-// Gemini "models/... is not found" and Anthropic "not_found_error".
+// Gemini "models/... is not found" and Anthropic "not_found_error". Markers are
+// deliberately model-specific: a generic "not found" for a wrong endpoint path
+// must stay llm_unavailable.
 func isInvalidModel(detail providerErrorDetail, status int) bool {
 	if strings.EqualFold(strings.TrimSpace(detail.Param), "model") {
 		return true
 	}
 	haystack := strings.ToLower(strings.Join([]string{detail.Message, detail.Type, detail.Code, detail.Param}, " "))
+	if !strings.Contains(haystack, "model") && !strings.Contains(haystack, "模型") {
+		return false
+	}
 	markers := []string{
 		"model_not_exist", "model not exist", "model_not_found", "model not found",
 		"invalid_model", "invalid model", "unknown model", "unsupported model",
 		"no such model", "model is not supported", "model_not_available",
-		"model not available", "not_found_error", "not found",
+		"model not available", "model does not exist", "model is not found",
+		"is not found", "does not exist", "not_found_error",
 		"模型不存在", "模型不可用",
-	}
-	if !strings.Contains(haystack, "model") && !strings.Contains(haystack, "模型") {
-		return false
 	}
 	for _, marker := range markers {
 		if strings.Contains(haystack, marker) {
 			return true
 		}
 	}
-	return status == http.StatusNotFound
+	return false
 }
 
 func (c *Client) invalidModelError() *Error {
