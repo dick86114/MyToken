@@ -127,14 +127,16 @@ warning / critical，没有：
 
 ## 测试结果
 
-- 后端：`cd docker/backend && go test ./...` → **530 passed / 18 packages**；
+- 后端：`cd docker/backend && go test ./...` → **533 passed / 18 packages**；
   `go vet ./...` → 无输出。
 - 前端：`cd docker/web && pnpm lint` → 通过（`tsc --noEmit`）；
   `pnpm test` → **272 passed / 40 files**；
   `pnpm build` → 通过，并更新内嵌入口 `docker/backend/dist/index.html`。
 - 新增后端测试：
-  - 模型不存在（400）、OpenAI 404、200 包装错误、401、403、429、其他 5xx、
-    空内容、非法 JSON 的分类与脱敏；连接拒绝与超时 → `llm_unreachable`。
+  - 模型不存在（400）、OpenAI 404、Gemini / Anthropic 的 not-found 错误、
+    200 包装错误、401、403、429、其他 5xx、空内容、非法 JSON 的分类与脱敏；
+    连接拒绝与超时 → `llm_unreachable`；Base URL 路径写错的通用 404 不会误判
+    为模型错误。
   - 测试连接端点对五类错误的 `code` / message 映射。
   - insights 502 对六类错误的顶层与嵌套 error 字段。
   - KPI 与账号 health 一致性；停用 + critical 快照不计入 critical；
