@@ -1105,15 +1105,15 @@ the in-memory insights cache.
 ```
 
 - `provider` must be one of the nine presets. Preset base URLs are filled when
-  omitted; `model` is required (use `POST /api/v1/settings/llm/models` to list
-  what the current key/plan can use); `custom` requires both `baseUrl` and
-  `model`. Preset default model names: `openai` → `gpt-4o-mini`,
-  `deepseek` → `deepseek-chat`, `moonshot` → `moonshot-v1-8k`,
-  `qwen` → `qwen-plus`, `anthropic` → `claude-haiku-5-5`,
-  `gemini` → `gemini-2.0-flash`, `ollama` → `llama3.1`. `glm` has no preset
-  default: plans differ, so enter a model from your plan or fetch the list for
-  the current key. The web settings page uses these only as an initial value;
-  it no longer lists model names as recommendations.
+  omitted. `model` is required for `glm` (its plans differ, so there is no
+  preset default); the other presets fill their default when `model` is
+  omitted. Use `POST /api/v1/settings/llm/models` to list what the current
+  key/plan can use; `custom` requires both `baseUrl` and `model`. Preset
+  default model names: `openai` → `gpt-4o-mini`, `deepseek` → `deepseek-chat`,
+  `moonshot` → `moonshot-v1-8k`, `qwen` → `qwen-plus`,
+  `anthropic` → `claude-haiku-5-5`, `gemini` → `gemini-2.0-flash`,
+  `ollama` → `llama3.1`. The web settings page uses these only as an initial
+  value; it no longer lists model names as recommendations.
 - `apiKey` is optional: omitted or empty keeps the stored key. A new key is
   sealed with AES-256-GCM under a dedicated HKDF key and stored in
   `system_settings`; only its mask is ever returned.
