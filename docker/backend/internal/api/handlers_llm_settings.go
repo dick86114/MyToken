@@ -17,6 +17,9 @@ type llmSettingsRequest struct {
 	// APIKey is optional. Omitted or empty keeps the stored key; it is never
 	// echoed back by any response.
 	APIKey *string `json:"apiKey"`
+	// CacheTTLMinutes is the analysis refresh interval: 5/10/30/60, or 0 for
+	// manual. Omitted preserves the stored value (default 10).
+	CacheTTLMinutes *int `json:"cacheTtlMinutes"`
 }
 
 func (r llmSettingsRequest) input() llmconfig.Input {
@@ -25,11 +28,12 @@ func (r llmSettingsRequest) input() llmconfig.Input {
 		key = *r.APIKey
 	}
 	return llmconfig.Input{
-		Enabled:  r.Enabled,
-		Provider: r.Provider,
-		BaseURL:  r.BaseURL,
-		Model:    r.Model,
-		APIKey:   key,
+		Enabled:         r.Enabled,
+		Provider:        r.Provider,
+		BaseURL:         r.BaseURL,
+		Model:           r.Model,
+		APIKey:          key,
+		CacheTTLMinutes: r.CacheTTLMinutes,
 	}
 }
 

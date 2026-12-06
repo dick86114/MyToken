@@ -16,6 +16,7 @@ import type {
   InsightDataWindow,
   InsightHighlight,
   InsightPriority,
+  InsightStats,
   InsightSuggestion,
   InsightsResponse,
   InsightTone,
@@ -1049,6 +1050,20 @@ function normalizeInsightDataWindow(raw: unknown): InsightDataWindow | null {
   }
 }
 
+function normalizeInsightStats(raw: unknown): InsightStats | null {
+  if (!isRecord(raw)) return null
+  return {
+    durationMs: pickNumber(raw, ['durationMs', 'duration_ms']) ?? 0,
+    inputTokens: pickNumber(raw, ['inputTokens', 'input_tokens']) ?? 0,
+    outputTokens: pickNumber(raw, ['outputTokens', 'output_tokens']) ?? 0,
+    totalTokens: pickNumber(raw, ['totalTokens', 'total_tokens']) ?? 0,
+    provider: pickString(raw, ['provider']) ?? '',
+    model: pickString(raw, ['model']) ?? '',
+    cached: pickBoolean(raw, ['cached']) ?? false,
+    generatedAt: pickNumber(raw, ['generatedAt', 'generated_at']),
+  }
+}
+
 /** Defensively normalizes GET /api/v1/insights, clamping every model string. */
 export function normalizeInsights(raw: unknown): InsightsResponse {
   const root = isRecord(raw) ? raw : {}
@@ -1067,6 +1082,8 @@ export function normalizeInsights(raw: unknown): InsightsResponse {
     suggestions: normalizeInsightSuggestions(pick(payload, ['suggestions'])),
     caveats: normalizeInsightCaveats(pick(payload, ['caveats'])),
     cached: pickBoolean(payload, ['cached']) ?? false,
+    cacheTtlMinutes: pickNumber(payload, ['cacheTtlMinutes', 'cache_ttl_minutes']) ?? 10,
+    stats: normalizeInsightStats(pick(payload, ['stats'])),
   }
 }
 
@@ -1081,6 +1098,7 @@ export function normalizeLLMSettings(raw: unknown): LLMSettings {
     baseUrl: pickString(payload, ['baseUrl', 'base_url']) ?? '',
     model: pickString(payload, ['model']) ?? '',
     apiKeyMasked: pickString(payload, ['apiKeyMasked', 'api_key_masked']) ?? '',
+    cacheTtlMinutes: pickNumber(payload, ['cacheTtlMinutes', 'cache_ttl_minutes']) ?? 10,
     source: source === 'db' || source === 'env' ? source : 'none',
   }
 }

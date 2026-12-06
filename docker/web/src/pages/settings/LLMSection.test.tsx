@@ -14,6 +14,7 @@ function makeSettings(overrides: Partial<LLMSettings> = {}): LLMSettings {
     baseUrl: 'https://api.deepseek.com/v1',
     model: 'deepseek-chat',
     apiKeyMasked: 'sk-****abcd',
+    cacheTtlMinutes: 10,
     source: 'db',
     ...overrides,
   }
@@ -127,6 +128,7 @@ describe('LLMSection', () => {
       provider: 'deepseek',
       baseUrl: 'https://api.deepseek.com/v1',
       model: 'deepseek-reasoner',
+      cacheTtlMinutes: 10,
     })
     expect('apiKey' in sent).toBe(false)
     expect(container.textContent).toContain('已保存并立即生效')
@@ -408,4 +410,106 @@ describe('LLMSection', () => {
     )
     expect(container.querySelector('[data-testid="model-note"]')).toBeNull()
   })
+
+  it('renders the AI fields in configuration order', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(makeSettings())
+    await mount()
+
+    const labels = Array.from(container.querySelectorAll('[aria-label]')).map((element) =>
+      element.getAttribute('aria-label'),
+    )
+    const order = ['供应商', 'Base URL', 'API Key', '模型', '分析刷新间隔']
+    const positions = order.map((label) => labels.indexOf(label))
+    expect(positions.every((position) => position >= 0)).toBe(true)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+
+    const text = container.textContent ?? ''
+    const testPosition = text.indexOf('测试连接')
+    const savePosition = text.indexOf('保存 AI 配置')
+    expect(testPosition).toBeGreaterThan(positions[positions.length - 1])
+    expect(savePosition).toBeGreaterThan(testPosition)
+  })
+
+  it('groups MyToken providers first and the others second', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(makeSettings())
+    await mount()
+
+    const groups = Array.from(container.querySelectorAll('optgroup')).map((group) => ({
+      label: group.label,
+      values: Array.from(group.querySelectorAll('option')).map((option) => option.value),
+    }))
+    expect(groups.map((group) => group.label)).toEqual(['MyToken 供应商', '其他'])
+    expect(groups[0].values).toEqual(['deepseek', 'glm', 'xiaomi', 'volcengine', 'newapi'])
+    expect(groups[1].values).toEqual([
+      'openai',
+      'anthropic',
+      'gemini',
+      'moonshot',
+      'qwen',
+      'ollama',
+      'custom',
+    ])
+  })
+
+  it('fills the Xiaomi, Volcengine and New API presets', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(
+      makeSettings({ provider: '', baseUrl: '', model: '', apiKeyMasked: '', source: 'none' }),
+    )
+    await mount()
+    const select = field('供应商') as unknown as HTMLSelectElement
+
+    await act(async () => {
+      select.value = 'xiaomi'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(field('Base URL').value).toBe('https://api.xiaomimimo.com/v1')
+    expect(field('模型').value).toBe('')
+    expect(field('模型').placeholder).toContain('mimo-v2.5-pro')
+    expect(container.querySelector('[data-testid="model-note"]')?.textContent).toContain(
+      'token-plan-cn.xiaomimimo.com',
+    )
+
+    await act(async () => {
+      select.value = 'volcengine'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(field('Base URL').value).toBe('https://ark.cn-beijing.volces.com/api/v3')
+    expect(field('模型').value).toBe('')
+    expect(field('模型').placeholder).toContain('endpoint id')
+
+    await act(async () => {
+      select.value = 'newapi'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(field('Base URL').value).toBe('')
+    expect(field('模型').value).toBe('')
+
+    const saveSpy = vi.spyOn(api, 'saveLLMSettings')
+    await act(async () => {
+      button('保存 AI 配置').click()
+      await Promise.resolve()
+    })
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('New API 必须填写 Base URL')
+  })
+
+  it('saves the analysis refresh interval', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(makeSettings())
+    const saveSpy = vi.spyOn(api, 'saveLLMSettings').mockResolvedValue(makeSettings())
+    await mount()
+
+    const select = field('分析刷新间隔') as unknown as HTMLSelectElement
+    expect(select.value).toBe('10')
+    await act(async () => {
+      select.value = '30'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await act(async () => {
+      button('保存 AI 配置').click()
+      await Promise.resolve()
+    })
+
+    expect(saveSpy.mock.calls[0][0]).toMatchObject({ cacheTtlMinutes: 30 })
+  })
+
 })

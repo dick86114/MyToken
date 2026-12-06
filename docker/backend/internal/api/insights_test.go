@@ -29,6 +29,8 @@ type fakeLLMServer struct {
 	delay         time.Duration
 	lastUser      string
 	lastMaxTokens int
+	promptTokens  int
+	outputTokens  int
 }
 
 func (f *fakeLLMServer) start(t *testing.T) *httptest.Server {
@@ -70,11 +72,21 @@ func (f *fakeLLMServer) start(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(errBody))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		payload := map[string]any{
 			"choices": []map[string]any{{
 				"message": map[string]string{"content": reply},
 			}},
-		})
+		}
+		f.mu.Lock()
+		if f.promptTokens != 0 || f.outputTokens != 0 {
+			payload["usage"] = map[string]int{
+				"prompt_tokens":     f.promptTokens,
+				"completion_tokens": f.outputTokens,
+				"total_tokens":      f.promptTokens + f.outputTokens,
+			}
+		}
+		f.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(payload)
 	}))
 	t.Cleanup(server.Close)
 	return server

@@ -60,6 +60,91 @@ function insightErrorTitle(code?: string | null): string {
   return (code && ERROR_TITLES[code]) || 'AI 分析暂时不可用'
 }
 
+/**
+ * Local (sessionStorage) cache of the last analysis per trend filter. It makes
+ * a remount show the previous result immediately and avoids paying for the
+ * same analysis again after a tab switch. The server cache remains
+ * authoritative: a stale entry is revalidated in the background.
+ */
+const INSIGHTS_CACHE_PREFIX = 'mytoken.insights.v1.'
+
+interface InsightsCacheEntry {
+  data: InsightsResponse
+  storedAt: number
+}
+
+function insightsCacheKey(windowMinutes: number, scope?: 'all', accountId?: string): string {
+  return `${INSIGHTS_CACHE_PREFIX}${windowMinutes}|${scope ?? ''}|${accountId ?? ''}`
+}
+
+function readInsightsCache(key: string): InsightsCacheEntry | null {
+  try {
+    const raw = window.sessionStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<InsightsCacheEntry> | null
+    if (!parsed || typeof parsed.storedAt !== 'number' || !parsed.data) return null
+    if (!parsed.data.enabled) return null
+    return { data: parsed.data, storedAt: parsed.storedAt }
+  } catch {
+    return null
+  }
+}
+
+function writeInsightsCache(key: string, data: InsightsResponse) {
+  if (!data.enabled) return
+  try {
+    window.sessionStorage.setItem(key, JSON.stringify({ data, storedAt: Date.now() }))
+  } catch {
+    // Private mode or a full quota: the panel still works without a local cache.
+  }
+}
+
+function removeInsightsCache(key: string) {
+  try {
+    window.sessionStorage.removeItem(key)
+  } catch {
+    // Ignore; the next successful response overwrites the entry.
+  }
+}
+
+/**
+ * Drops every locally cached analysis. Called after AI settings are saved so a
+ * provider/model/TTL change cannot keep showing the previous result from
+ * sessionStorage (especially in manual refresh mode).
+ */
+export function clearInsightsLocalCache() {
+  try {
+    const keys: string[] = []
+    for (let index = 0; index < window.sessionStorage.length; index += 1) {
+      const key = window.sessionStorage.key(index)
+      if (key?.startsWith(INSIGHTS_CACHE_PREFIX)) keys.push(key)
+    }
+    for (const key of keys) window.sessionStorage.removeItem(key)
+  } catch {
+    // Storage unavailable: there is nothing cached to clear.
+  }
+}
+
+/** A cached entry is stale once its own reported interval has elapsed. */
+function insightsCacheIsStale(entry: InsightsCacheEntry): boolean {
+  const ttl = entry.data.cacheTtlMinutes
+  if (!ttl || ttl <= 0) return false // manual mode never revalidates by itself
+  const generatedAt = entry.data.generatedAt
+  const base = generatedAt ? generatedAt * 1000 : entry.storedAt
+  return Date.now() - base >= ttl * 60_000
+}
+
+/** "缓存 · X 分钟前生成" age label, based on the generation timestamp. */
+export function insightsCacheAge(generatedAt: number | null | undefined): string {
+  if (!generatedAt) return '刚刚'
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - generatedAt) / 60))
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时前`
+  return `${Math.floor(hours / 24)} 天前`
+}
+
 function PanelHeader({
   palette,
   tone,
@@ -160,7 +245,8 @@ export function InsightsPanelView({ state, onRefresh, onRetry }: InsightsPanelVi
           <span>去设置</span>
         </button>
         <p className="break-words text-xs" style={{ color: palette.sub }}>
-          支持 openai、deepseek、glm、moonshot、qwen、anthropic、gemini、ollama、custom。
+          支持 MyToken 供应商（DeepSeek、智谱 GLM、小米 MiMo、火山方舟、New API）与
+          OpenAI、Anthropic、Gemini、Moonshot、Qwen、Ollama、自定义 OpenAI 兼容网关。
           API Key 只加密保存在服务器端，不会返回浏览器或写入日志。
         </p>
       </div>
@@ -317,11 +403,22 @@ export function InsightsPanelView({ state, onRefresh, onRetry }: InsightsPanelVi
           style={{ color: palette.sub }}
         >
           <span className="font-mono">
-            {data.provider || 'AI'}
-            {data.model ? ` · ${data.model}` : ''}
+            {data.stats?.provider || data.provider || 'AI'}
+            {data.stats?.model || data.model ? ` · ${data.stats?.model || data.model}` : ''}
           </span>
+          {data.stats ? (
+            <span className="font-mono tabular-nums">
+              耗时 {(Math.max(0, data.stats.durationMs) / 1000).toFixed(1)} s · tokens{' '}
+              {data.stats.totalTokens}（输入 {data.stats.inputTokens} / 输出{' '}
+              {data.stats.outputTokens}）
+            </span>
+          ) : null}
           {data.generatedAt ? <span>生成于 {formatDateTime(data.generatedAt)}</span> : null}
-          {data.cached ? <span>缓存结果</span> : null}
+          {data.cached ? (
+            <span style={{ color: palette.accent }}>
+              缓存 · {insightsCacheAge(data.generatedAt)}生成
+            </span>
+          ) : null}
           <span style={{ color: palette.muted }}>AI 生成，仅供参考</span>
         </footer>
       </div>
@@ -368,57 +465,100 @@ export function InsightsPanelView({ state, onRefresh, onRetry }: InsightsPanelVi
 }
 
 /**
- * Fetches the AI analysis for the current trend filter. Query changes abort the
- * in-flight request and reload; refresh bypasses the server-side 10-minute
- * cache. Nothing rendered here is ever interpreted as HTML.
+ * Fetches the AI analysis for the current trend filter. A previous result for
+ * the same filter is shown from sessionStorage immediately; it is revalidated
+ * only when its reported TTL has elapsed (manual mode waits for 刷新). The
+ * server detaches generation from the browser request, so leaving the page
+ * never wastes a model call.
  */
 export function InsightsPanel({ windowMinutes, scope, accountId }: InsightsPanelProps) {
-  const [state, setState] = useState<InsightsPanelState>({ kind: 'loading' })
+  const cacheKey = insightsCacheKey(windowMinutes, scope, accountId)
+  const [view, setView] = useState<{ key: string; state: InsightsPanelState }>(() => {
+    const cached = readInsightsCache(cacheKey)
+    return {
+      key: cacheKey,
+      state: cached
+        ? { kind: 'success', data: { ...cached.data, cached: true } }
+        : { kind: 'loading' },
+    }
+  })
   const [reloadKey, setReloadKey] = useState(0)
-  const refreshRef = useRef(false)
+  const requestMode = useRef<'auto' | 'refresh' | 'retry'>('auto')
+
+  const setState = useCallback(
+    (key: string, next: InsightsPanelState) => setView({ key, state: next }),
+    [],
+  )
+
+  // When the filter changes, never flash the previous filter's analysis while
+  // the effect below starts: show that key's own local cache or a skeleton.
+  const cachedNow = view.key === cacheKey ? null : readInsightsCache(cacheKey)
+  const state: InsightsPanelState =
+    view.key === cacheKey
+      ? view.state
+      : cachedNow
+        ? { kind: 'success', data: { ...cachedNow.data, cached: true } }
+        : { kind: 'loading' }
 
   useEffect(() => {
     const controller = new AbortController()
-    setState({ kind: 'loading' })
+    const mode = requestMode.current
+    requestMode.current = 'auto'
+    const key = insightsCacheKey(windowMinutes, scope, accountId)
+    const cached = readInsightsCache(key)
+
+    if (cached) {
+      setState(key, { kind: 'success', data: { ...cached.data, cached: true } })
+    } else if (mode === 'auto') {
+      setState(key, { kind: 'loading' })
+    }
+
+    const mustFetch = mode !== 'auto' || !cached || insightsCacheIsStale(cached)
+    if (!mustFetch) {
+      return () => controller.abort()
+    }
+
     api
       .getInsights(
         {
           windowMinutes,
           scope,
           accountId,
-          refresh: refreshRef.current,
+          refresh: mode === 'refresh',
         },
         controller.signal,
       )
       .then((data) => {
         if (controller.signal.aborted) return
         if (!data.enabled) {
-          setState({ kind: 'not_configured' })
+          removeInsightsCache(key)
+          setState(key, { kind: 'not_configured' })
           return
         }
-        setState({ kind: 'success', data })
+        writeInsightsCache(key, data)
+        setState(key, { kind: 'success', data })
       })
       .catch((cause) => {
         if (controller.signal.aborted) return
-        setState({
+        // A failed background revalidation keeps the cached result on screen;
+        // an explicit refresh/retry or a cold load shows the error.
+        if (cached && mode === 'auto') return
+        setState(key, {
           kind: 'error',
           message: describeApiError(cause),
           code: cause instanceof ApiError ? cause.code : null,
         })
       })
-      .finally(() => {
-        refreshRef.current = false
-      })
 
     return () => controller.abort()
-  }, [windowMinutes, scope, accountId, reloadKey])
+  }, [windowMinutes, scope, accountId, reloadKey, setState])
 
   const refresh = useCallback(() => {
-    refreshRef.current = true
+    requestMode.current = 'refresh'
     setReloadKey((key) => key + 1)
   }, [])
   const retry = useCallback(() => {
-    refreshRef.current = false
+    requestMode.current = 'retry'
     setReloadKey((key) => key + 1)
   }, [])
 

@@ -79,16 +79,36 @@ func UserMessage(err error) string {
 type Provider string
 
 const (
-	ProviderOpenAI    Provider = "openai"
-	ProviderDeepSeek  Provider = "deepseek"
-	ProviderGLM       Provider = "glm"
-	ProviderMoonshot  Provider = "moonshot"
-	ProviderQwen      Provider = "qwen"
-	ProviderAnthropic Provider = "anthropic"
-	ProviderGemini    Provider = "gemini"
-	ProviderOllama    Provider = "ollama"
-	ProviderCustom    Provider = "custom"
+	ProviderOpenAI     Provider = "openai"
+	ProviderDeepSeek   Provider = "deepseek"
+	ProviderGLM        Provider = "glm"
+	ProviderXiaomi     Provider = "xiaomi"
+	ProviderVolcengine Provider = "volcengine"
+	ProviderNewAPI     Provider = "newapi"
+	ProviderMoonshot   Provider = "moonshot"
+	ProviderQwen       Provider = "qwen"
+	ProviderAnthropic  Provider = "anthropic"
+	ProviderGemini     Provider = "gemini"
+	ProviderOllama     Provider = "ollama"
+	ProviderCustom     Provider = "custom"
 )
+
+// Usage is the normalized token accounting of one model reply. Providers name
+// the same counters differently; the client maps them to these three fields.
+type Usage struct {
+	InputTokens  int `json:"inputTokens"`
+	OutputTokens int `json:"outputTokens"`
+	TotalTokens  int `json:"totalTokens"`
+}
+
+// Completion is one finished model reply together with its accounting. It is
+// returned by CompleteWithStats; Complete stays as the text-only compatibility
+// wrapper used by callers that do not need token counts.
+type Completion struct {
+	Text     string
+	Usage    Usage
+	Duration time.Duration
+}
 
 // Defaults applied when the corresponding environment variable is empty.
 const (
@@ -135,6 +155,21 @@ var presets = map[Provider]Preset{
 		// include general-purpose models and would bill them separately), so the
 		// operator must fetch the list for the current key or enter a plan model.
 	},
+	ProviderXiaomi: {
+		BaseURL: "https://api.xiaomimimo.com/v1",
+		// No default model: Xiaomi MiMo model names change with the plan. The
+		// token-plan variant uses https://token-plan-cn.xiaomimimo.com/v1, which
+		// the operator enters as a custom Base URL.
+	},
+	ProviderVolcengine: {
+		BaseURL: "https://ark.cn-beijing.volces.com/api/v3",
+		// Ark calls generally use an endpoint id (ep-...) that only the account
+		// knows, so there is nothing safe to prefill.
+	},
+	ProviderNewAPI: {
+		// No preset Base URL: a New API / One API gateway lives at a deployment
+		// specific address and speaks the OpenAI-compatible protocol.
+	},
 	ProviderMoonshot: {
 		BaseURL:      "https://api.moonshot.cn/v1",
 		DefaultModel: "moonshot-v1-8k",
@@ -164,13 +199,16 @@ var presets = map[Provider]Preset{
 // SupportedProviders lists the accepted MYTOKEN_LLM_PROVIDER values in a
 // stable order for error messages and documentation.
 var SupportedProviders = []Provider{
-	ProviderOpenAI,
 	ProviderDeepSeek,
 	ProviderGLM,
-	ProviderMoonshot,
-	ProviderQwen,
+	ProviderXiaomi,
+	ProviderVolcengine,
+	ProviderNewAPI,
+	ProviderOpenAI,
 	ProviderAnthropic,
 	ProviderGemini,
+	ProviderMoonshot,
+	ProviderQwen,
 	ProviderOllama,
 	ProviderCustom,
 }
@@ -219,7 +257,7 @@ func Normalize(c Config) (Config, error) {
 		baseURL = preset.BaseURL
 	}
 	if baseURL == "" {
-		return Config{}, errors.New("baseUrl is required when provider=custom")
+		return Config{}, fmt.Errorf("baseUrl is required when provider=%s", provider)
 	}
 	if err := validateBaseURL(baseURL); err != nil {
 		return Config{}, fmt.Errorf("baseUrl: %w", err)
@@ -331,14 +369,30 @@ func (c *Client) Timeout() time.Duration { return c.timeout }
 // attempt gets its own full budget. Callers that need an overall cap (the
 // insights service) pass a context with a deadline.
 func (c *Client) Complete(ctx context.Context, system, user string) (string, error) {
+	completion, err := c.CompleteWithStats(ctx, system, user)
+	return completion.Text, err
+}
+
+// CompleteWithStats is Complete plus the token usage reported by the provider
+// and the wall-clock duration of every attempt, including an internal retry
+// after an exhausted thinking budget. On failure the partial accounting is
+// still returned so a caller may log it, but callers normally discard it.
+func (c *Client) CompleteWithStats(ctx context.Context, system, user string) (Completion, error) {
+	started := time.Now()
+	var (
+		text  string
+		usage Usage
+		err   error
+	)
 	switch c.provider {
 	case ProviderAnthropic:
-		return c.completeAnthropic(ctx, system, user)
+		text, usage, err = c.completeAnthropic(ctx, system, user)
 	case ProviderGemini:
-		return c.completeGemini(ctx, system, user)
+		text, usage, err = c.completeGemini(ctx, system, user)
 	default:
-		return c.completeOpenAICompatible(ctx, system, user)
+		text, usage, err = c.completeOpenAICompatible(ctx, system, user)
 	}
+	return Completion{Text: text, Usage: usage, Duration: time.Since(started)}, err
 }
 
 type openAIMessage struct {
@@ -354,6 +408,12 @@ type openAIRequest struct {
 	Stream      bool            `json:"stream"`
 }
 
+type openAIUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
 type openAIResponse struct {
 	Choices []struct {
 		Message struct {
@@ -366,21 +426,16 @@ type openAIResponse struct {
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	// Usage is decoded for diagnostics; it is never echoed in a user-facing
-	// error beyond the max_tokens number already shown.
-	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage"`
+	Usage *openAIUsage `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
 
-func (c *Client) completeOpenAICompatible(ctx context.Context, system, user string) (string, error) {
+func (c *Client) completeOpenAICompatible(ctx context.Context, system, user string) (string, Usage, error) {
 	maxTokens := c.maxTokens
 	retried := false
+	total := Usage{}
 	for {
 		payload := openAIRequest{
 			Model: c.model,
@@ -399,18 +454,19 @@ func (c *Client) completeOpenAICompatible(ctx context.Context, system, user stri
 		if err := c.postJSON(ctx, strings.TrimRight(c.baseURL, "/")+"/chat/completions", map[string]string{
 			"Authorization": "Bearer " + c.apiKey,
 		}, payload, &response); err != nil {
-			return "", err
+			return "", total, err
 		}
+		total = addUsage(total, usageFromOpenAI(response.Usage))
 		if response.Error != nil && response.Error.Message != "" {
-			return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
+			return "", total, c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
 		}
 		if len(response.Choices) == 0 {
-			return "", c.emptyContentError()
+			return "", total, c.emptyContentError()
 		}
 		choice := response.Choices[0]
 		content := strings.TrimSpace(choice.Message.Content)
 		if content != "" {
-			return content, nil
+			return content, total, nil
 		}
 
 		// Empty content with a truncated reply or a non-empty reasoning trace:
@@ -427,9 +483,9 @@ func (c *Client) completeOpenAICompatible(ctx context.Context, system, user stri
 				maxTokens = retryTokens
 				continue
 			}
-			return "", c.thinkingExhaustedError(maxTokens)
+			return "", total, c.thinkingExhaustedError(maxTokens)
 		}
-		return "", c.emptyContentError()
+		return "", total, c.emptyContentError()
 	}
 }
 
@@ -446,12 +502,16 @@ type anthropicResponse struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
+	Usage *struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
 
-func (c *Client) completeAnthropic(ctx context.Context, system, user string) (string, error) {
+func (c *Client) completeAnthropic(ctx context.Context, system, user string) (string, Usage, error) {
 	payload := anthropicRequest{
 		Model:       c.model,
 		MaxTokens:   c.maxTokens,
@@ -464,10 +524,14 @@ func (c *Client) completeAnthropic(ctx context.Context, system, user string) (st
 		"x-api-key":         c.apiKey,
 		"anthropic-version": "2023-06-01",
 	}, payload, &response); err != nil {
-		return "", err
+		return "", Usage{}, err
+	}
+	var usage Usage
+	if response.Usage != nil {
+		usage = normalizeUsage(response.Usage.InputTokens, response.Usage.OutputTokens, 0)
 	}
 	if response.Error != nil && response.Error.Message != "" {
-		return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
+		return "", usage, c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
 	}
 	var builder strings.Builder
 	for _, part := range response.Content {
@@ -477,9 +541,9 @@ func (c *Client) completeAnthropic(ctx context.Context, system, user string) (st
 	}
 	content := strings.TrimSpace(builder.String())
 	if content == "" {
-		return "", c.emptyContentError()
+		return "", usage, c.emptyContentError()
 	}
-	return content, nil
+	return content, usage, nil
 }
 
 type geminiPart struct {
@@ -506,12 +570,17 @@ type geminiResponse struct {
 			Parts []geminiPart `json:"parts"`
 		} `json:"content"`
 	} `json:"candidates"`
+	UsageMetadata *struct {
+		PromptTokenCount     int `json:"promptTokenCount"`
+		CandidatesTokenCount int `json:"candidatesTokenCount"`
+		TotalTokenCount      int `json:"totalTokenCount"`
+	} `json:"usageMetadata"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
 
-func (c *Client) completeGemini(ctx context.Context, system, user string) (string, error) {
+func (c *Client) completeGemini(ctx context.Context, system, user string) (string, Usage, error) {
 	payload := geminiRequest{
 		SystemInstruction: &geminiContent{Parts: []geminiPart{{Text: system}}},
 		Contents:          []geminiContent{{Role: "user", Parts: []geminiPart{{Text: user}}}},
@@ -526,10 +595,18 @@ func (c *Client) completeGemini(ctx context.Context, system, user string) (strin
 	)
 	var response geminiResponse
 	if err := c.postJSON(ctx, endpoint, nil, payload, &response); err != nil {
-		return "", err
+		return "", Usage{}, err
+	}
+	var usage Usage
+	if response.UsageMetadata != nil {
+		usage = normalizeUsage(
+			response.UsageMetadata.PromptTokenCount,
+			response.UsageMetadata.CandidatesTokenCount,
+			response.UsageMetadata.TotalTokenCount,
+		)
 	}
 	if response.Error != nil && response.Error.Message != "" {
-		return "", c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
+		return "", usage, c.upstreamError(0, providerErrorDetail{Message: response.Error.Message})
 	}
 	var builder strings.Builder
 	if len(response.Candidates) > 0 {
@@ -539,9 +616,36 @@ func (c *Client) completeGemini(ctx context.Context, system, user string) (strin
 	}
 	content := strings.TrimSpace(builder.String())
 	if content == "" {
-		return "", c.emptyContentError()
+		return "", usage, c.emptyContentError()
 	}
-	return content, nil
+	return content, usage, nil
+}
+
+// usageFromOpenAI maps the OpenAI-compatible usage object.
+func usageFromOpenAI(usage *openAIUsage) Usage {
+	if usage == nil {
+		return Usage{}
+	}
+	return normalizeUsage(usage.PromptTokens, usage.CompletionTokens, usage.TotalTokens)
+}
+
+// normalizeUsage makes the provider counters consistent: total falls back to
+// input+output when the provider omits it.
+func normalizeUsage(input, output, total int) Usage {
+	if total <= 0 {
+		total = input + output
+	}
+	return Usage{InputTokens: input, OutputTokens: output, TotalTokens: total}
+}
+
+// addUsage accumulates usage across attempts (for example the thinking-budget
+// retry), keeping the total consistent when a provider omits it.
+func addUsage(left, right Usage) Usage {
+	return normalizeUsage(
+		left.InputTokens+right.InputTokens,
+		left.OutputTokens+right.OutputTokens,
+		left.TotalTokens+right.TotalTokens,
+	)
 }
 
 func (c *Client) postJSON(ctx context.Context, endpoint string, headers map[string]string, payload, destination any) error {

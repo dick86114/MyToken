@@ -51,17 +51,22 @@ services:
       # MYTOKEN_LLM_TIMEOUT_SECONDS: "30"
       # MYTOKEN_LLM_MAX_TOKENS: "1500"
       #
-      # 内置 Base URL 预设（MODEL 可省略，默认值见括号；glm 无默认模型，须显式填写）：
-      #   deepseek -> https://api.deepseek.com/v1            (deepseek-chat)
-      #   glm      -> https://open.bigmodel.cn/api/paas/v4   (无默认，须显式设置 MODEL) 智谱
-      #   moonshot -> https://api.moonshot.cn/v1             (moonshot-v1-8k) Kimi
-      #   qwen     -> https://dashscope.aliyuncs.com/compatible-mode/v1 (qwen-plus) 通义千问
-      #   openai   -> https://api.openai.com/v1              (gpt-4o-mini)
-      #   anthropic-> https://api.anthropic.com              (claude-haiku-5-5) Claude
-      #   gemini   -> https://generativelanguage.googleapis.com (gemini-2.0-flash)
-      #   ollama   -> http://host.docker.internal:11434/v1   (llama3.1)
-      #   custom   -> 必须显式设置 MYTOKEN_LLM_BASE_URL 与 MYTOKEN_LLM_MODEL
-      #               （OpenAI 兼容协议，适用于 New API / One API 网关）
+      # 内置 Base URL 预设（MODEL 可省略，默认值见括号；glm / xiaomi / volcengine /
+      # newapi 无默认模型，须显式填写）：
+      #   deepseek  -> https://api.deepseek.com/v1            (deepseek-chat)
+      #   glm       -> https://open.bigmodel.cn/api/paas/v4   (无默认，须显式设置 MODEL) 智谱
+      #   xiaomi    -> https://api.xiaomimimo.com/v1          (无默认) 小米 MiMo
+      #   volcengine-> https://ark.cn-beijing.volces.com/api/v3 (无默认) 火山方舟
+      #   newapi    -> 必须显式设置 MYTOKEN_LLM_BASE_URL 与 MYTOKEN_LLM_MODEL
+      #                （New API / One API 网关，OpenAI 兼容）
+      #   moonshot  -> https://api.moonshot.cn/v1             (moonshot-v1-8k) Kimi
+      #   qwen      -> https://dashscope.aliyuncs.com/compatible-mode/v1 (qwen-plus) 通义千问
+      #   openai    -> https://api.openai.com/v1              (gpt-4o-mini)
+      #   anthropic -> https://api.anthropic.com              (claude-haiku-5-5) Claude
+      #   gemini    -> https://generativelanguage.googleapis.com (gemini-2.0-flash)
+      #   ollama    -> http://host.docker.internal:11434/v1   (llama3.1)
+      #   custom    -> 必须显式设置 MYTOKEN_LLM_BASE_URL 与 MYTOKEN_LLM_MODEL
+      #                （OpenAI 兼容协议，适用于任意网关）
       # 自定义网关示例：
       # MYTOKEN_LLM_PROVIDER: "custom"
       # MYTOKEN_LLM_BASE_URL: "https://gateway.example.com/v1"

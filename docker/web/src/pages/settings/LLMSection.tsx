@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { LLMProvider, LLMSettings, LLMSettingsInput, LLMTestResult } from '../../api/types'
+import { clearInsightsLocalCache } from '../../components/InsightsPanel'
 import { Icon } from '../../components/Icons'
 import { useTheme } from '../../theme/ThemeProvider'
 import { describeApiError } from '../../utils/errors'
@@ -17,12 +18,6 @@ interface Preset {
 }
 
 export const LLM_PRESETS: Record<LLMProvider, Preset> = {
-  openai: {
-    label: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4o-mini',
-    needsKey: true,
-  },
   deepseek: {
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
@@ -39,16 +34,37 @@ export const LLM_PRESETS: Record<LLMProvider, Preset> = {
     note: 'glm-5.3 系列为思考模型，输出上限已自动提高。套餐内可用模型请点击「获取可用模型」用当前 Key 确认，或手动填写套餐内模型。',
     needsKey: true,
   },
-  moonshot: {
-    label: 'Moonshot',
-    baseUrl: 'https://api.moonshot.cn/v1',
-    model: 'moonshot-v1-8k',
+  xiaomi: {
+    label: '小米 MiMo',
+    baseUrl: 'https://api.xiaomimimo.com/v1',
+    // Model names depend on the plan, so the list is fetched or typed.
+    model: '',
+    modelPlaceholder: '获取可用模型或手动填写（如 mimo-v2.5-pro）',
+    note: 'Token 套餐请把 Base URL 改为 https://token-plan-cn.xiaomimimo.com/v1；模型以「获取可用模型」返回为准。',
     needsKey: true,
   },
-  qwen: {
-    label: '通义千问',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    model: 'qwen-plus',
+  volcengine: {
+    label: '火山方舟',
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    // Ark commonly addresses a deployment by its endpoint id (ep-...), which
+    // only the account knows.
+    model: '',
+    modelPlaceholder: '获取可用模型或手动填写 Ark endpoint id',
+    note: '方舟常用 endpoint id（如 ep-...）作为模型名；请点击「获取可用模型」或手动填写。',
+    needsKey: true,
+  },
+  newapi: {
+    label: 'New API',
+    baseUrl: '',
+    model: '',
+    modelPlaceholder: '获取可用模型或手动填写',
+    note: '没有默认 Base URL：请填写你的 New API / One API 网关地址（OpenAI 兼容）。',
+    needsKey: true,
+  },
+  openai: {
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
     needsKey: true,
   },
   anthropic: {
@@ -61,6 +77,18 @@ export const LLM_PRESETS: Record<LLMProvider, Preset> = {
     label: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com',
     model: 'gemini-2.0-flash',
+    needsKey: true,
+  },
+  moonshot: {
+    label: 'Moonshot',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'moonshot-v1-8k',
+    needsKey: true,
+  },
+  qwen: {
+    label: '通义千问',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus',
     needsKey: true,
   },
   ollama: {
@@ -77,17 +105,31 @@ export const LLM_PRESETS: Record<LLMProvider, Preset> = {
   },
 }
 
-const PROVIDER_ORDER: LLMProvider[] = [
-  'deepseek',
-  'openai',
-  'glm',
-  'moonshot',
-  'qwen',
-  'anthropic',
-  'gemini',
-  'ollama',
-  'custom',
+/**
+ * Providers are grouped the way MyToken itself lists them: first the providers
+ * MyToken tracks natively, then the rest. CommandCode / OpenCode / Routin are
+ * deliberately absent: they expose usage endpoints only and have no chat API;
+ * their traffic can still be reached through 「自定义」 when needed.
+ */
+export const LLM_PROVIDER_GROUPS: Array<{ label: string; providers: LLMProvider[] }> = [
+  {
+    label: 'MyToken 供应商',
+    providers: ['deepseek', 'glm', 'xiaomi', 'volcengine', 'newapi'],
+  },
+  {
+    label: '其他',
+    providers: ['openai', 'anthropic', 'gemini', 'moonshot', 'qwen', 'ollama', 'custom'],
+  },
 ]
+
+/** Refresh intervals offered by the settings form; 0 means manual. */
+export const LLM_CACHE_TTL_OPTIONS = [
+  { value: 5, label: '5 分钟' },
+  { value: 10, label: '10 分钟' },
+  { value: 30, label: '30 分钟' },
+  { value: 60, label: '60 分钟' },
+  { value: 0, label: '手动（仅点击刷新时生成）' },
+] as const
 
 function asProvider(value: string): LLMProvider {
   return value in LLM_PRESETS ? (value as LLMProvider) : 'deepseek'
@@ -109,6 +151,7 @@ export function LLMSection() {
   const [model, setModel] = useState(LLM_PRESETS.deepseek.model)
   const [apiKey, setApiKey] = useState('')
   const [masked, setMasked] = useState('')
+  const [cacheTtlMinutes, setCacheTtlMinutes] = useState(10)
   const [status, setStatus] = useState<Status>('idle')
   const [statusText, setStatusText] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
@@ -159,6 +202,7 @@ export function LLMSection() {
     setBaseUrl(settings.baseUrl || preset.baseUrl)
     setModel(settings.model || preset.model)
     setMasked(settings.apiKeyMasked)
+    setCacheTtlMinutes(settings.cacheTtlMinutes ?? 10)
     setApiKey('')
   }
 
@@ -196,13 +240,20 @@ export function LLMSection() {
       provider,
       baseUrl: baseUrl.trim(),
       model: model.trim(),
+      cacheTtlMinutes,
       ...(trimmedKey ? { apiKey: trimmedKey } : {}),
     }
   }
 
   function validate(): string | null {
-    if (provider === 'custom' && !baseUrl.trim()) return '自定义供应商必须填写 Base URL'
-    if (provider === 'custom' && !model.trim()) return '自定义供应商必须填写模型名称'
+    if ((provider === 'custom' || provider === 'newapi') && !baseUrl.trim()) {
+      return provider === 'newapi'
+        ? 'New API 必须填写 Base URL（你的网关地址）'
+        : '自定义供应商必须填写 Base URL'
+    }
+    if ((provider === 'custom' || provider === 'newapi') && !model.trim()) {
+      return '请填写模型名称'
+    }
     if (!model.trim()) return '请填写模型，或点击「获取可用模型」从当前 Key 的模型列表中选择'
     return null
   }
@@ -220,6 +271,7 @@ export function LLMSection() {
     try {
       const saved = await api.saveLLMSettings(input())
       applySettings(saved)
+      clearInsightsLocalCache()
       setSource('db')
       setStatus('saved')
       setStatusText('已保存并立即生效')
@@ -247,8 +299,12 @@ export function LLMSection() {
   }
 
   async function fetchModels() {
-    if (provider === 'custom' && !baseUrl.trim()) {
-      setModelsError('自定义供应商必须填写 Base URL')
+    if ((provider === 'custom' || provider === 'newapi') && !baseUrl.trim()) {
+      setModelsError(
+        provider === 'newapi'
+          ? 'New API 必须填写 Base URL（你的网关地址）'
+          : '自定义供应商必须填写 Base URL',
+      )
       return
     }
     const requestId = ++modelsRequestId.current
@@ -367,135 +423,27 @@ export function LLMSection() {
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="block min-w-0 space-y-1">
-          <span className="text-xs font-medium" style={{ color: palette.sub }}>
-            供应商
-          </span>
-          <select
-            aria-label="供应商"
-            value={provider}
-            onChange={(event) => chooseProvider(asProvider(event.target.value))}
-            className={inputClass}
-          >
-            {PROVIDER_ORDER.map((id) => (
-              <option key={id} value={id}>
-                {LLM_PRESETS[id].label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="block min-w-0 space-y-1">
-          <span className="text-xs font-medium" style={{ color: palette.sub }}>
-            模型
-          </span>
-          <div className="flex items-stretch gap-2">
-            <input
-              aria-label="模型"
-              value={model}
-              onChange={(event) => {
-                setModel(event.target.value)
-                setTestResult(null)
-                resetStatus()
-              }}
-              placeholder={preset.model || preset.modelPlaceholder || '例如 gpt-4o-mini'}
-              className={`${inputClass} flex-1`}
-            />
-            <button
-              type="button"
-              aria-label="获取可用模型"
-              onClick={() => void fetchModels()}
-              disabled={modelsLoading || status === 'saving'}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-line px-3 text-xs font-semibold disabled:opacity-50"
-              style={{ background: palette.card, color: palette.ink }}
-            >
-              <Icon name={modelsLoading ? 'loader' : 'refresh'} size={14} />
-              <span>{modelsLoading ? '获取中…' : '获取可用模型'}</span>
-            </button>
-          </div>
-          <span
-            className="block text-xs leading-relaxed"
-            style={{ color: palette.sub }}
-            data-testid="model-hint"
-          >
-            点击「获取可用模型」拉取当前 Key/套餐实际可用的模型；也可手动填写。
-          </span>
-          {modelsError ? (
-            <span
-              className="block text-xs leading-relaxed"
-              role="alert"
-              data-testid="model-error"
-              style={{ color: 'var(--mt-crit)' }}
-            >
-              {modelsError}
-            </span>
-          ) : null}
-          {!modelsError && modelOptions !== null && modelOptions.length === 0 && modelsMessage ? (
-            <span
-              className="block text-xs leading-relaxed"
-              data-testid="model-empty"
-              style={{ color: palette.sub }}
-            >
-              {modelsMessage}
-            </span>
-          ) : null}
-          {modelOptions !== null && modelOptions.length > 0 && modelsOpen ? (
-            <div
-              className="rounded-xl border border-line p-2 shadow-lg"
-              data-testid="model-options"
-              style={{ background: palette.card }}
-            >
-              <input
-                aria-label="搜索模型"
-                value={modelsQuery}
-                onChange={(event) => setModelsQuery(event.target.value)}
-                placeholder="搜索模型…"
-                className={inputClass}
-              />
-              <ul
-                role="listbox"
-                aria-label="可用模型列表"
-                className="mt-2 max-h-56 space-y-0.5 overflow-auto"
-              >
-                {filteredModels.map((name) => (
-                  <li key={name}>
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={model === name}
-                      aria-label={`选择模型 ${name}`}
-                      onClick={() => chooseModel(name)}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs"
-                      style={{
-                        background: model === name ? palette.tile : 'transparent',
-                        color: palette.ink,
-                      }}
-                    >
-                      <span className="truncate">{name}</span>
-                      {model === name ? <Icon name="check" size={13} active /> : null}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {filteredModels.length === 0 ? (
-                <p className="mt-2 px-1 text-xs" style={{ color: palette.sub }}>
-                  没有匹配的模型
-                </p>
-              ) : null}
-            </div>
-          ) : null}
-          {preset.note ? (
-            <span
-              className="block text-xs leading-relaxed"
-              style={{ color: palette.sub }}
-              data-testid="model-note"
-            >
-              {preset.note}
-            </span>
-          ) : null}
-        </div>
-      </div>
+      <label className="block min-w-0 space-y-1">
+        <span className="text-xs font-medium" style={{ color: palette.sub }}>
+          供应商
+        </span>
+        <select
+          aria-label="供应商"
+          value={provider}
+          onChange={(event) => chooseProvider(asProvider(event.target.value))}
+          className={inputClass}
+        >
+          {LLM_PROVIDER_GROUPS.map((group) => (
+            <optgroup key={group.label} label={group.label}>
+              {group.providers.map((id) => (
+                <option key={id} value={id}>
+                  {LLM_PRESETS[id].label}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </label>
 
       <label className="block min-w-0 space-y-1">
         <span className="text-xs font-medium" style={{ color: palette.sub }}>
@@ -545,6 +493,140 @@ export function LLMSection() {
         />
         <span className="block text-xs" style={{ color: palette.sub }}>
           Key 只加密保存在服务器端，不会回传给浏览器，也不会写入日志；留空保存表示保持现有 Key 不变。
+        </span>
+      </label>
+
+      <div className="block min-w-0 space-y-1">
+        <span className="text-xs font-medium" style={{ color: palette.sub }}>
+          模型
+        </span>
+        <div className="flex items-stretch gap-2">
+          <input
+            aria-label="模型"
+            value={model}
+            onChange={(event) => {
+              setModel(event.target.value)
+              setTestResult(null)
+              resetStatus()
+            }}
+            placeholder={preset.model || preset.modelPlaceholder || '例如 gpt-4o-mini'}
+            className={`${inputClass} flex-1`}
+          />
+          <button
+            type="button"
+            aria-label="获取可用模型"
+            onClick={() => void fetchModels()}
+            disabled={modelsLoading || status === 'saving'}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-line px-3 text-xs font-semibold disabled:opacity-50"
+            style={{ background: palette.card, color: palette.ink }}
+          >
+            <Icon name={modelsLoading ? 'loader' : 'refresh'} size={14} />
+            <span>{modelsLoading ? '获取中…' : '获取可用模型'}</span>
+          </button>
+        </div>
+        <span
+          className="block text-xs leading-relaxed"
+          style={{ color: palette.sub }}
+          data-testid="model-hint"
+        >
+          点击「获取可用模型」拉取当前 Key/套餐实际可用的模型；也可手动填写。
+        </span>
+        {modelsError ? (
+          <span
+            className="block text-xs leading-relaxed"
+            role="alert"
+            data-testid="model-error"
+            style={{ color: 'var(--mt-crit)' }}
+          >
+            {modelsError}
+          </span>
+        ) : null}
+        {!modelsError && modelOptions !== null && modelOptions.length === 0 && modelsMessage ? (
+          <span
+            className="block text-xs leading-relaxed"
+            data-testid="model-empty"
+            style={{ color: palette.sub }}
+          >
+            {modelsMessage}
+          </span>
+        ) : null}
+        {modelOptions !== null && modelOptions.length > 0 && modelsOpen ? (
+          <div
+            className="rounded-xl border border-line p-2 shadow-lg"
+            data-testid="model-options"
+            style={{ background: palette.card }}
+          >
+            <input
+              aria-label="搜索模型"
+              value={modelsQuery}
+              onChange={(event) => setModelsQuery(event.target.value)}
+              placeholder="搜索模型…"
+              className={inputClass}
+            />
+            <ul
+              role="listbox"
+              aria-label="可用模型列表"
+              className="mt-2 max-h-56 space-y-0.5 overflow-auto"
+            >
+              {filteredModels.map((name) => (
+                <li key={name}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={model === name}
+                    aria-label={`选择模型 ${name}`}
+                    onClick={() => chooseModel(name)}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs"
+                    style={{
+                      background: model === name ? palette.tile : 'transparent',
+                      color: palette.ink,
+                    }}
+                  >
+                    <span className="truncate">{name}</span>
+                    {model === name ? <Icon name="check" size={13} active /> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {filteredModels.length === 0 ? (
+              <p className="mt-2 px-1 text-xs" style={{ color: palette.sub }}>
+                没有匹配的模型
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        {preset.note ? (
+          <span
+            className="block text-xs leading-relaxed"
+            style={{ color: palette.sub }}
+            data-testid="model-note"
+          >
+            {preset.note}
+          </span>
+        ) : null}
+      </div>
+
+      <label className="block min-w-0 space-y-1">
+        <span className="text-xs font-medium" style={{ color: palette.sub }}>
+          分析刷新间隔
+        </span>
+        <select
+          aria-label="分析刷新间隔"
+          value={cacheTtlMinutes}
+          onChange={(event) => {
+            setCacheTtlMinutes(Number(event.target.value))
+            resetStatus()
+          }}
+          className={inputClass}
+        >
+          {LLM_CACHE_TTL_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <span className="block text-xs leading-relaxed" style={{ color: palette.sub }}>
+          自动刷新间隔到期后，趋势页会重新生成分析；「手动」表示只有点击 AI 分析面板的「刷新」才重新生成。保存设置会清空当前缓存。
         </span>
       </label>
 

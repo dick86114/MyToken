@@ -14,6 +14,7 @@ import (
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/insights"
 	"github.com/mytoken/server/internal/llm"
+	"github.com/mytoken/server/internal/llmconfig"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/storage"
 )
@@ -58,6 +59,7 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	// any) wins; otherwise the env fallback baked into the resolver is used.
 	providerName := s.insights.Provider()
 	modelName := s.insights.Model()
+	cacheTTLMinutes := llmconfig.DefaultCacheTTLMinutes
 	var runtimeClient *llm.Client
 	configFingerprint := ""
 	if s.llmConfig != nil {
@@ -66,6 +68,12 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 			slog.Error("resolve LLM settings failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read AI configuration")
 			return
+		}
+		if ttl, ttlErr := s.llmConfig.CacheTTLMinutes(r.Context()); ttlErr != nil {
+			slog.Warn("read analysis refresh interval failed; using default",
+				"error", mtcrypto.Scrub(ttlErr.Error()))
+		} else {
+			cacheTTLMinutes = ttl
 		}
 		if !config.Enabled() || strings.TrimSpace(config.Provider) == "" {
 			writeJSON(w, http.StatusOK, insightsDisabledResponse{Enabled: false, Reason: "not_configured"})
@@ -111,30 +119,42 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 		// Do not spend a model call on an empty dataset; state the limitation
 		// explicitly instead.
 		response := InsightsResponse{
-			Enabled:     true,
-			Provider:    providerName,
-			Model:       modelName,
-			GeneratedAt: now.Unix(),
-			DataWindow:  &dataWindow,
-			Summary:     "当前筛选条件下没有可分析的凭证数据。请先在「凭证」页添加账户，并等待一次同步完成后再试。",
-			Highlights:  []InsightHighlight{},
-			Suggestions: []InsightSuggestion{},
-			Caveats:     []string{"AI 分析只基于本地已同步的聚合数据，不会访问供应商接口。"},
-			Cached:      false,
+			Enabled:         true,
+			Provider:        providerName,
+			Model:           modelName,
+			GeneratedAt:     now.Unix(),
+			DataWindow:      &dataWindow,
+			Summary:         "当前筛选条件下没有可分析的凭证数据。请先在「凭证」页添加账户，并等待一次同步完成后再试。",
+			Highlights:      []InsightHighlight{},
+			Suggestions:     []InsightSuggestion{},
+			Caveats:         []string{"AI 分析只基于本地已同步的聚合数据，不会访问供应商接口。"},
+			Cached:          false,
+			CacheTTLMinutes: cacheTTLMinutes,
 		}
 		writeJSON(w, http.StatusOK, response)
 		return
 	}
 
 	cacheKey := fmt.Sprintf("%s|%d|%s|%s%s", window.key, window.windowMinutes, scope, accountID, configFingerprint)
-	var result insights.Result
-	var cached bool
-	var generatedAt int64
-	if runtimeClient != nil {
-		result, cached, generatedAt, err = s.insights.AnalyzeWith(r.Context(), runtimeClient, cacheKey, payload, refresh)
-	} else {
-		result, cached, generatedAt, err = s.insights.Analyze(r.Context(), cacheKey, payload, refresh)
+	cacheTTL := time.Duration(cacheTTLMinutes) * time.Minute
+	if cacheTTLMinutes == 0 {
+		// Manual refresh: keep the cached analysis indefinitely and regenerate
+		// only when the browser sends refresh=1.
+		cacheTTL = -1
 	}
+	var result insights.Result
+	analysisRequest := insights.Request{
+		Key:      cacheKey,
+		Payload:  payload,
+		Refresh:  refresh,
+		CacheTTL: cacheTTL,
+		Provider: providerName,
+		Model:    modelName,
+	}
+	if runtimeClient != nil {
+		analysisRequest.Client = runtimeClient
+	}
+	result, err = s.insights.AnalyzeRequest(context.WithoutCancel(r.Context()), analysisRequest)
 	if err != nil {
 		if errors.Is(err, insights.ErrInvalidOutput) {
 			slog.Warn("insights model response invalid", "error", mtcrypto.Scrub(err.Error()))
@@ -175,21 +195,41 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 
 	// Align the reported window with the moment the analysis was generated so
 	// a cache hit does not show a window that has since drifted.
+	generatedAt := result.Stats.GeneratedAt
 	responseWindow := dataWindow
 	responseWindow.To = generatedAt
 	responseWindow.From = generatedAt - window.span
 
+	stats := InsightStats{
+		DurationMs:   result.Stats.DurationMs,
+		InputTokens:  result.Stats.InputTokens,
+		OutputTokens: result.Stats.OutputTokens,
+		TotalTokens:  result.Stats.TotalTokens,
+		Provider:     result.Stats.Provider,
+		Model:        result.Stats.Model,
+		Cached:       result.Stats.Cached,
+		GeneratedAt:  generatedAt,
+	}
+	if stats.Provider == "" {
+		stats.Provider = providerName
+	}
+	if stats.Model == "" {
+		stats.Model = modelName
+	}
+
 	writeJSON(w, http.StatusOK, InsightsResponse{
-		Enabled:     true,
-		Provider:    providerName,
-		Model:       modelName,
-		GeneratedAt: generatedAt,
-		DataWindow:  &responseWindow,
-		Summary:     result.Summary,
-		Highlights:  highlights,
-		Suggestions: suggestions,
-		Caveats:     caveats,
-		Cached:      cached,
+		Enabled:         true,
+		Provider:        providerName,
+		Model:           modelName,
+		GeneratedAt:     generatedAt,
+		DataWindow:      &responseWindow,
+		Summary:         result.Summary,
+		Highlights:      highlights,
+		Suggestions:     suggestions,
+		Caveats:         caveats,
+		Cached:          result.Stats.Cached,
+		CacheTTLMinutes: cacheTTLMinutes,
+		Stats:           &stats,
 	})
 }
 

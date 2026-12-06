@@ -476,6 +476,18 @@ export interface InsightDataWindow {
   historyDays: number
 }
 
+/** Generation metrics returned by GET /api/v1/insights. */
+export interface InsightStats {
+  durationMs: number
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  provider: string
+  model: string
+  cached: boolean
+  generatedAt: number | null
+}
+
 /** GET /api/v1/insights. `enabled: false` means the feature is not configured. */
 export interface InsightsResponse {
   enabled: boolean
@@ -489,6 +501,9 @@ export interface InsightsResponse {
   suggestions: InsightSuggestion[]
   caveats: string[]
   cached: boolean
+  /** Effective refresh interval in minutes; 0 means manual refresh only. */
+  cacheTtlMinutes: number
+  stats: InsightStats | null
 }
 
 export interface InsightsQuery {
@@ -500,13 +515,16 @@ export interface InsightsQuery {
 }
 
 export type LLMProvider =
-  | 'openai'
   | 'deepseek'
   | 'glm'
-  | 'moonshot'
-  | 'qwen'
+  | 'xiaomi'
+  | 'volcengine'
+  | 'newapi'
+  | 'openai'
   | 'anthropic'
   | 'gemini'
+  | 'moonshot'
+  | 'qwen'
   | 'ollama'
   | 'custom'
 
@@ -520,6 +538,8 @@ export interface LLMSettings {
   baseUrl: string
   model: string
   apiKeyMasked: string
+  /** Analysis refresh interval in minutes; 0 means manual. */
+  cacheTtlMinutes: number
   source: 'db' | 'env' | 'none' | string
 }
 
@@ -530,6 +550,8 @@ export interface LLMSettingsInput {
   model: string
   /** Omitted or empty keeps the stored key. */
   apiKey?: string
+  /** Omitted preserves the stored interval (default 10). */
+  cacheTtlMinutes?: number
 }
 
 /** POST /api/v1/settings/llm/test. Provider failures are ok=false. */

@@ -1860,6 +1860,7 @@ let mockLLMSettingsState: LLMSettings = {
   baseUrl: 'https://api.deepseek.com/v1',
   model: 'deepseek-chat',
   apiKeyMasked: 'sk-****demo',
+  cacheTtlMinutes: 10,
   source: 'db',
 }
 
@@ -1911,6 +1912,7 @@ export function mockSaveLLMSettings(input: LLMSettingsInput): LLMSettings {
     apiKeyMasked: input.apiKey?.trim()
       ? mockMaskSecret(input.apiKey)
       : mockLLMSettingsState.apiKeyMasked,
+    cacheTtlMinutes: input.cacheTtlMinutes ?? mockLLMSettingsState.cacheTtlMinutes,
     source: 'db',
   }
   return { ...mockLLMSettingsState }
@@ -1920,8 +1922,8 @@ export function mockTestLLMSettings(input: LLMSettingsInput): LLMTestResult {
   if (!input.provider.trim()) {
     return { ok: false, message: '请选择供应商' }
   }
-  if (input.provider === 'custom' && !input.baseUrl.trim()) {
-    return { ok: false, message: 'custom 供应商必须填写 Base URL' }
+  if ((input.provider === 'custom' || input.provider === 'newapi') && !input.baseUrl.trim()) {
+    return { ok: false, message: '该供应商必须填写 Base URL' }
   }
   if (input.provider !== 'ollama' && !input.apiKey?.trim() && !mockLLMSettingsState.apiKeyMasked) {
     return { ok: false, message: '请填写 API Key' }
@@ -1941,6 +1943,9 @@ const MOCK_MODEL_LISTS: Record<string, string[]> = {
   openai: ['gpt-4o', 'gpt-4o-mini'],
   deepseek: ['deepseek-chat', 'deepseek-reasoner'],
   glm: ['glm-4.5', 'glm-4.6', 'glm-5.3'],
+  xiaomi: ['mimo-v2.5', 'mimo-v2.5-pro'],
+  volcengine: ['ep-20260101-demo'],
+  newapi: ['gpt-4o-mini', 'deepseek-chat'],
   moonshot: ['moonshot-v1-8k', 'moonshot-v1-32k'],
   qwen: ['qwen-plus', 'qwen-turbo'],
   anthropic: ['claude-haiku-5-5', 'claude-sonnet-5-5'],
@@ -1953,8 +1958,8 @@ export function mockListLLMModels(input: LLMModelsInput): LLMModelsResult {
   if (!input.provider.trim()) {
     return { ok: false, models: [], message: '请选择供应商' }
   }
-  if (input.provider === 'custom' && !input.baseUrl.trim()) {
-    return { ok: false, models: [], message: 'custom 供应商必须填写 Base URL' }
+  if ((input.provider === 'custom' || input.provider === 'newapi') && !input.baseUrl.trim()) {
+    return { ok: false, models: [], message: '该供应商必须填写 Base URL' }
   }
   if (input.provider !== 'ollama' && !input.apiKey?.trim() && !mockLLMSettingsState.apiKeyMasked) {
     return { ok: false, models: [], message: '请填写 API Key' }
@@ -1981,6 +1986,8 @@ export function mockInsights(query: InsightsQuery): InsightsResponse {
       suggestions: [],
       caveats: [],
       cached: false,
+      cacheTtlMinutes: mockLLMSettingsState.cacheTtlMinutes,
+      stats: null,
     }
   }
   const modelProblem = mockModelError(
@@ -2052,5 +2059,16 @@ export function mockInsights(query: InsightsQuery): InsightsResponse {
       '分析仅基于本地已同步的聚合数据，不包含供应商侧的实际账单。',
     ],
     cached: false,
+    cacheTtlMinutes: mockLLMSettingsState.cacheTtlMinutes,
+    stats: {
+      durationMs: 1840,
+      inputTokens: 1280,
+      outputTokens: 420,
+      totalTokens: 1700,
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      cached: false,
+      generatedAt: to,
+    },
   }
 }
