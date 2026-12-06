@@ -20,6 +20,11 @@ import type {
   CredentialTestResult,
   EmbedOptions,
   EmbedPolicy,
+  InsightsQuery,
+  InsightsResponse,
+  LLMSettings,
+  LLMSettingsInput,
+  LLMTestResult,
   RefreshResponse,
   SessionInfo,
   ShareLink,
@@ -41,6 +46,9 @@ import {
   normalizeCredentials,
   normalizeCredentialTestResult,
   normalizeEmbedPolicy,
+  normalizeInsights,
+  normalizeLLMSettings,
+  normalizeLLMTestResult,
   normalizeRefresh,
   normalizeSession,
   normalizeSettings,
@@ -66,9 +74,13 @@ import {
   mockGetEmbedPolicy,
   mockUpdateEmbedPolicy,
   mockExportDiagnostics,
+  mockGetLLMSettings,
+  mockInsights,
   mockLogin,
   mockRefresh,
+  mockSaveLLMSettings,
   mockSaveSettings,
+  mockTestLLMSettings,
   mockSession,
   mockSummary,
   mockTokens,
@@ -225,6 +237,22 @@ export function buildTrendQueryString(query: TrendQuery): string {
   return search.toString()
 }
 
+/** Builds the AI insights query string; exported for tests. */
+export function buildInsightsQueryString(query: InsightsQuery): string {
+  const search = new URLSearchParams()
+  if (query.accountId) search.set('account_id', query.accountId)
+  if (query.windowMinutes !== undefined) {
+    search.set('windowMinutes', String(Math.round(query.windowMinutes)))
+  } else if (query.range) {
+    search.set('range', query.range)
+  } else {
+    search.set('range', '24h')
+  }
+  if (query.scope === 'all') search.set('scope', 'all')
+  if (query.refresh) search.set('refresh', '1')
+  return search.toString()
+}
+
 function trendCsvFilename(response: Response, range: string): string {
   const disposition = response.headers.get('Content-Disposition') ?? ''
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
@@ -360,6 +388,18 @@ export const api = {
       signal,
     })
     return normalizeTrends(raw)
+  },
+
+  /**
+   * Fetches the read-only AI analysis for the current trend filter. The
+   * response is cached server-side for 10 minutes unless refresh is set.
+   */
+  async getInsights(query: InsightsQuery, signal?: AbortSignal): Promise<InsightsResponse> {
+    if (MOCK_MODE) return mockInsights(query)
+    const raw = await requestJson<unknown>(`/api/v1/insights?${buildInsightsQueryString(query)}`, {
+      signal,
+    })
+    return normalizeInsights(raw)
   },
 
   /**
@@ -590,6 +630,36 @@ export const api = {
       return
     }
     await requestJson<unknown>('/api/v1/settings', { method: 'PUT', body: settings })
+  },
+
+  /**
+   * Web-configured AI analysis settings. GET returns the saved values (or the
+   * env fallback shape); PUT saves and applies immediately; test performs one
+   * minimal model call without persisting anything. The API key is only ever
+   * represented by a mask.
+   */
+  async getLLMSettings(): Promise<LLMSettings> {
+    if (MOCK_MODE) return mockGetLLMSettings()
+    const raw = await requestJson<unknown>('/api/v1/settings/llm')
+    return normalizeLLMSettings(raw)
+  },
+
+  async saveLLMSettings(input: LLMSettingsInput): Promise<LLMSettings> {
+    if (MOCK_MODE) return mockSaveLLMSettings(input)
+    const raw = await requestJson<unknown>('/api/v1/settings/llm', {
+      method: 'PUT',
+      body: input,
+    })
+    return normalizeLLMSettings(raw)
+  },
+
+  async testLLMSettings(input: LLMSettingsInput): Promise<LLMTestResult> {
+    if (MOCK_MODE) return mockTestLLMSettings(input)
+    const raw = await requestJson<unknown>('/api/v1/settings/llm/test', {
+      method: 'POST',
+      body: input,
+    })
+    return normalizeLLMTestResult(raw)
   },
 
   async listAlertChannels(): Promise<AlertChannel[]> {

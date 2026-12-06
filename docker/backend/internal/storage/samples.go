@@ -178,6 +178,19 @@ func (s *Store) OldestRawSampleAt(ctx context.Context) (int64, bool, error) {
 	return oldest.Int64, true, nil
 }
 
+// OldestDailyRollupDay reports the earliest retained daily rollup day. Long
+// ranges keep history in rollups after raw samples have been pruned.
+func (s *Store) OldestDailyRollupDay(ctx context.Context) (int64, bool, error) {
+	var oldest sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT MIN(day_start) FROM usage_rollups_daily`).Scan(&oldest); err != nil {
+		return 0, false, fmt.Errorf("read oldest daily rollup: %w", err)
+	}
+	if !oldest.Valid {
+		return 0, false, nil
+	}
+	return oldest.Int64, true, nil
+}
+
 // HourlyRollup is one aggregated hour for a credential/metric pair.
 type HourlyRollup struct {
 	CredentialID string

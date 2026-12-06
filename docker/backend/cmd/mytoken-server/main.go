@@ -24,6 +24,8 @@ import (
 	"github.com/mytoken/server/internal/api"
 	"github.com/mytoken/server/internal/config"
 	mtcrypto "github.com/mytoken/server/internal/crypto"
+	"github.com/mytoken/server/internal/insights"
+	"github.com/mytoken/server/internal/llmconfig"
 	"github.com/mytoken/server/internal/providers"
 	"github.com/mytoken/server/internal/scheduler"
 	"github.com/mytoken/server/internal/storage"
@@ -130,6 +132,33 @@ func run() error {
 	}
 	transferService := transfer.NewService(store, cipher)
 
+	// AI insights are configured from the web settings page. The environment
+	// stays as an optional fallback; the service always exists so enabling the
+	// feature from the browser takes effect without a restart.
+	llmCipher, err := mtcrypto.NewCipherWithInfo(cfg.MasterKey, mtcrypto.LLMConfigKeyInfo)
+	if err != nil {
+		return err
+	}
+	llmSettings, err := llmconfig.New(llmconfig.Options{
+		Store:  store,
+		Cipher: llmCipher,
+		Env:    cfg.LLM,
+	})
+	if err != nil {
+		return err
+	}
+	insightsService, err := insights.NewService(insights.Options{Timeout: cfg.LLM.Timeout})
+	if err != nil {
+		return err
+	}
+	if cfg.LLM.Enabled() {
+		slog.Info("AI insights env fallback configured",
+			"provider", cfg.LLM.Provider, "model", cfg.LLM.Model,
+			"note", "web settings take precedence when saved")
+	} else {
+		slog.Info("AI insights is not configured; enable it in the web settings page")
+	}
+
 	dist, err := fs.Sub(assets.DistFS, "dist")
 	if err != nil {
 		return fmt.Errorf("open embedded frontend: %w", err)
@@ -144,6 +173,8 @@ func run() error {
 		Transfer:  transferService,
 		Analytics: analyticsService,
 		Alerts:    alertEngine,
+		Insights:  insightsService,
+		LLMConfig: llmSettings,
 		Static:    web.New(dist),
 		Version:   version,
 		UpdateChecker: updatecheck.New(updatecheck.Options{

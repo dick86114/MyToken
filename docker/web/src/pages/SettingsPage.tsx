@@ -10,15 +10,18 @@ import { THEMES, THEME_IDS } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
 import { formatFrameAncestorsSummary } from '../utils/embedPolicy'
+import { LLMSection } from './settings/LLMSection'
 import { PasswordSection } from './settings/PasswordSection'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'local' | 'error'
 
 function Section({
+  id,
   title,
   subtitle,
   children,
 }: {
+  id?: string
   title: string
   subtitle?: string
   children: ReactNode
@@ -26,6 +29,7 @@ function Section({
   const { palette } = useTheme()
   return (
     <section
+      id={id}
       className="surface-card space-y-3 rounded-2xl border border-line p-4"
       style={{ background: palette.card }}
     >
@@ -90,6 +94,14 @@ export function SettingsPage() {
     return () => {
       cancelled = true
     }
+  }, [])
+
+  // The AI insights panel links here with ?section=llm; scroll the section into
+  // view. LLMSection focuses its master switch once its settings have loaded.
+  useEffect(() => {
+    if (!window.location.hash.includes('section=llm')) return
+    const node = document.getElementById('settings-llm')
+    node?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
   }, [])
 
   async function save() {
@@ -358,7 +370,16 @@ export function SettingsPage() {
           </div>
         </Section>
 
-        {/* 3. 全局策略与诊断 */}
+        {/* 3. AI 分析 */}
+        <Section
+          id="settings-llm"
+          title="AI 分析"
+          subtitle="配置「趋势统计」页 AI 分析的供应商、模型与 API Key；保存后立即生效"
+        >
+          <LLMSection />
+        </Section>
+
+        {/* 4. 全局策略与诊断 */}
         <Section
           title="全局策略与诊断"
           subtitle="系统隐私边界总览与一键导出全量脱敏诊断报告"

@@ -451,6 +451,93 @@ export interface TrendQuery {
   compare?: boolean
 }
 
+export type InsightTone = 'good' | 'info' | 'warning' | 'critical'
+export type InsightPriority = 'high' | 'medium' | 'low'
+
+export interface InsightHighlight {
+  tone: InsightTone
+  title: string
+  detail: string
+  account: string | null
+}
+
+export interface InsightSuggestion {
+  priority: InsightPriority
+  text: string
+  reason: string
+}
+
+export interface InsightDataWindow {
+  range: string
+  windowMinutes: number
+  from: number
+  to: number
+  bucketSec: number
+  historyDays: number
+}
+
+/** GET /api/v1/insights. `enabled: false` means the feature is not configured. */
+export interface InsightsResponse {
+  enabled: boolean
+  reason: string | null
+  provider: string
+  model: string
+  generatedAt: number | null
+  dataWindow: InsightDataWindow | null
+  summary: string
+  highlights: InsightHighlight[]
+  suggestions: InsightSuggestion[]
+  caveats: string[]
+  cached: boolean
+}
+
+export interface InsightsQuery {
+  accountId?: string
+  range?: TrendRange
+  windowMinutes?: number
+  scope?: 'all'
+  refresh?: boolean
+}
+
+export type LLMProvider =
+  | 'openai'
+  | 'deepseek'
+  | 'glm'
+  | 'moonshot'
+  | 'qwen'
+  | 'anthropic'
+  | 'gemini'
+  | 'ollama'
+  | 'custom'
+
+/**
+ * GET/PUT /api/v1/settings/llm. The API key never leaves the backend in
+ * plaintext: `apiKeyMasked` is the only key-derived value returned.
+ */
+export interface LLMSettings {
+  enabled: boolean
+  provider: LLMProvider | string
+  baseUrl: string
+  model: string
+  apiKeyMasked: string
+  source: 'db' | 'env' | 'none' | string
+}
+
+export interface LLMSettingsInput {
+  enabled: boolean
+  provider: string
+  baseUrl: string
+  model: string
+  /** Omitted or empty keeps the stored key. */
+  apiKey?: string
+}
+
+/** POST /api/v1/settings/llm/test. Provider failures are ok=false. */
+export interface LLMTestResult {
+  ok: boolean
+  message: string
+}
+
 export type AlertChannelType =
   | 'feishu'
   | 'wecom'

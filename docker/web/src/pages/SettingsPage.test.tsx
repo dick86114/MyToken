@@ -12,6 +12,15 @@ let root: Root
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.localStorage.clear()
+  window.location.hash = ''
+  vi.spyOn(api, 'getLLMSettings').mockResolvedValue({
+    enabled: true,
+    provider: 'deepseek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    apiKeyMasked: 'sk-****demo',
+    source: 'db',
+  })
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -163,5 +172,31 @@ describe('SettingsPage (#2 remove card density & #6 background material)', () =>
       )
     })
     expect(container.textContent).toContain('网页嵌入范围：允许所有网页')
+  })
+
+  it('scrolls to and focuses the AI section when deep-linked', async () => {
+    vi.spyOn(api, 'getEmbedPolicy').mockResolvedValue({
+      enabled: false,
+      requireToken: false,
+      forceHideBalance: true,
+      frameAncestors: "'self'",
+    })
+    window.location.hash = '#/settings?section=llm'
+
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <SettingsPage />
+        </ThemeProvider>,
+      )
+      await Promise.resolve()
+    })
+
+    const section = container.querySelector('#settings-llm')
+    expect(section).not.toBeNull()
+    expect(section?.textContent).toContain('AI 分析')
+    const toggle = section?.querySelector('[role="switch"]')
+    expect(toggle).not.toBeNull()
+    expect(document.activeElement).toBe(toggle)
   })
 })
