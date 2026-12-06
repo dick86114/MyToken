@@ -124,8 +124,9 @@ sudo chown -R 65532:65532 data
 3. 填写 API Key（Ollama 可留空），可先点「测试连接」确认可用；
 4. 保存后立即生效，旧的 10 分钟分析缓存会被清空。
 
-> 页面不再硬编码「可用模型：glm-4-flash」之类的推荐。预设模型名只作为初始值，
+> 页面不再硬编码任何供应商的「可用模型」推荐。预设模型名只作为初始值，
 > 是否在套餐内、是否额外计费，请以「获取可用模型」返回的列表和服务商账单为准。
+> GLM 预设不预填模型：套餐差异较大，请用当前 Key 获取可用模型或手动填写套餐内模型。
 
 API Key 由管理员会话提交后，使用独立 HKDF 派生密钥以 AES-256-GCM 加密保存在
 SQLite 中；`GET /api/v1/settings/llm` 只返回掩码（如 `sk-****abcd`），留空保存
@@ -149,7 +150,7 @@ MYTOKEN_LLM_MODEL=deepseek-chat
 | --- | --- | --- | --- |
 | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` | OpenAI 兼容 |
 | `deepseek` | `https://api.deepseek.com/v1` | `deepseek-chat` | OpenAI 兼容 |
-| `glm` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | OpenAI 兼容 |
+| `glm` | `https://open.bigmodel.cn/api/paas/v4` | 无默认，需填写或获取 | OpenAI 兼容 |
 | `moonshot` | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | OpenAI 兼容 |
 | `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | OpenAI 兼容 |
 | `anthropic` | `https://api.anthropic.com` | `claude-haiku-5-5` | Anthropic Messages |

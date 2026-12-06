@@ -123,8 +123,10 @@ var presets = map[Provider]Preset{
 		DefaultModel: "deepseek-chat",
 	},
 	ProviderGLM: {
-		BaseURL:      "https://open.bigmodel.cn/api/paas/v4",
-		DefaultModel: "glm-4-flash",
+		BaseURL: "https://open.bigmodel.cn/api/paas/v4",
+		// No default model: plans differ (for example, a GLM Coding Plan may not
+		// include general-purpose models and would bill them separately), so the
+		// operator must fetch the list for the current key or enter a plan model.
 	},
 	ProviderMoonshot: {
 		BaseURL:      "https://api.moonshot.cn/v1",
@@ -222,7 +224,7 @@ func Normalize(c Config) (Config, error) {
 		model = preset.DefaultModel
 	}
 	if model == "" {
-		return Config{}, errors.New("model is required when provider=custom")
+		return Config{}, errors.New("请填写或获取模型（点击「获取可用模型」用当前 Key 查询）")
 	}
 
 	timeout := c.Timeout
@@ -714,9 +716,9 @@ func isInvalidModel(detail providerErrorDetail, status int) bool {
 }
 
 func (c *Client) invalidModelError() *Error {
-	// Do not name a "recommended" model here: a preset name can be outside the
-	// operator's plan (for example GLM Coding Plan does not include
-	// glm-4-flash) and would mislead users into a paid model. The settings page
+	// Do not name a "recommended" model here: a default name can be outside the
+	// operator's plan (for example a GLM Coding Plan may exclude general-purpose
+	// models) and would mislead users into a paid model. The settings page
 	// offers the provider's real model list instead.
 	message := "模型不存在或不可用：" + c.model + "；请在「系统设置 → AI 分析」中获取可用模型"
 	return &Error{Kind: KindInvalidModel, Message: message}

@@ -9,6 +9,8 @@ interface Preset {
   label: string
   baseUrl: string
   model: string
+  /** Placeholder for providers whose preset has no default model. */
+  modelPlaceholder?: string
   /** Optional provider-specific hint shown under the model field. */
   note?: string
   needsKey: boolean
@@ -30,8 +32,11 @@ export const LLM_PRESETS: Record<LLMProvider, Preset> = {
   glm: {
     label: '智谱 GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    model: 'glm-4-flash',
-    note: 'glm-5.3 系列为思考模型，输出上限已自动提高。套餐内可用模型请点击「获取可用模型」确认。',
+    // Plans differ: a GLM Coding Plan may not include general-purpose models
+    // and would bill them separately, so never prefill a model here.
+    model: '',
+    modelPlaceholder: '点击获取可用模型，或手动填写套餐内模型',
+    note: 'glm-5.3 系列为思考模型，输出上限已自动提高。套餐内可用模型请点击「获取可用模型」用当前 Key 确认，或手动填写套餐内模型。',
     needsKey: true,
   },
   moonshot: {
@@ -198,6 +203,7 @@ export function LLMSection() {
   function validate(): string | null {
     if (provider === 'custom' && !baseUrl.trim()) return '自定义供应商必须填写 Base URL'
     if (provider === 'custom' && !model.trim()) return '自定义供应商必须填写模型名称'
+    if (!model.trim()) return '请填写模型，或点击「获取可用模型」从当前 Key 的模型列表中选择'
     return null
   }
 
@@ -393,7 +399,7 @@ export function LLMSection() {
                 setTestResult(null)
                 resetStatus()
               }}
-              placeholder={preset.model || '例如 gpt-4o-mini'}
+              placeholder={preset.model || preset.modelPlaceholder || '例如 gpt-4o-mini'}
               className={`${inputClass} flex-1`}
             />
             <button

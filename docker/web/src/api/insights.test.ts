@@ -35,7 +35,7 @@ describe('normalizeInsights', () => {
     const response = normalizeInsights({
       enabled: true,
       provider: 'glm',
-      model: 'glm-4-flash',
+      model: 'glm-plan-model',
       generatedAt: 1765094400,
       dataWindow: {
         range: '24h',
@@ -73,6 +73,7 @@ describe('normalizeInsights', () => {
 
     expect(response.enabled).toBe(true)
     expect(response.provider).toBe('glm')
+    expect(response.model).toBe('glm-plan-model')
     expect(response.generatedAt).toBe(1765094400)
     expect(response.dataWindow?.historyDays).toBe(3.5)
     expect(response.highlights).toHaveLength(5)

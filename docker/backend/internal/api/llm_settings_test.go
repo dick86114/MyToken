@@ -183,6 +183,43 @@ func TestLLMSettingsValidation(t *testing.T) {
 	}
 }
 
+func TestLLMSettingsGLMRequiresExplicitModel(t *testing.T) {
+	env := newLLMSettingsEnv(t, llm.Config{})
+	cookie := env.setupAdmin()
+
+	cases := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPut, "/api/v1/settings/llm"},
+		{http.MethodPost, "/api/v1/settings/llm/test"},
+	}
+	for _, tc := range cases {
+		body := `{"enabled":true,"provider":"glm","apiKey":"` + llmSettingsTestKey + `"}`
+		recorder := env.do(tc.method, tc.path, []byte(body), cookie)
+		if recorder.Code != http.StatusBadRequest {
+			t.Fatalf("%s %s with an empty glm model = %d, want 400 (%s)", tc.method, tc.path, recorder.Code, recorder.Body.String())
+		}
+		payload := decodeResponse[errorPayload](t, recorder)
+		if payload.Error.Code != "invalid_llm_settings" {
+			t.Fatalf("%s error code = %q", tc.path, payload.Error.Code)
+		}
+		if !strings.Contains(payload.Error.Message, "请填写或获取模型") {
+			t.Fatalf("%s error message = %q", tc.path, payload.Error.Message)
+		}
+		if strings.Contains(recorder.Body.String(), "glm-4-flash") {
+			t.Fatalf("%s response recommends glm-4-flash: %s", tc.path, recorder.Body.String())
+		}
+	}
+
+	// An explicit plan model is accepted and kept as-is.
+	save := `{"enabled":true,"provider":"glm","model":"glm-5.3-flash","apiKey":"` + llmSettingsTestKey + `"}`
+	saved := decodeResponse[llmconfig.View](t, env.do(http.MethodPut, "/api/v1/settings/llm", []byte(save), cookie))
+	if saved.Provider != "glm" || saved.Model != "glm-5.3-flash" {
+		t.Fatalf("saved glm view = %+v", saved)
+	}
+}
+
 func TestLLMSettingsDBTakesPriorityOverEnv(t *testing.T) {
 	fake := &fakeLLMServer{replies: []string{analysisReply("数据库配置的分析。")}}
 	server := fake.start(t)

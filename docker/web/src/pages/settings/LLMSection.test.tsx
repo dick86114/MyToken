@@ -331,6 +331,51 @@ describe('LLMSection', () => {
     expect(container.querySelector('[data-testid="model-options"]')).toBeNull()
   })
 
+  it('blocks saving or testing a GLM config without a model', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(
+      makeSettings({ provider: '', baseUrl: '', model: '', apiKeyMasked: '', source: 'none' }),
+    )
+    const saveSpy = vi.spyOn(api, 'saveLLMSettings')
+    const testSpy = vi.spyOn(api, 'testLLMSettings')
+    await mount()
+
+    const select = field('供应商') as unknown as HTMLSelectElement
+    await act(async () => {
+      select.value = 'glm'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(field('模型').value).toBe('')
+    expect(container.textContent).not.toContain('glm-4-flash')
+
+    await act(async () => {
+      button('保存 AI 配置').click()
+      await Promise.resolve()
+    })
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('请填写模型，或点击「获取可用模型」')
+
+    await act(async () => {
+      button('测试连接').click()
+      await Promise.resolve()
+    })
+    expect(testSpy).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('请填写模型，或点击「获取可用模型」')
+
+    // Choosing a model from the fetched list makes the configuration valid.
+    await act(async () => {
+      setInputValue(field('模型'), 'glm-5.3-flash')
+    })
+    await act(async () => {
+      button('保存 AI 配置').click()
+      await Promise.resolve()
+    })
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(saveSpy.mock.calls[0][0]).toMatchObject({
+      provider: 'glm',
+      model: 'glm-5.3-flash',
+    })
+  })
+
   it('shows a fetch hint instead of static model recommendations', async () => {
     vi.spyOn(api, 'getLLMSettings').mockResolvedValue(
       makeSettings({ provider: '', baseUrl: '', model: '', apiKeyMasked: '', source: 'none' }),
@@ -347,9 +392,12 @@ describe('LLMSection', () => {
       select.value = 'glm'
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })
+    expect(field('模型').value).toBe('')
+    expect(field('模型').placeholder).toContain('获取可用模型')
     expect(container.querySelector('[data-testid="model-note"]')?.textContent).toContain(
-      '套餐内可用模型请点击「获取可用模型」确认',
+      '套餐内可用模型请点击「获取可用模型」用当前 Key 确认',
     )
+    expect(container.textContent).not.toContain('glm-4-flash')
 
     await act(async () => {
       select.value = 'custom'

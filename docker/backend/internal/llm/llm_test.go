@@ -20,7 +20,6 @@ func TestNormalizePresets(t *testing.T) {
 	}{
 		"openai":    {ProviderOpenAI, "https://api.openai.com/v1", "gpt-4o-mini", true},
 		"deepseek":  {ProviderDeepSeek, "https://api.deepseek.com/v1", "deepseek-chat", true},
-		"glm":       {ProviderGLM, "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", true},
 		"moonshot":  {ProviderMoonshot, "https://api.moonshot.cn/v1", "moonshot-v1-8k", true},
 		"qwen":      {ProviderQwen, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", true},
 		"anthropic": {ProviderAnthropic, "https://api.anthropic.com", "claude-haiku-5-5", true},
@@ -52,6 +51,24 @@ func TestNormalizePresets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNormalizeGLMRequiresExplicitModel(t *testing.T) {
+	// A GLM Coding Plan may not include general-purpose models, so the preset
+	// must never supply one implicitly.
+	if _, err := Normalize(Config{Provider: string(ProviderGLM), APIKey: "sk-test"}); err == nil {
+		t.Fatal("Normalize should require an explicit model for glm")
+	} else if !strings.Contains(err.Error(), "请填写或获取模型") {
+		t.Fatalf("glm empty-model error = %q", err)
+	}
+
+	config, err := Normalize(Config{Provider: string(ProviderGLM), APIKey: "sk-test", Model: "glm-5.3-flash"})
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	if config.BaseURL != "https://open.bigmodel.cn/api/paas/v4" || config.Model != "glm-5.3-flash" {
+		t.Fatalf("glm config = %+v", config)
 	}
 }
 
