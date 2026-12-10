@@ -71,22 +71,44 @@ export function toneForPercent(percent: number, warning = 80, critical = 95): Ga
   return 'normal'
 }
 
-const COLORS = {
+/**
+ * Toolbar palette keyed by the *toolbar* theme, not the popup theme:
+ * - light toolbar → near-black ink, dark low-opacity track, deeper health hues;
+ * - dark toolbar → near-white ink, light low-opacity track, brighter health hues.
+ *
+ * Numerals stay monochrome in every tone (macOS menu-bar alert behavior); only
+ * the progress/ring fills carry the health color.
+ */
+export interface ToolbarPalette {
+  /** Unlit ring segment / vertical-bar well, translucent so it reads on any toolbar. */
+  track: string
+  /** Solid numeral ink. */
+  ink: string
+  accent: string
+  warning: string
+  critical: string
+}
+
+export const TOOLBAR_PALETTES: Record<'light' | 'dark', ToolbarPalette> = {
   light: {
-    track: '#DDE1E8',
+    track: 'rgba(17, 19, 24, 0.22)',
     ink: '#111318',
     accent: '#0071E3',
-    warning: '#D9932E',
-    critical: '#E15B5B',
+    warning: '#B26A0E',
+    critical: '#C93A3A',
   },
   dark: {
-    track: '#3A4049',
-    ink: '#F1F3F6',
-    accent: '#3B8BF5',
-    warning: '#D9932E',
-    critical: '#E15B5B',
+    track: 'rgba(247, 248, 250, 0.32)',
+    ink: '#F7F8FA',
+    accent: '#5AA7FF',
+    warning: '#F0B45B',
+    critical: '#FF7B7B',
   },
-} as const
+}
+
+export function toolbarPalette(dark: boolean): ToolbarPalette {
+  return dark ? TOOLBAR_PALETTES.dark : TOOLBAR_PALETTES.light
+}
 
 export interface IconRenderOptions {
   size: 16 | 32
@@ -185,7 +207,7 @@ function arcPath(
 }
 
 function litColor(tone: GaugeTone, dark: boolean): string {
-  const palette = dark ? COLORS.dark : COLORS.light
+  const palette = toolbarPalette(dark)
   if (tone === 'critical') return palette.critical
   if (tone === 'warning') return palette.warning
   return palette.accent
@@ -198,7 +220,7 @@ export function drawIcon(
 ): void {
   const { size } = options
   ctx.clearRect(0, 0, size, size)
-  const palette = options.dark ? COLORS.dark : COLORS.light
+  const palette = toolbarPalette(options.dark)
 
   if (options.style === 'ring') {
     const scale = size / FOCUS_RING.viewBox
@@ -260,8 +282,10 @@ export function drawIcon(
     ctx.font = `700 ${fontSize}px ui-monospace, 'SF Mono', Menlo, monospace`
   }
   ctx.fillText(text, size / 2, size / 2 + fontSize * 0.04)
+  // Alert numerals stay monochrome (macOS menu-bar convention): a neutral
+  // underline marks the critical tone without recoloring the digits.
   if (options.tone === 'critical') {
-    ctx.strokeStyle = palette.critical
+    ctx.strokeStyle = palette.ink
     ctx.lineWidth = Math.max(1, size * 0.075)
     ctx.lineCap = 'round'
     ctx.beginPath()

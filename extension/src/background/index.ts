@@ -5,6 +5,7 @@ import type {
   ConnectDockerResult,
   ExportBackupResult,
   ImportBackupResult,
+  SystemThemeQueryResult,
 } from '../domain/messages'
 import {
   applyImport,
@@ -33,6 +34,7 @@ import {
   loadLastRefreshAt,
   loadRuntimeState,
   loadSnapshots,
+  loadSystemTheme,
   mutateConfig,
   saveAlertState,
   saveCredential,
@@ -41,6 +43,7 @@ import {
   saveIconState,
   saveLastRefreshAt,
   saveSnapshots,
+  saveSystemTheme,
   setCredentialEnabled,
   setDisplayOrder,
   updateSettings,
@@ -57,6 +60,11 @@ import {
   type GaugeTone,
 } from '../icon/renderer'
 import { buildTooltip } from '../icon/tooltip'
+import {
+  iconThemeIsDark,
+  normalizeIconColorScheme,
+  shouldRedrawForSystemTheme,
+} from '../icon/theme'
 import { mostUrgentCredential, balanceMetric, gaugeMetric } from '../domain/health'
 import { runStandaloneRefresh, resetCredentialHealth } from './scheduler'
 import {
@@ -67,6 +75,71 @@ import {
 
 const ALARM_NAME = 'mytoken-sync'
 const DOCKER_SECRET_ID = 'docker-token'
+
+// ---------------------------------------------------------------------------
+// Toolbar color scheme
+// ---------------------------------------------------------------------------
+
+/**
+ * The MV3 service worker has no `matchMedia`. An offscreen document watches
+ * `prefers-color-scheme` (reason MATCH_MEDIA), caches the answer in
+ * `chrome.storage.local`, and messages us on every change so the toolbar icon
+ * repaints without reopening the browser.
+ */
+let systemThemeDark = false
+let themeObserverPromise: Promise<void> | null = null
+
+const OFFSCREEN_THEME_JUSTIFICATION =
+  'Chrome exposes no toolbar theme API; an offscreen document reads prefers-color-scheme so the toolbar icon can invert with the system theme.'
+
+async function handleSystemTheme(message: { dark: boolean }): Promise<void> {
+  const previous = systemThemeDark
+  systemThemeDark = message.dark
+  await saveSystemTheme({ dark: message.dark, updatedAt: Date.now() })
+  const config = await loadConfig()
+  if (
+    shouldRedrawForSystemTheme(
+      normalizeIconColorScheme(config.settings.iconColorScheme),
+      previous,
+      message.dark,
+    )
+  ) {
+    await updateToolbarIcon()
+  }
+}
+
+async function ensureThemeObserver(): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.offscreen) return
+  if (themeObserverPromise) return themeObserverPromise
+  themeObserverPromise = (async () => {
+    try {
+      if (!(await chrome.offscreen.hasDocument())) {
+        await chrome.offscreen.createDocument({
+          url: 'offscreen.html',
+          reasons: [chrome.offscreen.Reason.MATCH_MEDIA],
+          justification: OFFSCREEN_THEME_JUSTIFICATION,
+        })
+      }
+    } catch {
+      // Concurrent creation or an older Chrome: the cached value still works.
+    }
+    const cached = await loadSystemTheme()
+    if (cached) systemThemeDark = cached.dark
+    try {
+      const reply = (await chrome.runtime.sendMessage({
+        type: 'querySystemTheme',
+      })) as SystemThemeQueryResult | undefined
+      if (reply && typeof reply.dark === 'boolean' && reply.dark !== systemThemeDark) {
+        await handleSystemTheme({ dark: reply.dark })
+      }
+    } catch {
+      // The observer did not answer; keep the cached scheme.
+    }
+  })().finally(() => {
+    themeObserverPromise = null
+  })
+  return themeObserverPromise
+}
 
 // ---------------------------------------------------------------------------
 // Icon + tooltip
@@ -142,13 +215,17 @@ async function updateToolbarIcon(): Promise<void> {
     }
   }
 
+  const iconDark = iconThemeIsDark(
+    normalizeIconColorScheme(settings.iconColorScheme),
+    systemThemeDark,
+  )
   const render = (size: 16 | 32): ImageData =>
     renderIconImageData({
       size,
       style,
       percent,
       tone,
-      dark: false,
+      dark: iconDark,
       numberText,
     })
 
@@ -332,9 +409,11 @@ function installListeners(): void {
   if (typeof chrome === 'undefined') return
 
   chrome.runtime.onInstalled.addListener(() => {
+    void ensureThemeObserver()
     void loadConfig().then((config) => armAlarm(config.settings)).then(updateToolbarIcon)
   })
   chrome.runtime.onStartup.addListener(() => {
+    void ensureThemeObserver()
     void loadConfig().then((config) => armAlarm(config.settings)).then(updateToolbarIcon)
   })
   chrome.alarms.onAlarm.addListener((alarm) => {
@@ -348,6 +427,14 @@ function installListeners(): void {
   })
   chrome.runtime.onMessage.addListener(
     (message: BackgroundRequest, _sender, sendResponse: (response: BackgroundResponse) => void) => {
+      if (message.type === 'systemThemeChanged') {
+        // The offscreen observer reports a live OS scheme change.
+        void handleSystemTheme({ dark: message.dark }).catch(() => undefined)
+        return false
+      }
+      // The offscreen document owns this query; staying silent lets its reply
+      // be the one the sender receives.
+      if (message.type === 'querySystemTheme') return false
       handleMessage(message)
         .then(sendResponse)
         .catch((error) => {
@@ -630,6 +717,7 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
 
 async function boot(): Promise<void> {
   installListeners()
+  await ensureThemeObserver()
   const config = await loadConfig()
   await armAlarm(config.settings)
   await updateToolbarIcon()

@@ -23,6 +23,7 @@ const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 const requiredFiles = [
   'popup.html',
   'options.html',
+  'offscreen.html',
   'background.js',
   'icons/icon-16.png',
   'icons/icon-32.png',

@@ -14,8 +14,8 @@ export function resolveMode(appearance: Appearance, prefersDark: boolean): Resol
   return appearance
 }
 
-/** Applies `data-mt-mode` and listens to the system color scheme. */
-export function useAppearance(appearance: Appearance): ResolvedMode {
+/** Live `prefers-color-scheme` for extension pages (popup/options preview). */
+export function useSystemPrefersDark(): boolean {
   const [prefersDark, setPrefersDark] = useState(systemPrefersDark)
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return
@@ -24,7 +24,12 @@ export function useAppearance(appearance: Appearance): ResolvedMode {
     query.addEventListener('change', listener)
     return () => query.removeEventListener('change', listener)
   }, [])
+  return prefersDark
+}
 
+/** Applies `data-mt-mode` and listens to the system color scheme. */
+export function useAppearance(appearance: Appearance): ResolvedMode {
+  const prefersDark = useSystemPrefersDark()
   const mode = resolveMode(appearance, prefersDark)
   useEffect(() => {
     if (typeof document === 'undefined') return

@@ -75,6 +75,7 @@ export const SETTINGS: ExtensionSettings = {
   criticalThreshold: 95,
   autoSwitchThreshold: 80,
   menuBarStyle: 'ring',
+  iconColorScheme: 'system',
   pinnedCredentialId: null,
   hideUnits: false,
   notificationsEnabled: true,
@@ -287,6 +288,9 @@ export function optionsSeed(appearance: 'light' | 'dark' = 'light') {
     ...base,
     'mytoken.config': {
       ...base['mytoken.config'],
+      // Keep the icon palette paired with the captured page theme so the
+      // toolbar previews are deterministic regardless of the host OS.
+      settings: { ...base['mytoken.config'].settings, iconColorScheme: appearance },
       credentials,
       displayOrder: credentials.map((item) => item.id),
     },

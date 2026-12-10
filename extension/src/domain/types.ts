@@ -37,6 +37,13 @@ export type Appearance = 'system' | 'light' | 'dark'
 
 export type MenuBarDisplayStyle = 'ring' | 'number' | 'bar'
 
+/**
+ * Chrome exposes no API for the toolbar's actual light/dark background, so the
+ * icon palette follows the OS color scheme by default and can be pinned by the
+ * user. Mirrors the macOS menu-bar automatic/light/dark choice.
+ */
+export type IconColorScheme = 'system' | 'light' | 'dark'
+
 export interface NormalizedMetric {
   id: string
   label: string
@@ -93,6 +100,7 @@ export interface ExtensionSettings {
   criticalThreshold: number
   autoSwitchThreshold: number
   menuBarStyle: MenuBarDisplayStyle
+  iconColorScheme: IconColorScheme
   pinnedCredentialId: string | null
   hideUnits: boolean
   notificationsEnabled: boolean
@@ -111,6 +119,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   criticalThreshold: 95,
   autoSwitchThreshold: 80,
   menuBarStyle: 'ring',
+  iconColorScheme: 'system',
   pinnedCredentialId: null,
   hideUnits: false,
   notificationsEnabled: true,

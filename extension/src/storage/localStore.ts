@@ -24,7 +24,22 @@ export const STORAGE_KEYS = {
   alerts: 'mytoken.alerts',
   refresh: 'mytoken.refresh',
   dockerCache: 'mytoken.dockerCache',
+  systemTheme: 'mytoken.systemTheme',
 } as const
+
+/** Cached OS color scheme written by the offscreen observer. */
+export interface SystemThemeState {
+  dark: boolean
+  updatedAt: number
+}
+
+export async function loadSystemTheme(): Promise<SystemThemeState | null> {
+  return getValue<SystemThemeState | null>(STORAGE_KEYS.systemTheme, null)
+}
+
+export async function saveSystemTheme(state: SystemThemeState): Promise<void> {
+  await writeRaw(STORAGE_KEYS.systemTheme, state)
+}
 
 export interface DockerCache {
   credentials: Credential[]

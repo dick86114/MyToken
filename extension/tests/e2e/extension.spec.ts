@@ -2,11 +2,52 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { chromium, expect, test, type BrowserContext } from '@playwright/test'
+import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { dockerSeed, onboardingSeed, optionsSeed, standaloneSeed, todayAt } from './seed'
 
 const DIST = resolve(process.cwd(), 'dist')
 const SHOTS = resolve(process.cwd(), 'tests/e2e/screenshots')
+
+/** Reads the 32px toolbar preview canvas: opaque-ink luminance + a bar well pixel. */
+async function samplePreviewIcon(page: Page) {
+  return page.locator('.mt-icon-preview-box[data-size="32"] canvas').evaluate((node) => {
+    const canvas = node as HTMLCanvasElement
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+    const lum = (r: number, g: number, b: number) => {
+      const linear = [r, g, b].map((channel) => {
+        const value = channel / 255
+        return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+    let minInk = 1
+    let maxInk = 0
+    let inkPixels = 0
+    for (let y = 0; y < canvas.height; y += 1) {
+      for (let x = 0; x < canvas.width; x += 1) {
+        const offset = (y * canvas.width + x) * 4
+        if (data[offset + 3] <= 200) continue
+        inkPixels += 1
+        const value = lum(data[offset], data[offset + 1], data[offset + 2])
+        minInk = Math.min(minInk, value)
+        maxInk = Math.max(maxInk, value)
+      }
+    }
+    // Centre of the vertical capsule, above the around-86% fill line.
+    const wellOffset = (5 * canvas.width + Math.floor(canvas.width / 2)) * 4
+    return {
+      inkPixels,
+      minInk,
+      maxInk,
+      well: {
+        r: data[wellOffset],
+        g: data[wellOffset + 1],
+        b: data[wellOffset + 2],
+        a: data[wellOffset + 3],
+      },
+    }
+  })
+}
 
 type Seeded = Record<string, unknown>
 
@@ -67,6 +108,30 @@ test('service worker boots the real built extension without page errors', async 
   const page = await seedAndOpen('popup.html', standaloneSeed('light'), { width: 400, height: 560 })
   await expect(page.locator('.mt-popup-frame')).toBeVisible()
   expect(errors).toEqual([])
+  await page.close()
+})
+
+test('offscreen theme observer answers and the worker caches scheme changes', async () => {
+  const page = await seedAndOpen('popup.html', standaloneSeed('light'), { width: 400, height: 560 })
+  await page.waitForTimeout(300)
+  const observer = await page.evaluate(async () => {
+    const hasDoc = await chrome.offscreen.hasDocument()
+    const reply = (await chrome.runtime.sendMessage({ type: 'querySystemTheme' })) as {
+      dark?: boolean
+    }
+    return { hasDoc, dark: reply?.dark }
+  })
+  expect(observer.hasDoc).toBe(true)
+  expect(typeof observer.dark).toBe('boolean')
+
+  // Simulate the observer reporting the opposite system scheme.
+  await page.evaluate(() => chrome.runtime.sendMessage({ type: 'systemThemeChanged', dark: true }))
+  await page.waitForTimeout(200)
+  const cached = await page.evaluate(async () => {
+    const result = await chrome.storage.local.get('mytoken.systemTheme')
+    return result['mytoken.systemTheme'] as { dark: boolean } | undefined
+  })
+  expect(cached?.dark).toBe(true)
   await page.close()
 })
 
@@ -228,12 +293,55 @@ test('toolbar display styles render in both themes', async () => {
       ...seed['mytoken.config'].settings,
       menuBarStyle: style,
       autoSwitchThreshold: 0,
+      iconColorScheme: appearance,
     }
     const page = await seedAndOpen('options.html?section=toolbar', seed)
     await expect(page.locator('.mt-icon-preview-box')).toHaveCount(2)
+    expect(await page.getByRole('group', { name: '图标配色' }).getByRole('button').count()).toBe(3)
+
+    // Pixel-check the inverted palette: the same style must flip its ink/well.
+    const sample = await samplePreviewIcon(page)
+    if (style === 'number') {
+      expect(sample.inkPixels).toBeGreaterThan(20)
+      if (appearance === 'light') expect(sample.maxInk).toBeLessThan(0.1)
+      else expect(sample.minInk).toBeGreaterThan(0.8)
+    }
+    if (style === 'bar') {
+      if (appearance === 'light') expect(sample.well.r).toBeLessThan(80)
+      else expect(sample.well.r).toBeGreaterThan(200)
+      expect(sample.well.a).toBeGreaterThan(0)
+    }
+
     await page.screenshot({ path: resolve(SHOTS, file), fullPage: true })
     await page.close()
   }
+})
+
+test('manual icon color scheme overrides the system and persists', async () => {
+  const seed = optionsSeed('light')
+  seed['mytoken.config'].settings = {
+    ...seed['mytoken.config'].settings,
+    menuBarStyle: 'number',
+    autoSwitchThreshold: 0,
+    iconColorScheme: 'light',
+  }
+  const page = await seedAndOpen('options.html?section=toolbar', seed)
+  const lightSample = await samplePreviewIcon(page)
+  expect(lightSample.maxInk).toBeLessThan(0.1)
+
+  const colorScheme = page.getByRole('group', { name: '图标配色' })
+  await colorScheme.getByRole('button', { name: '深色' }).click()
+  await page.waitForTimeout(250)
+  expect(await colorScheme.getByRole('button', { name: '深色' }).getAttribute('aria-pressed')).toBe('true')
+  const darkSample = await samplePreviewIcon(page)
+  expect(darkSample.minInk).toBeGreaterThan(0.8)
+
+  const stored = await page.evaluate(async () => {
+    const result = await chrome.storage.local.get('mytoken.config')
+    return (result['mytoken.config'] as { settings: { iconColorScheme: string } }).settings.iconColorScheme
+  })
+  expect(stored).toBe('dark')
+  await page.close()
 })
 
 test('each options nav item renders one page only, and switching replaces it', async () => {

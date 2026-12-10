@@ -5,8 +5,9 @@ import { ToggleSwitch } from '../ui/components/ToggleSwitch'
 import { renderIconToCanvas, type GaugeTone } from '../icon/renderer'
 import { isAutoSwitchEnabled, RECOVERY_MARGIN } from '../icon/autoSwitch'
 import { mostUrgentCredential, gaugeMetric } from '../domain/health'
-import type { MenuBarDisplayStyle } from '../domain/types'
-import { useAppearance } from '../ui/hooks/useAppearance'
+import type { IconColorScheme, MenuBarDisplayStyle } from '../domain/types'
+import { useSystemPrefersDark } from '../ui/hooks/useAppearance'
+import { iconThemeIsDark } from '../icon/theme'
 
 const STYLE_LABEL: Record<MenuBarDisplayStyle, string> = {
   ring: '270° 聚焦环',
@@ -46,8 +47,13 @@ function IconPreview({
 
 export function ToolbarIconSection({ hook }: { hook: RuntimeStateHook }) {
   const { state, updateSettings } = hook
-  const mode = useAppearance(state.settings.appearance)
-  const dark = mode === 'dark'
+  // The preview mirrors the icon palette, which follows the icon scheme
+  // preference (system by default), not the settings-page appearance.
+  const systemDark = useSystemPrefersDark()
+  const dark = iconThemeIsDark(
+    state.settings.iconColorScheme ?? 'system',
+    systemDark,
+  )
   const thresholds = {
     warning: state.settings.warningThreshold,
     critical: state.settings.criticalThreshold,
@@ -151,6 +157,25 @@ export function ToolbarIconSection({ hook }: { hook: RuntimeStateHook }) {
               { value: 'bar', label: '竖向进度条' },
             ]}
             onChange={(value) => void updateSettings({ menuBarStyle: value })}
+          />
+        </div>
+
+        <div className="mt-setting-row">
+          <div>
+            <div className="mt-setting-key">图标配色</div>
+            <div className="mt-setting-desc">
+              Chrome 未提供工具栏主题 API，默认按系统主题近似（深色主题白字、浅色主题黑字）；可手动指定。
+            </div>
+          </div>
+          <Segmented
+            ariaLabel="图标配色"
+            value={state.settings.iconColorScheme ?? 'system'}
+            options={[
+              { value: 'system', label: '跟随系统' },
+              { value: 'light', label: '浅色' },
+              { value: 'dark', label: '深色' },
+            ]}
+            onChange={(value) => void updateSettings({ iconColorScheme: value as IconColorScheme })}
           />
         </div>
 

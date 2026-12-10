@@ -22,7 +22,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["storage", "alarms", "notifications", "activeTab"],
+  "permissions": ["storage", "alarms", "notifications", "activeTab", "offscreen"],
   "host_permissions": [
     "https://api.routin.ai/*",
     "https://api.deepseek.com/*",

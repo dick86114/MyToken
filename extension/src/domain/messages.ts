@@ -20,6 +20,23 @@ export type BackgroundRequest =
   | { type: 'importBackup'; json: string; mode: ImportMode; dryRun: boolean }
   | { type: 'exportBackup'; masked: boolean }
   | { type: 'openOptions'; section?: string }
+  /** Offscreen theme observer → service worker. */
+  | SystemThemeChangedMessage
+  /** Service worker → offscreen theme observer. */
+  | SystemThemeQueryMessage
+
+export interface SystemThemeChangedMessage {
+  type: 'systemThemeChanged'
+  dark: boolean
+}
+
+export interface SystemThemeQueryMessage {
+  type: 'querySystemTheme'
+}
+
+export interface SystemThemeQueryResult {
+  dark: boolean
+}
 
 export interface ImportBackupResult {
   preview: ImportPreview
