@@ -109,11 +109,8 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
         <section className="mt-mode-choice" data-selected="true">
           <div className="mt-mode-choice-head">
             <span className="mt-mode-choice-title">模式 A · 单机直连模式</span>
-            <span className="mt-mode-choice-sub">零部署 · 即开即用</span>
           </div>
-          <p className="mt-mode-choice-copy">
-            凭证经浏览器本地加密存储（无主密码锁），直接请求各供应商用量接口，适合个人桌面浏览器。
-          </p>
+          <p className="mt-mode-choice-copy">凭证本地加密存储，直接请求各供应商用量接口。</p>
           <div className="mt-btn-row">
             <button type="button" className="mt-btn mt-btn-primary" onClick={() => openOptions('credentials')}>
               直接新增凭证
@@ -143,11 +140,8 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
         <section className="mt-mode-choice">
           <div className="mt-mode-choice-head">
             <span className="mt-mode-choice-title">模式 B · 连接 Docker 模式</span>
-            <span className="mt-mode-choice-sub">只读拉取缓存</span>
           </div>
-          <p className="mt-mode-choice-copy">
-            连接自建 MyToken Docker，只读拉取服务端缓存快照；不在插件保存供应商原密钥、零重复采集。
-          </p>
+          <p className="mt-mode-choice-copy">只读拉取服务端缓存快照，不在插件保存供应商原密钥。</p>
           <label className="mt-field-group">
             <span className="mt-field-label">服务器地址</span>
             <input

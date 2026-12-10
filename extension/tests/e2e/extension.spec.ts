@@ -157,12 +157,9 @@ test('onboarding dark', async () => {
 
 test('options sections render without save buttons and honor live appearance', async () => {
   const page = await seedAndOpen('options.html?section=credentials', optionsSeed('light'))
-  await expect(page.locator('.mt-options-h1')).toHaveText('数据源与凭证管理')
+  await expect(page.locator('.mt-options-h1')).toHaveText('凭证管理')
   await expect(page.locator('.mt-cred-row')).toHaveCount(8)
   await expect(page.getByText('保存设置')).toHaveCount(0)
-
-  const nowrap = await page.locator('.mt-seg-btn').first().evaluate((node) => getComputedStyle(node).whiteSpace)
-  expect(nowrap).toBe('nowrap')
 
   // GLM must never render a low-balance input.
   await page.locator('.mt-cred-row', { hasText: '智谱 GLM Coding' }).getByRole('button', { name: '编辑' }).click()
@@ -205,10 +202,49 @@ test('options sections render without save buttons and honor live appearance', a
 
 test('options toolbar and alerts in light', async () => {
   const page = await seedAndOpen('options.html?section=toolbar', optionsSeed('light'))
-  await expect(page.locator('.mt-options-h1')).toHaveText('工具栏图标与外观提醒')
+  await expect(page.locator('.mt-options-h1')).toHaveText('工具栏图标')
   await expect(page.locator('.mt-live-toolbar-strip')).toBeVisible()
+  await expect(page.locator('.mt-preview-sample')).toHaveCount(3)
+  const nowrap = await page.locator('.mt-seg-btn').first().evaluate((node) => getComputedStyle(node).whiteSpace)
+  expect(nowrap).toBe('nowrap')
+  await expect(page.getByRole('button', { name: '竖向进度条' }).first()).toBeVisible()
+  await expect(page.getByRole('button', { name: '实心数字' }).first()).toBeVisible()
   await page.screenshot({ path: resolve(SHOTS, '09-options-toolbar-light.png'), fullPage: true })
   await page.close()
+})
+
+test('each options nav item renders one page only, and switching replaces it', async () => {
+  const page = await seedAndOpen('options.html?section=datasource', optionsSeed('light'))
+  await expect(page.locator('.mt-options-h1')).toHaveText('数据源与连接')
+  await expect(page.locator('.mt-opt-section')).toHaveCount(1)
+  await expect(page.locator('.mt-cred-row')).toHaveCount(0)
+
+  await page.getByRole('button', { name: '凭证管理' }).click()
+  await expect(page.locator('.mt-options-h1')).toHaveText('凭证管理')
+  await expect(page.locator('.mt-opt-section')).toHaveCount(1)
+  await expect(page.locator('.mt-cred-row')).toHaveCount(8)
+
+  await page.getByRole('button', { name: '外观与提醒' }).click()
+  await expect(page.locator('.mt-options-h1')).toHaveText('外观与提醒')
+  await expect(page.locator('.mt-opt-section')).toHaveCount(1)
+  await expect(page.locator('.mt-cred-row')).toHaveCount(0)
+  await page.close()
+})
+
+test('options datasource and appearance pages capture both themes', async () => {
+  const shots = {
+    'datasource-light': '10-options-datasource-light.png',
+    'datasource-dark': '11-options-datasource-dark.png',
+    'appearance-light': '12-options-appearance-light.png',
+    'appearance-dark': '13-options-appearance-dark.png',
+  } as const
+  for (const [key, file] of Object.entries(shots)) {
+    const [section, appearance] = key.split('-') as ['datasource' | 'appearance', 'light' | 'dark']
+    const page = await seedAndOpen(`options.html?section=${section}`, optionsSeed(appearance))
+    await expect(page.locator('.mt-opt-section')).toHaveCount(1)
+    await page.screenshot({ path: resolve(SHOTS, file), fullPage: true })
+    await page.close()
+  }
 })
 
 test('packaged zip keeps manifest.json at the archive root with a matching SHA256', async () => {

@@ -1,4 +1,5 @@
 import { clampPercent } from '../domain/health'
+import type { MenuBarDisplayStyle } from '../domain/types'
 
 /**
  * Shared 270° focus-ring / neutral numeral icon renderer. The same code runs
@@ -89,12 +90,61 @@ const COLORS = {
 
 export interface IconRenderOptions {
   size: 16 | 32
-  style: 'ring' | 'number'
+  style: MenuBarDisplayStyle
   percent: number
   tone: GaugeTone
   dark: boolean
   /** Pre-formatted numeral, already honoring the hide-units switch. */
   numberText: string
+}
+
+export interface VerticalBarGeometry {
+  x: number
+  y: number
+  width: number
+  height: number
+  radius: number
+  /** Lit portion measured from the bottom edge; 0 at 0%. */
+  fillHeight: number
+}
+
+/**
+ * macOS-menu-bar-style vertical capsule: a rounded track filled from the
+ * bottom up in proportion to the used percentage. Pure geometry so the icon
+ * can be asserted without a canvas.
+ */
+export function verticalBarGeometry(size: number, percent: number): VerticalBarGeometry {
+  const width = Math.max(4, Math.round(size * 0.4))
+  const height = Math.max(6, Math.round(size * 0.82))
+  const x = Math.round((size - width) / 2)
+  const y = Math.round((size - height) / 2)
+  const radius = width / 2
+  const ratio = clampPercent(percent) / 100
+  let fillHeight = Math.round(height * ratio)
+  if (ratio > 0 && fillHeight < 2) fillHeight = 2
+  return { x, y, width, height, radius, fillHeight: Math.min(height, fillHeight) }
+}
+
+function roundedRectPath(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const r = Math.min(radius, width / 2, height / 2)
+  ctx.beginPath()
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, width, height, r)
+    return
+  }
+  ctx.moveTo(x + r, y)
+  ctx.arcTo(x + width, y, x + width, y + height, r)
+  ctx.arcTo(x + width, y + height, x, y + height, r)
+  ctx.arcTo(x, y + height, x, y, r)
+  ctx.arcTo(x, y, x + width, y, r)
+  ctx.closePath()
 }
 
 export function formatIconNumber(percent: number, hideUnits: boolean): string {
@@ -172,7 +222,30 @@ export function drawIcon(
     return
   }
 
-  // Neutral, high-contrast numeral. Alert state never floods the tile with red.
+  if (options.style === 'bar') {
+    const bar = verticalBarGeometry(size, options.percent)
+    ctx.save()
+    roundedRectPath(ctx, bar.x, bar.y, bar.width, bar.height, bar.radius)
+    ctx.fillStyle = palette.track
+    ctx.fill()
+    if (bar.fillHeight > 0) {
+      ctx.save()
+      roundedRectPath(ctx, bar.x, bar.y, bar.width, bar.height, bar.radius)
+      ctx.clip()
+      ctx.fillStyle = litColor(options.tone, options.dark)
+      ctx.fillRect(
+        bar.x,
+        bar.y + bar.height - bar.fillHeight,
+        bar.width,
+        bar.fillHeight,
+      )
+      ctx.restore()
+    }
+    ctx.restore()
+    return
+  }
+
+  // Solid numeral: the glyph is filled edge to edge, never stroked or hollowed.
   const text = options.numberText || formatIconNumber(options.percent, false)
   let fontSize = size * (text.length >= 3 ? 0.54 : 0.64)
   ctx.save()
@@ -186,12 +259,6 @@ export function drawIcon(
     fontSize = Math.max(6, fontSize * (maxWidth / width))
     ctx.font = `700 ${fontSize}px ui-monospace, 'SF Mono', Menlo, monospace`
   }
-  // White halo keeps the dark-neutral glyph legible on a dark browser toolbar
-  // while remaining invisible against a light one.
-  ctx.strokeStyle = '#FFFFFF'
-  ctx.lineWidth = Math.max(1.4, fontSize * 0.16)
-  ctx.lineJoin = 'round'
-  ctx.strokeText(text, size / 2, size / 2 + fontSize * 0.04)
   ctx.fillText(text, size / 2, size / 2 + fontSize * 0.04)
   if (options.tone === 'critical') {
     ctx.strokeStyle = palette.critical

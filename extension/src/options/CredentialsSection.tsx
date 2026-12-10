@@ -250,14 +250,10 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
 
   return (
     <section className="mt-opt-section">
-      <div className="mt-opt-sec-head">
-        <h2 className="mt-opt-sec-title">2. 凭证管理（单机）</h2>
-        <div className="mt-section-actions">
-          <span className="mt-opt-sec-sub">固定顺序不随告警或停用跳位 · 覆盖全部 8 家真实供应商</span>
-          <button type="button" className="mt-btn mt-btn-primary mt-btn-sm" onClick={openNew}>
-            + 新增凭证
-          </button>
-        </div>
+      <div className="mt-section-actions" style={{ justifyContent: 'flex-end' }}>
+        <button type="button" className="mt-btn mt-btn-primary mt-btn-sm" onClick={openNew}>
+          + 新增凭证
+        </button>
       </div>
 
       <div className="mt-cred-mgmt-grid">
@@ -331,7 +327,6 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
                 <ProviderBadge providerId={draft.providerId} size={24} />
                 {draft.isNew ? '新增凭证' : '编辑凭证'} · {PROVIDERS[draft.providerId].displayName}
               </div>
-              <span className="mt-field-hint">实时保存</span>
             </div>
 
             <div className="mt-form-2col">
@@ -364,7 +359,7 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
               <span className="mt-field-hint">
                 凭证类型：<strong style={{ color: 'var(--mt-ink)' }}>{KIND_LABEL[draft.credentialKind]}</strong>
               </span>
-              <span className="mt-field-hint">本地加密存储</span>
+              <span className="mt-field-hint">密钥仅本地加密存储</span>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -447,11 +442,6 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
                 })}
             </div>
 
-            <div className="mt-inline" style={{ justifyContent: 'space-between' }}>
-              <span className="mt-field-hint">刷新间隔</span>
-              <span className="mt-field-hint mt-tnum">{state.settings.refreshMinutes} 分钟（全局）</span>
-            </div>
-
             {error && <span className="mt-field-error">{error}</span>}
             {testResult && (
               <span className={testResult.tone === 'ok' ? 'mt-test-ok' : 'mt-test-error'}>
@@ -488,9 +478,7 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
               <div className="mt-drawer-title">凭证编辑区</div>
             </div>
             <p className="mt-field-hint" style={{ margin: 0 }}>
-              选择左侧任意凭证进行编辑，或点击「新增凭证」。表单按供应商能力矩阵动态渲染：
-              智谱 GLM 不显示低余额预警字段；New API 必填 Base URL 与数字 User ID；
-              火山方舟使用 AK/SK + Region + PlanType。
+              选择左侧任意凭证进行编辑，或点击「新增凭证」。
             </p>
           </div>
         )}

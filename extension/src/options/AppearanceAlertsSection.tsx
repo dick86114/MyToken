@@ -5,10 +5,10 @@ import { ToggleSwitch } from '../ui/components/ToggleSwitch'
 import { FocusRingGauge } from '../ui/components/FocusRingGauge'
 import { TickProgressBar } from '../ui/components/TickProgressBar'
 
-const APPEARANCES: Array<{ value: Appearance; title: string; sub: string }> = [
-  { value: 'system', title: '跟随系统', sub: '自动切换浅/深色' },
-  { value: 'light', title: '浅色', sub: '柔和白 #F5F6F8' },
-  { value: 'dark', title: '深色', sub: '碳灰 #121418' },
+const APPEARANCES: Array<{ value: Appearance; title: string }> = [
+  { value: 'system', title: '跟随系统' },
+  { value: 'light', title: '浅色' },
+  { value: 'dark', title: '深色' },
 ]
 
 function AppearancePreview({ appearance }: { appearance: Appearance }) {
@@ -58,16 +58,10 @@ export function AppearanceAlertsSection({ hook }: { hook: RuntimeStateHook }) {
 
   return (
     <section className="mt-opt-section">
-      <div className="mt-opt-sec-head">
-        <h2 className="mt-opt-sec-title">4. 外观与提醒</h2>
-        <span className="mt-opt-sec-sub">默认发行版样式（无多配色与材质）· 实时阈值滑块与原生通知策略</span>
-      </div>
-
       <div className="mt-settings-rows">
         <div className="mt-setting-row">
           <div>
             <div className="mt-setting-key">外观模式</div>
-            <div className="mt-setting-desc">V1 仅保留柔和白（浅色）与碳灰（深色）默认样式，支持跟随系统。</div>
           </div>
           <div className="mt-appearance-cards">
             {APPEARANCES.map((option) => (
@@ -80,7 +74,6 @@ export function AppearanceAlertsSection({ hook }: { hook: RuntimeStateHook }) {
               >
                 <span className="mt-appearance-card-body">
                   <span className="mt-appearance-title">{option.title}</span>
-                  <span className="mt-appearance-sub">{option.sub}</span>
                 </span>
                 <AppearancePreview appearance={option.value} />
               </button>
@@ -92,8 +85,7 @@ export function AppearanceAlertsSection({ hook }: { hook: RuntimeStateHook }) {
           <div>
             <div className="mt-setting-key">定时刷新与异常熔断</div>
             <div className="mt-setting-desc">
-              失败保留上次成功数据并在下一次定时刷新重试；401/403 自动熔断暂停并提示更新凭证。
-              429 优先遵循 Retry-After，否则按 2m → 5m → 15m → 30m 冷却。
+              失败保留上次数据；401/403 熔断待更新凭证，429 按 2m → 5m → 15m → 30m 冷却。
             </div>
           </div>
           <div className="mt-inline" style={{ flexWrap: 'wrap' }}>
@@ -115,9 +107,7 @@ export function AppearanceAlertsSection({ hook }: { hook: RuntimeStateHook }) {
         <div className="mt-setting-row">
           <div>
             <div className="mt-setting-key">警告与临界阈值</div>
-            <div className="mt-setting-desc">
-              拖动滑块实时更新全部告警（默认 80%）与临界（默认 95%）区间判定。
-            </div>
+            <div className="mt-setting-desc">默认警告 80% · 临界 95%。</div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div className="mt-slider-row">
@@ -183,9 +173,7 @@ export function AppearanceAlertsSection({ hook }: { hook: RuntimeStateHook }) {
         <div className="mt-setting-row">
           <div>
             <div className="mt-setting-key">浏览器原生通知</div>
-            <div className="mt-setting-desc">
-              通过 chrome.notifications 推送超阈值与凭证熔断通知，支持夜间免打扰。
-            </div>
+            <div className="mt-setting-desc">超阈值与凭证熔断通知，支持夜间免打扰。</div>
           </div>
           <div className="mt-inline" style={{ flexWrap: 'wrap', gap: 14 }}>
             <span className="mt-toggle-row">
@@ -194,7 +182,7 @@ export function AppearanceAlertsSection({ hook }: { hook: RuntimeStateHook }) {
                 label="启用通知"
                 onChange={(checked) => void updateSettings({ notificationsEnabled: checked })}
               />
-              <span className="mt-field-hint">启用通知</span>
+              <span className="mt-tick-label">启用通知</span>
             </span>
             <span className="mt-toggle-row">
               <ToggleSwitch
@@ -202,7 +190,7 @@ export function AppearanceAlertsSection({ hook }: { hook: RuntimeStateHook }) {
                 label="免打扰"
                 onChange={(checked) => void updateSettings({ quietHoursEnabled: checked })}
               />
-              <span className="mt-field-hint">免打扰</span>
+              <span className="mt-tick-label">免打扰</span>
             </span>
             <span className="mt-quiet-inputs">
               <input

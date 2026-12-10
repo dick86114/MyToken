@@ -97,30 +97,21 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
 
   return (
     <section className="mt-opt-section">
-      <div className="mt-opt-sec-head">
-        <h2 className="mt-opt-sec-title">1. 数据源与连接</h2>
-        <span className="mt-opt-sec-sub">在单机直连与 Docker 只读缓存之间实时切换</span>
-      </div>
       <div className="mt-datasource-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div>
             <div className="mt-field-label" style={{ marginBottom: 6 }}>
               <span>运行模式</span>
             </div>
-            <div className="mt-inline" style={{ justifyContent: 'space-between', flexWrap: 'nowrap' }}>
-              <span className="mt-field-hint" style={{ maxWidth: 340 }}>
-                单机本地直连供应商接口；Docker 模式只读拉取服务端 SQLite 缓存
-              </span>
-              <Segmented
-                ariaLabel="运行模式"
-                value={state.mode === 'docker' ? 'docker' : 'standalone'}
-                options={[
-                  { value: 'standalone', label: '单机直连' },
-                  { value: 'docker', label: '连接 Docker' },
-                ]}
-                onChange={(value) => void updateSettings({ mode: value })}
-              />
-            </div>
+            <Segmented
+              ariaLabel="运行模式"
+              value={state.mode === 'docker' ? 'docker' : 'standalone'}
+              options={[
+                { value: 'standalone', label: '单机直连' },
+                { value: 'docker', label: '连接 Docker' },
+              ]}
+              onChange={(value) => void updateSettings({ mode: value })}
+            />
           </div>
 
           <div className="mt-form-2col">
@@ -165,12 +156,7 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-          <div className="mt-opt-sec-title" style={{ fontSize: 13 }}>
-            ConfigurationBackupV1 加密备份
-          </div>
-          <p className="mt-field-hint" style={{ margin: 0 }}>
-            兼容 Mac 客户端与 Docker 导出包，AES-GCM 解密后写入浏览器本地加密存储。
-          </p>
+          <div className="mt-field-label">加密备份</div>
           <div className="mt-btn-row">
             <button type="button" className="mt-btn mt-btn-sm" onClick={() => fileInput.current?.click()}>
               一键导入 Mac / Docker 备份
@@ -190,9 +176,7 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
               }}
             />
           </div>
-          <span className="mt-field-hint">
-            导入前校验 schemaVersion = 1 与 8 项 metadata 白名单；凭证顺序与 UUID 保持大写规范形式。
-          </span>
+          <span className="mt-field-hint">兼容 Mac 客户端与 Docker 导出包，AES-GCM 加密。</span>
         </div>
       </div>
     </section>

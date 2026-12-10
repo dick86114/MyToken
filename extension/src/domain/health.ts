@@ -95,19 +95,58 @@ export function quotaMetrics(metrics: NormalizedMetric[]): NormalizedMetric[] {
   return metrics.filter((metric) => metric.semantic === 'usedQuota' && metric.usedPercent !== null)
 }
 
+export type QuotaCycle = 'fiveHour' | 'weekly' | 'monthly' | 'other'
+
+/**
+ * Ascending period. The focus ring takes the first entry, so a monthly window
+ * can never displace a five-hour or weekly one, whichever order the adapter
+ * emitted its metrics in. Non-period totals (plan quota, token packs, MCP
+ * call counts) sort last.
+ */
+const QUOTA_CYCLE_RANK: Record<QuotaCycle, number> = {
+  fiveHour: 0,
+  weekly: 1,
+  monthly: 2,
+  other: 3,
+}
+
+const FIVE_HOUR_IDS = new Set(['fivehour', 'five-hour', '5h', '5-hour', 'session'])
+const WEEKLY_IDS = new Set(['weekly', 'week', '7d', 'seven-day', 'seven_day'])
+const MONTHLY_IDS = new Set(['monthly', 'month', '30d', 'thirty-day', 'credit-progress'])
+
+export function quotaCycleOf(metric: NormalizedMetric): QuotaCycle {
+  const id = metric.id.toLowerCase()
+  if (FIVE_HOUR_IDS.has(id)) return 'fiveHour'
+  if (WEEKLY_IDS.has(id)) return 'weekly'
+  if (MONTHLY_IDS.has(id)) return 'monthly'
+  // "套餐周期" contains 周 but names the plan period, not a weekly window.
+  const label = metric.label.replace(/周期/g, '')
+  if (/5\s*(小时|h\b)|five\s*-?\s*hour/i.test(label)) return 'fiveHour'
+  if (/周|week|7\s*天/i.test(label)) return 'weekly'
+  if (/月|month|30\s*天/i.test(label)) return 'monthly'
+  return 'other'
+}
+
+/** All quota metrics, smallest period first; ties keep the adapter order. */
+export function sortQuotaMetrics(metrics: NormalizedMetric[]): NormalizedMetric[] {
+  return quotaMetrics(metrics)
+    .map((metric, index) => ({ metric, index, rank: QUOTA_CYCLE_RANK[quotaCycleOf(metric)] }))
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .map((entry) => entry.metric)
+}
+
 export function balanceMetric(metrics: NormalizedMetric[]): NormalizedMetric | null {
   return metrics.find((metric) => metric.semantic === 'balance') ?? null
 }
 
-/** The gauge shows the first quota window (5 hour or plan total). */
+/** The focus ring shows the five-hour window, else the smallest period present. */
 export function gaugeMetric(metrics: NormalizedMetric[]): NormalizedMetric | null {
-  return quotaMetrics(metrics)[0] ?? null
+  return sortQuotaMetrics(metrics)[0] ?? null
 }
 
-/** The tick bar shows the next quota window (weekly) when present. */
-export function tickMetric(metrics: NormalizedMetric[]): NormalizedMetric | null {
-  const quotas = quotaMetrics(metrics)
-  return quotas.length > 1 ? quotas[1] : null
+/** Every remaining period gets its own horizontal bar, smallest first. */
+export function secondaryQuotaMetrics(metrics: NormalizedMetric[]): NormalizedMetric[] {
+  return sortQuotaMetrics(metrics).slice(1)
 }
 
 export interface AlertInfo {
@@ -226,8 +265,6 @@ export function mostUrgentCredential(
 export function displayPercent(snapshot: AccountSnapshot): number {
   const gauge = gaugeMetric(snapshot.metrics)
   if (gauge?.usedPercent != null) return clampPercent(gauge.usedPercent)
-  const tick = tickMetric(snapshot.metrics)
-  if (tick?.usedPercent != null) return clampPercent(tick.usedPercent)
   return 0
 }
 

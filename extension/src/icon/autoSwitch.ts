@@ -110,13 +110,17 @@ export function isAutoSwitchEnabled(threshold: number): boolean {
   return threshold > 0
 }
 
-/** The style actually painted: explicit numeric wins, otherwise hysteresis. */
+/**
+ * The style actually painted: an explicit solid-numeral style wins, otherwise
+ * the configured style (ring or vertical bar) holds until hysteresis switches
+ * it to the numeral.
+ */
 export function resolveDisplayStyle(
   style: MenuBarDisplayStyle,
   state: AutoSwitchState,
   threshold: number,
 ): MenuBarDisplayStyle {
   if (style === 'number') return 'number'
-  if (!isAutoSwitchEnabled(threshold)) return 'ring'
-  return state.switched ? 'number' : 'ring'
+  if (!isAutoSwitchEnabled(threshold)) return style
+  return state.switched ? 'number' : style
 }

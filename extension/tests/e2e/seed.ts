@@ -133,8 +133,8 @@ export function standaloneSeed(appearance: 'light' | 'dark' = 'light') {
     [IDS.xiaomi]: snapshot(IDS.xiaomi, 'xiaomi', {
       planName: 'Token Plan',
       metrics: [
-        metric({ id: 'fiveHour', label: '5 小时', semantic: 'usedQuota', usedPercent: 54, resetAt: now + 2 * 3600 + 18 * 60 }),
         metric({ id: 'plan-total', label: '套餐周期', semantic: 'usedQuota', usedPercent: 54, resetAt: now + 20 * 86400 }),
+        metric({ id: 'plan-status', label: '订阅状态', semantic: 'status', value: 1 }),
       ],
     }),
   }
@@ -201,15 +201,18 @@ export function dockerSeed(appearance: 'light' | 'dark' = 'light') {
       metrics: [
         metric({ id: 'fiveHour', label: '5 小时', semantic: 'usedQuota', usedPercent: 96, currency: '$', resetAt: now + 18 * 60 }),
         metric({ id: 'weekly', label: '周', semantic: 'usedQuota', usedPercent: 88, currency: '$', resetAt: now + 86400 + 14 * 3600 }),
+        metric({ id: 'monthly', label: '月', semantic: 'usedQuota', usedPercent: 72, currency: '$', resetAt: now + 9 * 86400 }),
       ],
     }),
     [IDS.commandcode]: snapshot(IDS.commandcode, 'commandCode', {
       planName: '周期 + 余额',
       fetchedAt: now,
+      // Deliberately matches the adapter: the monthly window is emitted first.
       metrics: [
+        metric({ id: 'credit-progress', label: '月', semantic: 'usedQuota', usedPercent: 50, currency: '$', resetAt: now + 9 * 86400 }),
+        metric({ id: 'credit-balance', label: '剩余额度', semantic: 'value', value: 24.6, currency: '$' }),
         metric({ id: 'five-hour', label: '5 小时', semantic: 'usedQuota', usedPercent: 42, currency: '$', resetAt: now + 2 * 3600 + 40 * 60 }),
         metric({ id: 'weekly', label: '周', semantic: 'usedQuota', usedPercent: 55, currency: '$', resetAt: now + 3 * 86400 + 9 * 3600 }),
-        metric({ id: 'credit-balance', label: '剩余额度', semantic: 'value', value: 24.6, currency: '$' }),
       ],
     }),
   }

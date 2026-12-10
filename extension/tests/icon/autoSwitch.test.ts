@@ -64,4 +64,13 @@ describe('toolbar auto-switch hysteresis', () => {
   it('an explicit numeric style always wins', () => {
     expect(resolveDisplayStyle('number', INITIAL_AUTO_SWITCH_STATE, 80)).toBe('number')
   })
+
+  it('keeps the vertical bar style until hysteresis switches it to numerals', () => {
+    const idle = feed({ ...INITIAL_AUTO_SWITCH_STATE, threshold: 80 }, [40], 80)
+    expect(resolveDisplayStyle('bar', idle, 80)).toBe('bar')
+
+    const latched = feed(idle, [80], 80)
+    expect(resolveDisplayStyle('bar', latched, 80)).toBe('number')
+    expect(resolveDisplayStyle('bar', latched, 0)).toBe('bar')
+  })
 })

@@ -8,15 +8,12 @@ import { ToolbarIconSection } from './ToolbarIconSection'
 import { AppearanceAlertsSection } from './AppearanceAlertsSection'
 
 type NavKey = 'datasource' | 'credentials' | 'toolbar' | 'appearance'
-type Group = 'manage' | 'preferences'
 
-function groupOf(section: NavKey): Group {
-  return section === 'datasource' || section === 'credentials' ? 'manage' : 'preferences'
-}
-
-const PAGE_TITLE: Record<Group, string> = {
-  manage: '数据源与凭证管理',
-  preferences: '工具栏图标与外观提醒',
+const PAGE_TITLE: Record<NavKey, string> = {
+  datasource: '数据源与连接',
+  credentials: '凭证管理',
+  toolbar: '工具栏图标',
+  appearance: '外观与提醒',
 }
 
 export function OptionsApp() {
@@ -36,8 +33,6 @@ export function OptionsApp() {
       setSection(fromQuery)
     }
   }, [])
-
-  const group = groupOf(section)
 
   return (
     <div className="mt-app-options">
@@ -78,30 +73,18 @@ export function OptionsApp() {
               />
             </nav>
           </div>
-          <div className="mt-nav-foot">
-            所有设置项修改后实时生效，无需手动点击保存。
-            <br />
-            不注入任何网页内容脚本。
-          </div>
+          <div className="mt-nav-foot">不注入任何网页内容脚本。</div>
         </aside>
 
         <main className="mt-options-main">
           <header className="mt-options-page-head">
-            <h1 className="mt-options-h1">{PAGE_TITLE[group]}</h1>
-            <span className="mt-options-hint">所有变更实时生效 · 本地配置已同步</span>
+            <h1 className="mt-options-h1">{PAGE_TITLE[section]}</h1>
           </header>
 
-          {group === 'manage' ? (
-            <>
-              <DataSourceSection hook={hook} />
-              <CredentialsSection hook={hook} />
-            </>
-          ) : (
-            <>
-              <ToolbarIconSection hook={hook} />
-              <AppearanceAlertsSection hook={hook} />
-            </>
-          )}
+          {section === 'datasource' && <DataSourceSection hook={hook} />}
+          {section === 'credentials' && <CredentialsSection hook={hook} />}
+          {section === 'toolbar' && <ToolbarIconSection hook={hook} />}
+          {section === 'appearance' && <AppearanceAlertsSection hook={hook} />}
         </main>
       </div>
     </div>

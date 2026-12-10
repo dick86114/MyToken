@@ -3,11 +3,16 @@ import type { AccountSnapshot, Credential, NormalizedMetric } from '../../src/do
 import {
   alertForSnapshot,
   alertText,
+  displayPercent,
   formatResetRelative,
+  gaugeMetric,
   healthForBalance,
   healthForUsedPercent,
   mostUrgentCredential,
   orderedCredentials,
+  quotaCycleOf,
+  secondaryQuotaMetrics,
+  sortQuotaMetrics,
 } from '../../src/domain/health'
 import { buildTooltip } from '../../src/icon/tooltip'
 
@@ -54,6 +59,73 @@ function credentialFor(id: string, sortOrder: number, enabled = true): Credentia
     keySuffix: 'abcd',
   }
 }
+
+describe('quota period selection', () => {
+  it('classifies ids and labels into ascending periods', () => {
+    expect(quotaCycleOf(metric('fiveHour', '5 小时', 10))).toBe('fiveHour')
+    expect(quotaCycleOf(metric('five-hour', '5 小时用量', 10))).toBe('fiveHour')
+    expect(quotaCycleOf(metric('weekly', '每周用量', 10))).toBe('weekly')
+    expect(quotaCycleOf(metric('credit-progress', '月', 10))).toBe('monthly')
+    expect(quotaCycleOf(metric('plan-total', '套餐周期', 10))).toBe('other')
+    expect(quotaCycleOf(metric('quota-progress', '账户额度', 10))).toBe('other')
+  })
+
+  it('picks the five-hour window even when the month is emitted first (CommandCode)', () => {
+    const metrics: NormalizedMetric[] = [
+      metric('credit-progress', '月', 50),
+      {
+        id: 'credit-balance',
+        label: '剩余额度',
+        semantic: 'value',
+        usedPercent: null,
+        balanceValue: null,
+        value: 24.6,
+        currency: '$',
+        resetAt: null,
+      },
+      metric('five-hour', '5 小时', 25),
+      metric('weekly', '周', 40),
+    ]
+    expect(gaugeMetric(metrics)?.id).toBe('five-hour')
+    expect(secondaryQuotaMetrics(metrics).map((item) => item.id)).toEqual([
+      'weekly',
+      'credit-progress',
+    ])
+    expect(sortQuotaMetrics(metrics).map((item) => item.id)).toEqual([
+      'five-hour',
+      'weekly',
+      'credit-progress',
+    ])
+  })
+
+  it('orders all three periods for OpenCode and never lets the month occupy the ring', () => {
+    const metrics = [
+      metric('fiveHour', '5 小时', 96),
+      metric('weekly', '周', 88),
+      metric('monthly', '月', 72),
+    ]
+    expect(gaugeMetric(metrics)?.id).toBe('fiveHour')
+    expect(secondaryQuotaMetrics(metrics).map((item) => item.id)).toEqual(['weekly', 'monthly'])
+
+    const withoutFiveHour = [metric('monthly', '月', 20), metric('weekly', '周', 40)]
+    expect(gaugeMetric(withoutFiveHour)?.id).toBe('weekly')
+    expect(secondaryQuotaMetrics(withoutFiveHour).map((item) => item.id)).toEqual(['monthly'])
+  })
+
+  it('falls back to the only period, including plan totals', () => {
+    expect(gaugeMetric([metric('plan-total', '套餐周期', 54)])?.id).toBe('plan-total')
+    expect(secondaryQuotaMetrics([metric('plan-total', '套餐周期', 54)])).toEqual([])
+    expect(gaugeMetric([metric('quota-progress', '账户额度', 28)])?.id).toBe('quota-progress')
+  })
+
+  it('drives the toolbar display percent from the five-hour window', () => {
+    const snapshot = snapshotFor('c1', [
+      metric('credit-progress', '月', 50),
+      metric('five-hour', '5 小时', 25),
+    ])
+    expect(displayPercent(snapshot)).toBe(25)
+  })
+})
 
 describe('health thresholds', () => {
   it('classifies used percent at 80 and 95', () => {

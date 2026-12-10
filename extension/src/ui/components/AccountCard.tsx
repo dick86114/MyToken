@@ -8,7 +8,7 @@ import {
   formatCurrency,
   formatResetRelative,
   gaugeMetric,
-  tickMetric,
+  secondaryQuotaMetrics,
 } from '../../domain/health'
 import { FocusRingGauge, type GaugeTone } from './FocusRingGauge'
 import { ProviderBadge } from './ProviderBadge'
@@ -83,7 +83,7 @@ export function AccountCard({
   const [alertOpen, setAlertOpen] = useState(false)
   const alert = snapshot ? alertForSnapshot(snapshot, credential, thresholds) : null
   const gauge = snapshot ? gaugeMetric(snapshot.metrics) : null
-  const tick = snapshot ? tickMetric(snapshot.metrics) : null
+  const cycleBars = snapshot ? secondaryQuotaMetrics(snapshot.metrics) : []
   const balance = snapshot ? balanceMetric(snapshot.metrics) : null
   const hasData = Boolean(snapshot && snapshot.metrics.length > 0)
 
@@ -134,39 +134,22 @@ export function AccountCard({
               </span>
             </div>
           </div>
-          {(tick || balance) && (
+          {cycleBars.length > 0 && (
             <div className="mt-tick-col">
-              {tick ? (
-                <>
+              {cycleBars.map((metric) => (
+                <div key={metric.id} className="mt-tick-item">
                   <div className="mt-tick-head">
-                    <span className="mt-tick-label">{tickLabel(tick.label)}</span>
-                    <span className="mt-tick-val">{Math.round(tick.usedPercent ?? 0)}%</span>
-                  </div>
-                  <TickProgressBar
-                    percent={tick.usedPercent}
-                    tone={toneForMetric(tick.usedPercent ?? 0, thresholds)}
-                  />
-                </>
-              ) : (
-                <>
-                  <div className="mt-tick-head">
-                    <span className="mt-tick-label">{balance?.label ?? '余额'}</span>
+                    <span className="mt-tick-label">{metric.label}</span>
                     <span className="mt-tick-val">
-                      {formatCurrency(balance?.balanceValue ?? 0, balance?.currency ?? '')}
+                      {Math.round(metric.usedPercent ?? 0)}%
                     </span>
                   </div>
-                  <TickProgressBar percent={gauge.usedPercent} tone={tone} />
-                </>
-              )}
-            </div>
-          )}
-          {!tick && !balance && (
-            <div className="mt-tick-col">
-              <div className="mt-tick-head">
-                <span className="mt-tick-label">{secondaryLabel(snapshot)}</span>
-                <span className="mt-tick-val mt-tnum">{secondaryValue(snapshot)}</span>
-              </div>
-              <TickProgressBar percent={gauge.usedPercent} tone={tone} />
+                  <TickProgressBar
+                    percent={metric.usedPercent}
+                    tone={toneForMetric(metric.usedPercent ?? 0, thresholds)}
+                  />
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -202,8 +185,7 @@ export function AccountCard({
           </button>
           {alertOpen && (
             <div className="mt-alert-collapse-detail">
-              告警阈值：警告 {thresholds.warning}% · 临界 {thresholds.critical}%。此提示固定显示在卡片底部，
-              不会改变凭证顺序。
+              告警阈值：警告 {thresholds.warning}% · 临界 {thresholds.critical}%
             </div>
           )}
         </div>
@@ -232,36 +214,11 @@ function balanceDetail(snapshot: AccountSnapshot | undefined, now: number): stri
   return parts.join(' · ')
 }
 
-function secondaryLabel(snapshot: AccountSnapshot | undefined): string {
-  if (!snapshot) return ''
-  const value = snapshot.metrics.find((metric) => metric.semantic === 'value')
-  return value?.label ?? '额度已用'
-}
-
-function secondaryValue(snapshot: AccountSnapshot | undefined): string {
-  if (!snapshot) return ''
-  const values = snapshot.metrics.filter((metric) => metric.semantic === 'value')
-  return values
-    .slice(0, 2)
-    .map((metric) => compactNumber(metric.value ?? 0))
-    .join(' · ')
-}
-
 function formatApproxEnd(unixSeconds: number, now: number): string {
   const remaining = unixSeconds - Math.floor(now / 1000)
   if (remaining <= 0) return '即将到期'
   const days = Math.ceil(remaining / 86400)
   return `约 ${days} 天`
-}
-
-function tickLabel(label: string): string {
-  return /额度|用量|周期/.test(label) ? label : `${label}额度`
-}
-
-function compactNumber(value: number): string {
-  if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
-  if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(1)}K`
-  return `${value}`
 }
 
 function WarningIcon() {

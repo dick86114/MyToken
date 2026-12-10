@@ -62,7 +62,6 @@ const BALANCE_THRESHOLD_FIELD: ProviderField = {
   min: 0,
   step: 1,
   placeholder: '可选',
-  hint: '余额低于此值时卡片底部展开单行告警。',
 }
 
 export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
@@ -83,7 +82,7 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
         type: 'password',
         required: true,
         placeholder: 'plan-...',
-        hint: 'Routin Plan Key 仅保存在浏览器本地加密存储中。',
+        hint: '密钥仅保存在浏览器本地加密存储中。',
       },
       {
         key: 'usageKind',
@@ -129,7 +128,6 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
         label: 'Base URL（可选）',
         type: 'text',
         placeholder: 'https://api.z.ai',
-        hint: '仅支持周期额度，不存在余额概念。',
       },
     ],
   },
@@ -168,7 +166,6 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
         label: 'Secret Access Key',
         type: 'password',
         required: true,
-        hint: 'AK/SK 签名鉴权，请求时不会手动传递 Host 头。',
       },
       {
         key: 'region',

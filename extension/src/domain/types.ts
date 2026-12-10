@@ -35,7 +35,7 @@ export type SnapshotKind = 'periodic' | 'balance' | 'tokenPack' | ''
 
 export type Appearance = 'system' | 'light' | 'dark'
 
-export type MenuBarDisplayStyle = 'ring' | 'number'
+export type MenuBarDisplayStyle = 'ring' | 'number' | 'bar'
 
 export interface NormalizedMetric {
   id: string

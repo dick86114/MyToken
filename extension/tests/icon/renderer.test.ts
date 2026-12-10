@@ -6,6 +6,7 @@ import {
   toneForPercent,
   unlitTrackStartAngle,
   unlitTrackSweep,
+  verticalBarGeometry,
 } from '../../src/icon/renderer'
 import { MINIMUM_PARTIAL_FRACTION, tickFill } from '../../src/ui/components/TickProgressBar'
 
@@ -40,6 +41,36 @@ describe('270° ring geometry', () => {
     expect(toneForPercent(79)).toBe('normal')
     expect(toneForPercent(80)).toBe('warning')
     expect(toneForPercent(95)).toBe('critical')
+  })
+})
+
+describe('vertical toolbar bar geometry', () => {
+  it('fills from the bottom edge in proportion to usage', () => {
+    const empty = verticalBarGeometry(16, 0)
+    expect(empty.fillHeight).toBe(0)
+
+    const half = verticalBarGeometry(16, 50)
+    expect(half.fillHeight).toBe(Math.round(half.height * 0.5))
+
+    const full = verticalBarGeometry(16, 100)
+    expect(full.fillHeight).toBe(full.height)
+
+    const clipped = verticalBarGeometry(16, 140)
+    expect(clipped.fillHeight).toBe(clipped.height)
+  })
+
+  it('keeps a two-pixel minimum so any usage stays visible', () => {
+    expect(verticalBarGeometry(16, 1).fillHeight).toBe(2)
+    expect(verticalBarGeometry(32, 2).fillHeight).toBeGreaterThanOrEqual(2)
+  })
+
+  it('centers a capsule and scales with the icon size', () => {
+    const small = verticalBarGeometry(16, 50)
+    const large = verticalBarGeometry(32, 50)
+    expect(Math.abs(small.x * 2 + small.width - 16)).toBeLessThanOrEqual(1)
+    expect(Math.abs(large.x * 2 + large.width - 32)).toBeLessThanOrEqual(1)
+    expect(large.width).toBeGreaterThan(small.width)
+    expect(small.radius).toBeCloseTo(small.width / 2, 6)
   })
 })
 
