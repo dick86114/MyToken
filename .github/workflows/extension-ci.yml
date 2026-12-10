@@ -7,11 +7,13 @@ on:
       - 'extension/**'
       - 'shared/**'
       - '.github/workflows/extension-ci.yml'
+      - '.github/workflows/release-extension.yml'
   pull_request:
     paths:
       - 'extension/**'
       - 'shared/**'
       - '.github/workflows/extension-ci.yml'
+      - '.github/workflows/release-extension.yml'
 
 jobs:
   build:
