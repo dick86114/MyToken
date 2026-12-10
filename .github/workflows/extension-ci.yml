@@ -1,0 +1,60 @@
+name: Extension CI
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'extension/**'
+      - 'shared/**'
+      - '.github/workflows/extension-ci.yml'
+  pull_request:
+    paths:
+      - 'extension/**'
+      - 'shared/**'
+      - '.github/workflows/extension-ci.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: extension/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm lint
+
+      - name: Unit and contract tests
+        run: pnpm test
+
+      - name: Build unpacked extension
+        run: pnpm build
+
+      - name: Validate packaging layout
+        run: node scripts/package-zip.mjs --dry-run
+
+      - name: Package dev zip
+        run: |
+          node scripts/package-zip.mjs
+          cp "release/mytoken-chrome-v$(node -p "require('./dist/manifest.json').version").zip" mytoken-chrome-dev.zip
+
+      - name: Upload dev zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: mytoken-chrome-dev
+          path: extension/mytoken-chrome-dev.zip
+          if-no-files-found: error

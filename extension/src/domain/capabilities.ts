@@ -1,0 +1,340 @@
+import type { CredentialKind, ProviderID } from './types'
+
+export interface ProviderCapabilities {
+  fiveHour: boolean
+  weekly: boolean
+  balance: boolean
+  remainingQuota: boolean
+  resetTime: boolean
+}
+
+export interface ProviderVariant {
+  variantId: string
+  displayName: string
+  capabilities: ProviderCapabilities
+}
+
+export type ProviderFieldType = 'text' | 'password' | 'number' | 'select'
+
+export interface ProviderField {
+  key: string
+  label: string
+  type: ProviderFieldType
+  required?: boolean
+  placeholder?: string
+  hint?: string
+  min?: number
+  step?: number
+  options?: Array<{ value: string; label: string }>
+  defaultValue?: string
+  /** Values that trigger a different default base URL (e.g. xiaomi api/plan). */
+  connector?: 'url-variant'
+}
+
+export interface ProviderDefinition {
+  providerId: ProviderID
+  displayName: string
+  shortName: string
+  credentialKinds: CredentialKind[]
+  capabilities: ProviderCapabilities
+  variants?: ProviderVariant[]
+  defaultBaseURL: string
+  /** Hostnames used for the active-tab light highlight. */
+  siteHosts: string[]
+  /** GLM deliberately has no balance concept. */
+  hasBalanceWarning: boolean
+  fields: ProviderField[]
+}
+
+export const PROVIDER_CAPABILITIES = {
+  schemaVersion: 1,
+  healthThresholds: { warningUsedPercent: 80, criticalUsedPercent: 95 },
+} as const
+
+const BASE_FIELDS: ProviderField[] = [
+  { key: 'name', label: '凭证名称', type: 'text', required: true, placeholder: '例如：生产环境主号' },
+]
+
+const BALANCE_THRESHOLD_FIELD: ProviderField = {
+  key: 'balanceWarningThreshold',
+  label: '低余额预警阈值',
+  type: 'number',
+  min: 0,
+  step: 1,
+  placeholder: '可选',
+  hint: '余额低于此值时卡片底部展开单行告警。',
+}
+
+export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
+  routin: {
+    providerId: 'routin',
+    displayName: 'Routin',
+    shortName: 'Routin',
+    credentialKinds: ['bearerAPIKey'],
+    capabilities: { fiveHour: true, weekly: true, balance: false, remainingQuota: true, resetTime: true },
+    defaultBaseURL: 'https://api.routin.ai',
+    siteHosts: ['routin.ai'],
+    hasBalanceWarning: false,
+    fields: [
+      ...BASE_FIELDS,
+      {
+        key: 'secret',
+        label: 'Plan Key',
+        type: 'password',
+        required: true,
+        placeholder: 'plan-...',
+        hint: 'Routin Plan Key 仅保存在浏览器本地加密存储中。',
+      },
+      {
+        key: 'usageKind',
+        label: '套餐类型',
+        type: 'select',
+        defaultValue: 'periodic',
+        options: [
+          { value: 'periodic', label: '周期额度（5 小时 + 周）' },
+          { value: 'tokenPack', label: 'Token 包' },
+        ],
+      },
+    ],
+  },
+  deepseek: {
+    providerId: 'deepseek',
+    displayName: 'DeepSeek',
+    shortName: 'DeepSeek',
+    credentialKinds: ['apiKey'],
+    capabilities: { fiveHour: false, weekly: false, balance: true, remainingQuota: false, resetTime: false },
+    defaultBaseURL: 'https://api.deepseek.com',
+    siteHosts: ['deepseek.com'],
+    hasBalanceWarning: true,
+    fields: [
+      ...BASE_FIELDS,
+      { key: 'secret', label: 'API Key', type: 'password', required: true, placeholder: 'sk-...' },
+      { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（CNY · 可选）' },
+    ],
+  },
+  glm: {
+    providerId: 'glm',
+    displayName: '智谱 GLM',
+    shortName: 'GLM',
+    credentialKinds: ['apiKey'],
+    capabilities: { fiveHour: true, weekly: true, balance: false, remainingQuota: true, resetTime: true },
+    defaultBaseURL: 'https://api.z.ai',
+    siteHosts: ['z.ai', 'bigmodel.cn'],
+    hasBalanceWarning: false,
+    fields: [
+      ...BASE_FIELDS,
+      { key: 'secret', label: 'API Key', type: 'password', required: true, placeholder: 'sk-...' },
+      {
+        key: 'baseURL',
+        label: 'Base URL（可选）',
+        type: 'text',
+        placeholder: 'https://api.z.ai',
+        hint: '仅支持周期额度，不存在余额概念。',
+      },
+    ],
+  },
+  volcengine: {
+    providerId: 'volcengine',
+    displayName: '火山方舟',
+    shortName: '火山方舟',
+    credentialKinds: ['accessKeyPair'],
+    capabilities: { fiveHour: true, weekly: true, balance: false, remainingQuota: true, resetTime: true },
+    variants: [
+      {
+        variantId: 'agentPlan',
+        displayName: 'Personal Agent Plan',
+        capabilities: { fiveHour: true, weekly: true, balance: false, remainingQuota: true, resetTime: true },
+      },
+      {
+        variantId: 'codingPlan',
+        displayName: 'Coding Plan',
+        capabilities: { fiveHour: true, weekly: true, balance: false, remainingQuota: true, resetTime: true },
+      },
+    ],
+    defaultBaseURL: 'https://ark.cn-beijing.volcengineapi.com',
+    siteHosts: ['volcengine.com', 'volces.com'],
+    hasBalanceWarning: false,
+    fields: [
+      ...BASE_FIELDS,
+      {
+        key: 'accessKeyID',
+        label: 'Access Key ID',
+        type: 'text',
+        required: true,
+        placeholder: 'AKLT...',
+      },
+      {
+        key: 'secret',
+        label: 'Secret Access Key',
+        type: 'password',
+        required: true,
+        hint: 'AK/SK 签名鉴权，请求时不会手动传递 Host 头。',
+      },
+      {
+        key: 'region',
+        label: 'Region',
+        type: 'select',
+        required: true,
+        defaultValue: 'cn-beijing',
+        options: [
+          { value: 'cn-beijing', label: 'cn-beijing' },
+          { value: 'cn-shanghai', label: 'cn-shanghai' },
+          { value: 'cn-guangzhou', label: 'cn-guangzhou' },
+        ],
+      },
+      {
+        key: 'planType',
+        label: '套餐类型（PlanType）',
+        type: 'select',
+        required: true,
+        defaultValue: 'coding',
+        options: [
+          { value: 'coding', label: 'Coding Plan' },
+          { value: 'agent', label: 'Personal Agent Plan' },
+        ],
+      },
+    ],
+  },
+  newAPI: {
+    providerId: 'newAPI',
+    displayName: 'New API',
+    shortName: 'New API',
+    credentialKinds: ['bearerAPIKey'],
+    capabilities: { fiveHour: false, weekly: false, balance: true, remainingQuota: true, resetTime: false },
+    defaultBaseURL: '',
+    siteHosts: [],
+    hasBalanceWarning: true,
+    fields: [
+      ...BASE_FIELDS,
+      {
+        key: 'baseURL',
+        label: 'Base URL',
+        type: 'text',
+        required: true,
+        placeholder: 'https://newapi.example.com',
+        hint: '填写 New API 站点根地址，不含 /api 路径。',
+      },
+      {
+        key: 'userID',
+        label: '数字用户 ID（UserID）',
+        type: 'number',
+        required: true,
+        min: 1,
+        step: 1,
+        placeholder: '1',
+      },
+      {
+        key: 'secret',
+        label: '用户访问令牌',
+        type: 'password',
+        required: true,
+        hint: '在 New API 个人设置 → 访问令牌生成；模型 API Key（sk-）不能用于用量查询。',
+      },
+      { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（USD · 可选）' },
+    ],
+  },
+  commandCode: {
+    providerId: 'commandCode',
+    displayName: 'Command Code',
+    shortName: 'CommandCode',
+    credentialKinds: ['bearerAPIKey'],
+    capabilities: { fiveHour: true, weekly: true, balance: true, remainingQuota: true, resetTime: true },
+    defaultBaseURL: 'https://api.commandcode.ai',
+    siteHosts: ['commandcode.ai'],
+    hasBalanceWarning: true,
+    fields: [
+      ...BASE_FIELDS,
+      { key: 'secret', label: 'Bearer Token', type: 'password', required: true },
+      { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（USD · 可选）' },
+    ],
+  },
+  xiaomi: {
+    providerId: 'xiaomi',
+    displayName: '小米 MiMo',
+    shortName: '小米 MiMo',
+    credentialKinds: ['bearerAPIKey'],
+    capabilities: { fiveHour: true, weekly: false, balance: true, remainingQuota: true, resetTime: true },
+    variants: [
+      {
+        variantId: 'api',
+        displayName: 'API 按量',
+        capabilities: { fiveHour: false, weekly: false, balance: true, remainingQuota: true, resetTime: false },
+      },
+      {
+        variantId: 'plan',
+        displayName: 'Token Plan',
+        capabilities: { fiveHour: true, weekly: false, balance: false, remainingQuota: true, resetTime: true },
+      },
+    ],
+    defaultBaseURL: 'https://api.xiaomimimo.com/v1',
+    siteHosts: ['xiaomimimo.com'],
+    hasBalanceWarning: true,
+    fields: [
+      ...BASE_FIELDS,
+      {
+        key: 'usageKind',
+        label: '计费方式',
+        type: 'select',
+        defaultValue: 'api',
+        options: [
+          { value: 'api', label: 'API 按量（sk-）' },
+          { value: 'plan', label: 'Token Plan（tp-）' },
+        ],
+      },
+      {
+        key: 'secret',
+        label: 'API Key',
+        type: 'password',
+        required: true,
+        hint: 'API 按量使用 sk- 开头的 Key，Token Plan 使用 tp- 开头的专用 Key。',
+      },
+      { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（CNY · 可选）' },
+    ],
+  },
+  opencode: {
+    providerId: 'opencode',
+    displayName: 'OpenCode',
+    shortName: 'OpenCode',
+    credentialKinds: ['bearerAPIKey'],
+    capabilities: { fiveHour: true, weekly: true, balance: false, remainingQuota: true, resetTime: true },
+    defaultBaseURL: 'https://opencode.ai/console',
+    siteHosts: ['opencode.ai'],
+    hasBalanceWarning: false,
+    fields: [
+      ...BASE_FIELDS,
+      { key: 'secret', label: 'Bearer Token', type: 'password', required: true },
+    ],
+  },
+}
+
+export const PROVIDER_ORDER: ProviderID[] = [
+  'routin',
+  'deepseek',
+  'glm',
+  'volcengine',
+  'newAPI',
+  'commandCode',
+  'xiaomi',
+  'opencode',
+]
+
+export function capabilitiesFor(
+  providerId: ProviderID,
+  variantId?: string,
+): ProviderCapabilities {
+  const definition = PROVIDERS[providerId]
+  if (variantId && definition.variants) {
+    const variant = definition.variants.find((item) => item.variantId === variantId)
+    if (variant) return variant.capabilities
+  }
+  return definition.capabilities
+}
+
+/** Numeric form fields, keyed by the metadata key they map to. */
+export function defaultFormValues(providerId: ProviderID): Record<string, string> {
+  const values: Record<string, string> = {}
+  for (const field of PROVIDERS[providerId].fields) {
+    if (field.defaultValue !== undefined) values[field.key] = field.defaultValue
+  }
+  return values
+}

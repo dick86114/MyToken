@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "MyToken",
+  "version": "1.0.0",
+  "description": "MyToken AI 额度与账户用量监视器（单机直连 / Docker 伴侣双模式）",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "MyToken",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "options_page": "options.html",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["storage", "alarms", "notifications", "activeTab"],
+  "host_permissions": [
+    "https://api.routin.ai/*",
+    "https://api.deepseek.com/*",
+    "https://api.z.ai/*",
+    "https://ark.cn-beijing.volcengineapi.com/*",
+    "https://api.commandcode.ai/*",
+    "https://api.xiaomimimo.com/*",
+    "https://token-plan-cn.xiaomimimo.com/*",
+    "https://opencode.ai/*"
+  ],
+  "optional_host_permissions": ["http://*/*", "https://*/*"]
+}

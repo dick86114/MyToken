@@ -1,0 +1,168 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import {
+  applyImport,
+  buildBackup,
+  parseBackup,
+  previewImport,
+  type ConfigurationBackupV1,
+} from '../../src/domain/backup'
+import { DEFAULT_SETTINGS, type Credential } from '../../src/domain/types'
+
+const backupDir = resolve(process.cwd(), '../docker/backend/testdata/backup')
+
+function load(name: string): string {
+  return readFileSync(resolve(backupDir, name), 'utf8')
+}
+
+describe('ConfigurationBackupV1', () => {
+  it('parses the Docker phase1 merge fixture', () => {
+    const parsed = parseBackup(load('phase1-fjord-merge.json'))
+    expect(parsed.credentials).toHaveLength(4)
+    expect(parsed.credentials[0]).toMatchObject({
+      id: '11111111-1111-4111-8111-111111111111',
+      providerId: 'glm',
+      isEnabled: true,
+    })
+    expect(parsed.settings.appearance).toBe('dark')
+    expect(parsed.settings.thresholds).toEqual({ low: 75, high: 90 })
+  })
+
+  it('previews and applies merge without touching providers from other backups', () => {
+    const parsed = parseBackup(load('phase1-fjord-merge.json'))
+    const existing: Credential[] = [
+      {
+        id: '99999999-9999-4999-8999-999999999999',
+        name: 'keep me',
+        providerId: 'opencode',
+        credentialKind: 'bearerAPIKey',
+        isEnabled: true,
+        sortOrder: 0,
+        metadata: {},
+        keySuffix: 'zzzz',
+      },
+    ]
+    const preview = previewImport(parsed, existing, 'merge', true)
+    expect(preview.added).toHaveLength(4)
+    expect(preview.updated).toHaveLength(0)
+    expect(preview.settings.displayOrder[0]).toBe('11111111-1111-4111-8111-111111111111')
+    expect(preview.settings.warning).toBe(75)
+    expect(preview.settings.critical).toBe(90)
+
+    const applied = applyImport(parsed, existing, 'merge')
+    expect(applied.credentials).toHaveLength(5)
+    expect(applied.credentials.some((credential) => credential.id === existing[0].id)).toBe(true)
+    expect(applied.secretsToEncrypt['11111111-1111-4111-8111-111111111111']).toBe(
+      'sk-fake-glm-integration-9f2a',
+    )
+  })
+
+  it('overwrites every credential and reports provider conflicts in merge previews', () => {
+    const parsed = parseBackup(load('phase1-sand-overwrite.json'))
+    const conflicting: Credential = {
+      id: '55555555-5555-4555-8555-555555555555',
+      name: 'conflict',
+      providerId: 'deepseek',
+      credentialKind: 'apiKey',
+      isEnabled: true,
+      sortOrder: 0,
+      metadata: {},
+      keySuffix: '0000',
+    }
+    const preview = previewImport(parsed, [conflicting], 'merge', true)
+    expect(preview.conflicts).toHaveLength(1)
+    const applied = applyImport(parsed, [conflicting], 'merge')
+    // Conflicting provider rows are skipped, so the existing row survives.
+    expect(applied.credentials.find((credential) => credential.id === conflicting.id)?.providerId).toBe(
+      'deepseek',
+    )
+    expect(applied.credentials).toHaveLength(3)
+    const overwritten = applyImport(parsed, [conflicting], 'overwrite')
+    expect(overwritten.credentials).toHaveLength(3)
+  })
+
+  it('round-trips an exported document with canonical UUIDs and metadata', () => {
+    const credentials: Credential[] = [
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        name: 'GLM',
+        providerId: 'glm',
+        credentialKind: 'apiKey',
+        isEnabled: true,
+        sortOrder: 0,
+        metadata: { baseURL: 'https://glm.example.com', unknown: 'drop me' },
+        keySuffix: '9f2a',
+      },
+    ]
+    const document = buildBackup(
+      {
+        settings: { ...DEFAULT_SETTINGS, refreshMinutes: 15, appearance: 'dark', warningThreshold: 75, criticalThreshold: 90 },
+        credentials,
+        displayOrder: ['11111111-1111-4111-8111-111111111111'],
+        secrets: { '11111111-1111-4111-8111-111111111111': 'sk-secret-9f2a' },
+        backupSettings: { credentialUsagePreferences: {} },
+        now: new Date('2026-12-10T09:30:00Z'),
+      },
+      'full',
+    )
+    expect(document.schemaVersion).toBe(1)
+    expect(document.exportedAt).toBe('2026-12-10T09:30:00Z')
+    expect(document.credentials[0].id).toBe('11111111-1111-4111-8111-111111111111')
+    expect(document.credentials[0].metadata).toEqual({ baseURL: 'https://glm.example.com' })
+    expect(document.settings.thresholds).toEqual({ low: 75, high: 90 })
+    expect(document.settings.displayOrder?.popoverCredentialIDs).toEqual([
+      '11111111-1111-4111-8111-111111111111',
+    ])
+
+    const parsed = parseBackup(document as ConfigurationBackupV1)
+    expect(parsed.credentials[0].secret).toBe('sk-secret-9f2a')
+
+    const masked = buildBackup(
+      {
+        settings: DEFAULT_SETTINGS,
+        credentials,
+        displayOrder: [],
+        secrets: { '11111111-1111-4111-8111-111111111111': 'sk-secret-9f2a' },
+      },
+      'masked',
+    )
+    expect(masked.credentials[0].secret).toBe('')
+    expect(() => parseBackup(masked)).toThrow(/脱敏/)
+  })
+
+  it('rejects bad schemas, duplicate ids and invalid metadata', () => {
+    expect(() => parseBackup({ schemaVersion: 2 } as unknown as ConfigurationBackupV1)).toThrow(
+      /schemaVersion/,
+    )
+    const base = {
+      schemaVersion: 1,
+      exportedAt: '2026-12-01T00:00:00Z',
+      settings: {},
+      credentials: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          name: 'a',
+          secret: 'sk-aaaa',
+          sortOrder: 0,
+          isEnabled: true,
+          providerID: 'deepseek',
+          credentialKind: 'apiKey',
+          metadata: {},
+        },
+      ],
+    }
+    expect(() =>
+      parseBackup({
+        ...base,
+        credentials: [base.credentials[0], base.credentials[0]],
+      } as ConfigurationBackupV1),
+    ).toThrow(/重复/)
+    expect(() =>
+      parseBackup({
+        ...base,
+        credentials: [{ ...base.credentials[0], metadata: { evil: '1' } }],
+      } as ConfigurationBackupV1),
+    ).not.toThrow() // unknown keys are dropped with a warning, matching Docker
+  })
+})

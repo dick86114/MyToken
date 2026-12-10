@@ -1,0 +1,286 @@
+import type {
+  AccountSnapshot,
+  Credential,
+  HealthStatus,
+  MetricSemantic,
+  NormalizedMetric,
+} from './types'
+
+export const DEFAULT_WARNING_PERCENT = 80
+export const DEFAULT_CRITICAL_PERCENT = 95
+
+export function clampPercent(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.min(100, Math.max(0, value))
+}
+
+/** Used-percent health, identical to `model.HealthForUsedPercent`. */
+export function healthForUsedPercent(
+  usedPercent: number,
+  warning = DEFAULT_WARNING_PERCENT,
+  critical = DEFAULT_CRITICAL_PERCENT,
+): HealthStatus {
+  if (usedPercent >= critical) return 'critical'
+  if (usedPercent >= warning) return 'warning'
+  return 'normal'
+}
+
+export function healthFromMetrics(
+  metrics: NormalizedMetric[],
+  warning = DEFAULT_WARNING_PERCENT,
+  critical = DEFAULT_CRITICAL_PERCENT,
+): HealthStatus {
+  let worst: HealthStatus = 'normal'
+  for (const metric of metrics) {
+    if (metric.semantic !== 'usedQuota' || metric.usedPercent === null) continue
+    const health = healthForUsedPercent(metric.usedPercent, warning, critical)
+    if (severity(health) > severity(worst)) worst = health
+  }
+  return worst
+}
+
+export function healthForBalance(
+  balance: number,
+  threshold: number | null | undefined,
+  available = true,
+  warning = DEFAULT_WARNING_PERCENT,
+  critical = DEFAULT_CRITICAL_PERCENT,
+): HealthStatus {
+  if (!available) return 'critical'
+  if (balance <= 0) return 'critical'
+  if (threshold != null && threshold > 0 && balance < threshold) return 'warning'
+  void warning
+  void critical
+  return 'normal'
+}
+
+export function severity(status: HealthStatus): number {
+  switch (status) {
+    case 'critical':
+      return 3
+    case 'warning':
+      return 2
+    case 'auth_failed':
+      return 2
+    case 'stale':
+      return 1
+    default:
+      return 0
+  }
+}
+
+export function worseHealth(a: HealthStatus, b: HealthStatus): HealthStatus {
+  return severity(b) > severity(a) ? b : a
+}
+
+export interface Thresholds {
+  warning: number
+  critical: number
+}
+
+export function resolveThresholds(snapshot: AccountSnapshot, thresholds: Thresholds): HealthStatus {
+  if (snapshot.healthStatus === 'disabled') return 'disabled'
+  if (snapshot.autoPaused) return 'auth_failed'
+  let health: HealthStatus = snapshot.healthStatus === 'stale' ? 'stale' : 'normal'
+  for (const metric of snapshot.metrics) {
+    if (metric.semantic !== 'usedQuota' || metric.usedPercent === null) continue
+    const metricHealth = healthForUsedPercent(metric.usedPercent, thresholds.warning, thresholds.critical)
+    health = worseHealth(health, metricHealth)
+  }
+  return health
+}
+
+/** Metrics with a used percentage, ordered as the adapters emit them. */
+export function quotaMetrics(metrics: NormalizedMetric[]): NormalizedMetric[] {
+  return metrics.filter((metric) => metric.semantic === 'usedQuota' && metric.usedPercent !== null)
+}
+
+export function balanceMetric(metrics: NormalizedMetric[]): NormalizedMetric | null {
+  return metrics.find((metric) => metric.semantic === 'balance') ?? null
+}
+
+/** The gauge shows the first quota window (5 hour or plan total). */
+export function gaugeMetric(metrics: NormalizedMetric[]): NormalizedMetric | null {
+  return quotaMetrics(metrics)[0] ?? null
+}
+
+/** The tick bar shows the next quota window (weekly) when present. */
+export function tickMetric(metrics: NormalizedMetric[]): NormalizedMetric | null {
+  const quotas = quotaMetrics(metrics)
+  return quotas.length > 1 ? quotas[1] : null
+}
+
+export interface AlertInfo {
+  level: 'warning' | 'critical'
+  metric: NormalizedMetric
+  threshold: number
+}
+
+/**
+ * One folded alert line per card. Disabled accounts never alert; stale
+ * snapshots keep their last metrics but do not raise new threshold alerts.
+ */
+export function alertForSnapshot(
+  snapshot: AccountSnapshot,
+  credential: Credential | undefined,
+  thresholds: Thresholds,
+): AlertInfo | null {
+  if (!credential?.isEnabled) return null
+  if (credential.id !== snapshot.credentialId) return null
+  const metric = metricTriggeringAlert(snapshot, thresholds)
+  if (metric) {
+    const percent = metric.usedPercent ?? 0
+    return {
+      level: percent >= thresholds.critical ? 'critical' : 'warning',
+      metric,
+      threshold: percent >= thresholds.critical ? thresholds.critical : thresholds.warning,
+    }
+  }
+  const balance = balanceMetric(snapshot.metrics)
+  const warningThreshold = Number(credential.metadata.balanceWarningThreshold ?? '')
+  if (
+    balance &&
+    balance.balanceValue !== null &&
+    Number.isFinite(warningThreshold) &&
+    warningThreshold > 0 &&
+    balance.balanceValue < warningThreshold
+  ) {
+    return { level: 'warning', metric: balance, threshold: warningThreshold }
+  }
+  return null
+}
+
+function metricTriggeringAlert(
+  snapshot: AccountSnapshot,
+  thresholds: Thresholds,
+): NormalizedMetric | null {
+  let worst: NormalizedMetric | null = null
+  let worstPercent = -1
+  for (const metric of quotaMetrics(snapshot.metrics)) {
+    const percent = metric.usedPercent ?? 0
+    if (percent >= thresholds.warning && percent > worstPercent) {
+      worst = metric
+      worstPercent = percent
+    }
+  }
+  return worst
+}
+
+export function alertText(alert: AlertInfo): string {
+  const percent = Math.round(alert.metric.usedPercent ?? 0)
+  if (alert.metric.semantic === 'balance') {
+    return `${alert.metric.label} ${formatCurrency(alert.metric.balanceValue ?? 0, alert.metric.currency)}，低于预警阈值 ${formatCurrency(alert.threshold, alert.metric.currency)}`
+  }
+  const levelLabel = alert.level === 'critical' ? '超过临界阈值' : '超过警告阈值'
+  const relative = alert.metric.resetAt ? formatResetRelative(alert.metric.resetAt) : ''
+  const reset = relative ? (relative === '即将重置' ? '，即将重置' : `，${relative}重置`) : ''
+  return `${alert.metric.label}已用 ${percent}%，${levelLabel} ${alert.threshold}%${reset}`
+}
+
+/** Fixed display order: never reorders because of health or enabled state. */
+export function orderedCredentials(
+  credentials: Credential[],
+  displayOrder: string[],
+): Credential[] {
+  const byId = new Map(credentials.map((credential) => [credential.id, credential]))
+  const ordered: Credential[] = []
+  const seen = new Set<string>()
+  for (const id of displayOrder) {
+    const credential = byId.get(id)
+    if (credential && !seen.has(id)) {
+      ordered.push(credential)
+      seen.add(id)
+    }
+  }
+  const rest = credentials
+    .filter((credential) => !seen.has(credential.id))
+    .sort((left, right) => left.sortOrder - right.sortOrder)
+  return [...ordered, ...rest]
+}
+
+/** Picks the most urgent enabled credential for the toolbar icon. */
+export function mostUrgentCredential(
+  credentials: Credential[],
+  snapshots: Record<string, AccountSnapshot>,
+  thresholds: Thresholds,
+): Credential | null {
+  let best: Credential | null = null
+  let bestScore = -Infinity
+  let bestPercent = -Infinity
+  for (const credential of credentials) {
+    if (!credential.isEnabled) continue
+    const snapshot = snapshots[credential.id]
+    if (!snapshot) continue
+    const health = resolveThresholds(snapshot, thresholds)
+    const score = severity(health)
+    const percent = displayPercent(snapshot)
+    if (score > bestScore || (score === bestScore && percent > bestPercent)) {
+      best = credential
+      bestScore = score
+      bestPercent = percent
+    }
+  }
+  return best
+}
+
+export function displayPercent(snapshot: AccountSnapshot): number {
+  const gauge = gaugeMetric(snapshot.metrics)
+  if (gauge?.usedPercent != null) return clampPercent(gauge.usedPercent)
+  const tick = tickMetric(snapshot.metrics)
+  if (tick?.usedPercent != null) return clampPercent(tick.usedPercent)
+  return 0
+}
+
+export function formatCurrency(value: number, currency: string): string {
+  const symbol =
+    currency === 'CNY' || currency === '¥' ? '¥' : currency === 'USD' || currency === '$' ? '$' : currency === '单位' ? '单位' : currency
+  const digits = Math.abs(value) >= 1000 ? 0 : 2
+  return `${symbol}${value.toFixed(digits)}`
+}
+
+export function formatResetRelative(resetAt: number, now = Date.now()): string {
+  const seconds = resetAt - Math.floor(now / 1000)
+  if (!Number.isFinite(seconds) || seconds <= 0) return '即将重置'
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${Math.max(1, minutes)}m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ${String(minutes % 60).padStart(2, '0')}m`
+  const days = Math.floor(hours / 24)
+  return `${days}d ${String(hours % 24).padStart(2, '0')}h`
+}
+
+export function formatClock(unixSeconds: number): string {
+  if (!unixSeconds) return '—'
+  const date = new Date(unixSeconds * 1000)
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+export function statusLabel(status: HealthStatus): string {
+  switch (status) {
+    case 'critical':
+      return '临界'
+    case 'warning':
+      return '警告'
+    case 'stale':
+      return '陈旧'
+    case 'auth_failed':
+      return '认证失败'
+    case 'disabled':
+      return '已停用'
+    default:
+      return '正常'
+  }
+}
+
+export function metricSemanticLabel(semantic: MetricSemantic): string {
+  switch (semantic) {
+    case 'usedQuota':
+      return '已用额度'
+    case 'balance':
+      return '余额'
+    case 'value':
+      return '数值'
+    default:
+      return '状态'
+  }
+}
