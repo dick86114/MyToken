@@ -213,6 +213,29 @@ test('options toolbar and alerts in light', async () => {
   await page.close()
 })
 
+test('toolbar display styles render in both themes', async () => {
+  const shots = [
+    ['ring', 'light', '14-options-toolbar-ring-light.png'],
+    ['ring', 'dark', '15-options-toolbar-ring-dark.png'],
+    ['number', 'light', '16-options-toolbar-number-light.png'],
+    ['number', 'dark', '17-options-toolbar-number-dark.png'],
+    ['bar', 'light', '18-options-toolbar-bar-light.png'],
+    ['bar', 'dark', '19-options-toolbar-bar-dark.png'],
+  ] as const
+  for (const [style, appearance, file] of shots) {
+    const seed = optionsSeed(appearance)
+    seed['mytoken.config'].settings = {
+      ...seed['mytoken.config'].settings,
+      menuBarStyle: style,
+      autoSwitchThreshold: 0,
+    }
+    const page = await seedAndOpen('options.html?section=toolbar', seed)
+    await expect(page.locator('.mt-icon-preview-box')).toHaveCount(2)
+    await page.screenshot({ path: resolve(SHOTS, file), fullPage: true })
+    await page.close()
+  }
+})
+
 test('each options nav item renders one page only, and switching replaces it', async () => {
   const page = await seedAndOpen('options.html?section=datasource', optionsSeed('light'))
   await expect(page.locator('.mt-options-h1')).toHaveText('数据源与连接')
