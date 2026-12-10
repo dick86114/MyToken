@@ -1,0 +1,213 @@
+import { describe, expect, it } from 'vitest'
+import type { AccountSnapshot, Credential, NormalizedMetric } from '../../src/domain/types'
+import {
+  alertForSnapshot,
+  alertText,
+  displayPercent,
+  formatResetRelative,
+  gaugeMetric,
+  healthForBalance,
+  healthForUsedPercent,
+  mostUrgentCredential,
+  orderedCredentials,
+  quotaCycleOf,
+  secondaryQuotaMetrics,
+  sortQuotaMetrics,
+} from '../../src/domain/health'
+import { buildTooltip } from '../../src/icon/tooltip'
+
+const metric = (id: string, label: string, usedPercent: number, resetAt: number | null = null): NormalizedMetric => ({
+  id,
+  label,
+  semantic: 'usedQuota',
+  usedPercent,
+  balanceValue: null,
+  value: null,
+  currency: '',
+  resetAt,
+})
+
+function snapshotFor(id: string, metrics: NormalizedMetric[]): AccountSnapshot {
+  return {
+    credentialId: id,
+    providerId: 'volcengine',
+    kind: 'periodic',
+    planName: 'Coding Plan',
+    statusText: '',
+    billingMode: '',
+    subscriptionEndAt: null,
+    healthStatus: 'normal',
+    fetchedAt: 1_796_090_000,
+    allowedModels: [],
+    metrics,
+    lastError: '',
+    autoPaused: false,
+    pauseReason: '',
+    cooldownUntil: null,
+  }
+}
+
+function credentialFor(id: string, sortOrder: number, enabled = true): Credential {
+  return {
+    id,
+    name: `credential ${id}`,
+    providerId: 'volcengine',
+    credentialKind: 'accessKeyPair',
+    isEnabled: enabled,
+    sortOrder,
+    metadata: { region: 'cn-beijing', planType: 'coding' },
+    keySuffix: 'abcd',
+  }
+}
+
+describe('quota period selection', () => {
+  it('classifies ids and labels into ascending periods', () => {
+    expect(quotaCycleOf(metric('fiveHour', '5 小时', 10))).toBe('fiveHour')
+    expect(quotaCycleOf(metric('five-hour', '5 小时用量', 10))).toBe('fiveHour')
+    expect(quotaCycleOf(metric('weekly', '每周用量', 10))).toBe('weekly')
+    expect(quotaCycleOf(metric('credit-progress', '月', 10))).toBe('monthly')
+    expect(quotaCycleOf(metric('plan-total', '套餐周期', 10))).toBe('other')
+    expect(quotaCycleOf(metric('quota-progress', '账户额度', 10))).toBe('other')
+  })
+
+  it('picks the five-hour window even when the month is emitted first (CommandCode)', () => {
+    const metrics: NormalizedMetric[] = [
+      metric('credit-progress', '月', 50),
+      {
+        id: 'credit-balance',
+        label: '剩余额度',
+        semantic: 'value',
+        usedPercent: null,
+        balanceValue: null,
+        value: 24.6,
+        currency: '$',
+        resetAt: null,
+      },
+      metric('five-hour', '5 小时', 25),
+      metric('weekly', '周', 40),
+    ]
+    expect(gaugeMetric(metrics)?.id).toBe('five-hour')
+    expect(secondaryQuotaMetrics(metrics).map((item) => item.id)).toEqual([
+      'weekly',
+      'credit-progress',
+    ])
+    expect(sortQuotaMetrics(metrics).map((item) => item.id)).toEqual([
+      'five-hour',
+      'weekly',
+      'credit-progress',
+    ])
+  })
+
+  it('orders all three periods for OpenCode and never lets the month occupy the ring', () => {
+    const metrics = [
+      metric('fiveHour', '5 小时', 96),
+      metric('weekly', '周', 88),
+      metric('monthly', '月', 72),
+    ]
+    expect(gaugeMetric(metrics)?.id).toBe('fiveHour')
+    expect(secondaryQuotaMetrics(metrics).map((item) => item.id)).toEqual(['weekly', 'monthly'])
+
+    const withoutFiveHour = [metric('monthly', '月', 20), metric('weekly', '周', 40)]
+    expect(gaugeMetric(withoutFiveHour)?.id).toBe('weekly')
+    expect(secondaryQuotaMetrics(withoutFiveHour).map((item) => item.id)).toEqual(['monthly'])
+  })
+
+  it('falls back to the only period, including plan totals', () => {
+    expect(gaugeMetric([metric('plan-total', '套餐周期', 54)])?.id).toBe('plan-total')
+    expect(secondaryQuotaMetrics([metric('plan-total', '套餐周期', 54)])).toEqual([])
+    expect(gaugeMetric([metric('quota-progress', '账户额度', 28)])?.id).toBe('quota-progress')
+  })
+
+  it('drives the toolbar display percent from the five-hour window', () => {
+    const snapshot = snapshotFor('c1', [
+      metric('credit-progress', '月', 50),
+      metric('five-hour', '5 小时', 25),
+    ])
+    expect(displayPercent(snapshot)).toBe(25)
+  })
+})
+
+describe('health thresholds', () => {
+  it('classifies used percent at 80 and 95', () => {
+    expect(healthForUsedPercent(79)).toBe('normal')
+    expect(healthForUsedPercent(80)).toBe('warning')
+    expect(healthForUsedPercent(94.9)).toBe('warning')
+    expect(healthForUsedPercent(95)).toBe('critical')
+  })
+
+  it('classifies balance thresholds', () => {
+    expect(healthForBalance(0, 10, true)).toBe('critical')
+    expect(healthForBalance(5, 10, true)).toBe('warning')
+    expect(healthForBalance(50, 10, true)).toBe('normal')
+    expect(healthForBalance(50, 10, false)).toBe('critical')
+  })
+
+  it('builds the folded alert line and ignores disabled credentials', () => {
+    const snapshot = snapshotFor('c1', [metric('fiveHour', '5 小时', 86)])
+    const credential = credentialFor('c1', 0)
+    const alert = alertForSnapshot(snapshot, credential, { warning: 80, critical: 95 })
+    expect(alert?.level).toBe('warning')
+    expect(alertText(alert!)).toContain('5 小时已用 86%')
+    expect(alertText(alert!)).toContain('超过警告阈值 80%')
+    expect(
+      alertForSnapshot(snapshot, { ...credential, isEnabled: false }, { warning: 80, critical: 95 }),
+    ).toBeNull()
+
+    const critical = alertForSnapshot(
+      snapshotFor('c1', [metric('fiveHour', '5 小时', 96)]),
+      credential,
+      { warning: 80, critical: 95 },
+    )
+    expect(critical?.level).toBe('critical')
+  })
+
+  it('never reorders credentials because of health or disabled state', () => {
+    const credentials = [
+      credentialFor('a', 0),
+      { ...credentialFor('b', 1), isEnabled: false },
+      credentialFor('c', 2),
+    ]
+    const ordered = orderedCredentials(credentials, ['c', 'a', 'b'])
+    expect(ordered.map((credential) => credential.id)).toEqual(['c', 'a', 'b'])
+
+    const snapshots = {
+      a: snapshotFor('a', [metric('fiveHour', '5 小时', 10)]),
+      b: snapshotFor('b', [metric('fiveHour', '5 小时', 99)]),
+      c: snapshotFor('c', [metric('fiveHour', '5 小时', 96)]),
+    }
+    expect(mostUrgentCredential(credentials, snapshots, { warning: 80, critical: 95 })?.id).toBe('c')
+    expect(orderedCredentials(credentials, ['c', 'a', 'b']).map((item) => item.id)).toEqual([
+      'c',
+      'a',
+      'b',
+    ])
+  })
+
+  it('formats reset countdowns', () => {
+    const now = 1_796_100_000_000
+    expect(formatResetRelative(1_796_100_000 + 52 * 60, now)).toBe('52m')
+    expect(formatResetRelative(1_796_100_000 + 3 * 3600 + 24 * 60, now)).toBe('3h 24m')
+    expect(formatResetRelative(1_796_100_000 + 2 * 86400 + 11 * 3600, now)).toBe('2d 11h')
+  })
+
+  it('builds a native tooltip with the real clock and only three rows', () => {
+    const credentials = ['a', 'b', 'c', 'd'].map((id, index) => credentialFor(id, index))
+    const snapshots = Object.fromEntries(
+      credentials.map((credential, index) => [
+        credential.id,
+        snapshotFor(credential.id, [metric('fiveHour', '5 小时', 50 + index)]),
+      ]),
+    )
+    const tooltip = buildTooltip({
+      credentials,
+      snapshots,
+      refreshAt: 1_796_090_520,
+      mode: 'standalone',
+      now: 1_796_090_520_000,
+    })
+    const lines = tooltip.split('\n')
+    expect(lines[0]).toMatch(/^MyToken · \d{2}:\d{2} 更新$/)
+    expect(lines).toHaveLength(5)
+    expect(lines[4]).toContain('其余 1 个在用凭证')
+  })
+})

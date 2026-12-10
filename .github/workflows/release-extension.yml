@@ -1,0 +1,89 @@
+name: Release Extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SemVer version, e.g. 1.0.0'
+        required: true
+        type: string
+      release_notes:
+        description: 'Optional release notes'
+        required: false
+        type: string
+  push:
+    tags:
+      - 'extension-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: extension/pnpm-lock.yaml
+
+      - name: Resolve and validate version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#extension-v}"
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Version '$VERSION' is not SemVer X.Y.Z" >&2
+            exit 1
+          fi
+          node -e "const fs=require('fs');const v=process.argv[1];for(const f of ['manifest.json','package.json']){const j=JSON.parse(fs.readFileSync(f,'utf8'));j.version=v;fs.writeFileSync(f,JSON.stringify(j,null,2)+'\n')}" "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm lint
+
+      - name: Tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      - name: Package zip and checksum
+        run: node scripts/package-zip.mjs
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: extension-v${{ steps.version.outputs.version }}
+          name: MyToken Chrome Extension v${{ steps.version.outputs.version }}
+          body: |
+            ## MyToken Chrome 扩展 v${{ steps.version.outputs.version }}
+
+            ${{ inputs.release_notes }}
+
+            ### 安装方式（Chrome / Edge / Arc / Brave 开发者模式）
+            1. 下载并解压 `mytoken-chrome-v${{ steps.version.outputs.version }}.zip`（解压后的文件夹根部应直接包含 `manifest.json`）。
+            2. 打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启右上角「开发者模式」。
+            3. 点击「加载已解压的扩展程序」，选择解压后的文件夹即可。
+
+            SHA256 校验值见 `SHA256SUMS.txt`。
+          files: |
+            extension/release/mytoken-chrome-v${{ steps.version.outputs.version }}.zip
+            extension/release/SHA256SUMS.txt
+          fail_on_unmatched_files: true
