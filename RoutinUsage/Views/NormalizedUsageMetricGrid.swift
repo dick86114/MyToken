@@ -15,6 +15,7 @@ enum NormalizedUsageMetricResetStyle {
 enum UsageMetricGridPolicy {
     static func layout(
         providerID: ProviderID,
+        metadata: [String: String] = [:],
         metrics: [NormalizedUsageMetric]
     ) -> UsageMetricGridLayout {
         switch providerID {
@@ -52,6 +53,13 @@ enum UsageMetricGridPolicy {
         case .opencode:
             return UsageMetricGridLayout(metrics: metrics, columns: 3)
         case .stepfun:
+            if metadata["usageKind"] == "plan" {
+                let visibleMetrics = metrics.filter { $0.presentation != .status }
+                return UsageMetricGridLayout(
+                    metrics: visibleMetrics,
+                    columns: visibleMetrics.count == 1 ? 1 : 2
+                )
+            }
             return UsageMetricGridLayout(
                 metrics: metrics,
                 columns: metrics.count == 1 ? 1 : 2
