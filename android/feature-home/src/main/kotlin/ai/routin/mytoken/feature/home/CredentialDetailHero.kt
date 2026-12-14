@@ -540,10 +540,11 @@ internal fun DetailFactsSection(card: CredentialCardUi) {
         FactGrid(
             rows = listOf(
                 "套餐" to snapshot.planName.ifEmpty { planName(card) },
-                "类型" to if (card.credential.providerId == ProviderId.Volcengine) {
-                    "周期订阅"
-                } else {
-                    usageType(snapshot.usageKind)
+                "类型" to when (card.credential.providerId) {
+                    ProviderId.Volcengine -> "周期订阅"
+                    ProviderId.StepFun ->
+                        if (snapshot.usageKind == "plan") "Step Plan" else "API 按量"
+                    else -> usageType(snapshot.usageKind)
                 },
                 "状态" to (snapshot.statusText ?: subscriptionStatus(card, snapshot.status)),
                 "计费" to (snapshot.billingMode ?: "-"),
