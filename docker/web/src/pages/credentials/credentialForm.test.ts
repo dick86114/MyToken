@@ -102,6 +102,22 @@ describe('credential form provider wiring', () => {
     expect(state.metadata).toEqual({ usageKind: 'plan' })
   })
 
+  it('defaults a MiniMax credential without usageKind to plan in the edit form', () => {
+    const legacy: Credential = {
+      ...CREDENTIAL,
+      providerId: 'minimax',
+      credentialKind: 'apiKey',
+      metadata: {},
+    }
+    expect(credentialFormFrom(legacy).metadata).toEqual({ usageKind: 'plan' })
+
+    const api: Credential = {
+      ...legacy,
+      metadata: { usageKind: 'api' },
+    }
+    expect(credentialFormFrom(api).metadata).toEqual({ usageKind: 'api' })
+  })
+
   it('wires StepFun to an apiKey credential with an api|plan usage kind', () => {    expect(credentialKindForProvider('stepfun')).toBe('apiKey')
     expect(defaultRefreshSec('stepfun')).toBe(900)
     const fields = metadataFieldsFor('stepfun')

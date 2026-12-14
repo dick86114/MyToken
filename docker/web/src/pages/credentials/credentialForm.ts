@@ -232,7 +232,7 @@ export function emptyCredentialForm(providerId: string = PROVIDER_ORDER[0]): Cre
 
 /** Prefills the edit form; the secret always starts blank so it is kept. */
 export function credentialFormFrom(credential: Credential): CredentialFormState {
-  const metadata: Record<string, string> = {}
+  const metadata: Record<string, string> = defaultMetadataFor(credential.providerId)
   for (const field of metadataFieldsFor(credential.providerId)) {
     const value = credential.metadata[field.key]
     if (typeof value === 'string') metadata[field.key] = value

@@ -167,6 +167,10 @@ describe('AccountCard density, semantic formatters and disabled isolation', () =
 
     expect(accountSubtitle(plan)).toBe('M Plan 套餐')
     expect(accountSubtitle(balance)).toBe('按量余额')
+    // Missing usageKind defaults to M Plan, matching macOS.
+    expect(
+      accountSubtitle({ ...plan, subtitle: undefined, planName: undefined, metadata: {} }),
+    ).toBe('M Plan 套餐')
 
     const planMarkup = renderWithTheme(
       <AccountCard account={plan} palette={palette} mode="light" density="full" onSelect={vi.fn()} />,

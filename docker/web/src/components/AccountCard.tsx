@@ -47,7 +47,12 @@ export function accountSubtitle(account: AccountSummary): string | null {
   const baseURL = metadataString(account, 'baseURL')
   const usageKind = metadataString(account, 'usageKind')
   const planType = metadataString(account, 'planType')
-  const usageLabel = usageKind ? usageKindLabel(account.providerId, usageKind) : null
+  // MiniMax credentials without an explicit usageKind default to M Plan.
+  const usageLabel = usageKind
+    ? usageKindLabel(account.providerId, usageKind)
+    : account.providerId === 'minimax'
+      ? 'M Plan 套餐'
+      : null
   const planTypeLabel =
     planType === 'coding' ? 'Coding Plan' : planType === 'agent' ? 'Agent Plan' : planType
 
