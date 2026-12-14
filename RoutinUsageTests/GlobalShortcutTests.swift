@@ -59,7 +59,46 @@ final class GlobalShortcutTests: XCTestCase {
         XCTAssertEqual(decoded.displayString, "⌥⌘F2")
     }
 
-    func test全局快捷键唤起菜单栏弹窗且忽略已打开的设置窗口() throws {
+    func test全局快捷键弹窗未显示时唤起菜单栏弹窗且忽略已打开的设置窗口() throws {
+        let body = try activatePopoverBody()
+
+        // 复用现有弹窗展示逻辑（activatePopover 只负责分发）。
+        XCTAssertTrue(body.contains("togglePopover(from: button)"))
+        XCTAssertTrue(body.contains("popover.isShown"))
+        // 不再因设置窗口已打开而跳到设置窗口。
+        XCTAssertFalse(body.contains("settingsWindow"))
+        XCTAssertFalse(body.contains("openSettingsWindow"))
+        XCTAssertFalse(body.contains("deminiaturize"))
+    }
+
+    func test全局快捷键弹窗已显示时收起弹窗() throws {
+        let body = try activatePopoverBody()
+        let shownStart = try XCTUnwrap(body.range(of: "if popover.isShown"))
+        let shownEnd = try XCTUnwrap(
+            body.range(
+                of: "togglePopover(from: button)",
+                range: shownStart.lowerBound..<body.endIndex
+            )
+        )
+        let shownBranch = body[shownStart.lowerBound..<shownEnd.lowerBound]
+
+        // 已显示时走既有 closePopover 收起，而不是只把弹窗聚焦。
+        XCTAssertTrue(shownBranch.contains("closePopover()"))
+        XCTAssertFalse(shownBranch.contains("performClose"))
+        XCTAssertFalse(shownBranch.contains("NSApp.activate"))
+        XCTAssertFalse(shownBranch.contains("makeKeyAndOrderFront"))
+    }
+
+    func test全局快捷键注册回调触发弹窗开关() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "App", "StatusBarController.swift"
+        ])
+
+        XCTAssertTrue(source.contains("self?.activatePopover()"))
+        XCTAssertFalse(source.contains("activateMainWindow"))
+    }
+
+    private func activatePopoverBody() throws -> Substring {
         let source = try TestSourceReader.read([
             "RoutinUsage", "App", "StatusBarController.swift"
         ])
@@ -68,25 +107,6 @@ final class GlobalShortcutTests: XCTestCase {
         let end = try XCTUnwrap(
             remainder.range(of: "private func updateStatusButton")
         )
-        let body = remainder[..<end.lowerBound]
-
-        // 复用现有弹窗展示逻辑，并激活应用到前台。
-        XCTAssertTrue(body.contains("togglePopover(from: button)"))
-        XCTAssertTrue(body.contains("popover.isShown"))
-        XCTAssertTrue(body.contains("NSApp.activate(ignoringOtherApps: true)"))
-        XCTAssertTrue(body.contains("makeKeyAndOrderFront(nil)"))
-        // 不再因设置窗口已打开而跳到设置窗口。
-        XCTAssertFalse(body.contains("settingsWindow"))
-        XCTAssertFalse(body.contains("openSettingsWindow"))
-        XCTAssertFalse(body.contains("deminiaturize"))
-    }
-
-    func test全局快捷键注册回调打开菜单栏弹窗() throws {
-        let source = try TestSourceReader.read([
-            "RoutinUsage", "App", "StatusBarController.swift"
-        ])
-
-        XCTAssertTrue(source.contains("self?.activatePopover()"))
-        XCTAssertFalse(source.contains("activateMainWindow"))
+        return remainder[..<end.lowerBound]
     }
 }
