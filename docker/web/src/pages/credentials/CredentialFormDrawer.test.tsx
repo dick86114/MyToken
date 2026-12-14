@@ -210,3 +210,35 @@ describe('CredentialForm drawer state synchronization & provider lock', () => {
     expect(createInputs.some((input) => input.value === 'https://newapi.example.com')).toBe(false)
   })
 })
+
+describe('CredentialForm MiniMax billing mode guidance', () => {
+  it('switches the key label and hint between M Plan and 按量余额', () => {
+    renderForm({ mode: 'create', credential: null })
+
+    const providerSelect = container.querySelector('select') as HTMLSelectElement
+    act(() => {
+      providerSelect.value = 'minimax'
+      providerSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    // M Plan is the default mode: the key is a subscription key.
+    expect(container.textContent).toContain('计费方式')
+    expect(container.textContent).toContain('订阅 Key')
+    expect(container.textContent).toContain('M Plan / Token Plan 订阅密钥')
+    let secretInput = container.querySelector('input[type="password"]') as HTMLInputElement
+    expect(secretInput.placeholder).toBe('粘贴 M Plan 订阅 Key')
+
+    const modeSelect = container.querySelectorAll('select')[1] as HTMLSelectElement
+    expect(modeSelect.value).toBe('plan')
+    act(() => {
+      modeSelect.value = 'api'
+      modeSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    expect(container.textContent).toContain('Admin Key')
+    expect(container.textContent).toContain('Admin API 为 Beta')
+    expect(container.textContent).toContain('Admin Key 与订阅/推理 Key 不通用')
+    secretInput = container.querySelector('input[type="password"]') as HTMLInputElement
+    expect(secretInput.placeholder).toBe('粘贴 Admin Key')
+  })
+})

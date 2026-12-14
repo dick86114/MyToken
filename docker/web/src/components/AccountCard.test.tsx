@@ -132,6 +132,68 @@ describe('AccountCard density, semantic formatters and disabled isolation', () =
     expect(accountSubtitle({ ...base, metadata: { usageKind: 'api' } })).toBe('API 按量')
   })
 
+  it('labels MiniMax billing modes and renders dual windows or balance accordingly', () => {
+    const plan: AccountSummary = {
+      id: 'cred-mm-plan',
+      name: 'MiniMax M Plan',
+      providerId: 'minimax',
+      credentialKind: 'apiKey',
+      kind: 'progress',
+      healthStatus: 'normal',
+      enabled: true,
+      planName: 'M Plan',
+      metadata: { usageKind: 'plan' },
+      metrics: [
+        { id: 'five-hour', label: '5 小时用量', semantic: 'usedQuota', percent: 8 },
+        { id: 'weekly', label: '每周用量', semantic: 'usedQuota', percent: 23 },
+      ],
+    }
+    const balance: AccountSummary = {
+      id: 'cred-mm-api',
+      name: 'MiniMax Admin',
+      providerId: 'minimax',
+      credentialKind: 'apiKey',
+      kind: 'balance',
+      healthStatus: 'normal',
+      enabled: true,
+      metadata: { usageKind: 'api' },
+      metrics: [],
+      balance: {
+        amount: 86.5,
+        currency: 'CNY',
+        composition: '现金 ¥70.00 · 代金券 ¥16.50',
+      },
+    }
+
+    expect(accountSubtitle(plan)).toBe('M Plan 套餐')
+    expect(accountSubtitle(balance)).toBe('按量余额')
+    // Missing usageKind defaults to M Plan, matching macOS.
+    expect(
+      accountSubtitle({ ...plan, subtitle: undefined, planName: undefined, metadata: {} }),
+    ).toBe('M Plan 套餐')
+
+    const planMarkup = renderWithTheme(
+      <AccountCard account={plan} palette={palette} mode="light" density="full" onSelect={vi.fn()} />,
+    )
+    expect(planMarkup).toContain('5 小时用量')
+    expect(planMarkup).toContain('每周用量')
+    expect(planMarkup).toContain('M Plan 套餐')
+    expect(planMarkup).not.toMatch(/token/i)
+
+    const balanceMarkup = renderWithTheme(
+      <AccountCard
+        account={balance}
+        palette={palette}
+        mode="light"
+        density="full"
+        onSelect={vi.fn()}
+      />,
+    )
+    expect(balanceMarkup).toContain('¥86.50')
+    expect(balanceMarkup).toContain('现金 ¥70.00 · 代金券 ¥16.50')
+    expect(balanceMarkup).toContain('按量余额')
+  })
+
   it('renders disabled accounts cleanly without triggering alert counting', () => {
     expect(isAlerting('disabled')).toBe(false)
     const disabledMarkup = renderWithTheme(

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Credential } from '../../api/types'
 import {
+  MINIMAX_API_SECRET_HINT,
+  MINIMAX_PLAN_SECRET_HINT,
   NEWAPI_ACCESS_TOKEN_HINT,
   REFRESH_PRESETS_MINUTES,
   buildCredentialCreate,
@@ -65,8 +67,58 @@ describe('credential form provider wiring', () => {
     expect(metadataFieldsFor('newAPI').map((field) => field.key)).toEqual(['baseURL', 'userID'])
   })
 
-  it('wires StepFun to an apiKey credential with an api|plan usage kind', () => {
-    expect(credentialKindForProvider('stepfun')).toBe('apiKey')
+  it('wires MiniMax to an apiKey credential with a plan|api billing mode', () => {
+    expect(credentialKindForProvider('minimax')).toBe('apiKey')
+    const fields = metadataFieldsFor('minimax')
+    expect(fields.map((field) => field.key)).toEqual(['usageKind'])
+    expect(fields[0].label).toBe('计费方式')
+    expect(fields[0].required).toBe(true)
+    expect(fields[0].options).toEqual([
+      { value: 'plan', label: 'M Plan 套餐' },
+      { value: 'api', label: '按量余额' },
+    ])
+    // New credentials default to M Plan: no Beta Admin API access required.
+    expect(emptyCredentialForm('minimax').metadata).toEqual({ usageKind: 'plan' })
+  })
+
+  it('switches the MiniMax secret label, placeholder and hint with the billing mode', () => {
+    expect(secretLabel('minimax', 'plan')).toBe('订阅 Key')
+    expect(secretPlaceholder('minimax', null, 'plan')).toBe('粘贴 M Plan 订阅 Key')
+    expect(secretHint('minimax', 'plan')).toBe(MINIMAX_PLAN_SECRET_HINT)
+    expect(MINIMAX_PLAN_SECRET_HINT).toContain('platform.minimax.cn/console/plan')
+
+    expect(secretLabel('minimax', 'api')).toBe('Admin Key')
+    expect(secretPlaceholder('minimax', null, 'api')).toBe('粘贴 Admin Key')
+    expect(secretHint('minimax', 'api')).toBe(MINIMAX_API_SECRET_HINT)
+    expect(MINIMAX_API_SECRET_HINT).toContain('Admin Key 与订阅/推理 Key 不通用')
+
+    // An unspecified mode behaves like the plan default rather than an Admin key.
+    expect(secretLabel('minimax')).toBe('订阅 Key')
+    expect(secretPlaceholder('minimax', null)).toBe('粘贴 M Plan 订阅 Key')
+  })
+
+  it('resets MiniMax metadata to the plan default when switching provider', () => {
+    const state = changeFormProvider(form('glm'), 'minimax', 'create')
+    expect(state.metadata).toEqual({ usageKind: 'plan' })
+  })
+
+  it('defaults a MiniMax credential without usageKind to plan in the edit form', () => {
+    const legacy: Credential = {
+      ...CREDENTIAL,
+      providerId: 'minimax',
+      credentialKind: 'apiKey',
+      metadata: {},
+    }
+    expect(credentialFormFrom(legacy).metadata).toEqual({ usageKind: 'plan' })
+
+    const api: Credential = {
+      ...legacy,
+      metadata: { usageKind: 'api' },
+    }
+    expect(credentialFormFrom(api).metadata).toEqual({ usageKind: 'api' })
+  })
+
+  it('wires StepFun to an apiKey credential with an api|plan usage kind', () => {    expect(credentialKindForProvider('stepfun')).toBe('apiKey')
     expect(defaultRefreshSec('stepfun')).toBe(900)
     const fields = metadataFieldsFor('stepfun')
     expect(fields.map((field) => field.key)).toEqual(['usageKind'])
@@ -253,6 +305,38 @@ describe('credential form payloads', () => {
       enabled: false,
       metadata: { accessKeyID: 'AKLT', region: 'cn-beijing', planType: 'agent' },
     })
+  })
+
+  it('keeps the MiniMax billing mode and hidden threshold across create and update', () => {
+    const created = buildCredentialCreate(
+      form('minimax', {
+        name: 'MiniMax M Plan',
+        secret: 'sk-demo-plan',
+        metadata: { usageKind: 'plan' },
+      }),
+    )
+    expect(created).toMatchObject({
+      providerId: 'minimax',
+      credentialKind: 'apiKey',
+      metadata: { usageKind: 'plan' },
+    })
+
+    const admin: Credential = {
+      ...CREDENTIAL,
+      id: 'cred-mm-admin',
+      name: 'MiniMax Admin',
+      providerId: 'minimax',
+      credentialKind: 'apiKey',
+      maskedSecret: 'sk-****5b20',
+      metadata: { usageKind: 'api', balanceWarningThreshold: '20' },
+      refreshIntervalSec: 900,
+    }
+    const state = credentialFormFrom(admin)
+    expect(state.metadata).toEqual({ usageKind: 'api' })
+    const payload = buildCredentialUpdate(admin, state)
+    expect('secret' in payload).toBe(false)
+    expect(payload.metadata).toEqual({ usageKind: 'api', balanceWarningThreshold: '20' })
+    expect(payload.credentialKind).toBe('apiKey')
   })
 
   it('omits an empty optional usageKind instead of sending an empty string', () => {

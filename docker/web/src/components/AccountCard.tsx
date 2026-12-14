@@ -24,6 +24,19 @@ function baseUrlLabel(value: string): string {
   }
 }
 
+function usageKindLabel(providerId: string, usageKind: string): string {
+  if (usageKind === 'plan') {
+    if (providerId === 'minimax') return 'M Plan 套餐'
+    return providerId === 'stepfun' ? 'Step Plan' : 'Token Plan'
+  }
+  if (usageKind === 'tokenPack') return 'Token Pack'
+  if (usageKind === 'api') {
+    if (providerId === 'minimax') return '按量余额'
+    return providerId === 'stepfun' ? 'API 按量' : 'API'
+  }
+  return usageKind
+}
+
 /**
  * Subtitles carry only incremental information. Provider names and plan names
  * already present in the account title are suppressed.
@@ -34,18 +47,12 @@ export function accountSubtitle(account: AccountSummary): string | null {
   const baseURL = metadataString(account, 'baseURL')
   const usageKind = metadataString(account, 'usageKind')
   const planType = metadataString(account, 'planType')
-  const usageLabel =
-    usageKind === 'plan'
-      ? account.providerId === 'stepfun'
-        ? 'Step Plan'
-        : 'Token Plan'
-      : usageKind === 'tokenPack'
-        ? 'Token Pack'
-        : usageKind === 'api'
-          ? account.providerId === 'stepfun'
-            ? 'API 按量'
-            : 'API'
-          : usageKind
+  // MiniMax credentials without an explicit usageKind default to M Plan.
+  const usageLabel = usageKind
+    ? usageKindLabel(account.providerId, usageKind)
+    : account.providerId === 'minimax'
+      ? 'M Plan 套餐'
+      : null
   const planTypeLabel =
     planType === 'coding' ? 'Coding Plan' : planType === 'agent' ? 'Agent Plan' : planType
 
