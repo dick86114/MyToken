@@ -15,6 +15,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** MiniMax 双模式在简洁卡、详情文案与指标排序上的表现策略。 */
@@ -156,6 +157,24 @@ class MiniMaxPresentationTest {
     fun `plan name falls back to the billing mode`() {
         assertEquals("M Plan 套餐", planName(card("plan", emptyList())))
         assertEquals("按量余额", planName(card("api", emptyList())))
+    }
+
+    @Test
+    fun `share card keeps percentages and hides fake absolute amounts`() {
+        val content = requireNotNull(
+            UsageShareContentBuilder.build(
+                card(
+                    "plan",
+                    listOf(
+                        progress("five-hour", "5 小时用量", "8"),
+                        progress("weekly", "每周用量", "42"),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(listOf("8%", "42%"), content.metrics.map { it.headline })
+        assertTrue(content.metrics.all { it.amountDetails.isEmpty() })
     }
 
     @Test
