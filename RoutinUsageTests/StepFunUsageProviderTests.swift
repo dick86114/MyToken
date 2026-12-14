@@ -99,4 +99,91 @@ final class StepFunUsageProviderTests: XCTestCase {
             XCTFail("未知错误 \(error)")
         }
     }
+
+    func testPlan月度额度与订阅到期() async throws {
+        let body = #"""
+        {"schema_version":1,"observed_at_ms":1767196800000,"scope":"personal_account",
+         "account":{"id":"1"},
+         "plan":{"state":"known","family":"token","name":"Token-Plus-月付-官方原价","subscription":{"id":"42","expires_at_ms":1769875200000}},
+         "quota":{"state":"known","allowed":true,"reason":null,"windows":[],
+           "credit_buckets":[{"type":"subscription","total":"1600000000","remaining":"983000000","used_percent":38.5625,"resets_at_ms":null,"expires_at_ms":1769875200000}]}}
+        """#
+        let stub = URLProtocolStub.makeSession { request in
+            (try XCTUnwrap(HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)), Data(body.utf8))
+        }
+        let provider = StepFunUsageProvider(session: stub.session)
+        let fetched = try await provider.fetchUsage(
+            ProviderCredential(providerID: .stepfun, kind: .apiKey, secret: "sk-test", metadata: ["usageKind": "plan"]),
+            now: Date(timeIntervalSince1970: 1_767_196_800)
+        )
+        let snapshot = try XCTUnwrap(fetched)
+
+        XCTAssertEqual(snapshot.planName, "Token-Plus-月付-官方原价")
+        XCTAssertEqual(snapshot.billingMode, "月付")
+        XCTAssertEqual(snapshot.subscriptionId, "42")
+        XCTAssertEqual(snapshot.subscriptionEndAt, Date(timeIntervalSince1970: 1_769_875_200))
+        let total = try XCTUnwrap(snapshot.metrics.first { $0.id == "plan-total" })
+        XCTAssertEqual(total.limit, Decimal(string: "1600000000"))
+        XCTAssertEqual(total.remaining, Decimal(string: "983000000"))
+        XCTAssertEqual(total.used, Decimal(string: "617000000"))
+        XCTAssertEqual(total.presentation, .progress)
+        XCTAssertEqual(total.semantic, .usedQuota)
+        XCTAssertEqual(total.windowEnd, Date(timeIntervalSince1970: 1_769_875_200))
+        XCTAssertEqual(total.healthState, .normal)
+    }
+
+    func testPlan加油包单独成条并按到期排序() async throws {
+        let body = #"""
+        {"plan":{"state":"known","name":"Token-Pro-季付","subscription":{"id":"7","expires_at_ms":1775000000000}},
+         "quota":{"allowed":true,"reason":null,"windows":[],
+           "credit_buckets":[
+             {"type":"bonus","total":"1600000000","remaining":"900000000","used_percent":43.75,"resets_at_ms":null,"expires_at_ms":1767000000000},
+             {"type":"subscription","total":"8000000000","remaining":"2960000000","used_percent":63,"resets_at_ms":null,"expires_at_ms":1769875200000}
+           ]}}
+        """#
+        let stub = URLProtocolStub.makeSession { request in
+            (try XCTUnwrap(HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)), Data(body.utf8))
+        }
+        let provider = StepFunUsageProvider(session: stub.session)
+        let fetched = try await provider.fetchUsage(
+            ProviderCredential(providerID: .stepfun, kind: .apiKey, secret: "sk-test", metadata: ["usageKind": "plan"]),
+            now: .now
+        )
+        let snapshot = try XCTUnwrap(fetched)
+        let progress = snapshot.metrics.filter { $0.presentation == .progress }
+        XCTAssertEqual(progress.map(\.id), ["bonus-bonus", "plan-total"])
+        XCTAssertEqual(progress.first?.label, "加油包额度")
+    }
+
+    func test未订阅Plan时给出切换提示() async {
+        let body = #"{"plan":{"state":"none"},"quota":{"state":"unknown","allowed":false,"reason":"no_plan","windows":[],"credit_buckets":[]}}"#
+        let stub = URLProtocolStub.makeSession { request in
+            (try XCTUnwrap(HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)), Data(body.utf8))
+        }
+        let provider = StepFunUsageProvider(session: stub.session)
+        do {
+            _ = try await provider.fetchUsage(ProviderCredential(providerID: .stepfun, kind: .apiKey, secret: "sk-test", metadata: ["usageKind": "plan"]), now: .now)
+            XCTFail("预期提示")
+        } catch let error as UsageProviderError {
+            guard case .providerMessage(let message) = error else { return XCTFail("应为 providerMessage") }
+            XCTAssertTrue(message.contains("未订阅 Step Plan"))
+            XCTAssertTrue(message.contains("按量"))
+        } catch { XCTFail("未知错误 \(error)") }
+    }
+
+    func testPlan不允许调用时保留快照与原因() async throws {
+        let body = #"{"plan":{"state":"known","name":"Token-Plus-月付","subscription":{"id":"1","expires_at_ms":1769875200000}},"quota":{"allowed":false,"reason":"credit_exhausted","windows":[],"credit_buckets":[{"type":"subscription","total":"1600000000","remaining":"0","used_percent":100,"resets_at_ms":null,"expires_at_ms":1769875200000}]}}"#
+        let stub = URLProtocolStub.makeSession { request in
+            (try XCTUnwrap(HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)), Data(body.utf8))
+        }
+        let provider = StepFunUsageProvider(session: stub.session)
+        let fetched = try await provider.fetchUsage(
+            ProviderCredential(providerID: .stepfun, kind: .apiKey, secret: "sk-test", metadata: ["usageKind": "plan"]),
+            now: .now
+        )
+        let snapshot = try XCTUnwrap(fetched)
+        XCTAssertEqual(snapshot.statusText, "credit_exhausted")
+        XCTAssertEqual(snapshot.metrics.first { $0.id == "plan-status" }?.value, 0)
+        XCTAssertEqual(snapshot.metrics.first { $0.id == "plan-total" }?.healthState, .critical)
+    }
 }
