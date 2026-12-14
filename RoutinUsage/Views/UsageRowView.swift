@@ -545,7 +545,8 @@ enum UsageRowPresentation {
 
             if configuration.providerID == .deepseek
                 || configuration.providerID == .xiaomi
-                || configuration.providerID == .stepfun,
+                || configuration.providerID == .stepfun
+                || configuration.providerID == .minimax,
                let currencyCode = snapshot.normalizedMetrics
                 .first(where: { $0.presentation == .balance })?
                 .currencyCode,
@@ -585,7 +586,7 @@ enum UsageRowPresentation {
         case .stepfun where configuration.metadata["usageKind"] == "plan":
             guard let end else { return nil }
             return "订阅至 \(cycleDateText(end))"
-        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi, .stepfun:
+        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi, .stepfun, .minimax:
             return nil
         }
     }
@@ -604,6 +605,8 @@ enum UsageRowPresentation {
             return configuration.metadata["usageKind"] == "tokenPack" ? "Token Pack" : "Plan Key"
         case .stepfun:
             return configuration.metadata["usageKind"] == "plan" ? "Step Plan" : "API 按量"
+        case .minimax:
+            return configuration.metadata["usageKind"] == "api" ? "按量余额" : "M Plan 套餐"
         case .glm, .commandCode, .opencode:
             return nil
         }
@@ -615,7 +618,7 @@ enum UsageRowPresentation {
             return true
         case .xiaomi:
             return configuration.metadata["usageKind"] == "plan"
-        case .routin, .deepseek, .glm, .newAPI, .commandCode:
+        case .routin, .deepseek, .glm, .newAPI, .commandCode, .minimax:
             return false
         }
     }
@@ -686,7 +689,7 @@ private extension UsageRowView {
         case .stepfun:
             return state.configuration.metadata["usageKind"] == "plan"
                 && metrics.contains { $0.id == "plan-status" }
-        case .routin, .deepseek, .volcengine, .commandCode, .opencode:
+        case .routin, .deepseek, .volcengine, .commandCode, .opencode, .minimax:
             return false
         }
     }
@@ -922,7 +925,10 @@ private extension UsageRowView {
     func normalizedMetricsContent(snapshot: UsageSnapshot, now: Date) -> some View {
         if state.configuration.providerID == .deepseek
             || (state.configuration.providerID == .stepfun
-                && state.configuration.metadata["usageKind"] != "plan") {
+                && state.configuration.metadata["usageKind"] != "plan")
+            || (state.configuration.providerID == .minimax
+                && (state.configuration.metadata["usageKind"]
+                    ?? MiniMaxUsageProvider.defaultUsageKind) != "plan") {
             return AnyView(
                 DeepSeekMetricsView(
                     metrics: snapshot.normalizedMetrics,

@@ -398,6 +398,9 @@ final class CredentialManagementModel {
         if configuration.providerID == .stepfun {
             return configuration.metadata["usageKind"] == "plan" ? "Step Plan" : "API 按量"
         }
+        if configuration.providerID == .minimax {
+            return configuration.metadata["usageKind"] == "api" ? "按量余额" : "M Plan 套餐"
+        }
         switch configuration.credentialKind {
         case .bearerAPIKey:
             return configuration.providerID == .routin ? "Plan Key" : "Bearer Token"

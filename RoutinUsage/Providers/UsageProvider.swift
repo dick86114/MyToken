@@ -173,6 +173,16 @@ struct ProviderRegistry: Sendable {
             credentialSchemas: [
                 .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
             ]
+        ),
+        ProviderDescriptor(
+            id: .minimax,
+            displayName: "MiniMax",
+            shortCode: "MM",
+            iconName: "m.square",
+            capabilities: [.balance, .quotaWindow, .resetTime, .planDetection],
+            credentialSchemas: [
+                .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
+            ]
         )
     ]
 }

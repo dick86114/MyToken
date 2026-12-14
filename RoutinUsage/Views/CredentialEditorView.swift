@@ -173,6 +173,30 @@ enum CredentialEditorValidation {
                 secret: secret,
                 metadata: metadata.merging(websiteMetadata) { current, _ in current }
             )
+        case .minimax:
+            let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
+            let usageKind = xiaomiUsageKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard usageKind == "api" || usageKind == "plan" else {
+                throw UsageStoreError.invalidSecret
+            }
+            var metadata = ["usageKind": usageKind]
+            if usageKind == "api" {
+                let threshold = balanceWarningThreshold.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !threshold.isEmpty {
+                    guard Decimal(string: threshold) != nil else {
+                        throw UsageStoreError.invalidSecret
+                    }
+                    metadata["balanceWarningThreshold"] = threshold
+                }
+            }
+            return ValidatedCredentialInput(
+                providerID: .minimax,
+                credentialKind: .apiKey,
+                name: normalizedName,
+                secret: secret,
+                metadata: metadata.merging(websiteMetadata) { current, _ in current }
+            )
         case .xiaomi:
             let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
@@ -218,7 +242,7 @@ enum CredentialEditorValidation {
         switch providerID {
         case .deepseek, .newAPI:
             return true
-        case .xiaomi, .stepfun:
+        case .xiaomi, .stepfun, .minimax:
             return xiaomiUsageKind
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased() == "api"
@@ -319,7 +343,10 @@ struct CredentialEditorView: View {
         _planType = State(initialValue: initialMetadata["planType"] ?? "agent")
         _newAPIBaseURL = State(initialValue: initialMetadata["baseURL"] ?? "")
         _newAPIUserID = State(initialValue: initialMetadata["userID"] ?? "")
-        _xiaomiUsageKind = State(initialValue: initialMetadata["usageKind"] ?? "api")
+        _xiaomiUsageKind = State(
+            initialValue: initialMetadata["usageKind"]
+                ?? (initialProviderID == .minimax ? MiniMaxUsageProvider.defaultUsageKind : "api")
+        )
         let storedWebsiteURL = (initialMetadata["websiteURL"] ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let suggestedWebsiteURL = CredentialWebsiteDefaults.suggestedURL(
@@ -398,6 +425,9 @@ struct CredentialEditorView: View {
         .onChange(of: providerID) { _, newProviderID in
             hasAttemptedSubmit = false
             isSecretVisible = false
+            if newProviderID == .minimax {
+                xiaomiUsageKind = MiniMaxUsageProvider.defaultUsageKind
+            }
             let suggestion = CredentialWebsiteDefaults.suggestedURL(
                 for: newProviderID,
                 customBaseURL: newAPIBaseURL
@@ -716,6 +746,45 @@ struct CredentialEditorView: View {
                 )
                 .id(Field.balanceWarningThreshold)
             }
+        } else if providerID == .minimax {
+            CredentialSegmentedField(
+                label: "计费方式",
+                selection: $xiaomiUsageKind,
+                options: [
+                    CredentialSegmentOption(id: "plan", title: "M Plan 套餐"),
+                    CredentialSegmentOption(id: "api", title: "按量余额")
+                ]
+            )
+
+            SettingsLabeledTextField(
+                label: xiaomiUsageKind == "plan" ? "订阅 Key" : "Admin Key",
+                text: $apiKey,
+                prompt: minimaxAPIKeyPrompt,
+                isSecret: true,
+                visibility: $isSecretVisible,
+                canReveal: CredentialVisibility.canToggle(secret: apiKey),
+                errorText: fieldErrors[.apiKey],
+                accentColor: providerAccent
+            )
+            .id(Field.apiKey)
+
+            SettingsHintText(
+                text: xiaomiUsageKind == "plan"
+                    ? "M Plan / Token Plan 订阅密钥，在 platform.minimax.cn/console/plan 获取。"
+                    : "按量付费余额需 Admin Key；Admin API 为 Beta，需联系销售开通；Admin Key 与订阅/推理 Key 不通用。"
+            )
+
+            if xiaomiUsageKind == "api" {
+                SettingsLabeledTextField(
+                    label: "低余额预警值（可选）",
+                    text: $balanceWarningThreshold,
+                    prompt: "例如：20",
+                    suffix: "元",
+                    errorText: fieldErrors[.balanceWarningThreshold],
+                    accentColor: providerAccent
+                )
+                .id(Field.balanceWarningThreshold)
+            }
         } else {
             SettingsLabeledTextField(
                 label: apiKeyLabel,
@@ -836,6 +905,10 @@ struct CredentialEditorView: View {
             if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 errors[.apiKey] = "请输入用户访问令牌"
             }
+        case .minimax:
+            if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                errors[.apiKey] = xiaomiUsageKind == "plan" ? "请输入订阅 Key" : "请输入 Admin Key"
+            }
         case .xiaomi:
             let key = apiKey
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -882,7 +955,8 @@ struct CredentialEditorView: View {
             || planType != (initialMetadata["planType"] ?? "agent")
             || newAPIBaseURL != (initialMetadata["baseURL"] ?? "")
             || newAPIUserID != (initialMetadata["userID"] ?? "")
-            || xiaomiUsageKind != (initialMetadata["usageKind"] ?? "api")
+            || xiaomiUsageKind != (initialMetadata["usageKind"]
+                ?? (initialProviderID == .minimax ? MiniMaxUsageProvider.defaultUsageKind : "api"))
     }
 
     private var providerName: String {
@@ -922,7 +996,15 @@ struct CredentialEditorView: View {
             return "粘贴 API Key"
         case .stepfun:
             return "粘贴阶跃星辰 API Key"
+        case .minimax:
+            return minimaxAPIKeyPrompt
         }
+    }
+
+    private var minimaxAPIKeyPrompt: String {
+        xiaomiUsageKind == "plan"
+            ? "粘贴 M Plan 订阅 Key"
+            : "粘贴 Admin Key"
     }
 
     private var xiaomiAPIKeyPrompt: String {
@@ -943,6 +1025,8 @@ struct CredentialEditorView: View {
             return xiaomiUsageKind == "plan" ? "Token Plan" : "API 按量"
         case .stepfun:
             return xiaomiUsageKind == "plan" ? "Step Plan" : "API 按量"
+        case .minimax:
+            return xiaomiUsageKind == "plan" ? "M Plan 套餐" : "按量余额"
         }
     }
 

@@ -452,7 +452,7 @@ struct CredentialDetailsView: View {
         switch state.configuration.providerID {
         case .routin, .volcengine, .commandCode, .xiaomi, .stepfun:
             return true
-        case .deepseek, .glm, .newAPI, .opencode:
+        case .deepseek, .glm, .newAPI, .opencode, .minimax:
             return false
         }
     }
@@ -567,6 +567,9 @@ struct CredentialDetailsView: View {
         case "planType":
             return value == "coding" ? "Coding Plan" : "Agent Plan"
         case "usageKind":
+            if state.configuration.providerID == .minimax {
+                return value == "api" ? "按量余额" : "M Plan 套餐"
+            }
             switch value {
             case "tokenPack": return "Token 资源包"
             case "api": return "API 按量"
@@ -588,6 +591,9 @@ struct CredentialDetailsView: View {
         }
         if state.configuration.providerID == .volcengine {
             return state.configuration.metadata["planType"] == "coding" ? "Coding Plan" : "Agent Plan"
+        }
+        if state.configuration.providerID == .minimax {
+            return state.configuration.metadata["usageKind"] == "api" ? "按量余额" : "M Plan 套餐"
         }
         return state.configuration.credentialKind == .bearerAPIKey
             ? (state.configuration.providerID == .routin ? "Plan Key" : "Bearer Token")

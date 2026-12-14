@@ -194,6 +194,66 @@ final class KeyEditorValidationTests: XCTestCase {
         XCTAssertFalse(CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .stepfun, xiaomiUsageKind: "plan"))
     }
 
+    func testMiniMax套餐凭证保存订阅Key与模式且忽略余额阈值() throws {
+        let input = try CredentialEditorValidation.validate(
+            providerID: .minimax,
+            name: "MiniMax",
+            apiKey: "subscription-key",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "20",
+            xiaomiUsageKind: "plan"
+        )
+        XCTAssertEqual(input.providerID, .minimax)
+        XCTAssertEqual(input.credentialKind, .apiKey)
+        XCTAssertEqual(input.metadata["usageKind"], "plan")
+        XCTAssertNil(input.metadata["balanceWarningThreshold"])
+    }
+
+    func testMiniMax按量凭证保存AdminKey与余额阈值() throws {
+        let input = try CredentialEditorValidation.validate(
+            providerID: .minimax,
+            name: "MiniMax",
+            apiKey: "admin-key",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "20",
+            xiaomiUsageKind: "api"
+        )
+        XCTAssertEqual(input.metadata["usageKind"], "api")
+        XCTAssertEqual(input.metadata["balanceWarningThreshold"], "20")
+
+        XCTAssertThrowsError(try CredentialEditorValidation.validate(
+            providerID: .minimax,
+            name: "MiniMax",
+            apiKey: " ",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "",
+            xiaomiUsageKind: "plan"
+        ))
+    }
+
+    func testMiniMax余额阈值只在按量模式可用() {
+        XCTAssertTrue(CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .minimax, xiaomiUsageKind: "api"))
+        XCTAssertFalse(CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .minimax, xiaomiUsageKind: "plan"))
+    }
+
+    func testMiniMax编辑器按模式切换Key标签与提示() throws {
+        let editor = try TestSourceReader.read([
+            "RoutinUsage",
+            "Views",
+            "CredentialEditorView.swift"
+        ])
+        XCTAssertTrue(editor.contains(#"label: xiaomiUsageKind == "plan" ? "订阅 Key" : "Admin Key""#))
+        XCTAssertTrue(editor.contains("M Plan 套餐"))
+        XCTAssertTrue(editor.contains("按量余额"))
+        XCTAssertTrue(editor.contains("Admin API 为 Beta"))
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
         for _ in 0..<1_000 {
             if condition() {

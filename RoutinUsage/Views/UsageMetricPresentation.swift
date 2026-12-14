@@ -240,6 +240,8 @@ enum ProviderTheme {
             return Color(red: 0.80, green: 0.91, blue: 0.20)
         case .stepfun:
             return Color(red: 0.08, green: 0.24, blue: 0.70)
+        case .minimax:
+            return Color(red: 0.72, green: 0.45, blue: 0.15)
         }
     }
 

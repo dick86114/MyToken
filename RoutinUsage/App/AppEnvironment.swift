@@ -163,7 +163,8 @@ final class AppEnvironment {
             CommandCodeUsageProvider(session: .shared),
             XiaomiMiMoUsageProvider(session: .shared),
             OpenCodeUsageProvider(session: .shared),
-            StepFunUsageProvider(session: .shared)
+            StepFunUsageProvider(session: .shared),
+            MiniMaxUsageProvider(session: .shared)
         ])
         let widgetSnapshotSynchronizer: WidgetSnapshotSynchronizer?
         let widgetDirectory = WidgetSnapshotAvailability.validateDirectory(

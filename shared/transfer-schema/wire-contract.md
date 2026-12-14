@@ -71,10 +71,12 @@ UUID 字段在 JSON 中为大写带连字符字符串；Java 端发送/比较时
 
 - `schemaVersion` 恒为 1。
 - `credentials[].credentialId`：UUID 大写字符串；`providerId` ∈
-  {routin, deepseek, glm, volcengine, newAPI, commandCode, xiaomi, opencode, stepfun}；`credentialKind` ∈
+  {routin, deepseek, glm, volcengine, newAPI, commandCode, xiaomi, opencode, stepfun, minimax}；`credentialKind` ∈
   {bearerAPIKey, apiKey, accessKeyPair}。
   `xiaomi` 使用 `usageKind` 区分 `api` 与 `plan` 两种查询模式；
-  `stepfun` 同样以 `usageKind` 区分 `api`（按量余额）与 `plan`（Step Plan）。
+  `stepfun` 同样以 `usageKind` 区分 `api`（按量余额）与 `plan`（Step Plan）；
+  `minimax` 以 `usageKind` 区分 `plan`（M Plan 订阅 Key）与 `api`（Admin Key 按量余额），
+  两种模式作为两条独立凭证传输。
 - `metadata` 白名单键：`baseURL, userID, region, planType, usageKind,
   websiteURL, balanceWarningThreshold`；其余键拒绝。旧版包不含
   `balanceWarningThreshold` 时按未设置处理；未知键仍拒绝。

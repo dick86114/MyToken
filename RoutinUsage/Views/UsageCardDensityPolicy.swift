@@ -51,6 +51,12 @@ enum UsageCardDensityPolicy {
                 metricIDs: [metadata["usageKind"] == "plan" ? "plan-total" : "balance"],
                 showsResetTime: true
             )
+        case .minimax:
+            let isPlan = (metadata["usageKind"] ?? MiniMaxUsageProvider.defaultUsageKind) == "plan"
+            return UsageCardCompactSpec(
+                metricIDs: isPlan ? ["five-hour", "weekly"] : ["balance"],
+                showsResetTime: true
+            )
         }
     }
 

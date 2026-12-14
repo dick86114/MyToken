@@ -18,6 +18,7 @@ final class ProviderLogoAvatarTests: XCTestCase {
             (.xiaomi, "ProviderXiaomiLogo"),
             (.opencode, "ProviderOpenCodeLogo"),
             (.stepfun, "ProviderStepFunLogo"),
+            (.minimax, "ProviderMiniMaxLogo"),
         ]
 
         XCTAssertEqual(Set(expected.map(\.0)), Set(ProviderID.allCases))
