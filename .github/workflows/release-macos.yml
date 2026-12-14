@@ -65,7 +65,22 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add project.yml
           git diff --cached --quiet || git commit -m "chore(release): macOS v${RELEASE_VERSION}"
-          git push origin HEAD:master
+          # 构建期间远端 master 可能前进，导致发版 commit 不再是快进；
+          # 推送前重新同步 origin/master，并在失败时重试。
+          for attempt in 1 2 3; do
+            git fetch origin master
+            if ! git merge --no-edit origin/master; then
+              echo "::error::无法合并 origin/master，请手动处理冲突"
+              exit 1
+            fi
+            if git push origin HEAD:master; then
+              exit 0
+            fi
+            echo "推送发版 commit 第 ${attempt} 次失败，3 秒后重试"
+            sleep 3
+          done
+          echo "::error::多次重试后仍无法推送发版 commit"
+          exit 1
       - name: 构建 DMG
         run: scripts/build-dmg.sh
       - name: 重命名安装包
