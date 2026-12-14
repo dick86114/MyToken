@@ -152,12 +152,19 @@ enum CredentialEditorValidation {
         case .stepfun:
             let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
-            var metadata: [String: String] = [:]
-            if !balanceWarningThreshold.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                guard Decimal(string: balanceWarningThreshold) != nil else {
-                    throw UsageStoreError.invalidSecret
+            let usageKind = xiaomiUsageKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard usageKind == "api" || usageKind == "plan" else {
+                throw UsageStoreError.invalidSecret
+            }
+            var metadata = ["usageKind": usageKind]
+            if usageKind == "api" {
+                let threshold = balanceWarningThreshold.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !threshold.isEmpty {
+                    guard Decimal(string: threshold) != nil else {
+                        throw UsageStoreError.invalidSecret
+                    }
+                    metadata["balanceWarningThreshold"] = threshold
                 }
-                metadata["balanceWarningThreshold"] = balanceWarningThreshold
             }
             return ValidatedCredentialInput(
                 providerID: .stepfun,
@@ -211,7 +218,7 @@ enum CredentialEditorValidation {
         switch providerID {
         case .deepseek, .newAPI:
             return true
-        case .xiaomi:
+        case .xiaomi, .stepfun:
             return xiaomiUsageKind
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased() == "api"
@@ -674,6 +681,41 @@ struct CredentialEditorView: View {
                 )
                 .id(Field.balanceWarningThreshold)
             }
+        } else if providerID == .stepfun {
+            CredentialSegmentedField(
+                label: "计费方式",
+                selection: $xiaomiUsageKind,
+                options: [
+                    CredentialSegmentOption(id: "api", title: "按量计费"),
+                    CredentialSegmentOption(id: "plan", title: "Step Plan")
+                ]
+            )
+
+            SettingsLabeledTextField(
+                label: "API Key",
+                text: $apiKey,
+                prompt: apiKeyPrompt,
+                isSecret: true,
+                visibility: $isSecretVisible,
+                canReveal: CredentialVisibility.canToggle(secret: apiKey),
+                errorText: fieldErrors[.apiKey],
+                accentColor: providerAccent
+            )
+            .id(Field.apiKey)
+
+            SettingsHintText(text: "两种计费方式使用同一个 Step API Key，请按实际订阅选择。")
+
+            if xiaomiUsageKind == "api" {
+                SettingsLabeledTextField(
+                    label: "低余额预警值（可选）",
+                    text: $balanceWarningThreshold,
+                    prompt: "例如：20",
+                    suffix: "元",
+                    errorText: fieldErrors[.balanceWarningThreshold],
+                    accentColor: providerAccent
+                )
+                .id(Field.balanceWarningThreshold)
+            }
         } else {
             SettingsLabeledTextField(
                 label: apiKeyLabel,
@@ -876,8 +918,10 @@ struct CredentialEditorView: View {
             return "粘贴 Command Code API Key"
         case .opencode:
             return "粘贴 OpenCode Console API Key"
-        case .newAPI, .volcengine, .xiaomi, .stepfun:
+        case .newAPI, .volcengine, .xiaomi:
             return "粘贴 API Key"
+        case .stepfun:
+            return "粘贴阶跃星辰 API Key"
         }
     }
 
@@ -898,7 +942,7 @@ struct CredentialEditorView: View {
         case .xiaomi:
             return xiaomiUsageKind == "plan" ? "Token Plan" : "API 按量"
         case .stepfun:
-            return "API Key"
+            return xiaomiUsageKind == "plan" ? "Step Plan" : "API 按量"
         }
     }
 

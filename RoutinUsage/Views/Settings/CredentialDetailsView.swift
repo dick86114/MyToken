@@ -450,9 +450,9 @@ struct CredentialDetailsView: View {
     private var hasPlanDetails: Bool {
         guard state.snapshot != nil else { return false }
         switch state.configuration.providerID {
-        case .routin, .volcengine, .commandCode, .xiaomi:
+        case .routin, .volcengine, .commandCode, .xiaomi, .stepfun:
             return true
-        case .deepseek, .glm, .newAPI, .opencode, .stepfun:
+        case .deepseek, .glm, .newAPI, .opencode:
             return false
         }
     }
@@ -556,7 +556,7 @@ struct CredentialDetailsView: View {
         case "planType": "计划类型"
         case "region": "区域"
         case "userID": "用户 ID"
-        case "usageKind": "用量类型"
+        case "usageKind": "计费方式"
         case "websiteURL": "官网地址"
         default: key
         }
@@ -570,7 +570,7 @@ struct CredentialDetailsView: View {
             switch value {
             case "tokenPack": return "Token 资源包"
             case "api": return "API 按量"
-            case "plan": return "Token Plan"
+            case "plan": return state.configuration.providerID == .stepfun ? "Step Plan" : "Token Plan"
             default: return value
             }
         default:

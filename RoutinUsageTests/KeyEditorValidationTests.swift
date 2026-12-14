@@ -146,6 +146,54 @@ final class KeyEditorValidationTests: XCTestCase {
         XCTAssertEqual(CredentialVisibility.iconName(isVisible: true), "eye")
     }
 
+    func test阶跃按量凭证接受普通Key与余额阈值() throws {
+        let input = try CredentialEditorValidation.validate(
+            providerID: .stepfun,
+            name: "阶跃",
+            apiKey: "sk-test",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "20",
+            xiaomiUsageKind: "api"
+        )
+        XCTAssertEqual(input.providerID, .stepfun)
+        XCTAssertEqual(input.credentialKind, .apiKey)
+        XCTAssertEqual(input.metadata["usageKind"], "api")
+        XCTAssertEqual(input.metadata["balanceWarningThreshold"], "20")
+    }
+
+    func test阶跃Plan凭证不接受余额阈值且必须有Key() throws {
+        let input = try CredentialEditorValidation.validate(
+            providerID: .stepfun,
+            name: "阶跃 Plan",
+            apiKey: "sk-plan",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "20",
+            xiaomiUsageKind: "plan"
+        )
+        XCTAssertEqual(input.metadata["usageKind"], "plan")
+        XCTAssertNil(input.metadata["balanceWarningThreshold"])
+
+        XCTAssertThrowsError(try CredentialEditorValidation.validate(
+            providerID: .stepfun,
+            name: "阶跃",
+            apiKey: " ",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "",
+            xiaomiUsageKind: "api"
+        ))
+    }
+
+    func test阶跃余额阈值只在按量模式可用() {
+        XCTAssertTrue(CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .stepfun, xiaomiUsageKind: "api"))
+        XCTAssertFalse(CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .stepfun, xiaomiUsageKind: "plan"))
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
         for _ in 0..<1_000 {
             if condition() {

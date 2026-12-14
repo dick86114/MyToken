@@ -59,7 +59,7 @@ final class CredentialDetailsViewTests: XCTestCase {
             "CredentialDetailsView.swift"
         ])
 
-        XCTAssertTrue(source.contains("case .routin, .volcengine, .commandCode, .xiaomi:"))
+        XCTAssertTrue(source.contains("case .routin, .volcengine, .commandCode, .xiaomi, .stepfun:"))
         XCTAssertTrue(source.contains("套餐与订阅"))
         XCTAssertTrue(source.contains("subscriptionStartAt"))
         XCTAssertTrue(source.contains("subscriptionEndAt"))
