@@ -22,10 +22,14 @@ function credential(index: number): Credential {
   }
 }
 
-function snapshot(credentialId: string, fetchedAt = 100): AccountSnapshot {
+function snapshot(
+  credentialId: string,
+  fetchedAt = 100,
+  providerId: Credential['providerId'] = 'deepseek',
+): AccountSnapshot {
   return {
     credentialId,
-    providerId: 'deepseek',
+    providerId,
     kind: 'balance',
     planName: 'API 余额',
     statusText: '',
@@ -134,6 +138,67 @@ describe('401 circuit breaker', () => {
     expect(fetcher).toHaveBeenCalledTimes(1)
     expect(again.outcomes[0].skipped).toBe('auto_paused')
     expect(shouldSkip(target, result.snapshots[target.id], 2_100)).toBe('auto_paused')
+  })
+})
+
+describe('MiniMax plan and balance credentials', () => {
+  it('refreshes both usageKinds independently and preserves their metadata', async () => {
+    const plan: Credential = {
+      ...credential(3),
+      id: '33333333-3333-4333-8333-333333333333',
+      providerId: 'minimax',
+      metadata: { usageKind: 'plan' },
+    }
+    const api: Credential = {
+      ...credential(4),
+      id: '44444444-4444-4444-8444-444444444444',
+      providerId: 'minimax',
+      metadata: { usageKind: 'api', balanceWarningThreshold: '10' },
+    }
+    const seen = new Map<string, Record<string, string>>()
+    const fetcher = vi.fn(async (target: Credential) => {
+      seen.set(target.id, target.metadata)
+      if (target.metadata.usageKind === 'plan') {
+        throw new ProviderRequestError('rate_limited', 'upstream rate limited', {
+          status: 429,
+          retryAfterSeconds: 0,
+        })
+      }
+      return snapshot(target.id, 100, 'minimax')
+    })
+
+    const result = await runStandaloneRefresh({
+      plans: [
+        { credential: plan, secret: 'mm-plan-secret' },
+        { credential: api, secret: 'mm-admin-secret' },
+      ],
+      previous: {},
+      fetcher,
+      nowSeconds: 5_000,
+    })
+
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    // The 429 on the plan key must not put the Admin balance key on cooldown.
+    expect(result.snapshots[plan.id].cooldownUntil).toBe(5_120)
+    expect(result.snapshots[api.id].cooldownUntil).toBeNull()
+    expect(result.snapshots[api.id].healthStatus).toBe('normal')
+    expect(seen.get(plan.id)?.usageKind).toBe('plan')
+    expect(seen.get(api.id)?.usageKind).toBe('api')
+    expect(seen.get(api.id)?.balanceWarningThreshold).toBe('10')
+
+    const next = await runStandaloneRefresh({
+      plans: [
+        { credential: plan, secret: 'mm-plan-secret' },
+        { credential: api, secret: 'mm-admin-secret' },
+      ],
+      previous: result.snapshots,
+      fetcher,
+      nowSeconds: 5_060,
+    })
+    expect(next.outcomes.find((outcome) => outcome.credentialId === plan.id)?.skipped).toBe(
+      'cooldown',
+    )
+    expect(next.outcomes.find((outcome) => outcome.credentialId === api.id)?.skipped).toBeUndefined()
   })
 })
 

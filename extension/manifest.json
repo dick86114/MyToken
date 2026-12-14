@@ -31,7 +31,8 @@
     "https://api.commandcode.ai/*",
     "https://api.xiaomimimo.com/*",
     "https://token-plan-cn.xiaomimimo.com/*",
-    "https://opencode.ai/*"
+    "https://opencode.ai/*",
+    "https://api.minimax.cn/*"
   ],
   "optional_host_permissions": ["http://*/*", "https://*/*"]
 }

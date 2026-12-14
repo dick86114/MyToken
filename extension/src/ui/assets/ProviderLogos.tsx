@@ -10,6 +10,7 @@ export type CanonicalProviderLogoId =
   | 'opencode'
   | 'commandCode'
   | 'stepfun'
+  | 'minimax'
 
 const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   glm: 'glm',
@@ -25,6 +26,8 @@ const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   commandcode: 'commandCode',
   stepfun: 'stepfun',
   step: 'stepfun',
+  minimax: 'minimax',
+  minimaxi: 'minimax',
 }
 
 export function normalizeProviderLogoKey(providerId: string): CanonicalProviderLogoId | null {
@@ -295,6 +298,26 @@ function StepFunLogo() {
   )
 }
 
+function MiniMaxLogo() {
+  const uid = useId().replace(/:/g, '')
+  const gradient = `${uid}-mm`
+  return (
+    <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+      <defs>
+        <linearGradient id={gradient} x1="4" y1="26" x2="28" y2="6" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#F2545B" />
+          <stop offset="100%" stopColor="#C21E57" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M5.5 26V10.5C5.5 7.6 8.2 6.4 10 8.8L16 17.4L22 8.8C23.8 6.4 26.5 7.6 26.5 10.5V26"
+        stroke={`url(#${gradient})`}
+        strokeWidth="5"
+      />
+    </g>
+  )
+}
+
 function FallbackProviderLogo() {
   return (
     <g fill="none" stroke="#475569" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -339,6 +362,8 @@ export function ProviderLogoSvg({
         <CommandCodeLogo />
       ) : canonical === 'stepfun' ? (
         <StepFunLogo />
+      ) : canonical === 'minimax' ? (
+        <MiniMaxLogo />
       ) : (
         <FallbackProviderLogo />
       )}

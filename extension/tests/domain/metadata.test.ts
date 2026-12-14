@@ -48,7 +48,7 @@ describe('metadata allowlist', () => {
     expect(originPatternFor('chrome://extensions')).toBeNull()
   })
 
-  it('validates New API, Volcengine, Xiaomi and Routin rules', () => {
+  it('validates New API, Volcengine, Xiaomi, MiniMax and Routin rules', () => {
     expect(() => providerMetadata('newAPI', { baseURL: 'https://n.example' })).toThrow(
       /userID/,
     )
@@ -72,6 +72,10 @@ describe('metadata allowlist', () => {
     expect(() => providerMetadata('stepfun', { usageKind: 'plan' })).not.toThrow()
     expect(() => providerMetadata('stepfun', { usageKind: '' })).not.toThrow()
     expect(() => providerMetadata('stepfun', { usageKind: 'weekly' })).toThrow(MetadataError)
+    expect(() => providerMetadata('minimax', { usageKind: 'plan' })).not.toThrow()
+    expect(() => providerMetadata('minimax', { usageKind: 'api' })).not.toThrow()
+    expect(() => providerMetadata('minimax', { usageKind: '' })).not.toThrow()
+    expect(() => providerMetadata('minimax', { usageKind: 'periodic' })).toThrow(MetadataError)
   })
 
   it('validates thresholds and integers', () => {

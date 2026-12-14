@@ -5,6 +5,11 @@ import type { Credential, ProviderID } from '../../src/domain/types'
 import { fetchCredentialSnapshot } from '../../src/providers/registry'
 
 const fixtureDir = resolve(process.cwd(), '../docker/backend/testdata/provider-responses')
+/**
+ * Extension-local fixtures for providers whose Docker contract fixture has not
+ * landed yet (MiniMax ships in the same Phase 2 wave as this adapter).
+ */
+const localFixtureDir = resolve(process.cwd(), 'tests/fixtures/providers')
 
 interface FixtureResponse {
   method: string
@@ -55,8 +60,10 @@ const FIXTURES = [
   'stepfun',
 ] as const
 
-function loadFixture(name: string): Fixture {
-  return JSON.parse(readFileSync(resolve(fixtureDir, `${name}.json`), 'utf8')) as Fixture
+const LOCAL_FIXTURES = ['minimax'] as const
+
+function loadFixture(dir: string, name: string): Fixture {
+  return JSON.parse(readFileSync(resolve(dir, `${name}.json`), 'utf8')) as Fixture
 }
 
 function makeCredential(providerId: ProviderID, testCase: FixtureCase): Credential {
@@ -109,6 +116,52 @@ function installFetchMock(responses: FixtureResponse[]): void {
   }) as typeof fetch
 }
 
+async function expectFixtureCase(fixture: Fixture, testCase: FixtureCase): Promise<void> {
+  installFetchMock(testCase.responses)
+  const credential = makeCredential(fixture.providerId, testCase)
+  for (const [key, value] of Object.entries(credential.metadata)) {
+    if (value === '${BASE_URL}') credential.metadata[key] = 'https://newapi.example.com'
+  }
+  const snapshot = await fetchCredentialSnapshot(credential, testCase.credential.secret, {
+    now: new Date('2026-12-01T08:09:10Z'),
+  })
+
+  expect(snapshot.providerId).toBe(fixture.providerId)
+  expect(snapshot.kind).toBe(testCase.expected.kind)
+  expect(snapshot.planName).toBe(testCase.expected.planName)
+  expect(snapshot.statusText).toBe(testCase.expected.statusText)
+  expect(snapshot.billingMode).toBe(testCase.expected.billingMode)
+  expect(snapshot.healthStatus).toBe(testCase.expected.healthStatus)
+  expect(snapshot.allowedModels).toEqual(testCase.expected.allowedModels)
+  if (testCase.expected.subscriptionEndAt !== undefined) {
+    expect(snapshot.subscriptionEndAt).toBe(testCase.expected.subscriptionEndAt)
+  }
+  expect(snapshot.metrics.map((metric) => metric.id)).toEqual(
+    testCase.expected.metrics.map((metric) => metric.id),
+  )
+
+  for (const [index, expected] of testCase.expected.metrics.entries()) {
+    const actual = snapshot.metrics[index]
+    expect(actual.label).toBe(expected.label)
+    expect(actual.semantic).toBe(expected.semantic)
+    if (expected.usedPercent !== undefined) {
+      expect(actual.usedPercent).toBeCloseTo(Number(expected.usedPercent), 6)
+    }
+    if (expected.balanceValue !== undefined) {
+      expect(actual.balanceValue).toBeCloseTo(Number(expected.balanceValue), 6)
+    }
+    if (expected.value !== undefined) {
+      expect(actual.value).toBeCloseTo(Number(expected.value), 6)
+    }
+    if (expected.currency !== undefined) {
+      expect(actual.currency).toBe(expected.currency)
+    }
+    if (expected.resetAt !== undefined) {
+      expect(actual.resetAt).toBe(expected.resetAt)
+    }
+  }
+}
+
 beforeEach(() => {
   vi.restoreAllMocks()
 })
@@ -118,54 +171,23 @@ afterEach(() => {
 })
 
 describe.each(FIXTURES)('%s adapter contract', (fixtureName) => {
-  const fixture = loadFixture(fixtureName)
+  const fixture = loadFixture(fixtureDir, fixtureName)
 
   it.each(fixture.cases.map((testCase) => [testCase.name, testCase] as const))(
     'matches the Docker fixture: %s',
     async (_name, testCase) => {
-      installFetchMock(testCase.responses)
-      const credential = makeCredential(fixture.providerId, testCase)
-      for (const [key, value] of Object.entries(credential.metadata)) {
-        if (value === '${BASE_URL}') credential.metadata[key] = 'https://newapi.example.com'
-      }
-      const snapshot = await fetchCredentialSnapshot(credential, testCase.credential.secret, {
-        now: new Date('2026-12-01T08:09:10Z'),
-      })
+      await expectFixtureCase(fixture, testCase)
+    },
+  )
+})
 
-      expect(snapshot.providerId).toBe(fixture.providerId)
-      expect(snapshot.kind).toBe(testCase.expected.kind)
-      expect(snapshot.planName).toBe(testCase.expected.planName)
-      expect(snapshot.statusText).toBe(testCase.expected.statusText)
-      expect(snapshot.billingMode).toBe(testCase.expected.billingMode)
-      expect(snapshot.healthStatus).toBe(testCase.expected.healthStatus)
-      expect(snapshot.allowedModels).toEqual(testCase.expected.allowedModels)
-      if (testCase.expected.subscriptionEndAt !== undefined) {
-        expect(snapshot.subscriptionEndAt).toBe(testCase.expected.subscriptionEndAt)
-      }
-      expect(snapshot.metrics.map((metric) => metric.id)).toEqual(
-        testCase.expected.metrics.map((metric) => metric.id),
-      )
+describe.each(LOCAL_FIXTURES)('%s adapter contract (extension fixture)', (fixtureName) => {
+  const fixture = loadFixture(localFixtureDir, fixtureName)
 
-      for (const [index, expected] of testCase.expected.metrics.entries()) {
-        const actual = snapshot.metrics[index]
-        expect(actual.label).toBe(expected.label)
-        expect(actual.semantic).toBe(expected.semantic)
-        if (expected.usedPercent !== undefined) {
-          expect(actual.usedPercent).toBeCloseTo(Number(expected.usedPercent), 6)
-        }
-        if (expected.balanceValue !== undefined) {
-          expect(actual.balanceValue).toBeCloseTo(Number(expected.balanceValue), 6)
-        }
-        if (expected.value !== undefined) {
-          expect(actual.value).toBeCloseTo(Number(expected.value), 6)
-        }
-        if (expected.currency !== undefined) {
-          expect(actual.currency).toBe(expected.currency)
-        }
-        if (expected.resetAt !== undefined) {
-          expect(actual.resetAt).toBe(expected.resetAt)
-        }
-      }
+  it.each(fixture.cases.map((testCase) => [testCase.name, testCase] as const))(
+    'matches the extension fixture: %s',
+    async (_name, testCase) => {
+      await expectFixtureCase(fixture, testCase)
     },
   )
 })

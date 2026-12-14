@@ -197,6 +197,11 @@ export function validateProviderMetadata(providerId: ProviderID, parsed: ParsedM
         throw new MetadataError('stepfun usageKind must be api|plan')
       }
       break
+    case 'minimax':
+      if (parsed.usageKind && parsed.usageKind !== 'api' && parsed.usageKind !== 'plan') {
+        throw new MetadataError('minimax usageKind must be api|plan')
+      }
+      break
     case 'routin':
       if (parsed.usageKind && parsed.usageKind !== 'periodic' && parsed.usageKind !== 'tokenPack') {
         throw new MetadataError('routin usageKind must be periodic|tokenPack')
