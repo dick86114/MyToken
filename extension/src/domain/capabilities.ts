@@ -29,6 +29,17 @@ export interface ProviderField {
   defaultValue?: string
   /** Values that trigger a different default base URL (e.g. xiaomi api/plan). */
   connector?: 'url-variant'
+  /**
+   * Label/help text that changes with the selected `usageKind` (e.g. MiniMax
+   * asks for a 订阅 Key in plan mode but an Admin Key in api mode).
+   */
+  variants?: Record<string, Pick<ProviderField, 'label' | 'hint' | 'placeholder'>>
+}
+
+/** Resolves the field copy for the selected variant, falling back to the base. */
+export function resolveField(field: ProviderField, usageKind?: string): ProviderField {
+  const override = usageKind ? field.variants?.[usageKind] : undefined
+  return override ? { ...field, ...override, variants: field.variants } : field
 }
 
 export interface ProviderDefinition {
@@ -345,6 +356,60 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
       { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（CNY · 可选）' },
     ],
   },
+  minimax: {
+    providerId: 'minimax',
+    displayName: 'MiniMax',
+    shortName: 'MiniMax',
+    credentialKinds: ['apiKey'],
+    capabilities: { fiveHour: true, weekly: true, balance: true, remainingQuota: true, resetTime: true },
+    variants: [
+      {
+        variantId: 'plan',
+        displayName: 'M Plan 套餐',
+        capabilities: { fiveHour: true, weekly: true, balance: false, remainingQuota: true, resetTime: true },
+      },
+      {
+        variantId: 'api',
+        displayName: '按量余额',
+        capabilities: { fiveHour: false, weekly: false, balance: true, remainingQuota: false, resetTime: false },
+      },
+    ],
+    defaultBaseURL: 'https://api.minimax.cn',
+    siteHosts: ['minimax.cn'],
+    hasBalanceWarning: true,
+    fields: [
+      ...BASE_FIELDS,
+      {
+        key: 'usageKind',
+        label: '计费方式',
+        type: 'select',
+        defaultValue: 'plan',
+        options: [
+          { value: 'plan', label: 'M Plan 套餐（订阅 Key）' },
+          { value: 'api', label: '按量余额（Admin Key）' },
+        ],
+        hint: '两种模式使用两把不同的 Key，可分别添加两条凭证。',
+      },
+      {
+        key: 'secret',
+        label: '订阅 Key',
+        type: 'password',
+        required: true,
+        hint: 'M Plan / Token Plan 订阅密钥，在 platform.minimax.cn/console/plan 获取。',
+        variants: {
+          plan: {
+            label: '订阅 Key',
+            hint: 'M Plan / Token Plan 订阅密钥，在 platform.minimax.cn/console/plan 获取。',
+          },
+          api: {
+            label: 'Admin Key',
+            hint: '按量余额需要 Admin Key；Admin API 为 Beta，需联系销售开通；Admin Key 与订阅 / 推理 Key 不通用。',
+          },
+        },
+      },
+      { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（CNY · 可选）' },
+    ],
+  },
 }
 
 export const PROVIDER_ORDER: ProviderID[] = [
@@ -357,6 +422,7 @@ export const PROVIDER_ORDER: ProviderID[] = [
   'xiaomi',
   'opencode',
   'stepfun',
+  'minimax',
 ]
 
 export function capabilitiesFor(

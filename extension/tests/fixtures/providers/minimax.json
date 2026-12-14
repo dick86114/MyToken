@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "providerId": "minimax",
+  "cases": [
+    {
+      "name": "M Plan five-hour and weekly windows",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "mm-plan-synthetic-0001",
+        "metadata": { "usageKind": "plan" }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/backend/account/token_plan/remains_percent",
+          "status": 200,
+          "expectHeaderPrefixes": { "Authorization": "Bearer " },
+          "body": {
+            "base_resp": { "status_code": 0, "status_msg": "success" },
+            "model_remains": [
+              {
+                "model_name": "general",
+                "current_interval_used_percent": "8%",
+                "current_interval_status": 1,
+                "end_time": 1765796400000,
+                "current_weekly_used_percent": "42",
+                "current_weekly_status": 1,
+                "weekly_end_time": 1766323200000
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "M Plan",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "five-hour",
+            "label": "5 小时用量",
+            "semantic": "usedQuota",
+            "usedPercent": 8,
+            "resetAt": 1765796400
+          },
+          {
+            "id": "weekly",
+            "label": "每周用量",
+            "semantic": "usedQuota",
+            "usedPercent": 42,
+            "resetAt": 1766323200
+          }
+        ]
+      }
+    },
+    {
+      "name": "plan omits the five-hour window when status is 3",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "mm-plan-synthetic-0002",
+        "metadata": { "usageKind": "plan" }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/backend/account/token_plan/remains_percent",
+          "status": 200,
+          "body": {
+            "base_resp": { "status_code": 0, "status_msg": "success" },
+            "model_remains": [
+              {
+                "model_name": "general",
+                "current_interval_used_percent": "0%",
+                "current_interval_status": 3,
+                "end_time": 1765796400000,
+                "current_weekly_used_percent": "96%",
+                "current_weekly_status": 2,
+                "weekly_end_time": 1766323200000
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "M Plan",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "critical",
+        "metrics": [
+          {
+            "id": "weekly",
+            "label": "每周用量",
+            "semantic": "usedQuota",
+            "usedPercent": 96,
+            "resetAt": 1766323200
+          }
+        ]
+      }
+    },
+    {
+      "name": "pay-as-you-go balance with cash and vouchers",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "mm-admin-synthetic-0003",
+        "metadata": { "usageKind": "api" }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/v1/admin/balance",
+          "status": 200,
+          "expectHeaderPrefixes": { "Authorization": "Bearer " },
+          "body": {
+            "available_amount": "125.50",
+            "cash_balance": "100.00",
+            "voucher_balance": "25.50",
+            "overdraft_limit": "0.00",
+            "owed_amount": "0.00",
+            "currency": "CNY",
+            "balance_as_of": 1765796400
+          }
+        }
+      ],
+      "expected": {
+        "kind": "balance",
+        "planName": "按量余额",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "balance",
+            "label": "可用余额",
+            "semantic": "balance",
+            "balanceValue": 125.5,
+            "currency": "CNY"
+          },
+          {
+            "id": "cashBalance",
+            "label": "现金余额",
+            "semantic": "value",
+            "value": 100,
+            "currency": "CNY"
+          },
+          {
+            "id": "voucherBalance",
+            "label": "代金券",
+            "semantic": "value",
+            "value": 25.5,
+            "currency": "CNY"
+          },
+          {
+            "id": "availability",
+            "label": "账户状态",
+            "semantic": "status",
+            "value": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "negative balance with owed amount is critical",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "mm-admin-synthetic-0004",
+        "metadata": { "usageKind": "api" }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/v1/admin/balance",
+          "status": 200,
+          "body": {
+            "available_amount": -3.2,
+            "cash_balance": "0",
+            "voucher_balance": "0",
+            "overdraft_limit": "10",
+            "owed_amount": "3.20",
+            "currency": "USD",
+            "balance_as_of": 1765796400
+          }
+        }
+      ],
+      "expected": {
+        "kind": "balance",
+        "planName": "按量余额",
+        "statusText": "欠费或可用余额为负",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "critical",
+        "metrics": [
+          {
+            "id": "balance",
+            "label": "可用余额",
+            "semantic": "balance",
+            "balanceValue": -3.2,
+            "currency": "USD"
+          },
+          {
+            "id": "overdraftLimit",
+            "label": "授信额度",
+            "semantic": "value",
+            "value": 10,
+            "currency": "USD"
+          },
+          {
+            "id": "owedAmount",
+            "label": "欠费金额",
+            "semantic": "value",
+            "value": 3.2,
+            "currency": "USD"
+          },
+          {
+            "id": "availability",
+            "label": "账户状态",
+            "semantic": "status",
+            "value": 0
+          }
+        ]
+      }
+    }
+  ]
+}

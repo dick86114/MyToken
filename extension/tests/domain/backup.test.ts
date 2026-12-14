@@ -131,6 +131,56 @@ describe('ConfigurationBackupV1', () => {
     expect(() => parseBackup(masked)).toThrow(/脱敏/)
   })
 
+  it('keeps two MiniMax credentials distinguishable by usageKind across export and import', () => {
+    const planId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const apiId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const credentials: Credential[] = [
+      {
+        id: planId,
+        name: 'MiniMax M Plan',
+        providerId: 'minimax',
+        credentialKind: 'apiKey',
+        isEnabled: true,
+        sortOrder: 0,
+        metadata: { usageKind: 'plan' },
+        keySuffix: 'plan',
+      },
+      {
+        id: apiId,
+        name: 'MiniMax 按量',
+        providerId: 'minimax',
+        credentialKind: 'apiKey',
+        isEnabled: true,
+        sortOrder: 1,
+        metadata: { usageKind: 'api', balanceWarningThreshold: '10' },
+        keySuffix: 'api',
+      },
+    ]
+
+    const document = buildBackup(
+      {
+        settings: DEFAULT_SETTINGS,
+        credentials,
+        displayOrder: [planId, apiId],
+        secrets: { [planId]: 'mm-plan-secret', [apiId]: 'mm-admin-secret' },
+        now: new Date('2026-12-15T09:30:00Z'),
+      },
+      'full',
+    )
+
+    expect(document.credentials.map((entry) => entry.providerID)).toEqual(['minimax', 'minimax'])
+    expect(document.credentials.map((entry) => entry.metadata.usageKind)).toEqual(['plan', 'api'])
+
+    const parsed = parseBackup(document as ConfigurationBackupV1)
+    expect(parsed.credentials.map((entry) => entry.providerId)).toEqual(['minimax', 'minimax'])
+    expect(parsed.credentials.map((entry) => entry.metadata.usageKind)).toEqual(['plan', 'api'])
+    expect(parsed.credentials[1].metadata.balanceWarningThreshold).toBe('10')
+
+    // Both rows survive a merge import as independent credentials.
+    const applied = applyImport(parsed, [], 'merge')
+    expect(applied.credentials.map((entry) => entry.metadata.usageKind)).toEqual(['plan', 'api'])
+  })
+
   it('rejects bad schemas, duplicate ids and invalid metadata', () => {
     expect(() => parseBackup({ schemaVersion: 2 } as unknown as ConfigurationBackupV1)).toThrow(
       /schemaVersion/,

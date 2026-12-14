@@ -9,6 +9,7 @@ import { fetchCommandCode } from './commandcode'
 import { fetchXiaomi } from './xiaomi'
 import { fetchOpenCode } from './opencode'
 import { fetchStepFun } from './stepfun'
+import { fetchMiniMax } from './minimax'
 
 const ADAPTERS: Record<ProviderID, Adapter['fetch']> = {
   routin: fetchRoutin,
@@ -20,6 +21,7 @@ const ADAPTERS: Record<ProviderID, Adapter['fetch']> = {
   xiaomi: fetchXiaomi,
   opencode: fetchOpenCode,
   stepfun: fetchStepFun,
+  minimax: fetchMiniMax,
 }
 
 export function getAdapter(providerId: ProviderID): Adapter['fetch'] {

@@ -1,7 +1,13 @@
 import { useMemo, useState } from 'react'
 import type { Credential, CredentialKind, ProviderID } from '../domain/types'
 import type { RuntimeStateHook } from '../ui/hooks/useRuntimeState'
-import { PROVIDER_ORDER, PROVIDERS, capabilitiesFor, defaultFormValues } from '../domain/capabilities'
+import {
+  PROVIDER_ORDER,
+  PROVIDERS,
+  capabilitiesFor,
+  defaultFormValues,
+  resolveField,
+} from '../domain/capabilities'
 import { orderedCredentials } from '../domain/health'
 import { parseMetadata, MetadataError, originPatternFor } from '../domain/metadata'
 import { ProviderBadge } from '../ui/components/ProviderBadge'
@@ -122,7 +128,12 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
     const metadata: Record<string, string> = {}
     for (const field of PROVIDERS[draft.providerId].fields) {
       if (field.key === 'name' || field.key === 'secret') continue
-      if (field.key === 'balanceWarningThreshold' && !PROVIDERS[draft.providerId].hasBalanceWarning) {
+      // The threshold only applies to variants that expose a balance (e.g.
+      // MiniMax / StepFun plan mode has none).
+      if (
+        field.key === 'balanceWarningThreshold' &&
+        !capabilitiesFor(draft.providerId, draft.values.usageKind).balance
+      ) {
         continue
       }
       const value = (draft.values[field.key] ?? '').trim()
@@ -369,11 +380,11 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
                   (field) =>
                     !(
                       field.key === 'balanceWarningThreshold' &&
-                      draft.providerId === 'xiaomi' &&
-                      (draft.values.usageKind ?? 'api') === 'plan'
+                      !capabilitiesFor(draft.providerId, draft.values.usageKind).balance
                     ),
                 )
-                .map((field) => {
+                .map((baseField) => {
+                  const field = resolveField(baseField, draft.values.usageKind)
                   if (field.key === 'secret') {
                     return (
                       <label key={field.key} className="mt-field-group">

@@ -78,6 +78,12 @@ export interface FetchOptions {
   headers?: Record<string, string>
   body?: string
   timeoutMs?: number
+  /**
+   * Defaults to true. Set to false only to read a vendor error envelope (for
+   * example MiniMax Admin's `403 token_type_mismatch`) instead of throwing on
+   * the status alone; the caller then owns the status-to-error mapping.
+   */
+  throwOnHTTPError?: boolean
 }
 
 /** Performs one upstream request. `Host` must never be passed here. */
@@ -98,7 +104,7 @@ export async function upstreamFetch(url: string, options: FetchOptions = {}): Pr
       credentials: 'omit',
       redirect: 'follow',
     })
-    if (response.status < 200 || response.status > 299) {
+    if (options.throwOnHTTPError !== false && (response.status < 200 || response.status > 299)) {
       throw mapHTTPStatus(response.status, response)
     }
     return response
@@ -130,6 +136,40 @@ export async function requestJson<T>(url: string, options: FetchOptions = {}): P
     return JSON.parse(text) as T
   } catch {
     throw new ProviderRequestError('invalid', 'upstream returned invalid JSON')
+  }
+}
+
+export interface JsonResponse<T> {
+  status: number
+  headers: Headers
+  /** Undefined only when a non-2xx response had no JSON body. */
+  data: T | undefined
+}
+
+/**
+ * Like `requestJson`, but returns the status and body of 4xx/5xx responses so
+ * an adapter can read an actionable vendor error code before classifying it.
+ * A 2xx response must still be valid JSON.
+ */
+export async function requestJsonResponse<T>(
+  url: string,
+  options: FetchOptions = {},
+): Promise<JsonResponse<T>> {
+  const response = await upstreamFetch(url, { ...options, throwOnHTTPError: false })
+  const text = await response.text()
+  if (text.length > MAX_RESPONSE_BYTES) {
+    throw new ProviderRequestError('invalid', 'upstream response is too large', {
+      status: response.status,
+    })
+  }
+  const ok = response.status >= 200 && response.status <= 299
+  try {
+    return { status: response.status, headers: response.headers, data: JSON.parse(text) as T }
+  } catch {
+    if (!ok) return { status: response.status, headers: response.headers, data: undefined }
+    throw new ProviderRequestError('invalid', 'upstream returned invalid JSON', {
+      status: response.status,
+    })
   }
 }
 
