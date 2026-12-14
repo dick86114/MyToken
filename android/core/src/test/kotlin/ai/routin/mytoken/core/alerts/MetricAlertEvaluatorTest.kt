@@ -577,6 +577,59 @@ class MetricAlertEvaluatorTest {
         assertEquals("测试凭证 · 订阅状态异常", alert.notificationBody())
     }
 
+    // ---- MiniMax 双模式 --------------------------------------------------------
+
+    @Test
+    fun miniMaxPlanPercentWindowFiresQuotaAlert() {
+        val evaluation = evaluator.evaluate(
+            credential(name = "MiniMax", providerId = ProviderId.MiniMax),
+            readyState(
+                quotaMetric(
+                    id = "five-hour",
+                    label = "5 小时用量",
+                    used = BigDecimal("96"),
+                    limit = BigDecimal("100"),
+                ),
+            ),
+            MetricAlertSettings(),
+            emptyState,
+        )
+
+        val alert = evaluation.usageAlerts.single()
+        assertEquals(AlertLevel.High, alert.level)
+        assertEquals(ProviderId.MiniMax, alert.providerId)
+        assertEquals("5 小时用量", alert.metricLabel)
+        assertEquals(MetricAlertSource.UsedPercent, alert.source)
+        assertEquals("用量已达上限", alert.notificationTitle)
+    }
+
+    @Test
+    fun miniMaxBalanceHealthFiresBalanceAlert() {
+        val evaluation = evaluator.evaluate(
+            credential(name = "MiniMax Admin", providerId = ProviderId.MiniMax),
+            readyState(
+                UsageMetric(
+                    id = "balance",
+                    label = "可用余额",
+                    value = BigDecimal("-1"),
+                    unit = UsageMetricUnit.Currency,
+                    presentation = UsageMetricPresentation.Balance,
+                    semantic = UsageMetricSemantic.Balance,
+                    currencyCode = "CNY",
+                    healthState = UsageMetricHealthState.Critical,
+                ),
+            ),
+            MetricAlertSettings(),
+            emptyState,
+        )
+
+        val alert = evaluation.usageAlerts.single()
+        assertEquals(MetricAlertSource.HealthState, alert.source)
+        // 与既有余额健康告警一致：健康态触发 Low 级别，保留「余额偏低」文案。
+        assertEquals("余额偏低", alert.notificationTitle)
+        assertEquals("MiniMax Admin · 余额偏低", alert.notificationBody())
+    }
+
     // ---- window key encoding --------------------------------------------------
 
     @Test

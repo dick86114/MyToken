@@ -13,6 +13,7 @@ object CredentialAlertCapabilities {
             ProviderId.DeepSeek -> false
             ProviderId.Xiaomi -> usageKind?.trim()?.lowercase() == "plan"
             ProviderId.StepFun -> usageKind?.trim()?.lowercase() == "plan"
+            ProviderId.MiniMax -> usageKind?.trim()?.lowercase() != "api"
             else -> true
         }
 
@@ -24,6 +25,7 @@ object CredentialAlertCapabilities {
             -> true
             ProviderId.Xiaomi -> usageKind?.trim()?.lowercase() == "api"
             ProviderId.StepFun -> usageKind?.trim()?.lowercase() != "plan"
+            ProviderId.MiniMax -> usageKind?.trim()?.lowercase() == "api"
             else -> false
         }
 }

@@ -90,7 +90,8 @@ class CredentialEditorViewModel(
             } catch (_: Throwable) {
                 null
             }
-            val usageKind = existing.metadata[CredentialMetadataKey.UsageKind] ?: "api"
+            val usageKind = existing.metadata[CredentialMetadataKey.UsageKind]
+                ?: defaultUsageKind(existing.providerId)
             val supportsAlertThreshold = CredentialEditorValidation.supportsPercentAlertThreshold(
                 existing.providerId,
                 usageKind,
@@ -155,6 +156,12 @@ class CredentialEditorViewModel(
             it.copy(
                 providerId = providerId,
                 credentialKind = defaultKind(providerId),
+                // MiniMax 默认套餐模式；其他供应商沿用既有行为，不重置计费方式。
+                xiaomiUsageKind = if (providerId == ProviderId.MiniMax) {
+                    defaultUsageKind(providerId)
+                } else {
+                    it.xiaomiUsageKind
+                },
                 testResultMessage = null,
                 testSucceeded = null,
                 validationError = null,
@@ -340,10 +347,15 @@ class CredentialEditorViewModel(
 
 }
 
+/** MiniMax 新凭证默认套餐：M Plan 无 Beta 门槛，避免误把 Admin Key 当订阅 Key。 */
+internal fun defaultUsageKind(providerId: ProviderId): String =
+    if (providerId == ProviderId.MiniMax) "plan" else "api"
+
 /** 各供应商默认凭证类型，编辑页与 ViewModel 共用一份。 */
 internal fun defaultKind(providerId: ProviderId): CredentialKind = when (providerId) {
     ProviderId.Routin, ProviderId.NewAPI, ProviderId.CommandCode, ProviderId.OpenCode,
     ProviderId.Xiaomi -> CredentialKind.BearerApiKey
-    ProviderId.DeepSeek, ProviderId.Glm, ProviderId.StepFun -> CredentialKind.ApiKey
+    ProviderId.DeepSeek, ProviderId.Glm, ProviderId.StepFun, ProviderId.MiniMax ->
+        CredentialKind.ApiKey
     ProviderId.Volcengine -> CredentialKind.AccessKeyPair
 }

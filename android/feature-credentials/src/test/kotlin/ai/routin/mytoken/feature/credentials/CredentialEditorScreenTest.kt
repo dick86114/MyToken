@@ -472,4 +472,34 @@ class CredentialEditorScreenTest {
             moreSectionTop() > topBeforeSwipe,
         )
     }
+
+    @Test
+    fun miniMaxBillingModeSwitchesKeyLabelHelpAndWarningThreshold() {
+        setContent()
+
+        viewModel.setProviderId(ProviderId.MiniMax)
+        composeRule.waitForIdle()
+
+        // 默认套餐模式：订阅 Key + 订阅密钥说明，不显示低余额预警。
+        composeRule.onNodeWithText("计费方式", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("M Plan 套餐", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("按量余额", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("订阅 Key", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("M Plan / Token Plan 订阅密钥", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithTag("editor_balance_warning_threshold").assertDoesNotExist()
+        composeRule.onNodeWithText("提醒阈值（可选）", useUnmergedTree = true).assertExists()
+
+        viewModel.setXiaomiUsageKind("api")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Admin Key", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("Admin API 为 Beta", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithTag("editor_balance_warning_threshold", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        // 按量余额没有百分比指标，隐藏每凭证提醒阈值。
+        composeRule.onNodeWithText("提醒阈值（可选）", useUnmergedTree = true).assertDoesNotExist()
+    }
 }

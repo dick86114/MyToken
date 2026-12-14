@@ -151,5 +151,6 @@ object ProviderNames {
         ProviderId.Xiaomi -> "小米 MiMo"
         ProviderId.OpenCode -> "OpenCode"
         ProviderId.StepFun -> "阶跃星辰"
+        ProviderId.MiniMax -> "MiniMax"
     }
 }

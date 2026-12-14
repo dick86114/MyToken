@@ -131,6 +131,11 @@ object UsageShareContentBuilder {
         val providerName = ProviderCatalog.displayName(providerId)
         val hasSubscriptionDates = snapshot.subscriptionStartAt != null || snapshot.subscriptionEndAt != null
         val subscriptionExpired = snapshot.subscriptionEndAt?.let { !it.isAfter(now) } == true
+        val usageKind = card.credential.metadata[CredentialMetadataKey.UsageKind]
+            ?: snapshot.usageKind
+        // MiniMax 套餐只有百分比，分享卡不得渲染「已用 8 / 100」这类伪绝对额度。
+        val showsAmountDetails = providerId != ProviderId.Glm &&
+            !(providerId == ProviderId.MiniMax && usageKind != "api")
 
         return UsageShareContent(
             displayName = card.credential.name,
@@ -155,7 +160,7 @@ object UsageShareContentBuilder {
                 ?.joinToString("、") { "${it.name} ×${formatGrouped(it.multiplier)}" },
             metrics = snapshot.metrics
                 .filterNot { it.id.endsWith("-cost") }
-                .map { metric -> metricItem(metric, snapshot.metrics, providerId != ProviderId.Glm, now, zone) },
+                .map { metric -> metricItem(metric, snapshot.metrics, showsAmountDetails, now, zone) },
             capturedAt = now,
             capturedAtText = DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm")
                 .withZone(zone)

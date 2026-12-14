@@ -82,6 +82,29 @@ class CredentialAlertCapabilitiesTest {
     }
 
     @Test
+    fun `minimax plan exposes percent thresholds and api exposes balance warnings`() {
+        assertTrue(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.MiniMax, "plan")
+        )
+        assertFalse(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.MiniMax, "plan")
+        )
+        assertFalse(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.MiniMax, "api")
+        )
+        assertTrue(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.MiniMax, "api")
+        )
+        // 缺省按套餐处理，与 provider / editor 的默认 usageKind 一致。
+        assertTrue(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.MiniMax, null)
+        )
+        assertFalse(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.MiniMax, null)
+        )
+    }
+
+    @Test
     fun `usage kind matching is trimmed and case insensitive`() {
         assertTrue(
             CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.Xiaomi, " PLAN ")
@@ -100,6 +123,12 @@ class CredentialAlertCapabilitiesTest {
         )
         assertFalse(
             CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.StepFun, "plan")
+        )
+        assertTrue(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.MiniMax, " PLAN ")
+        )
+        assertTrue(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.MiniMax, " API ")
         )
     }
 }

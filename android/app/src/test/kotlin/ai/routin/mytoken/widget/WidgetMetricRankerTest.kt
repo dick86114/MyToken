@@ -7,6 +7,7 @@ import ai.routin.mytoken.domain.model.UsageMetricPresentation
 import ai.routin.mytoken.domain.model.UsageMetricSemantic
 import ai.routin.mytoken.domain.model.UsageMetricUnit
 import java.io.File
+import java.math.BigDecimal
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -51,6 +52,32 @@ class WidgetMetricRankerTest {
                 selection.fixedMetricUnavailable,
             )
         }
+    }
+
+    @Test
+    fun `minimax ranks plan windows before balance metrics`() {
+        val balance = UsageMetric(
+            id = "balance",
+            label = "可用余额",
+            value = BigDecimal("128"),
+            unit = UsageMetricUnit.Currency,
+            presentation = UsageMetricPresentation.Balance,
+            semantic = UsageMetricSemantic.Balance,
+            currencyCode = "CNY",
+            healthState = UsageMetricHealthState.Normal,
+        )
+        val fiveHour = progress("five-hour", 8)
+        val weekly = progress("weekly", 42)
+
+        val selection = WidgetMetricRanker.rank(
+            providerId = ProviderId.MiniMax,
+            metrics = listOf(balance, weekly, fiveHour),
+            fixedMetricId = null,
+            capacity = 3,
+        )
+
+        assertEquals("five-hour", selection.primary?.id)
+        assertEquals(listOf("five-hour", "weekly", "balance"), selection.orderedMetrics.map { it.id })
     }
 
     @Test

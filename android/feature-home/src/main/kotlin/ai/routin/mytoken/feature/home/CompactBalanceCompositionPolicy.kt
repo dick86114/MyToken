@@ -25,6 +25,9 @@ internal object CompactBalanceCompositionPolicy {
         "grantedBalance",
         "cash-balance",
         "gift-balance",
+        // MiniMax 按量余额沿用 macOS 的 cashBalance / voucherBalance 指标 id。
+        "cashBalance",
+        "voucherBalance",
     )
 
     fun segments(metrics: List<UsageMetric>): List<CompactBalanceSegment> =
@@ -36,6 +39,8 @@ internal object CompactBalanceCompositionPolicy {
                 "toppedUpBalance" -> "充值" to CompactBalanceSegmentKind.ToppedUp
                 "grantedBalance" -> "赠金" to CompactBalanceSegmentKind.Granted
                 "cash-balance" -> "现金" to CompactBalanceSegmentKind.ToppedUp
+                "cashBalance" -> "现金" to CompactBalanceSegmentKind.ToppedUp
+                "voucherBalance" -> "代金券" to CompactBalanceSegmentKind.Granted
                 else -> "赠送" to CompactBalanceSegmentKind.Granted
             }
             CompactBalanceSegment(

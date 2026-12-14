@@ -88,6 +88,17 @@ class CredentialEditorViewModelTest {
     }
 
     @Test
+    fun selectingMiniMaxDefaultsToPlanMode() = runTest(dispatcher) {
+        val vm = newViewModel()
+        advanceUntilIdle()
+
+        vm.setProviderId(ProviderId.MiniMax)
+
+        assertEquals(CredentialKind.ApiKey, vm.state.value.credentialKind)
+        assertEquals("plan", vm.state.value.xiaomiUsageKind)
+    }
+
+    @Test
     fun saveFailsValidationAndPreservesForm() = runTest(dispatcher) {
         val vm = newViewModel()
         advanceUntilIdle()
