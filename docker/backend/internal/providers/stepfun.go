@@ -40,8 +40,8 @@ func (p *StepFunProvider) ID() string { return "stepfun" }
 type stepFunAccountResponse struct {
 	Type                string     `json:"type"`
 	Balance             *flexFloat `json:"balance"`
-	TotalCashBalance    flexFloat  `json:"total_cash_balance"`
-	TotalVoucherBalance flexFloat  `json:"total_voucher_balance"`
+	TotalCashBalance    *flexFloat `json:"total_cash_balance"`
+	TotalVoucherBalance *flexFloat `json:"total_voucher_balance"`
 }
 
 type stepFunModelsResponse struct {
@@ -74,8 +74,8 @@ type stepFunQuota struct {
 
 type stepFunCreditBucket struct {
 	Type        string     `json:"type"`
-	Total       flexFloat  `json:"total"`
-	Remaining   flexFloat  `json:"remaining"`
+	Total       *flexFloat `json:"total"`
+	Remaining   *flexFloat `json:"remaining"`
 	ExpiresAtMs *flexFloat `json:"expires_at_ms"`
 }
 
@@ -148,8 +148,8 @@ func (p *StepFunProvider) fetchAPIUsage(
 
 	metrics := []model.NormalizedUsageMetric{
 		balanceMetric("balance", "余额", balance, "CNY"),
-		valueMetric("toppedUpBalance", "充值余额", account.TotalCashBalance.Float(), "CNY"),
-		valueMetric("grantedBalance", "赠金余额", account.TotalVoucherBalance.Float(), "CNY"),
+		valueMetric("toppedUpBalance", "充值余额", stepFunFloat(account.TotalCashBalance), "CNY"),
+		valueMetric("grantedBalance", "赠金余额", stepFunFloat(account.TotalVoucherBalance), "CNY"),
 		statusMetric("availability", "账户状态", availability),
 	}
 	snapshot := model.Snapshot{
@@ -226,7 +226,7 @@ func (p *StepFunProvider) fetchPlanUsage(
 	}
 	if mainIndex < 0 {
 		for index, bucket := range buckets {
-			if bucket.Total.Float() <= 0 && bucket.Remaining.Float() <= 0 {
+			if stepFunFloat(bucket.Total) <= 0 && stepFunFloat(bucket.Remaining) <= 0 {
 				continue
 			}
 			if mainIndex < 0 || stepFunBefore(stepFunUnixMillis(bucket.ExpiresAtMs), stepFunUnixMillis(buckets[mainIndex].ExpiresAtMs)) {
@@ -241,8 +241,8 @@ func (p *StepFunProvider) fetchPlanUsage(
 	progress := make([]stepFunProgressMetric, 0, len(buckets))
 	for index, bucket := range buckets {
 		isMain := index == mainIndex
-		total := bucket.Total.Float()
-		remaining := bucket.Remaining.Float()
+		total := stepFunFloat(bucket.Total)
+		remaining := stepFunFloat(bucket.Remaining)
 		if !isMain && total <= 0 && remaining <= 0 {
 			continue
 		}
@@ -323,6 +323,13 @@ func stepFunUnixMillis(value *flexFloat) *int64 {
 		return nil
 	}
 	return millisToUnix(value.Float())
+}
+
+func stepFunFloat(value *flexFloat) float64 {
+	if value == nil {
+		return 0
+	}
+	return value.Float()
 }
 
 func stepFunBefore(left, right *int64) bool {
