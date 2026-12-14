@@ -248,7 +248,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
         let registered = globalShortcutManager.register(shortcut) { [weak self] in
             Task { @MainActor [weak self] in
-                self?.activateMainWindow()
+                self?.activatePopover()
             }
         }
         environment.globalShortcutRegistrationError = registered
@@ -256,19 +256,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             : "快捷键 \(shortcut.displayString) 注册失败，可能已被其他应用占用，请换一个组合键。"
     }
 
-    /// 全局快捷键触发：把应用带到前台，并显示设置窗口或主弹窗。
-    func activateMainWindow() {
-        if let settingsWindow,
-           settingsWindow.isVisible || settingsWindow.isMiniaturized {
-            if settingsWindow.isMiniaturized {
-                settingsWindow.deminiaturize(nil)
-            }
-            NSApp.setActivationPolicy(.regular)
-            settingsWindow.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
+    /// 全局快捷键触发：把应用带到前台并展示菜单栏弹窗。
+    /// 即使设置窗口正开着也直接打开菜单栏弹窗，不会再跳转到设置窗口。
+    /// 弹窗已显示时只聚焦，保持现状，不做开关切换。
+    func activatePopover() {
         guard let button = statusItem?.button else { return }
         if popover.isShown {
             NSApp.activate(ignoringOtherApps: true)
