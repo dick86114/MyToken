@@ -69,6 +69,9 @@ describe('metadata allowlist', () => {
     expect(() => providerMetadata('xiaomi', { usageKind: 'other' })).toThrow(MetadataError)
     expect(() => providerMetadata('routin', { usageKind: 'tokenPack' })).not.toThrow()
     expect(() => providerMetadata('routin', { usageKind: 'nope' })).toThrow(MetadataError)
+    expect(() => providerMetadata('stepfun', { usageKind: 'plan' })).not.toThrow()
+    expect(() => providerMetadata('stepfun', { usageKind: '' })).not.toThrow()
+    expect(() => providerMetadata('stepfun', { usageKind: 'weekly' })).toThrow(MetadataError)
   })
 
   it('validates thresholds and integers', () => {

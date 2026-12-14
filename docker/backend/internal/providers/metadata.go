@@ -94,6 +94,10 @@ func validateProviderMetadata(providerID string, metadata credentialMetadata) er
 		if metadata.UsageKind != "" && metadata.UsageKind != "api" && metadata.UsageKind != "plan" {
 			return model.InvalidCredential("xiaomi usageKind must be api|plan")
 		}
+	case "stepfun":
+		if metadata.UsageKind != "" && metadata.UsageKind != "api" && metadata.UsageKind != "plan" {
+			return model.InvalidCredential("stepfun usageKind must be api|plan")
+		}
 	case "routin":
 		if metadata.UsageKind != "" && metadata.UsageKind != "periodic" && metadata.UsageKind != "tokenPack" {
 			return model.InvalidCredential("routin usageKind must be periodic|tokenPack")

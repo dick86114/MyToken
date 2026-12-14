@@ -140,6 +140,21 @@ object CredentialEditorValidation {
                     metadata = websiteMetadata,
                 )
             }
+            ProviderId.StepFun -> {
+                val secret = fields.apiKey.trim()
+                if (secret.isEmpty()) throw CredentialValidationException("请输入 API Key")
+                val usageKind = fields.xiaomiUsageKind.trim().lowercase()
+                if (usageKind !in setOf("api", "plan")) {
+                    throw CredentialValidationException("请选择有效的查询方式")
+                }
+                ValidatedCredentialInput(
+                    credentialKind = CredentialKind.ApiKey,
+                    name = normalizedName,
+                    secret = CredentialSecret.ApiKey(secret),
+                    metadata = mapOf(CredentialMetadataKey.UsageKind to usageKind) +
+                        websiteMetadata + balanceMetadata,
+                )
+            }
             ProviderId.Xiaomi -> {
                 val secret = fields.apiKey.trim()
                 if (secret.isEmpty()) throw CredentialValidationException("请输入 API Key")

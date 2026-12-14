@@ -9,6 +9,7 @@ export type CanonicalProviderLogoId =
   | 'xiaomi'
   | 'opencode'
   | 'commandCode'
+  | 'stepfun'
 
 const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   glm: 'glm',
@@ -22,6 +23,8 @@ const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   mimo: 'xiaomi',
   opencode: 'opencode',
   commandcode: 'commandCode',
+  stepfun: 'stepfun',
+  step: 'stepfun',
 }
 
 export function normalizeProviderLogoKey(providerId: string): CanonicalProviderLogoId | null {
@@ -284,8 +287,15 @@ function CommandCodeLogo() {
   )
 }
 
-function FallbackProviderLogo() {
+function StepFunLogo() {
   return (
+    <g transform="scale(1.3333333)" fill="#0F3DB8" fillRule="evenodd">
+      <path d="M12 0C5.372 0 0 5.372 0 12s5.372 12 12 12 12-5.372 12-12S18.628 0 12 0zM8.762 19.614H4.376v-4.386h4.386v4.386zm5.423 0H9.798v-4.386h4.387v4.386zm0-5.42H9.798V9.81h4.387v4.386zm0-5.418H9.798V4.39h4.387v4.386zm5.422-.004h-4.386V4.386h4.386v4.386z" />
+    </g>
+  )
+}
+
+function FallbackProviderLogo() {  return (
     <g fill="none" stroke="#475569" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
       <rect x="6" y="6" width="20" height="20" rx="6" />
       <circle cx="16" cy="16" r="4" fill="#475569" stroke="none" />
@@ -326,6 +336,8 @@ export function ProviderLogoSvg({
         <OpenCodeLogo />
       ) : canonical === 'commandCode' ? (
         <CommandCodeLogo />
+      ) : canonical === 'stepfun' ? (
+        <StepFunLogo />
       ) : (
         <FallbackProviderLogo />
       )}

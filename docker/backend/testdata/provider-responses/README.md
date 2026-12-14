@@ -1,6 +1,6 @@
 # Provider response fixtures
 
-These fixtures are the Docker-only golden samples for the eight provider
+These fixtures are the Docker-only golden samples for the provider
 adapters in `docker/backend/internal/providers`. They live under `testdata/`
 so the Phase 1 hard constraint (all new code and test assets inside `docker/`)
 holds; the shared cross-platform contracts remain
@@ -60,3 +60,4 @@ one or more cases:
 | commandCode | `commandcode.json` | Go subscription |
 | xiaomi | `xiaomi.json` | API (`sk-`), Token Plan (`tp-`) |
 | opencode | `opencode.json` | Go subscription |
+| stepfun | `stepfun.json` | API prepaid/postpaid, Step Plan monthly, bonus bucket |

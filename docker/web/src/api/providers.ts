@@ -15,6 +15,7 @@ export const PROVIDERS: Record<string, ProviderMeta> = {
   xiaomi: { id: 'xiaomi', name: '小米 MiMo', short: 'XM', color: '#F97316' },
   opencode: { id: 'opencode', name: 'OpenCode', short: 'OC', color: '#334155' },
   commandCode: { id: 'commandCode', name: 'CommandCode', short: 'CC', color: '#2563EB' },
+  stepfun: { id: 'stepfun', name: '阶跃星辰', short: 'STEP', color: '#0F3DB8' },
 }
 
 export const PROVIDER_ORDER = [
@@ -26,6 +27,7 @@ export const PROVIDER_ORDER = [
   'xiaomi',
   'opencode',
   'commandCode',
+  'stepfun',
 ] as const
 
 export function providerMeta(providerId: string): ProviderMeta {

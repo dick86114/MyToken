@@ -372,6 +372,10 @@ func validateProviderMetadata(providerID string, metadata map[string]string) err
 		if raw := metadata["usageKind"]; raw != "" && !oneOf(raw, "api", "plan") {
 			return errors.New("xiaomi usageKind must be api|plan")
 		}
+	case "stepfun":
+		if raw := metadata["usageKind"]; raw != "" && !oneOf(raw, "api", "plan") {
+			return errors.New("stepfun usageKind must be api|plan")
+		}
 	case "routin":
 		if raw := metadata["usageKind"]; raw != "" && !oneOf(raw, "periodic", "tokenPack") {
 			return errors.New("routin usageKind must be periodic|tokenPack")
@@ -585,7 +589,7 @@ func normalizeHeaderDecoration(value string) string {
 
 func defaultRefreshInterval(providerID string) int {
 	switch providerID {
-	case "deepseek", "xiaomi", "commandCode":
+	case "deepseek", "xiaomi", "commandCode", "stepfun":
 		return 900
 	default:
 		return 300

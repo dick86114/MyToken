@@ -8,6 +8,7 @@ import { fetchNewAPI } from './newapi'
 import { fetchCommandCode } from './commandcode'
 import { fetchXiaomi } from './xiaomi'
 import { fetchOpenCode } from './opencode'
+import { fetchStepFun } from './stepfun'
 
 const ADAPTERS: Record<ProviderID, Adapter['fetch']> = {
   routin: fetchRoutin,
@@ -18,6 +19,7 @@ const ADAPTERS: Record<ProviderID, Adapter['fetch']> = {
   commandCode: fetchCommandCode,
   xiaomi: fetchXiaomi,
   opencode: fetchOpenCode,
+  stepfun: fetchStepFun,
 }
 
 export function getAdapter(providerId: ProviderID): Adapter['fetch'] {

@@ -8,6 +8,7 @@ import {
   changeFormProvider,
   credentialFormFrom,
   credentialKindForProvider,
+  defaultRefreshSec,
   emptyCredentialForm,
   metadataFieldsFor,
   secretHint,
@@ -62,6 +63,18 @@ describe('credential form provider wiring', () => {
       'planType',
     ])
     expect(metadataFieldsFor('newAPI').map((field) => field.key)).toEqual(['baseURL', 'userID'])
+  })
+
+  it('wires StepFun to an apiKey credential with an api|plan usage kind', () => {
+    expect(credentialKindForProvider('stepfun')).toBe('apiKey')
+    expect(defaultRefreshSec('stepfun')).toBe(900)
+    const fields = metadataFieldsFor('stepfun')
+    expect(fields.map((field) => field.key)).toEqual(['usageKind'])
+    expect(fields[0].options).toEqual([
+      { value: '', label: '未指定' },
+      { value: 'api', label: 'API 按量' },
+      { value: 'plan', label: 'Step Plan' },
+    ])
   })
 
   it('resets metadata and the default interval when the provider changes on create', () => {

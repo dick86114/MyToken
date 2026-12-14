@@ -197,21 +197,26 @@ fun CredentialEditorScreen(
                 }
 
                 MyTokenSection(title = "凭证") {
-                    if (state.providerId == ProviderId.Xiaomi) {
+                    if (state.providerId == ProviderId.Xiaomi || state.providerId == ProviderId.StepFun) {
+                        val isStepFun = state.providerId == ProviderId.StepFun
                         Text(
                             text = "查询方式",
                             style = MyTokenType.label,
                             color = colors.muted,
                         )
                         MyTokenSegmented(
-                            options = listOf("API 按量", "Token Plan"),
+                            options = if (isStepFun) {
+                                listOf("API 按量", "Step Plan")
+                            } else {
+                                listOf("API 按量", "Token Plan")
+                            },
                             selectedIndex = if (state.xiaomiUsageKind == "plan") 1 else 0,
                             onSelect = { index ->
                                 onXiaomiUsageKindChange(if (index == 1) "plan" else "api")
                             },
                         )
                         SecretField(
-                            label = "API Key（sk- / tp-）",
+                            label = if (isStepFun) "API Key" else "API Key（sk- / tp-）",
                             value = state.apiKey,
                             onValueChange = onApiKeyChange,
                             isVisible = state.isSecretVisible,
@@ -219,7 +224,11 @@ fun CredentialEditorScreen(
                             testTag = "editor_api_key",
                         )
                         Text(
-                            text = "API 按量使用 sk- 开头的普通 API Key；Token Plan 使用 tp- 开头的专用 API Key。",
+                            text = if (isStepFun) {
+                                "两种计费方式使用同一个 Step API Key，请按实际订阅选择。"
+                            } else {
+                                "API 按量使用 sk- 开头的普通 API Key；Token Plan 使用 tp- 开头的专用 API Key。"
+                            },
                             style = MyTokenType.caption,
                             color = colors.muted,
                         )

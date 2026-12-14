@@ -11,6 +11,7 @@ export const CREDENTIAL_KIND_BY_PROVIDER: Record<string, string> = {
   commandCode: 'bearerAPIKey',
   xiaomi: 'bearerAPIKey',
   opencode: 'bearerAPIKey',
+  stepfun: 'apiKey',
 }
 
 export const CREDENTIAL_KIND_LABELS: Record<string, string> = {
@@ -53,7 +54,10 @@ export function secretHint(providerId: string): string | undefined {
 
 /** Mirrors transfer.defaultRefreshInterval: 15m for balance plans, 5m otherwise. */
 export function defaultRefreshSec(providerId: string): number {
-  return providerId === 'deepseek' || providerId === 'xiaomi' || providerId === 'commandCode'
+  return providerId === 'deepseek' ||
+    providerId === 'xiaomi' ||
+    providerId === 'commandCode' ||
+    providerId === 'stepfun'
     ? 900
     : 300
 }
@@ -100,6 +104,19 @@ export function metadataFieldsFor(providerId: string): MetadataFieldDef[] {
             USAGE_KIND_PLACEHOLDER,
             { value: 'api', label: 'API 按量' },
             { value: 'plan', label: 'Token Plan' },
+          ],
+        },
+      ]
+    case 'stepfun':
+      return [
+        {
+          key: 'usageKind',
+          label: '用量类型',
+          type: 'select',
+          options: [
+            USAGE_KIND_PLACEHOLDER,
+            { value: 'api', label: 'API 按量' },
+            { value: 'plan', label: 'Step Plan' },
           ],
         },
       ]

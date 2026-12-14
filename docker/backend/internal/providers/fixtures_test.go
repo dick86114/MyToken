@@ -265,6 +265,8 @@ func newProviderWithDependencies(t *testing.T, providerID string, dependencies D
 		return NewXiaomi(dependencies)
 	case "opencode":
 		return NewOpenCode(dependencies)
+	case "stepfun":
+		return NewStepFun(dependencies)
 	default:
 		t.Fatalf("unknown provider %q", providerID)
 		return nil
@@ -273,7 +275,7 @@ func newProviderWithDependencies(t *testing.T, providerID string, dependencies D
 
 func TestProviderFixtures(t *testing.T) {
 	files := loadFixtureFiles(t)
-	wantProviders := []string{"routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode"}
+	wantProviders := []string{"routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun"}
 	for _, providerID := range wantProviders {
 		fixture, ok := files[providerID]
 		if !ok {

@@ -17,6 +17,7 @@ object ProviderCatalog {
         ProviderId.CommandCode -> "Command Code"
         ProviderId.Xiaomi -> "小米 MiMo"
         ProviderId.OpenCode -> "OpenCode"
+        ProviderId.StepFun -> "阶跃星辰"
     }
 
     @DrawableRes
@@ -29,5 +30,6 @@ object ProviderCatalog {
         ProviderId.CommandCode -> R.drawable.share_provider_commandcode_logo
         ProviderId.Xiaomi -> R.drawable.share_provider_xiaomi_logo
         ProviderId.OpenCode -> R.drawable.share_provider_opencode_logo
+        ProviderId.StepFun -> R.drawable.share_provider_stepfun_logo
     }
 }

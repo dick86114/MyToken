@@ -295,7 +295,7 @@ func canonicalLANUUID(value string) (string, error) {
 
 func validLANProviderID(value string) bool {
 	switch value {
-	case "routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode":
+	case "routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun":
 		return true
 	}
 	return false

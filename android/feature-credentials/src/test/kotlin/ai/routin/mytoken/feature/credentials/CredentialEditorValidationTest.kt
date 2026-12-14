@@ -283,8 +283,38 @@ class CredentialEditorValidationTest {
     }
 
     @Test
-    fun opencodeRequiresConsoleBearerKey() {
-        assertEquals("请输入 Console API Key", failure(ProviderId.OpenCode, name = "OpenCode"))
+    fun stepFunStoresQueryModeAndBalanceThresholdForApiOnly() {
+        assertEquals("请输入 API Key", failure(ProviderId.StepFun, name = "阶跃星辰"))
+        assertEquals(
+            "请选择有效的查询方式",
+            failure(ProviderId.StepFun, name = "阶跃星辰", apiKey = "sk-step", xiaomiUsageKind = "weekly"),
+        )
+
+        val apiInput = validate(
+            ProviderId.StepFun,
+            name = "阶跃星辰",
+            apiKey = " sk-stepfun ",
+            xiaomiUsageKind = "api",
+            balanceWarningThreshold = "20",
+        )
+        assertEquals(CredentialKind.ApiKey, apiInput.credentialKind)
+        assertEquals("sk-stepfun", (apiInput.secret as CredentialSecret.ApiKey).key)
+        assertEquals("api", apiInput.metadata[CredentialMetadataKey.UsageKind])
+        assertEquals("20", apiInput.metadata[CredentialMetadataKey.BalanceWarningThreshold])
+
+        val planInput = validate(
+            ProviderId.StepFun,
+            name = "阶跃星辰 Plan",
+            apiKey = "sk-stepfun",
+            xiaomiUsageKind = "plan",
+            balanceWarningThreshold = "20",
+        )
+        assertEquals("plan", planInput.metadata[CredentialMetadataKey.UsageKind])
+        assertTrue(CredentialMetadataKey.BalanceWarningThreshold !in planInput.metadata)
+    }
+
+    @Test
+    fun opencodeRequiresConsoleBearerKey() {        assertEquals("请输入 Console API Key", failure(ProviderId.OpenCode, name = "OpenCode"))
         val input = validate(
             ProviderId.OpenCode,
             name = "OpenCode",
@@ -319,6 +349,8 @@ class CredentialEditorValidationTest {
         assertFalse(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.DeepSeek, "plan"))
         assertFalse(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.Xiaomi, "api"))
         assertTrue(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.Xiaomi, "plan"))
+        assertFalse(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.StepFun, "api"))
+        assertTrue(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.StepFun, "plan"))
     }
 
     @Test

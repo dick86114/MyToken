@@ -319,6 +319,8 @@ internal fun planName(card: CredentialCardUi): String {
         ProviderId.Xiaomi ->
             if (card.credential.metadata[CredentialMetadataKey.UsageKind] == "plan") "Token Plan" else "API 按量"
         ProviderId.OpenCode -> "OpenCode Go"
+        ProviderId.StepFun ->
+            if (card.credential.metadata[CredentialMetadataKey.UsageKind] == "plan") "Step Plan" else "API 按量"
     }
 }
 
