@@ -1,4 +1,4 @@
-// Package providers implements the eight vendor adapters from spec §3.1. Every
+// Package providers implements the vendor adapters from spec §3.1. Every
 // adapter normalizes one upstream reading into model.Snapshot; only the
 // scheduler and the credential-test endpoint may call them.
 package providers
@@ -8,7 +8,7 @@ import "github.com/mytoken/server/internal/model"
 // NewRegistry returns the registry wired into the HTTP test endpoint.
 func NewRegistry() *model.Registry { return model.NewRegistry() }
 
-// RegisterDefaults registers all eight Phase B adapters with production
+// RegisterDefaults registers all Phase B adapters with production
 // endpoints and the default HTTP client.
 func RegisterDefaults(registry *model.Registry) error {
 	return RegisterDefaultsWithDependencies(registry, Dependencies{})
@@ -26,6 +26,7 @@ func RegisterDefaultsWithDependencies(registry *model.Registry, dependencies Dep
 		NewCommandCode(dependencies),
 		NewXiaomi(dependencies),
 		NewOpenCode(dependencies),
+		NewStepFun(dependencies),
 	}
 	for _, adapter := range adapters {
 		if err := registry.Register(adapter); err != nil {

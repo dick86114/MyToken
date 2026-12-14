@@ -154,6 +154,7 @@ var SupportedProviderIDs = []string{
 	"commandCode",
 	"xiaomi",
 	"opencode",
+	"stepfun",
 }
 
 // Supported credential kinds.
@@ -163,7 +164,7 @@ var SupportedCredentialKinds = []string{
 	"accessKeyPair",
 }
 
-// IsSupportedProviderID reports whether id is one of the eight providers.
+// IsSupportedProviderID reports whether id is one of the supported providers.
 func IsSupportedProviderID(id string) bool { return slices.Contains(SupportedProviderIDs, id) }
 
 // IsSupportedCredentialKind reports whether kind is a known credential kind.
