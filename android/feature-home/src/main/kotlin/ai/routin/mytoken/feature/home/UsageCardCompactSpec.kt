@@ -40,6 +40,11 @@ internal object UsageCardCompactSpec {
             )
             ProviderId.CommandCode -> listOf("five-hour", "weekly", "credit-progress")
             ProviderId.OpenCode -> listOf("fiveHour", "weekly", "monthly")
+            ProviderId.StepFun -> if (usageKind == "plan") {
+                listOf("plan-total", "bonus-bonus")
+            } else {
+                listOf("balance", "toppedUpBalance", "grantedBalance")
+            }
         }
         val byId = metrics.associateBy { it.id }
         val ordered = ids.mapNotNull { byId[it] }

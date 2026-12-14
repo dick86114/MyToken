@@ -58,6 +58,14 @@ object WidgetMetricRanker {
                     "free-remaining",
                 )
             ProviderId.OpenCode -> emptyList()
+            ProviderId.StepFun -> listOf(
+                    "plan-total",
+                    "bonus-bonus",
+                    "balance",
+                    "toppedUpBalance",
+                    "grantedBalance",
+                    "availability",
+                )
             ProviderId.Volcengine, ProviderId.Xiaomi, null -> emptyList()
         }
 

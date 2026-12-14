@@ -344,6 +344,6 @@ class CredentialEditorViewModel(
 internal fun defaultKind(providerId: ProviderId): CredentialKind = when (providerId) {
     ProviderId.Routin, ProviderId.NewAPI, ProviderId.CommandCode, ProviderId.OpenCode,
     ProviderId.Xiaomi -> CredentialKind.BearerApiKey
-    ProviderId.DeepSeek, ProviderId.Glm -> CredentialKind.ApiKey
+    ProviderId.DeepSeek, ProviderId.Glm, ProviderId.StepFun -> CredentialKind.ApiKey
     ProviderId.Volcengine -> CredentialKind.AccessKeyPair
 }

@@ -89,5 +89,17 @@ class CredentialAlertCapabilitiesTest {
         assertTrue(
             CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.Xiaomi, " API ")
         )
+        assertTrue(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.StepFun, " PLAN ")
+        )
+        assertTrue(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.StepFun, " API ")
+        )
+        assertFalse(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.StepFun, "api")
+        )
+        assertFalse(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.StepFun, "plan")
+        )
     }
 }

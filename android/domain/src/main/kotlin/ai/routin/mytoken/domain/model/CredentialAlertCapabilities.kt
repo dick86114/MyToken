@@ -12,6 +12,7 @@ object CredentialAlertCapabilities {
         when (providerId) {
             ProviderId.DeepSeek -> false
             ProviderId.Xiaomi -> usageKind?.trim()?.lowercase() == "plan"
+            ProviderId.StepFun -> usageKind?.trim()?.lowercase() == "plan"
             else -> true
         }
 
@@ -22,6 +23,7 @@ object CredentialAlertCapabilities {
             ProviderId.NewAPI,
             -> true
             ProviderId.Xiaomi -> usageKind?.trim()?.lowercase() == "api"
+            ProviderId.StepFun -> usageKind?.trim()?.lowercase() != "plan"
             else -> false
         }
 }
