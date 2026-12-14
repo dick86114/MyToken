@@ -169,6 +169,40 @@ internal fun FullSplitUsageContent(
             )
         }
 
+        card.credential.providerId == ProviderId.StepFun && usageKind == "plan" -> {
+            // Step Plan：本月额度 + 加油包桶按到期顺序作为次级窗口。
+            val progress = metrics.filter {
+                it.presentation == UsageMetricPresentation.Progress
+            }
+            val primary = byId["plan-total"] ?: progress.firstOrNull()
+            FullQuotaSplit(
+                primary = primary,
+                secondary = progress.filter { it.id != primary?.id },
+                leftLabel = primary?.let(::windowLabel) ?: "套餐额度",
+                endLabel = "到期",
+            )
+        }
+
+        card.credential.providerId == ProviderId.StepFun -> {
+            // API 按量只有余额型指标，完整模式需显式渲染余额与充值/赠金构成；
+            // 否则会落到下方只处理进度指标的兜底分支，整张卡片为空。
+            val balance = byId["balance"]
+                ?: metrics.firstOrNull { it.presentation == UsageMetricPresentation.Balance }
+            if (balance == null) {
+                EmptyUsageText()
+            } else {
+                FullBalanceHero(
+                    group = SplitCurrencyGroup(
+                        balance = balance,
+                        toppedUp = byId["toppedUpBalance"],
+                        granted = byId["grantedBalance"],
+                    ),
+                    primaryLabel = "充值",
+                    secondaryLabel = "赠金",
+                )
+            }
+        }
+
         else -> {
             val progress = metrics.filter {
                 it.presentation == UsageMetricPresentation.Progress
