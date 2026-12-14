@@ -33,6 +33,7 @@ var providerDisplayNames = map[string]string{
 	"xiaomi":      "小米 MiMo",
 	"opencode":    "OpenCode",
 	"stepfun":     "阶跃星辰",
+	"minimax":     "MiniMax",
 }
 
 // handleBadge renders a shields-style SVG from the local cache. The credential

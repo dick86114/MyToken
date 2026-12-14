@@ -155,6 +155,7 @@ var SupportedProviderIDs = []string{
 	"xiaomi",
 	"opencode",
 	"stepfun",
+	"minimax",
 }
 
 // Supported credential kinds.

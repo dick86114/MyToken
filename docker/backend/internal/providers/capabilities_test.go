@@ -74,6 +74,7 @@ func TestCapabilityMatrixMatchesSharedContract(t *testing.T) {
 		"xiaomi":      {"bearerAPIKey"},
 		"opencode":    {"bearerAPIKey"},
 		"stepfun":     {"apiKey"},
+		"minimax":     {"apiKey"},
 	}
 	wantFlags := map[string]capabilityFlags{
 		"routin":      {FiveHour: true, Weekly: true, Balance: false, RemainingQuota: true, ResetTime: true},
@@ -85,11 +86,13 @@ func TestCapabilityMatrixMatchesSharedContract(t *testing.T) {
 		"xiaomi":      {FiveHour: true, Weekly: false, Balance: true, RemainingQuota: true, ResetTime: true},
 		"opencode":    {FiveHour: true, Weekly: true, Balance: false, RemainingQuota: true, ResetTime: true},
 		"stepfun":     {FiveHour: false, Weekly: false, Balance: true, RemainingQuota: true, ResetTime: true},
+		"minimax":     {FiveHour: true, Weekly: true, Balance: true, RemainingQuota: true, ResetTime: true},
 	}
 	wantVariants := map[string][]string{
 		"volcengine": {"agentPlan", "codingPlan"},
 		"xiaomi":     {"api", "plan"},
 		"stepfun":    {"api", "plan"},
+		"minimax":    {"plan", "api"},
 	}
 
 	if len(document.Providers) != len(model.SupportedProviderIDs) {

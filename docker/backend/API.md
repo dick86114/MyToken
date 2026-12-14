@@ -1065,7 +1065,7 @@ secrets and metadata are never included.
 | `get_account_detail` | `{ account_id: string }` (`required: ["account_id"]`) | One account with full metrics, `allowedModels`, `resetAt`/`resetInSeconds` per metric, `uptime24h`, `subscriptionEndAt`, `cachedAt`. Unknown account → `isError: true` |
 | `get_usage_trend` | `{ account_id: string, range?: "24h"\|"7d"\|"30d", metric_id?: string }` (`required: ["account_id"]`) | `points[]` (downsampled buckets), `dataSource`, `hitCount` (trailing 7 days), `eta`/`dailyBurn` for balance metrics, `uptime`, `empty` |
 | `list_alerts` | `{ status?: "active"\|"all", limit?: number }` | `status="active"` merges unrecovered `alert_dedup` rows (`source="history"`) with unhealthy enabled snapshots (`source="snapshot"`, selecting the highest `usedPercent` `usedQuota` metric); `status="all"` returns scrubbed persisted `alert_history` rows. Filtered by `allowedCredentialIds`. |
-| `get_provider_capabilities` | `{}` | The capability matrix embedded from `shared/provider-contracts/provider-capabilities.json` at build time (8 providers, credential kinds, quota/balance/reset support) |
+| `get_provider_capabilities` | `{}` | The capability matrix embedded from `shared/provider-contracts/provider-capabilities.json` at build time (credential kinds, quota/balance/reset support) |
 | `trigger_refresh` | `{ account_id?: string }` | `{ accountId, accepted, reason, cooldownRemainingSeconds }`. Requires `refresh`; the scheduler's 30s cooldown and 429 backoff still apply, so a cooled-down call returns `accepted:false`, `reason:"cooldown_active"` and makes no upstream request |
 
 ### Resources
@@ -1336,7 +1336,7 @@ One credential DTO, or `404 not_found`.
 ```
 
 - `providerId` must be one of `routin`, `deepseek`, `glm`, `volcengine`,
-  `newAPI`, `commandCode`, `xiaomi`, `opencode`.
+  `newAPI`, `commandCode`, `xiaomi`, `opencode`, `stepfun`, `minimax`.
 - `credentialKind` must be `bearerAPIKey`, `apiKey` or `accessKeyPair`.
 - `metadata` keys are restricted to `accessKeyID`, `balanceWarningThreshold`,
   `baseURL`, `region`, `planType`, `usageKind`, `userID`, `websiteURL`.
