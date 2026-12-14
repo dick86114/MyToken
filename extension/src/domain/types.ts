@@ -13,6 +13,7 @@ export const PROVIDER_IDS = [
   'commandCode',
   'xiaomi',
   'opencode',
+  'stepfun',
 ] as const
 
 export type ProviderID = (typeof PROVIDER_IDS)[number]

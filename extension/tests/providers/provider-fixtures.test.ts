@@ -52,6 +52,7 @@ const FIXTURES = [
   'commandcode',
   'xiaomi',
   'opencode',
+  'stepfun',
 ] as const
 
 function loadFixture(name: string): Fixture {

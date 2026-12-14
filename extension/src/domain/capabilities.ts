@@ -302,6 +302,49 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
       { key: 'secret', label: 'Bearer Token', type: 'password', required: true },
     ],
   },
+  stepfun: {
+    providerId: 'stepfun',
+    displayName: '阶跃星辰',
+    shortName: '阶跃星辰',
+    credentialKinds: ['apiKey'],
+    capabilities: { fiveHour: false, weekly: false, balance: true, remainingQuota: true, resetTime: true },
+    variants: [
+      {
+        variantId: 'api',
+        displayName: 'API 按量',
+        capabilities: { fiveHour: false, weekly: false, balance: true, remainingQuota: true, resetTime: false },
+      },
+      {
+        variantId: 'plan',
+        displayName: 'Step Plan',
+        capabilities: { fiveHour: false, weekly: false, balance: false, remainingQuota: true, resetTime: true },
+      },
+    ],
+    defaultBaseURL: 'https://api.stepfun.com',
+    siteHosts: ['stepfun.com'],
+    hasBalanceWarning: true,
+    fields: [
+      ...BASE_FIELDS,
+      {
+        key: 'usageKind',
+        label: '计费方式',
+        type: 'select',
+        defaultValue: 'api',
+        options: [
+          { value: 'api', label: 'API 按量' },
+          { value: 'plan', label: 'Step Plan' },
+        ],
+      },
+      {
+        key: 'secret',
+        label: 'API Key',
+        type: 'password',
+        required: true,
+        hint: '两种计费方式使用同一个 Step API Key，请按实际订阅选择。',
+      },
+      { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（CNY · 可选）' },
+    ],
+  },
 }
 
 export const PROVIDER_ORDER: ProviderID[] = [
@@ -313,6 +356,7 @@ export const PROVIDER_ORDER: ProviderID[] = [
   'commandCode',
   'xiaomi',
   'opencode',
+  'stepfun',
 ]
 
 export function capabilitiesFor(
