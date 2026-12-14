@@ -73,6 +73,11 @@ enum WidgetMetricRanker {
             )
         case "opencode":
             return orderedByPriority(metrics, priority: ["five-hour", "weekly"])
+        case "stepfun":
+            return orderedByPriority(
+                metrics,
+                priority: ["plan-total", "balance", "toppedUpBalance", "grantedBalance", "availability", "plan-status"]
+            )
         default:
             return metrics
         }

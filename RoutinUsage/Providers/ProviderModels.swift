@@ -9,6 +9,7 @@ enum ProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
     case commandCode
     case xiaomi
     case opencode
+    case stepfun
 
     var id: String { rawValue }
 
@@ -23,6 +24,7 @@ enum ProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
         case .commandCode: return "ProviderCommandCodeLogo"
         case .xiaomi: return "ProviderXiaomiLogo"
         case .opencode: return "ProviderOpenCodeLogo"
+        case .stepfun: return "ProviderStepFunLogo"
         }
     }
 
@@ -37,6 +39,7 @@ enum ProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
         case .commandCode: return "https://commandcode.ai"
         case .xiaomi: return "https://platform.xiaomimimo.com"
         case .opencode: return "https://opencode.ai/console"
+        case .stepfun: return "https://platform.stepfun.com"
         }
     }
 }

@@ -543,7 +543,9 @@ enum UsageRowPresentation {
                 parts.append(billingMode)
             }
 
-            if configuration.providerID == .deepseek || configuration.providerID == .xiaomi,
+            if configuration.providerID == .deepseek
+                || configuration.providerID == .xiaomi
+                || configuration.providerID == .stepfun,
                let currencyCode = snapshot.normalizedMetrics
                 .first(where: { $0.presentation == .balance })?
                 .currencyCode,
@@ -580,7 +582,10 @@ enum UsageRowPresentation {
         case .volcengine:
             guard start != nil || end != nil else { return nil }
             return "订阅 \(cycleDateText(start)) – \(cycleDateText(end))"
-        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi:
+        case .stepfun where configuration.metadata["usageKind"] == "plan":
+            guard let end else { return nil }
+            return "订阅至 \(cycleDateText(end))"
+        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi, .stepfun:
             return nil
         }
     }
@@ -597,6 +602,8 @@ enum UsageRowPresentation {
             return "自建服务"
         case .routin:
             return configuration.metadata["usageKind"] == "tokenPack" ? "Token Pack" : "Plan Key"
+        case .stepfun:
+            return configuration.metadata["usageKind"] == "plan" ? "Step Plan" : "API 按量"
         case .glm, .commandCode, .opencode:
             return nil
         }
@@ -604,7 +611,7 @@ enum UsageRowPresentation {
 
     private static func shouldAppendBillingMode(for configuration: KeyConfiguration) -> Bool {
         switch configuration.providerID {
-        case .opencode, .volcengine:
+        case .opencode, .volcengine, .stepfun:
             return true
         case .xiaomi:
             return configuration.metadata["usageKind"] == "plan"
@@ -676,6 +683,9 @@ private extension UsageRowView {
         case .xiaomi:
             return state.configuration.metadata["usageKind"] == "plan"
                 && metrics.contains { $0.id == "plan-status" }
+        case .stepfun:
+            return state.configuration.metadata["usageKind"] == "plan"
+                && metrics.contains { $0.id == "plan-status" }
         case .routin, .deepseek, .volcengine, .commandCode, .opencode:
             return false
         }
@@ -739,7 +749,8 @@ private extension UsageRowView {
                 if !snapshot.metrics.isEmpty {
                     normalizedMetricsContent(snapshot: snapshot, now: now)
                     if isDetailsExpanded,
-                       state.configuration.providerID == .xiaomi,
+                       state.configuration.providerID == .xiaomi
+                        || state.configuration.providerID == .stepfun,
                        state.configuration.metadata["usageKind"] == "plan",
                        let status = snapshot.normalizedMetrics.first(where: { $0.id == "plan-status" }) {
                         expandedPlanStatus(status)
@@ -909,7 +920,9 @@ private extension UsageRowView {
     }
 
     func normalizedMetricsContent(snapshot: UsageSnapshot, now: Date) -> some View {
-        if state.configuration.providerID == .deepseek {
+        if state.configuration.providerID == .deepseek
+            || (state.configuration.providerID == .stepfun
+                && state.configuration.metadata["usageKind"] != "plan") {
             return AnyView(
                 DeepSeekMetricsView(
                     metrics: snapshot.normalizedMetrics,
@@ -981,6 +994,7 @@ private extension UsageRowView {
 
         let layout = UsageMetricGridPolicy.layout(
             providerID: state.configuration.providerID,
+            metadata: state.configuration.metadata,
             metrics: snapshot.normalizedMetrics
         )
         return AnyView(

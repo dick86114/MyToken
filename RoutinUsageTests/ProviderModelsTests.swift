@@ -172,7 +172,7 @@ final class ProviderModelsTests: XCTestCase {
 
         XCTAssertEqual(
             descriptors.map(\.id),
-            [.routin, .deepseek, .glm, .volcengine, .newAPI, .commandCode, .xiaomi, .opencode]
+            [.routin, .deepseek, .glm, .volcengine, .newAPI, .commandCode, .xiaomi, .opencode, .stepfun]
         )
         XCTAssertEqual(descriptors.first(where: { $0.id == .deepseek })?.shortCode, "DS")
         XCTAssertEqual(descriptors.first(where: { $0.id == .glm })?.shortCode, "GLM")

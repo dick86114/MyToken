@@ -46,6 +46,11 @@ enum UsageCardDensityPolicy {
                 metricIDs: ["fiveHour", "weekly", "monthly"],
                 showsResetTime: true
             )
+        case .stepfun:
+            return UsageCardCompactSpec(
+                metricIDs: [metadata["usageKind"] == "plan" ? "plan-total" : "balance"],
+                showsResetTime: true
+            )
         }
     }
 

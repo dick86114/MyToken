@@ -149,6 +149,30 @@ enum CredentialEditorValidation {
                 secret: secret,
                 metadata: websiteMetadata
             )
+        case .stepfun:
+            let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
+            let usageKind = xiaomiUsageKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard usageKind == "api" || usageKind == "plan" else {
+                throw UsageStoreError.invalidSecret
+            }
+            var metadata = ["usageKind": usageKind]
+            if usageKind == "api" {
+                let threshold = balanceWarningThreshold.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !threshold.isEmpty {
+                    guard Decimal(string: threshold) != nil else {
+                        throw UsageStoreError.invalidSecret
+                    }
+                    metadata["balanceWarningThreshold"] = threshold
+                }
+            }
+            return ValidatedCredentialInput(
+                providerID: .stepfun,
+                credentialKind: .apiKey,
+                name: normalizedName,
+                secret: secret,
+                metadata: metadata.merging(websiteMetadata) { current, _ in current }
+            )
         case .xiaomi:
             let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
@@ -194,7 +218,7 @@ enum CredentialEditorValidation {
         switch providerID {
         case .deepseek, .newAPI:
             return true
-        case .xiaomi:
+        case .xiaomi, .stepfun:
             return xiaomiUsageKind
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased() == "api"
@@ -657,6 +681,41 @@ struct CredentialEditorView: View {
                 )
                 .id(Field.balanceWarningThreshold)
             }
+        } else if providerID == .stepfun {
+            CredentialSegmentedField(
+                label: "计费方式",
+                selection: $xiaomiUsageKind,
+                options: [
+                    CredentialSegmentOption(id: "api", title: "按量计费"),
+                    CredentialSegmentOption(id: "plan", title: "Step Plan")
+                ]
+            )
+
+            SettingsLabeledTextField(
+                label: "API Key",
+                text: $apiKey,
+                prompt: apiKeyPrompt,
+                isSecret: true,
+                visibility: $isSecretVisible,
+                canReveal: CredentialVisibility.canToggle(secret: apiKey),
+                errorText: fieldErrors[.apiKey],
+                accentColor: providerAccent
+            )
+            .id(Field.apiKey)
+
+            SettingsHintText(text: "两种计费方式使用同一个 Step API Key，请按实际订阅选择。")
+
+            if xiaomiUsageKind == "api" {
+                SettingsLabeledTextField(
+                    label: "低余额预警值（可选）",
+                    text: $balanceWarningThreshold,
+                    prompt: "例如：20",
+                    suffix: "元",
+                    errorText: fieldErrors[.balanceWarningThreshold],
+                    accentColor: providerAccent
+                )
+                .id(Field.balanceWarningThreshold)
+            }
         } else {
             SettingsLabeledTextField(
                 label: apiKeyLabel,
@@ -750,7 +809,7 @@ struct CredentialEditorView: View {
                 || !KeyCredentialPolicy.hasSufficientSecretPayload(key) {
                 errors[.apiKey] = "plan Key 必须以 plan- 开头并包含完整密钥"
             }
-        case .deepseek, .glm, .commandCode, .opencode:
+        case .deepseek, .glm, .commandCode, .opencode, .stepfun:
             if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 errors[.apiKey] = "请输入 API Key"
             }
@@ -861,6 +920,8 @@ struct CredentialEditorView: View {
             return "粘贴 OpenCode Console API Key"
         case .newAPI, .volcengine, .xiaomi:
             return "粘贴 API Key"
+        case .stepfun:
+            return "粘贴阶跃星辰 API Key"
         }
     }
 
@@ -880,6 +941,8 @@ struct CredentialEditorView: View {
             return planType == "coding" ? "Coding Plan / AK-SK" : "Agent Plan / AK-SK"
         case .xiaomi:
             return xiaomiUsageKind == "plan" ? "Token Plan" : "API 按量"
+        case .stepfun:
+            return xiaomiUsageKind == "plan" ? "Step Plan" : "API 按量"
         }
     }
 
