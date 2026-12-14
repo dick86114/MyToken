@@ -6,7 +6,7 @@ import { THEMES } from '../theme/palettes'
 import { ThemeProvider } from '../theme/ThemeProvider'
 import { formatDurationMs } from '../utils/format'
 import { isAlerting } from '../utils/health'
-import { AccountCard } from './AccountCard'
+import { AccountCard, accountSubtitle } from './AccountCard'
 
 const palette = THEMES.default.light
 
@@ -116,6 +116,20 @@ describe('AccountCard density, semantic formatters and disabled isolation', () =
       />,
     )
     expect(cmdMarkup).toContain('$4.50')
+  })
+
+  it('labels StepFun billing modes in the account subtitle', () => {
+    const base: AccountSummary = {
+      id: 'cred-stepfun',
+      name: '阶跃星辰主号',
+      providerId: 'stepfun',
+      kind: 'balance',
+      healthStatus: 'normal',
+      enabled: true,
+      metrics: [],
+    }
+    expect(accountSubtitle({ ...base, metadata: { usageKind: 'plan' } })).toBe('Step Plan')
+    expect(accountSubtitle({ ...base, metadata: { usageKind: 'api' } })).toBe('API 按量')
   })
 
   it('renders disabled accounts cleanly without triggering alert counting', () => {

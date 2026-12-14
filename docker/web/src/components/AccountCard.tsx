@@ -36,11 +36,15 @@ export function accountSubtitle(account: AccountSummary): string | null {
   const planType = metadataString(account, 'planType')
   const usageLabel =
     usageKind === 'plan'
-      ? 'Token Plan'
+      ? account.providerId === 'stepfun'
+        ? 'Step Plan'
+        : 'Token Plan'
       : usageKind === 'tokenPack'
         ? 'Token Pack'
         : usageKind === 'api'
-          ? 'API'
+          ? account.providerId === 'stepfun'
+            ? 'API 按量'
+            : 'API'
           : usageKind
   const planTypeLabel =
     planType === 'coding' ? 'Coding Plan' : planType === 'agent' ? 'Agent Plan' : planType
