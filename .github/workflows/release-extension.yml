@@ -1,5 +1,5 @@
 name: Release Extension
-run-name: Release Extension ${{ inputs.version && format('v{0}', inputs.version) || replace(github.ref_name, 'extension-v', 'v') }}
+run-name: Release Extension ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
 
 on:
   workflow_dispatch:
