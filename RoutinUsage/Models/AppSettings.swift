@@ -98,6 +98,20 @@ final class AppSettings {
         }
     }
 
+    /// 是否注册全局快捷键；默认关闭。
+    var globalShortcutEnabled: Bool {
+        didSet {
+            defaults.set(globalShortcutEnabled, forKey: Keys.globalShortcutEnabled)
+        }
+    }
+
+    /// 唤起主窗口的全局快捷键；nil 表示用户主动清除。
+    var globalShortcut: GlobalShortcut? {
+        didSet {
+            persistGlobalShortcut()
+        }
+    }
+
     var updateChannel: UpdateChannel {
         didSet {
             guard updateChannel != oldValue || defaults.string(forKey: Keys.updateChannel) != updateChannel.rawValue else {
@@ -224,6 +238,8 @@ final class AppSettings {
             thresholds: thresholds,
             menuBarColorRules: menuBarColorRules,
             launchAtLogin: launchAtLogin,
+            globalShortcutEnabled: globalShortcutEnabled,
+            globalShortcut: globalShortcut,
             updateChannel: updateChannel,
             updateCDNBase: updateCDNBase,
             displayOrder: displayOrder,
@@ -250,6 +266,8 @@ final class AppSettings {
             menuBarColorRules = backup.menuBarColorRules
         }
         launchAtLogin = backup.launchAtLogin
+        globalShortcutEnabled = backup.globalShortcutEnabled
+        globalShortcut = backup.globalShortcut
         updateChannel = backup.updateChannel
         updateCDNBase = backup.updateChannel == .cdn
             && AppSettings.cdnBases.contains(backup.updateCDNBase)
@@ -354,6 +372,13 @@ final class AppSettings {
         }
 
         launchAtLogin = defaults.bool(forKey: Keys.launchAtLogin)
+        globalShortcutEnabled = defaults.bool(forKey: Keys.globalShortcutEnabled)
+        if let data = defaults.data(forKey: Keys.globalShortcut),
+           let stored = try? JSONDecoder().decode(GlobalShortcutStorage.self, from: data) {
+            globalShortcut = stored.shortcut
+        } else {
+            globalShortcut = .defaultShortcut
+        }
         updateChannel = defaults.string(forKey: Keys.updateChannel)
             .flatMap(UpdateChannel.init(rawValue:)) ?? .direct
         updateCDNBase = defaults.string(forKey: Keys.updateCDNBase) ?? Self.cdnBases[0]
@@ -436,6 +461,8 @@ private extension AppSettings {
         static let highThreshold = "notificationHighThreshold"
         static let menuBarColorRules = "menuBarColorRules"
         static let launchAtLogin = "launchAtLogin"
+        static let globalShortcutEnabled = "globalShortcutEnabled"
+        static let globalShortcut = "globalShortcut.v1"
         static let updateChannel = "updateChannel"
         static let updateCDNBase = "updateCDNBase"
         static let selectedCredentialIDs = "selectedCredentialIDs"
@@ -470,6 +497,13 @@ private extension AppSettings {
         }
     }
 
+    func persistGlobalShortcut() {
+        let storage = GlobalShortcutStorage(shortcut: globalShortcut)
+        if let data = try? JSONEncoder().encode(storage) {
+            defaults.set(data, forKey: Keys.globalShortcut)
+        }
+    }
+
     private func legacyMenuBarMetricID(
         for dimension: DisplayDimension,
         metrics: [NormalizedUsageMetric],
@@ -488,4 +522,9 @@ private extension AppSettings {
     private func persistMigratedUsagePreferenceIDs() {
         defaults.set(Array(migratedUsagePreferenceIDs), forKey: Self.migratedUsagePreferenceIDsKey)
     }
+}
+
+/// 用包装类型区分「键不存在（使用默认快捷键）」和「用户已清除（nil）」。
+private struct GlobalShortcutStorage: Codable {
+    var shortcut: GlobalShortcut?
 }

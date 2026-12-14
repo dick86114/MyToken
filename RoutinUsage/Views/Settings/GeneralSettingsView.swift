@@ -25,6 +25,7 @@ struct GeneralSettingsView: View {
 
             syncSection
             launchSection
+            shortcutSection
             dataMigrationSection
             backupSection
         }
@@ -121,6 +122,47 @@ struct GeneralSettingsView: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .accessibilityLabel("登录时启动")
+            }
+        }
+    }
+
+    private var shortcutSection: some View {
+        SettingsGroup(
+            title: "全局快捷键",
+            subtitle: "应用在后台时也能一键唤起 MyToken 主窗口。"
+        ) {
+            SettingsRow(
+                systemImage: "command",
+                title: "启用全局快捷键",
+                detail: "默认关闭，开启后按下快捷键即可唤起主窗口。"
+            ) {
+                Toggle("启用全局快捷键", isOn: $settings.globalShortcutEnabled)
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .accessibilityLabel("启用全局快捷键")
+            }
+
+            SettingsRowDivider()
+
+            SettingsRow(
+                systemImage: "keyboard",
+                title: "唤起快捷键",
+                detail: "点击后按下组合键；默认 \(GlobalShortcut.defaultShortcut.displayString)，需包含 ⌘、⌥ 或 ⌃。"
+            ) {
+                ShortcutRecorderControl(
+                    shortcut: $settings.globalShortcut,
+                    isEnabled: settings.globalShortcutEnabled
+                )
+            }
+            .opacity(settings.globalShortcutEnabled ? 1 : 0.6)
+
+            if let error = environment.globalShortcutRegistrationError {
+                SettingsNotice(
+                    tone: .warning,
+                    message: error,
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .padding(.bottom, 7)
             }
         }
     }
