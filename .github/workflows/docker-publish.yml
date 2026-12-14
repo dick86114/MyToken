@@ -5,6 +5,7 @@
 # 每个架构在对应平台的原生 runner 上构建并以 digest 推送，最后由 merge 任务
 # 合并成多架构 manifest list。
 name: 发布 Docker 镜像
+run-name: 发布 Docker 镜像 ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
 
 on:
   push:
