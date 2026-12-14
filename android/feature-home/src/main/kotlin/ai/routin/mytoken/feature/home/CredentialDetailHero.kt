@@ -658,8 +658,10 @@ internal fun DetailConfigSection(
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
-    // 与编辑器一致：历史小米凭证缺少用量类型时按 API 按量处理。
-    val usageKind = metadata[CredentialMetadataKey.UsageKind] ?: "api"
+    // 与编辑器一致：历史小米凭证缺少用量类型时按 API 按量处理；
+    // MiniMax 缺少 usageKind 时与 provider 的 defaultUsageKind 一致按套餐处理。
+    val usageKind = metadata[CredentialMetadataKey.UsageKind]
+        ?: if (providerId == ProviderId.MiniMax) "plan" else "api"
     val showAlertThreshold = CredentialAlertCapabilities.supportsPercentAlertThreshold(
         providerId = providerId,
         usageKind = usageKind,
