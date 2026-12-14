@@ -127,6 +127,18 @@ final class GeneralSettingsViewTests: XCTestCase {
         XCTAssertFalse(source.contains(".pickerStyle(.menu)"))
     }
 
+    func test通用页提供全局快捷键开关与录制控件() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "GeneralSettingsView.swift"
+        ])
+
+        XCTAssertTrue(source.contains("全局快捷键"))
+        XCTAssertTrue(source.contains("settings.globalShortcutEnabled"))
+        XCTAssertTrue(source.contains("ShortcutRecorderControl("))
+        XCTAssertTrue(source.contains("$settings.globalShortcut"))
+        XCTAssertTrue(source.contains("GlobalShortcut.defaultShortcut.displayString"))
+    }
+
     func test导出按钮与导入按钮使用一致的普通样式() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "GeneralSettingsView.swift"

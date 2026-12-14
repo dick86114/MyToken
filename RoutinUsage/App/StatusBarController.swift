@@ -11,6 +11,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private var settingsWindow: NSWindow?
+    private let globalShortcutManager = GlobalShortcutManager()
+    private var appliedGlobalShortcut: (enabled: Bool, shortcut: GlobalShortcut?)?
     private var refreshMinutes: Int
     private var notificationsEnabled: Bool
     private var currentAppearance: AppAppearance = .system
@@ -47,6 +49,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         guard statusItem == nil else { return }
         environment.appearanceDidChange(to: environment.settings.appearance)
         registerStatusItem()
+        synchronizeGlobalShortcut()
         observeEnvironment()
         applicationDidBecomeActiveObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
@@ -192,6 +195,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             _ = environment.settings.menuBarHidesUnits
             _ = environment.settings.refreshMinutes
             _ = environment.settings.notificationsEnabled
+            _ = environment.settings.globalShortcutEnabled
+            _ = environment.settings.globalShortcut
             _ = environment.settings.displayOrder
             for id in environment.store.orderedKeyIDs {
                 _ = environment.settings.usagePreferences(for: id)
@@ -216,7 +221,61 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             notificationsEnabled = settings.notificationsEnabled
             Task { await environment.notificationsDidChange(enabled: notificationsEnabled) }
         }
+        synchronizeGlobalShortcut()
         updateStatusButton()
+    }
+
+    /// 设置变化时只在开关或键位真正变化时重新注册，避免无谓的系统调用。
+    private func synchronizeGlobalShortcut() {
+        let state = (
+            enabled: environment.settings.globalShortcutEnabled,
+            shortcut: environment.settings.globalShortcut
+        )
+        guard appliedGlobalShortcut?.enabled != state.enabled
+                || appliedGlobalShortcut?.shortcut != state.shortcut else {
+            return
+        }
+        appliedGlobalShortcut = state
+        applyGlobalShortcut(enabled: state.enabled, shortcut: state.shortcut)
+    }
+
+    private func applyGlobalShortcut(enabled: Bool, shortcut: GlobalShortcut?) {
+        guard enabled, let shortcut else {
+            globalShortcutManager.unregister()
+            environment.globalShortcutRegistrationError = nil
+            return
+        }
+
+        let registered = globalShortcutManager.register(shortcut) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.activateMainWindow()
+            }
+        }
+        environment.globalShortcutRegistrationError = registered
+            ? nil
+            : "快捷键 \(shortcut.displayString) 注册失败，可能已被其他应用占用，请换一个组合键。"
+    }
+
+    /// 全局快捷键触发：把应用带到前台，并显示设置窗口或主弹窗。
+    func activateMainWindow() {
+        if let settingsWindow,
+           settingsWindow.isVisible || settingsWindow.isMiniaturized {
+            if settingsWindow.isMiniaturized {
+                settingsWindow.deminiaturize(nil)
+            }
+            NSApp.setActivationPolicy(.regular)
+            settingsWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        guard let button = statusItem?.button else { return }
+        if popover.isShown {
+            NSApp.activate(ignoringOtherApps: true)
+            popover.contentViewController?.view.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        togglePopover(from: button)
     }
 
     private func updateStatusButton() {

@@ -560,6 +560,81 @@ final class AppSettingsTests: XCTestCase {
         )
     }
 
+    func test全局快捷键默认关闭且为OptionCommandM() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+
+        let settings = AppSettings(defaults: context.defaults)
+
+        XCTAssertFalse(settings.globalShortcutEnabled)
+        XCTAssertEqual(settings.globalShortcut, GlobalShortcut.defaultShortcut)
+        XCTAssertEqual(settings.globalShortcut?.displayString, "⌥⌘M")
+    }
+
+    func test全局快捷键开关与自定义键位可持久化() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let settings = AppSettings(defaults: context.defaults)
+        let custom = GlobalShortcut(
+            keyCode: 96,
+            modifiers: [.control, .option],
+            keyLabel: "F5"
+        )
+
+        settings.globalShortcutEnabled = true
+        settings.globalShortcut = custom
+
+        let restored = AppSettings(defaults: context.defaults)
+        XCTAssertTrue(restored.globalShortcutEnabled)
+        XCTAssertEqual(restored.globalShortcut, custom)
+        XCTAssertEqual(restored.globalShortcut?.displayString, "⌃⌥F5")
+    }
+
+    func test清除全局快捷键后重新载入仍为空() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let settings = AppSettings(defaults: context.defaults)
+
+        settings.globalShortcut = nil
+
+        XCTAssertNil(AppSettings(defaults: context.defaults).globalShortcut)
+    }
+
+    func test全局快捷键随配置备份导入导出() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let settings = AppSettings(defaults: context.defaults)
+        settings.globalShortcutEnabled = true
+        settings.globalShortcut = GlobalShortcut.defaultShortcut
+
+        let restored = AppSettings(defaults: context.defaults)
+        restored.applyBackup(settings.backupSettings)
+
+        XCTAssertTrue(restored.globalShortcutEnabled)
+        XCTAssertEqual(restored.globalShortcut, GlobalShortcut.defaultShortcut)
+    }
+
+    func test旧备份缺少全局快捷键时保持关闭与默认键() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let settings = AppSettings(defaults: context.defaults)
+        settings.globalShortcutEnabled = true
+        settings.globalShortcut = nil
+        let data = try JSONEncoder().encode(settings.backupSettings)
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        object.removeValue(forKey: "globalShortcutEnabled")
+        object.removeValue(forKey: "globalShortcut")
+
+        let legacyBackup = try JSONDecoder().decode(
+            ConfigurationBackupSettings.self,
+            from: JSONSerialization.data(withJSONObject: object)
+        )
+
+        XCTAssertFalse(legacyBackup.globalShortcutEnabled)
+        XCTAssertEqual(legacyBackup.globalShortcut, GlobalShortcut.defaultShortcut)
+    }
 }
 
 final class LoginItemManagerTests: XCTestCase {

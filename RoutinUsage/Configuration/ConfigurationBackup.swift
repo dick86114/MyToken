@@ -16,6 +16,8 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
     var thresholds: AlertThresholds
     var menuBarColorRules: MenuBarColorRules
     var launchAtLogin: Bool
+    var globalShortcutEnabled: Bool
+    var globalShortcut: GlobalShortcut?
     var updateChannel: UpdateChannel
     var updateCDNBase: String
     var displayOrder: CredentialDisplayOrder
@@ -36,6 +38,8 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         case thresholds
         case menuBarColorRules
         case launchAtLogin
+        case globalShortcutEnabled
+        case globalShortcut
         case updateChannel
         case updateCDNBase
         case displayOrder
@@ -57,6 +61,8 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         thresholds: AlertThresholds,
         menuBarColorRules: MenuBarColorRules,
         launchAtLogin: Bool,
+        globalShortcutEnabled: Bool = false,
+        globalShortcut: GlobalShortcut? = .defaultShortcut,
         updateChannel: UpdateChannel,
         updateCDNBase: String,
         displayOrder: CredentialDisplayOrder,
@@ -76,6 +82,8 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
         self.thresholds = thresholds
         self.menuBarColorRules = menuBarColorRules
         self.launchAtLogin = launchAtLogin
+        self.globalShortcutEnabled = globalShortcutEnabled
+        self.globalShortcut = globalShortcut
         self.updateChannel = updateChannel
         self.updateCDNBase = updateCDNBase
         self.displayOrder = displayOrder
@@ -122,6 +130,14 @@ struct ConfigurationBackupSettings: Codable, Equatable, Sendable {
             forKey: .menuBarColorRules
         ) ?? .standard
         launchAtLogin = try container.decode(Bool.self, forKey: .launchAtLogin)
+        globalShortcutEnabled = try container.decodeIfPresent(
+            Bool.self,
+            forKey: .globalShortcutEnabled
+        ) ?? false
+        globalShortcut = try container.decodeIfPresent(
+            GlobalShortcut.self,
+            forKey: .globalShortcut
+        ) ?? .defaultShortcut
         updateChannel = try container.decodeIfPresent(
             UpdateChannel.self,
             forKey: .updateChannel

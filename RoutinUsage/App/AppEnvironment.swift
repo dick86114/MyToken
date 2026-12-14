@@ -70,6 +70,8 @@ final class AppEnvironment {
     let widgetSnapshotSynchronizer: WidgetSnapshotSynchronizer?
     var showsOnboarding = false
     var pendingSettingsCredentialID: UUID?
+    /// 全局快捷键注册失败时的提示（例如被其他应用占用）。
+    var globalShortcutRegistrationError: String?
     private(set) var updateStatus: AppUpdateStatus = .idle
     private(set) var releaseHistoryState: AppReleaseHistoryState = .idle
     private(set) var updateCompletionNotice: UpdateCompletionNotice?
