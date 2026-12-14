@@ -27,6 +27,7 @@ func RegisterDefaultsWithDependencies(registry *model.Registry, dependencies Dep
 		NewXiaomi(dependencies),
 		NewOpenCode(dependencies),
 		NewStepFun(dependencies),
+		NewMiniMax(dependencies),
 	}
 	for _, adapter := range adapters {
 		if err := registry.Register(adapter); err != nil {

@@ -61,3 +61,4 @@ one or more cases:
 | xiaomi | `xiaomi.json` | API (`sk-`), Token Plan (`tp-`) |
 | opencode | `opencode.json` | Go subscription |
 | stepfun | `stepfun.json` | API prepaid/postpaid, Step Plan monthly, bonus bucket |
+| minimax | `minimax.json` | M Plan dual window (no five-hour tier), Admin balance CNY/USD owed |

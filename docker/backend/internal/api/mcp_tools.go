@@ -103,7 +103,7 @@ func mcpTools() []mcpTool {
 		{
 			Name:        "get_provider_capabilities",
 			Title:       "Provider capabilities",
-			Description: "The embedded cross-platform provider capability matrix (8 providers, credential kinds, quota/balance/reset support).",
+			Description: "The embedded cross-platform provider capability matrix (credential kinds, quota/balance/reset support).",
 			InputSchema: objectSchema(map[string]any{}),
 		},
 		{
