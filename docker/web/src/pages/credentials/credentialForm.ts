@@ -12,6 +12,7 @@ export const CREDENTIAL_KIND_BY_PROVIDER: Record<string, string> = {
   xiaomi: 'bearerAPIKey',
   opencode: 'bearerAPIKey',
   stepfun: 'apiKey',
+  minimax: 'apiKey',
 }
 
 export const CREDENTIAL_KIND_LABELS: Record<string, string> = {
@@ -35,21 +36,39 @@ export function credentialKindLabel(kind: string): string {
 export const NEWAPI_ACCESS_TOKEN_HINT =
   '在 New API 个人设置 → 访问令牌 生成；模型 API Key（sk-）不能用于用量查询'
 
-export function secretLabel(providerId: string): string {
+/** MiniMax billing modes use two different keys; copy follows the chosen mode. */
+export const MINIMAX_PLAN_SECRET_HINT =
+  'M Plan / Token Plan 订阅密钥，在 platform.minimax.cn/console/plan 获取。'
+export const MINIMAX_API_SECRET_HINT =
+  '按量付费余额需 Admin Key；Admin API 为 Beta，需联系销售开通；Admin Key 与订阅/推理 Key 不通用。'
+
+export function secretLabel(providerId: string, usageKind?: string): string {
   if (providerId === 'newAPI') return '用户访问令牌'
+  if (providerId === 'minimax') return usageKind === 'api' ? 'Admin Key' : '订阅 Key'
   return providerId === 'volcengine' ? 'Secret Access Key' : 'Secret'
 }
 
-export function secretPlaceholder(providerId: string, credential: Credential | null): string {
+export function secretPlaceholder(
+  providerId: string,
+  credential: Credential | null,
+  usageKind?: string,
+): string {
   if (credential) return `留空保持不变 · ${credential.maskedSecret || '已保存'}`
   if (providerId === 'newAPI') return '粘贴 New API 用户访问令牌'
+  if (providerId === 'minimax') {
+    return usageKind === 'api' ? '粘贴 Admin Key' : '粘贴 M Plan 订阅 Key'
+  }
   if (providerId === 'routin') return 'plan-…'
   if (providerId === 'volcengine') return 'Secret Access Key'
   return 'sk-…'
 }
 
-export function secretHint(providerId: string): string | undefined {
-  return providerId === 'newAPI' ? NEWAPI_ACCESS_TOKEN_HINT : undefined
+export function secretHint(providerId: string, usageKind?: string): string | undefined {
+  if (providerId === 'newAPI') return NEWAPI_ACCESS_TOKEN_HINT
+  if (providerId === 'minimax') {
+    return usageKind === 'api' ? MINIMAX_API_SECRET_HINT : MINIMAX_PLAN_SECRET_HINT
+  }
+  return undefined
 }
 
 /** Mirrors transfer.defaultRefreshInterval: 15m for balance plans, 5m otherwise. */
@@ -120,6 +139,19 @@ export function metadataFieldsFor(providerId: string): MetadataFieldDef[] {
           ],
         },
       ]
+    case 'minimax':
+      return [
+        {
+          key: 'usageKind',
+          label: '计费方式',
+          type: 'select',
+          required: true,
+          options: [
+            { value: 'plan', label: 'M Plan 套餐' },
+            { value: 'api', label: '按量余额' },
+          ],
+        },
+      ]
     case 'volcengine':
       return [
         {
@@ -182,8 +214,9 @@ export interface CredentialFormState {
   metadata: Record<string, string>
 }
 
-function defaultMetadata(): Record<string, string> {
-  return {}
+/** MiniMax credentials default to M Plan: it needs no Beta Admin API access. */
+export function defaultMetadataFor(providerId: string): Record<string, string> {
+  return providerId === 'minimax' ? { usageKind: 'plan' } : {}
 }
 
 export function emptyCredentialForm(providerId: string = PROVIDER_ORDER[0]): CredentialFormState {
@@ -193,7 +226,7 @@ export function emptyCredentialForm(providerId: string = PROVIDER_ORDER[0]): Cre
     secret: '',
     refreshMinutes: String(defaultRefreshSec(providerId) / 60),
     enabled: true,
-    metadata: defaultMetadata(),
+    metadata: defaultMetadataFor(providerId),
   }
 }
 
@@ -223,7 +256,7 @@ export function changeFormProvider(
   return {
     ...state,
     providerId,
-    metadata: defaultMetadata(),
+    metadata: defaultMetadataFor(providerId),
     refreshMinutes:
       mode === 'create' ? String(defaultRefreshSec(providerId) / 60) : state.refreshMinutes,
   }

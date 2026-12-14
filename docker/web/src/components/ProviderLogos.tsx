@@ -10,6 +10,7 @@ export type CanonicalProviderLogoId =
   | 'opencode'
   | 'commandCode'
   | 'stepfun'
+  | 'minimax'
 
 const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   glm: 'glm',
@@ -25,6 +26,7 @@ const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   commandcode: 'commandCode',
   stepfun: 'stepfun',
   step: 'stepfun',
+  minimax: 'minimax',
 }
 
 export function normalizeProviderLogoKey(providerId: string): CanonicalProviderLogoId | null {
@@ -295,6 +297,15 @@ function StepFunLogo() {
   )
 }
 
+function MiniMaxLogo() {
+  return (
+    <path
+      fill="#B87326"
+      d="M5 27V6h5.4L16 15.2L21.6 6H27v21h-4V12.6l-5.6 8.7h-2.8L9 12.6V27H5Z"
+    />
+  )
+}
+
 function FallbackProviderLogo() {  return (
     <g fill="none" stroke="#475569" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
       <rect x="6" y="6" width="20" height="20" rx="6" />
@@ -338,6 +349,8 @@ export function ProviderLogoSvg({
         <CommandCodeLogo />
       ) : canonical === 'stepfun' ? (
         <StepFunLogo />
+      ) : canonical === 'minimax' ? (
+        <MiniMaxLogo />
       ) : (
         <FallbackProviderLogo />
       )}

@@ -139,7 +139,7 @@ export function CredentialForm({
           </div>
 
           <Field
-            label={secretLabel(form.providerId)}
+            label={secretLabel(form.providerId, form.metadata.usageKind)}
             badge={
               mode === 'edit' ? (
                 <span
@@ -150,13 +150,17 @@ export function CredentialForm({
                 </span>
               ) : null
             }
-            hint={secretHint(form.providerId)}
+            hint={secretHint(form.providerId, form.metadata.usageKind)}
             error={errors.secret}
           >
             <TextInput
               value={form.secret}
               onChange={(value) => update({ secret: value })}
-              placeholder={secretPlaceholder(form.providerId, credential)}
+              placeholder={secretPlaceholder(
+                form.providerId,
+                credential,
+                form.metadata.usageKind,
+              )}
               type="password"
             />
           </Field>
