@@ -27,6 +27,10 @@
     { "providerId": "stepfun", "credentialKinds": ["apiKey"], "variants": [
         { "variantId": "api", "displayName": "API 按量", "capabilities": { "fiveHour": false, "weekly": false, "balance": true, "remainingQuota": true, "resetTime": false } },
         { "variantId": "plan", "displayName": "Step Plan", "capabilities": { "fiveHour": false, "weekly": false, "balance": false, "remainingQuota": true, "resetTime": true } }
-    ], "capabilities": { "fiveHour": false, "weekly": false, "balance": true, "remainingQuota": true, "resetTime": true } }
+    ], "capabilities": { "fiveHour": false, "weekly": false, "balance": true, "remainingQuota": true, "resetTime": true } },
+    { "providerId": "minimax", "credentialKinds": ["apiKey"], "variants": [
+        { "variantId": "plan", "displayName": "M Plan 套餐", "capabilities": { "fiveHour": true, "weekly": true, "balance": false, "remainingQuota": true, "resetTime": true } },
+        { "variantId": "api", "displayName": "按量余额", "capabilities": { "fiveHour": false, "weekly": false, "balance": true, "remainingQuota": false, "resetTime": false } }
+    ], "capabilities": { "fiveHour": true, "weekly": true, "balance": true, "remainingQuota": true, "resetTime": true } }
   ]
 }

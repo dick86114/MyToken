@@ -78,6 +78,20 @@ enum WidgetMetricRanker {
                 metrics,
                 priority: ["plan-total", "balance", "toppedUpBalance", "grantedBalance", "availability", "plan-status"]
             )
+        case "minimax":
+            return orderedByPriority(
+                metrics,
+                priority: [
+                    "five-hour",
+                    "weekly",
+                    "balance",
+                    "cashBalance",
+                    "voucherBalance",
+                    "overdraftLimit",
+                    "owedAmount",
+                    "availability"
+                ]
+            )
         default:
             return metrics
         }

@@ -64,6 +64,17 @@ enum UsageMetricGridPolicy {
                 metrics: metrics,
                 columns: metrics.count == 1 ? 1 : 2
             )
+        case .minimax:
+            let isPlan = (metadata["usageKind"] ?? MiniMaxUsageProvider.defaultUsageKind) == "plan"
+            let visibleMetrics = isPlan
+                ? metrics.filter { $0.presentation != .status }
+                : metrics
+            return UsageMetricGridLayout(
+                metrics: visibleMetrics,
+                columns: visibleMetrics.count == 1 ? 1 : 2,
+                // 套餐只有百分比，隐藏「8 / 100」这类会被误读为绝对额度的明细。
+                showsAmountDetails: !isPlan
+            )
         }
     }
 }

@@ -172,7 +172,7 @@ final class ProviderModelsTests: XCTestCase {
 
         XCTAssertEqual(
             descriptors.map(\.id),
-            [.routin, .deepseek, .glm, .volcengine, .newAPI, .commandCode, .xiaomi, .opencode, .stepfun]
+            [.routin, .deepseek, .glm, .volcengine, .newAPI, .commandCode, .xiaomi, .opencode, .stepfun, .minimax]
         )
         XCTAssertEqual(descriptors.first(where: { $0.id == .deepseek })?.shortCode, "DS")
         XCTAssertEqual(descriptors.first(where: { $0.id == .glm })?.shortCode, "GLM")
@@ -189,6 +189,9 @@ final class ProviderModelsTests: XCTestCase {
         XCTAssertEqual(descriptors.first(where: { $0.id == .opencode })?.shortCode, "OC")
         XCTAssertTrue(descriptors.first(where: { $0.id == .opencode })?.capabilities.contains(.quotaWindow) == true)
         XCTAssertTrue(descriptors.first(where: { $0.id == .opencode })?.capabilities.contains(.resetTime) == true)
+        XCTAssertEqual(descriptors.first(where: { $0.id == .minimax })?.shortCode, "MM")
+        XCTAssertTrue(descriptors.first(where: { $0.id == .minimax })?.capabilities.contains(.balance) == true)
+        XCTAssertTrue(descriptors.first(where: { $0.id == .minimax })?.capabilities.contains(.quotaWindow) == true)
     }
 
     func test旧KeyConfiguration默认映射为Routin凭证() throws {

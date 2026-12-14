@@ -168,6 +168,20 @@ struct CredentialDetailsView: View {
             CommandCodeUsageMetricsView(metrics: metrics, now: .now)
         } else if state.configuration.providerID == .glm {
             GLMUsageMetricsView(metrics: metrics, now: .now)
+        } else if state.configuration.providerID == .minimax {
+            // 套餐只有百分比，沿用卡片策略隐藏绝对额度明细，避免被读成 8/100 token。
+            let layout = UsageMetricGridPolicy.layout(
+                providerID: .minimax,
+                metadata: state.configuration.metadata,
+                metrics: metrics
+            )
+            NormalizedUsageMetricGrid(
+                metrics: layout.metrics,
+                columns: layout.columns,
+                resetTimeStyle: .relativeDuration,
+                now: .now,
+                showsAmountDetails: layout.showsAmountDetails
+            )
         } else {
             NormalizedUsageMetricGrid(
                 metrics: metrics,
@@ -452,7 +466,7 @@ struct CredentialDetailsView: View {
         switch state.configuration.providerID {
         case .routin, .volcengine, .commandCode, .xiaomi, .stepfun:
             return true
-        case .deepseek, .glm, .newAPI, .opencode:
+        case .deepseek, .glm, .newAPI, .opencode, .minimax:
             return false
         }
     }
@@ -567,6 +581,9 @@ struct CredentialDetailsView: View {
         case "planType":
             return value == "coding" ? "Coding Plan" : "Agent Plan"
         case "usageKind":
+            if state.configuration.providerID == .minimax {
+                return value == "api" ? "按量余额" : "M Plan 套餐"
+            }
             switch value {
             case "tokenPack": return "Token 资源包"
             case "api": return "API 按量"
@@ -588,6 +605,9 @@ struct CredentialDetailsView: View {
         }
         if state.configuration.providerID == .volcengine {
             return state.configuration.metadata["planType"] == "coding" ? "Coding Plan" : "Agent Plan"
+        }
+        if state.configuration.providerID == .minimax {
+            return state.configuration.metadata["usageKind"] == "api" ? "按量余额" : "M Plan 套餐"
         }
         return state.configuration.credentialKind == .bearerAPIKey
             ? (state.configuration.providerID == .routin ? "Plan Key" : "Bearer Token")
