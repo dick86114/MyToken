@@ -452,7 +452,7 @@ struct CredentialDetailsView: View {
         switch state.configuration.providerID {
         case .routin, .volcengine, .commandCode, .xiaomi:
             return true
-        case .deepseek, .glm, .newAPI, .opencode:
+        case .deepseek, .glm, .newAPI, .opencode, .stepfun:
             return false
         }
     }

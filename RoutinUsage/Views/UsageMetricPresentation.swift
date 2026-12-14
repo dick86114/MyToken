@@ -238,6 +238,8 @@ enum ProviderTheme {
             return .pink
         case .opencode:
             return Color(red: 0.80, green: 0.91, blue: 0.20)
+        case .stepfun:
+            return Color(red: 0.08, green: 0.24, blue: 0.70)
         }
     }
 

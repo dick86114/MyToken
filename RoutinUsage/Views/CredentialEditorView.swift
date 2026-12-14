@@ -149,6 +149,23 @@ enum CredentialEditorValidation {
                 secret: secret,
                 metadata: websiteMetadata
             )
+        case .stepfun:
+            let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
+            var metadata: [String: String] = [:]
+            if !balanceWarningThreshold.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard Decimal(string: balanceWarningThreshold) != nil else {
+                    throw UsageStoreError.invalidSecret
+                }
+                metadata["balanceWarningThreshold"] = balanceWarningThreshold
+            }
+            return ValidatedCredentialInput(
+                providerID: .stepfun,
+                credentialKind: .apiKey,
+                name: normalizedName,
+                secret: secret,
+                metadata: metadata.merging(websiteMetadata) { current, _ in current }
+            )
         case .xiaomi:
             let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
@@ -750,7 +767,7 @@ struct CredentialEditorView: View {
                 || !KeyCredentialPolicy.hasSufficientSecretPayload(key) {
                 errors[.apiKey] = "plan Key 必须以 plan- 开头并包含完整密钥"
             }
-        case .deepseek, .glm, .commandCode, .opencode:
+        case .deepseek, .glm, .commandCode, .opencode, .stepfun:
             if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 errors[.apiKey] = "请输入 API Key"
             }
@@ -859,7 +876,7 @@ struct CredentialEditorView: View {
             return "粘贴 Command Code API Key"
         case .opencode:
             return "粘贴 OpenCode Console API Key"
-        case .newAPI, .volcengine, .xiaomi:
+        case .newAPI, .volcengine, .xiaomi, .stepfun:
             return "粘贴 API Key"
         }
     }
@@ -880,6 +897,8 @@ struct CredentialEditorView: View {
             return planType == "coding" ? "Coding Plan / AK-SK" : "Agent Plan / AK-SK"
         case .xiaomi:
             return xiaomiUsageKind == "plan" ? "Token Plan" : "API 按量"
+        case .stepfun:
+            return "API Key"
         }
     }
 

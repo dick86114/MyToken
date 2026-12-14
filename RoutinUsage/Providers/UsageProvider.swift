@@ -163,6 +163,16 @@ struct ProviderRegistry: Sendable {
             credentialSchemas: [
                 .bearerAPIKey: [CredentialField(id: "secret", label: "Console API Key", isSecret: true)]
             ]
+        ),
+        ProviderDescriptor(
+            id: .stepfun,
+            displayName: "阶跃星辰",
+            shortCode: "STEP",
+            iconName: "point.3.connected.trianglepath.dotted",
+            capabilities: [.balance, .quotaWindow, .resetTime, .planDetection],
+            credentialSchemas: [
+                .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
+            ]
         )
     ]
 }

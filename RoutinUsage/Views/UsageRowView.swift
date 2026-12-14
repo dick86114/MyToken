@@ -580,7 +580,7 @@ enum UsageRowPresentation {
         case .volcengine:
             guard start != nil || end != nil else { return nil }
             return "订阅 \(cycleDateText(start)) – \(cycleDateText(end))"
-        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi:
+        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi, .stepfun:
             return nil
         }
     }
@@ -597,7 +597,7 @@ enum UsageRowPresentation {
             return "自建服务"
         case .routin:
             return configuration.metadata["usageKind"] == "tokenPack" ? "Token Pack" : "Plan Key"
-        case .glm, .commandCode, .opencode:
+        case .glm, .commandCode, .opencode, .stepfun:
             return nil
         }
     }
@@ -608,7 +608,7 @@ enum UsageRowPresentation {
             return true
         case .xiaomi:
             return configuration.metadata["usageKind"] == "plan"
-        case .routin, .deepseek, .glm, .newAPI, .commandCode:
+        case .routin, .deepseek, .glm, .newAPI, .commandCode, .stepfun:
             return false
         }
     }
@@ -676,7 +676,7 @@ private extension UsageRowView {
         case .xiaomi:
             return state.configuration.metadata["usageKind"] == "plan"
                 && metrics.contains { $0.id == "plan-status" }
-        case .routin, .deepseek, .volcengine, .commandCode, .opencode:
+        case .routin, .deepseek, .volcengine, .commandCode, .opencode, .stepfun:
             return false
         }
     }

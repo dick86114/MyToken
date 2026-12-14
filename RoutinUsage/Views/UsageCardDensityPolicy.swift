@@ -46,6 +46,8 @@ enum UsageCardDensityPolicy {
                 metricIDs: ["fiveHour", "weekly", "monthly"],
                 showsResetTime: true
             )
+        case .stepfun:
+            return UsageCardCompactSpec(metricIDs: ["balance"], showsResetTime: true)
         }
     }
 

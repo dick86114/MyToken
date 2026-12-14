@@ -51,6 +51,11 @@ enum UsageMetricGridPolicy {
             )
         case .opencode:
             return UsageMetricGridLayout(metrics: metrics, columns: 3)
+        case .stepfun:
+            return UsageMetricGridLayout(
+                metrics: metrics,
+                columns: metrics.count == 1 ? 1 : 2
+            )
         }
     }
 }
