@@ -88,7 +88,7 @@ class CredentialEditorViewModelTest {
     }
 
     @Test
-    fun selectingMiniMaxDefaultsToPlanThenOtherModesReturnToApi() = runTest(dispatcher) {
+    fun selectingMiniMaxDefaultsToPlanMode() = runTest(dispatcher) {
         val vm = newViewModel()
         advanceUntilIdle()
 
@@ -96,9 +96,6 @@ class CredentialEditorViewModelTest {
 
         assertEquals(CredentialKind.ApiKey, vm.state.value.credentialKind)
         assertEquals("plan", vm.state.value.xiaomiUsageKind)
-
-        vm.setProviderId(ProviderId.StepFun)
-        assertEquals("api", vm.state.value.xiaomiUsageKind)
     }
 
     @Test

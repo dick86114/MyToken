@@ -156,11 +156,11 @@ class CredentialEditorViewModel(
             it.copy(
                 providerId = providerId,
                 credentialKind = defaultKind(providerId),
-                // 切换供应商时回到各自的默认计费方式（MiniMax 默认套餐）。
-                xiaomiUsageKind = when (providerId) {
-                    ProviderId.MiniMax -> "plan"
-                    ProviderId.Xiaomi, ProviderId.StepFun -> "api"
-                    else -> it.xiaomiUsageKind
+                // MiniMax 默认套餐模式；其他供应商沿用既有行为，不重置计费方式。
+                xiaomiUsageKind = if (providerId == ProviderId.MiniMax) {
+                    defaultUsageKind(providerId)
+                } else {
+                    it.xiaomiUsageKind
                 },
                 testResultMessage = null,
                 testSucceeded = null,
