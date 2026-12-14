@@ -45,6 +45,13 @@ internal object UsageCardCompactSpec {
             } else {
                 listOf("balance", "toppedUpBalance", "grantedBalance")
             }
+            ProviderId.MiniMax -> if (usageKind == "api") {
+                // 余额卡只取主余额，现金 / 代金券由 CompactBalanceCompositionPolicy 组合。
+                listOf("balance")
+            } else {
+                // 缺省按套餐处理，与 MiniMaxUsageProvider 的默认 usageKind 一致。
+                listOf("five-hour", "weekly")
+            }
         }
         val byId = metrics.associateBy { it.id }
         val ordered = ids.mapNotNull { byId[it] }

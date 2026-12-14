@@ -197,7 +197,41 @@ fun CredentialEditorScreen(
                 }
 
                 MyTokenSection(title = "凭证") {
-                    if (state.providerId == ProviderId.Xiaomi || state.providerId == ProviderId.StepFun) {
+                    if (state.providerId == ProviderId.MiniMax) {
+                        Text(
+                            text = "计费方式",
+                            style = MyTokenType.label,
+                            color = colors.muted,
+                        )
+                        MyTokenSegmented(
+                            options = listOf("M Plan 套餐", "按量余额"),
+                            selectedIndex = if (state.xiaomiUsageKind == "api") 1 else 0,
+                            onSelect = { index ->
+                                onXiaomiUsageKindChange(if (index == 1) "api" else "plan")
+                            },
+                        )
+                        val isPlan = state.xiaomiUsageKind != "api"
+                        SecretField(
+                            label = if (isPlan) "订阅 Key" else "Admin Key",
+                            value = state.apiKey,
+                            onValueChange = onApiKeyChange,
+                            isVisible = state.isSecretVisible,
+                            onToggleVisible = onToggleSecretVisible,
+                            testTag = "editor_api_key",
+                        )
+                        Text(
+                            text = if (isPlan) {
+                                "M Plan / Token Plan 订阅密钥，在 platform.minimax.cn/console/plan 获取。"
+                            } else {
+                                "按量付费余额需 Admin Key；Admin API 为 Beta，需联系销售开通；" +
+                                    "Admin Key 与订阅/推理 Key 不通用。"
+                            },
+                            style = MyTokenType.caption,
+                            color = colors.muted,
+                        )
+                    } else if (state.providerId == ProviderId.Xiaomi ||
+                        state.providerId == ProviderId.StepFun
+                    ) {
                         val isStepFun = state.providerId == ProviderId.StepFun
                         Text(
                             text = "查询方式",

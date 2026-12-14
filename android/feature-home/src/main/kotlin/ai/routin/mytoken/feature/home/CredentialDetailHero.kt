@@ -544,6 +544,8 @@ internal fun DetailFactsSection(card: CredentialCardUi) {
                     ProviderId.Volcengine -> "周期订阅"
                     ProviderId.StepFun ->
                         if (snapshot.usageKind == "plan") "Step Plan" else "API 按量"
+                    ProviderId.MiniMax ->
+                        if (snapshot.usageKind == "api") "按量余额" else "M Plan 套餐"
                     else -> usageType(snapshot.usageKind)
                 },
                 "状态" to (snapshot.statusText ?: subscriptionStatus(card, snapshot.status)),
@@ -772,7 +774,7 @@ internal fun DetailConfigSection(
                     Text(text = metadataLabel(key), style = MyTokenType.caption, color = colors.muted)
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
-                        text = metadataValue(key, value),
+                        text = metadataValue(key, value, providerId),
                         style = MyTokenType.caption,
                         color = colors.ink,
                         textAlign = TextAlign.End,
@@ -812,8 +814,8 @@ private fun findBalanceMetric(
     val metrics = card.snapshot?.metrics.orEmpty()
     val currency = balance.currencyCode?.uppercase().orEmpty()
     val aliases = when (prefix) {
-        "toppedUpBalance" -> listOf("cash-balance", "cash-balance-$currency")
-        "grantedBalance" -> listOf("gift-balance", "gift-balance-$currency")
+        "toppedUpBalance" -> listOf("cash-balance", "cash-balance-$currency", "cashBalance")
+        "grantedBalance" -> listOf("gift-balance", "gift-balance-$currency", "voucherBalance")
         else -> emptyList()
     }
     return (listOf("$prefix-$currency", prefix) + aliases)

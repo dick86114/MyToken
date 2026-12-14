@@ -140,6 +140,26 @@ object CredentialEditorValidation {
                     metadata = websiteMetadata,
                 )
             }
+            ProviderId.MiniMax -> {
+                val secret = fields.apiKey.trim()
+                val usageKind = fields.xiaomiUsageKind.trim().lowercase()
+                if (secret.isEmpty()) {
+                    throw CredentialValidationException(
+                        if (usageKind == "api") "请输入 Admin Key" else "请输入订阅 Key",
+                    )
+                }
+                if (usageKind !in setOf("api", "plan")) {
+                    throw CredentialValidationException("请选择有效的计费方式")
+                }
+                // 官方未公布可识别的前缀，不做事前硬校验；Key 类型错误由接口错误提示纠正。
+                ValidatedCredentialInput(
+                    credentialKind = CredentialKind.ApiKey,
+                    name = normalizedName,
+                    secret = CredentialSecret.ApiKey(secret),
+                    metadata = mapOf(CredentialMetadataKey.UsageKind to usageKind) +
+                        websiteMetadata + balanceMetadata,
+                )
+            }
             ProviderId.StepFun -> {
                 val secret = fields.apiKey.trim()
                 if (secret.isEmpty()) throw CredentialValidationException("请输入 API Key")

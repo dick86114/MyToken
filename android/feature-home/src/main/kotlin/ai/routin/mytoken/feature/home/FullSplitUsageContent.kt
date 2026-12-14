@@ -169,6 +169,38 @@ internal fun FullSplitUsageContent(
             )
         }
 
+        card.credential.providerId == ProviderId.MiniMax && usageKind != "api" -> {
+            // M Plan 只有 5 小时 / 每周两个百分比窗口，不展示绝对额度或订阅到期。
+            val ordered = listOfNotNull(
+                byId["five-hour"],
+                byId["weekly"],
+            )
+            FullQuotaSplit(
+                primary = ordered.firstOrNull(),
+                secondary = ordered.drop(1),
+                leftLabel = ordered.firstOrNull()?.let(::windowLabel) ?: "5 小时用量",
+            )
+        }
+
+        card.credential.providerId == ProviderId.MiniMax -> {
+            // 按量余额：可用余额 + 现金 / 代金券构成。
+            val balance = byId["balance"]
+                ?: metrics.firstOrNull { it.presentation == UsageMetricPresentation.Balance }
+            if (balance == null) {
+                EmptyUsageText()
+            } else {
+                FullBalanceHero(
+                    group = SplitCurrencyGroup(
+                        balance = balance,
+                        toppedUp = byId["cashBalance"],
+                        granted = byId["voucherBalance"],
+                    ),
+                    primaryLabel = "现金",
+                    secondaryLabel = "代金券",
+                )
+            }
+        }
+
         card.credential.providerId == ProviderId.StepFun && usageKind == "plan" -> {
             // Step Plan：本月额度 + 加油包桶按到期顺序作为次级窗口。
             val progress = metrics.filter {

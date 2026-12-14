@@ -20,6 +20,7 @@ class ProviderCatalogTest {
             ProviderId.Xiaomi to R.drawable.share_provider_xiaomi_logo,
             ProviderId.OpenCode to R.drawable.share_provider_opencode_logo,
             ProviderId.StepFun to R.drawable.share_provider_stepfun_logo,
+            ProviderId.MiniMax to R.drawable.share_provider_minimax_logo,
         )
 
         assertEquals(expected, ProviderId.entries.associateWith(ProviderCatalog::logoRes))

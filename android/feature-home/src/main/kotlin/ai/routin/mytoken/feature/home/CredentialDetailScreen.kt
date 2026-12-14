@@ -321,6 +321,8 @@ internal fun planName(card: CredentialCardUi): String {
         ProviderId.OpenCode -> "OpenCode Go"
         ProviderId.StepFun ->
             if (card.credential.metadata[CredentialMetadataKey.UsageKind] == "plan") "Step Plan" else "API 按量"
+        ProviderId.MiniMax ->
+            if (card.credential.metadata[CredentialMetadataKey.UsageKind] == "api") "按量余额" else "M Plan 套餐"
     }
 }
 
@@ -354,12 +356,17 @@ internal fun metadataLabel(key: CredentialMetadataKey): String = when (key) {
     CredentialMetadataKey.BalanceWarningThreshold -> "低余额预警值"
 }
 
-internal fun metadataValue(key: CredentialMetadataKey, value: String): String = when (key) {
+internal fun metadataValue(
+    key: CredentialMetadataKey,
+    value: String,
+    providerId: ProviderId? = null,
+): String = when (key) {
     CredentialMetadataKey.PlanType -> if (value == "coding") "Coding Plan" else "Agent Plan"
-    CredentialMetadataKey.UsageKind -> when (value) {
-        "tokenPack" -> "Token 资源包"
-        "api" -> "API 按量"
-        "plan" -> "Token Plan"
+    CredentialMetadataKey.UsageKind -> when {
+        providerId == ProviderId.MiniMax -> if (value == "api") "按量余额" else "M Plan 套餐"
+        value == "tokenPack" -> "Token 资源包"
+        value == "api" -> "API 按量"
+        value == "plan" -> "Token Plan"
         else -> value
     }
     else -> value

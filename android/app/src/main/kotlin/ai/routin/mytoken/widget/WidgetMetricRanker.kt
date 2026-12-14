@@ -66,6 +66,16 @@ object WidgetMetricRanker {
                     "grantedBalance",
                     "availability",
                 )
+            ProviderId.MiniMax -> listOf(
+                    "five-hour",
+                    "weekly",
+                    "balance",
+                    "cashBalance",
+                    "voucherBalance",
+                    "overdraftLimit",
+                    "owedAmount",
+                    "availability",
+                )
             ProviderId.Volcengine, ProviderId.Xiaomi, null -> emptyList()
         }
 

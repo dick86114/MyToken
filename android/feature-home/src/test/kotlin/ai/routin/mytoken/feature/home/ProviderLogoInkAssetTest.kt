@@ -38,6 +38,7 @@ class ProviderLogoInkAssetTest {
             ProviderId.Glm,
             ProviderId.NewAPI,
             ProviderId.Volcengine,
+            ProviderId.MiniMax,
         ).forEach { provider ->
             assertFalse(
                 "${provider.rawValue} 的彩色 logo 不应触发浅色底盘",

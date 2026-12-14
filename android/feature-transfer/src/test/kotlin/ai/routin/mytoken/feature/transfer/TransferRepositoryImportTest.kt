@@ -221,6 +221,50 @@ class TransferRepositoryImportTest {
         assertTrue(store.credentials.isEmpty())
     }
 
+    @Test
+    fun `minimax plan and api credentials keep provider and usage kind through transfer`() = runTest {
+        val store = FakeCredentialRepository()
+        val repository = TransferRepositoryImpl(client(), store)
+        val base = TransferPackageCodec.decode(TransferFixtures.PACKAGE_JSON.toByteArray())
+        val packageData = base.copy(
+            credentials = listOf(
+                base.credentials[0].copy(
+                    credentialId = credentialId,
+                    providerId = "minimax",
+                    credentialKind = "apiKey",
+                    name = "MiniMax M Plan",
+                    metadata = mapOf("usageKind" to "plan"),
+                ),
+                base.credentials[0].copy(
+                    credentialId = secondCredentialId,
+                    providerId = "minimax",
+                    credentialKind = "apiKey",
+                    name = "MiniMax 按量余额",
+                    metadata = mapOf("usageKind" to "api"),
+                    sortOrder = 1,
+                ),
+            ),
+            secretEnvelope = base.secretEnvelope.copy(
+                entries = listOf(
+                    EncryptedSecretEntry(credentialId, apiKey = b64("subscription-key")),
+                    EncryptedSecretEntry(secondCredentialId, apiKey = b64("admin-key")),
+                ),
+            ),
+        )
+        // 契约校验必须接受 minimax 与 usageKind，不丢失字段。
+        TransferPackageCodec.validate(packageData)
+
+        val summary = repository.import(packageData, ImportConflictMode.SKIP).getOrThrow()
+
+        assertEquals(2, summary.importedCount)
+        val plan = store.credentials.getValue(UUID.fromString(credentialId))
+        assertEquals(ProviderId.MiniMax, plan.providerId)
+        assertEquals("plan", plan.metadata[CredentialMetadataKey.UsageKind])
+        val api = store.credentials.getValue(UUID.fromString(secondCredentialId))
+        assertEquals(ProviderId.MiniMax, api.providerId)
+        assertEquals("api", api.metadata[CredentialMetadataKey.UsageKind])
+    }
+
     // -- decrypt validation ---------------------------------------------------
 
     @Test

@@ -314,6 +314,59 @@ class CredentialEditorValidationTest {
     }
 
     @Test
+    fun miniMaxStoresBillingModeAndAdminBalanceThreshold() {
+        assertEquals(
+            "请输入订阅 Key",
+            failure(ProviderId.MiniMax, name = "MiniMax", xiaomiUsageKind = "plan"),
+        )
+        assertEquals(
+            "请输入 Admin Key",
+            failure(ProviderId.MiniMax, name = "MiniMax", xiaomiUsageKind = "api"),
+        )
+        assertEquals(
+            "请选择有效的计费方式",
+            failure(
+                ProviderId.MiniMax,
+                name = "MiniMax",
+                apiKey = "mm-key",
+                xiaomiUsageKind = "weekly",
+            ),
+        )
+
+        val planInput = validate(
+            ProviderId.MiniMax,
+            name = "MiniMax M Plan",
+            apiKey = " mm-subscription-key ",
+            xiaomiUsageKind = "plan",
+            balanceWarningThreshold = "20",
+        )
+        assertEquals(CredentialKind.ApiKey, planInput.credentialKind)
+        assertEquals("mm-subscription-key", (planInput.secret as CredentialSecret.ApiKey).key)
+        assertEquals("plan", planInput.metadata[CredentialMetadataKey.UsageKind])
+        assertFalse(planInput.metadata.containsKey(CredentialMetadataKey.BalanceWarningThreshold))
+
+        val apiInput = validate(
+            ProviderId.MiniMax,
+            name = "MiniMax Admin",
+            apiKey = "mm-admin-key",
+            xiaomiUsageKind = "api",
+            balanceWarningThreshold = "20",
+        )
+        assertEquals("api", apiInput.metadata[CredentialMetadataKey.UsageKind])
+        assertEquals("20", apiInput.metadata[CredentialMetadataKey.BalanceWarningThreshold])
+        // 官方未公布可识别前缀，不做 Key 前缀硬校验。
+        assertEquals(
+            "api",
+            validate(
+                ProviderId.MiniMax,
+                name = "MiniMax Admin",
+                apiKey = "anything",
+                xiaomiUsageKind = "api",
+            ).metadata[CredentialMetadataKey.UsageKind],
+        )
+    }
+
+    @Test
     fun opencodeRequiresConsoleBearerKey() {        assertEquals("请输入 Console API Key", failure(ProviderId.OpenCode, name = "OpenCode"))
         val input = validate(
             ProviderId.OpenCode,
@@ -351,6 +404,14 @@ class CredentialEditorValidationTest {
         assertTrue(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.Xiaomi, "plan"))
         assertFalse(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.StepFun, "api"))
         assertTrue(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.StepFun, "plan"))
+        assertFalse(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.MiniMax, "api"))
+        assertTrue(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.MiniMax, "plan"))
+        assertFalse(
+            CredentialEditorValidation.supportsBalanceWarningThreshold(ProviderId.MiniMax, "plan")
+        )
+        assertTrue(
+            CredentialEditorValidation.supportsBalanceWarningThreshold(ProviderId.MiniMax, "api")
+        )
     }
 
     @Test

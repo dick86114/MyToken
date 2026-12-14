@@ -18,6 +18,7 @@ object ProviderCatalog {
         ProviderId.Xiaomi -> "小米 MiMo"
         ProviderId.OpenCode -> "OpenCode"
         ProviderId.StepFun -> "阶跃星辰"
+        ProviderId.MiniMax -> "MiniMax"
     }
 
     @DrawableRes
@@ -31,5 +32,6 @@ object ProviderCatalog {
         ProviderId.Xiaomi -> R.drawable.share_provider_xiaomi_logo
         ProviderId.OpenCode -> R.drawable.share_provider_opencode_logo
         ProviderId.StepFun -> R.drawable.share_provider_stepfun_logo
+        ProviderId.MiniMax -> R.drawable.share_provider_minimax_logo
     }
 }
