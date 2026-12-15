@@ -81,6 +81,16 @@ struct RoutinUsageApp: App {
     }
 
     var body: some Scene {
+        // 系统给空 Settings scene 注册的 ⌘, 会弹出无内容的空白窗口；
+        // 替换默认「设置…」菜单项，改为打开真正的设置窗口。
         Settings { }
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button("设置…") {
+                        StatusBarController.shared?.presentSettings()
+                    }
+                    .keyboardShortcut(",")
+                }
+            }
     }
 }
