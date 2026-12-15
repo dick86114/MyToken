@@ -17,7 +17,7 @@ android {
         applicationId = "ai.routin.mytoken"
         minSdk = 29
         targetSdk = 34
-        versionCode = 642
+        versionCode = 6402
         versionName = "6.4.2"
 
         // 只保留真机使用的 ARM 架构；x86/x86_64 仅模拟器需要，不再进入安装包。
