@@ -11,6 +11,7 @@ enum ProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
     case opencode
     case stepfun
     case minimax
+    case opendesign
 
     var id: String { rawValue }
 
@@ -27,6 +28,7 @@ enum ProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
         case .opencode: return "ProviderOpenCodeLogo"
         case .stepfun: return "ProviderStepFunLogo"
         case .minimax: return "ProviderMiniMaxLogo"
+        case .opendesign: return "ProviderOpenDesignLogo"
         }
     }
 
@@ -43,6 +45,7 @@ enum ProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
         case .opencode: return "https://opencode.ai/console"
         case .stepfun: return "https://platform.stepfun.com"
         case .minimax: return "https://platform.minimax.cn"
+        case .opendesign: return "https://open-design.ai"
         }
     }
 }

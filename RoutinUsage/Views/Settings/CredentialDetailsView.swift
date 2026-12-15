@@ -466,7 +466,7 @@ struct CredentialDetailsView: View {
         switch state.configuration.providerID {
         case .routin, .volcengine, .commandCode, .xiaomi, .stepfun:
             return true
-        case .deepseek, .glm, .newAPI, .opencode, .minimax:
+        case .deepseek, .glm, .newAPI, .opencode, .minimax, .opendesign:
             return false
         }
     }
@@ -572,6 +572,7 @@ struct CredentialDetailsView: View {
         case "userID": "用户 ID"
         case "usageKind": "计费方式"
         case "websiteURL": "官网地址"
+        case "workspaceId": "工作区 ID"
         default: key
         }
     }
@@ -608,6 +609,9 @@ struct CredentialDetailsView: View {
         }
         if state.configuration.providerID == .minimax {
             return state.configuration.metadata["usageKind"] == "api" ? "按量余额" : "M Plan 套餐"
+        }
+        if state.configuration.providerID == .opendesign {
+            return "Coding Plan"
         }
         return state.configuration.credentialKind == .bearerAPIKey
             ? (state.configuration.providerID == .routin ? "Plan Key" : "Bearer Token")

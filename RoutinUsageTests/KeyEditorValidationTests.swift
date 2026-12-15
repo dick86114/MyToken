@@ -254,6 +254,64 @@ final class KeyEditorValidationTests: XCTestCase {
         XCTAssertTrue(editor.contains("Admin API 为 Beta"))
     }
 
+    func testOpenDesign凭证接受velactrl控制键与可选工作区和余额阈值() throws {
+        let input = try CredentialEditorValidation.validate(
+            providerID: .opendesign,
+            name: "OpenDesign",
+            apiKey: "  vela_ctrl_abc123  ",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "5",
+            workspaceId: "  ws-123  "
+        )
+        XCTAssertEqual(input.providerID, .opendesign)
+        XCTAssertEqual(input.credentialKind, .apiKey)
+        XCTAssertEqual(input.secret, "vela_ctrl_abc123")
+        XCTAssertEqual(input.metadata["workspaceId"], "ws-123")
+        XCTAssertEqual(input.metadata["balanceWarningThreshold"], "5")
+        XCTAssertNil(input.metadata["usageKind"])
+
+        let minimal = try CredentialEditorValidation.validate(
+            providerID: .opendesign,
+            name: "OpenDesign",
+            apiKey: "vela_ctrl_abc123",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "",
+            workspaceId: "   "
+        )
+        XCTAssertNil(minimal.metadata["workspaceId"])
+        XCTAssertNil(minimal.metadata["balanceWarningThreshold"])
+    }
+
+    func testOpenDesign凭证拒绝非velactrl前缀空Key与非法阈值() {
+        for (apiKey, threshold) in [
+            ("", ""),
+            ("sk-not-control-key", ""),
+            ("vela_ctrl_abc", "not-a-number")
+        ] {
+            XCTAssertThrowsError(try CredentialEditorValidation.validate(
+                providerID: .opendesign,
+                name: "OpenDesign",
+                apiKey: apiKey,
+                accessKeyID: "",
+                secretAccessKey: "",
+                region: "",
+                balanceWarningThreshold: threshold
+            )) { error in
+                XCTAssertEqual(error as? UsageStoreError, .invalidSecret)
+            }
+        }
+    }
+
+    func testOpenDesign余额阈值可用() {
+        XCTAssertTrue(
+            CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .opendesign)
+        )
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool) async -> Bool {
         for _ in 0..<1_000 {
             if condition() {

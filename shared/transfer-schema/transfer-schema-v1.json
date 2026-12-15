@@ -20,7 +20,7 @@
       "properties": {
         "schemaVersion": { "const": 1 },
         "credentialId": { "type": "string", "format": "uuid" },
-        "providerId": { "enum": ["routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun", "minimax"] },
+        "providerId": { "enum": ["routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun", "minimax", "opendesign"] },
         "credentialKind": { "enum": ["bearerAPIKey", "apiKey", "accessKeyPair"] },
         "name": { "type": "string" },
         "isEnabled": { "type": "boolean" },
@@ -35,7 +35,8 @@
             "planType": { "enum": ["personal", "coding"] },
             "usageKind": { "enum": ["periodic", "tokenPack", "api", "plan"] },
             "websiteURL": { "type": "string", "format": "uri" },
-            "balanceWarningThreshold": { "type": "string" }
+            "balanceWarningThreshold": { "type": "string" },
+            "workspaceId": { "type": "string" }
           }
         }
       }

@@ -243,6 +243,9 @@ enum ProviderTheme {
         case .minimax:
             // MiniMax 官方品牌色 #E2167E。
             return Color(red: 0.886, green: 0.086, blue: 0.494)
+        case .opendesign:
+            // 占位色：待 OpenDesign 官方品牌色确认后替换。
+            return Color(red: 0.45, green: 0.30, blue: 0.20)
         }
     }
 

@@ -57,6 +57,11 @@ enum UsageCardDensityPolicy {
                 metricIDs: isPlan ? ["five-hour", "weekly"] : ["balance"],
                 showsResetTime: true
             )
+        case .opendesign:
+            return UsageCardCompactSpec(
+                metricIDs: ["five-hour", "weekly", "balance"],
+                showsResetTime: true
+            )
         }
     }
 

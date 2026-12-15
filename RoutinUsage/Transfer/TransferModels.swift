@@ -115,7 +115,7 @@ struct TransferCredential: Codable, Equatable, Sendable {
 
     private static let metadataAllowlist: Set<String> = [
         "baseURL", "userID", "region", "planType", "usageKind", "websiteURL",
-        "balanceWarningThreshold"
+        "balanceWarningThreshold", "workspaceId"
     ]
 
     private enum CodingKeys: String, CodingKey {

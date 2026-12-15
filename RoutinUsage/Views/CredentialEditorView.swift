@@ -30,7 +30,8 @@ enum CredentialEditorValidation {
         newAPIBaseURL: String = "",
         newAPIUserID: String = "",
         xiaomiUsageKind: String = "api",
-        websiteURL: String = ""
+        websiteURL: String = "",
+        workspaceId: String = ""
     ) throws -> ValidatedCredentialInput {
         let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedName.isEmpty else { throw UsageStoreError.invalidName }
@@ -197,6 +198,31 @@ enum CredentialEditorValidation {
                 secret: secret,
                 metadata: metadata.merging(websiteMetadata) { current, _ in current }
             )
+        case .opendesign:
+            let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
+            guard secret.lowercased().hasPrefix(OpenDesignUsageProvider.controlKeyPrefix) else {
+                throw UsageStoreError.invalidSecret
+            }
+            var metadata: [String: String] = [:]
+            let workspace = workspaceId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !workspace.isEmpty {
+                metadata["workspaceId"] = workspace
+            }
+            let threshold = balanceWarningThreshold.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !threshold.isEmpty {
+                guard Decimal(string: threshold) != nil else {
+                    throw UsageStoreError.invalidSecret
+                }
+                metadata["balanceWarningThreshold"] = threshold
+            }
+            return ValidatedCredentialInput(
+                providerID: .opendesign,
+                credentialKind: .apiKey,
+                name: normalizedName,
+                secret: secret,
+                metadata: metadata.merging(websiteMetadata) { current, _ in current }
+            )
         case .xiaomi:
             let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
@@ -240,7 +266,7 @@ enum CredentialEditorValidation {
         xiaomiUsageKind: String = "api"
     ) -> Bool {
         switch providerID {
-        case .deepseek, .newAPI:
+        case .deepseek, .newAPI, .opendesign:
             return true
         case .xiaomi, .stepfun, .minimax:
             return xiaomiUsageKind
@@ -307,6 +333,7 @@ struct CredentialEditorView: View {
     @State private var newAPIUserID: String
     @State private var xiaomiUsageKind: String
     @State private var websiteURL: String
+    @State private var workspaceId: String
     @State private var isSecretVisible = false
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -347,6 +374,7 @@ struct CredentialEditorView: View {
             initialValue: initialMetadata["usageKind"]
                 ?? (initialProviderID == .minimax ? MiniMaxUsageProvider.defaultUsageKind : "api")
         )
+        _workspaceId = State(initialValue: initialMetadata["workspaceId"] ?? "")
         let storedWebsiteURL = (initialMetadata["websiteURL"] ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let suggestedWebsiteURL = CredentialWebsiteDefaults.suggestedURL(
@@ -785,6 +813,38 @@ struct CredentialEditorView: View {
                 )
                 .id(Field.balanceWarningThreshold)
             }
+        } else if providerID == .opendesign {
+            SettingsLabeledTextField(
+                label: "Control Key",
+                text: $apiKey,
+                prompt: apiKeyPrompt,
+                isSecret: true,
+                visibility: $isSecretVisible,
+                canReveal: CredentialVisibility.canToggle(secret: apiKey),
+                errorText: fieldErrors[.apiKey],
+                accentColor: providerAccent
+            )
+            .id(Field.apiKey)
+
+            SettingsHintText(text: "Control Key 在 open-design.ai/cloud/api-keys 获取，以 vela_ctrl_ 开头；用于查询 Coding Plan 额度与钱包余额。")
+
+            SettingsLabeledTextField(
+                label: "Workspace ID（可选）",
+                text: $workspaceId,
+                prompt: "留空自动识别",
+                errorText: nil,
+                accentColor: providerAccent
+            )
+
+            SettingsLabeledTextField(
+                label: "低余额预警值（可选）",
+                text: $balanceWarningThreshold,
+                prompt: "例如：5",
+                suffix: "$",
+                errorText: fieldErrors[.balanceWarningThreshold],
+                accentColor: providerAccent
+            )
+            .id(Field.balanceWarningThreshold)
         } else {
             SettingsLabeledTextField(
                 label: apiKeyLabel,
@@ -909,6 +969,13 @@ struct CredentialEditorView: View {
             if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 errors[.apiKey] = xiaomiUsageKind == "plan" ? "请输入订阅 Key" : "请输入 Admin Key"
             }
+        case .opendesign:
+            let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            if key.isEmpty {
+                errors[.apiKey] = "请输入 Control Key"
+            } else if !key.lowercased().hasPrefix(OpenDesignUsageProvider.controlKeyPrefix) {
+                errors[.apiKey] = "Control Key 必须以 vela_ctrl_ 开头"
+            }
         case .xiaomi:
             let key = apiKey
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -957,6 +1024,7 @@ struct CredentialEditorView: View {
             || newAPIUserID != (initialMetadata["userID"] ?? "")
             || xiaomiUsageKind != (initialMetadata["usageKind"]
                 ?? (initialProviderID == .minimax ? MiniMaxUsageProvider.defaultUsageKind : "api"))
+            || workspaceId != (initialMetadata["workspaceId"] ?? "")
     }
 
     private var providerName: String {
@@ -976,6 +1044,9 @@ struct CredentialEditorView: View {
     private var apiKeyLabel: String {
         if providerID == .opencode {
             return "OpenCode Console API Key"
+        }
+        if providerID == .opendesign {
+            return "Control Key"
         }
         return "API Key"
     }
@@ -998,6 +1069,8 @@ struct CredentialEditorView: View {
             return "粘贴阶跃星辰 API Key"
         case .minimax:
             return minimaxAPIKeyPrompt
+        case .opendesign:
+            return "粘贴 vela_ctrl_ 开头的 Control Key"
         }
     }
 
@@ -1027,6 +1100,8 @@ struct CredentialEditorView: View {
             return xiaomiUsageKind == "plan" ? "Step Plan" : "API 按量"
         case .minimax:
             return xiaomiUsageKind == "plan" ? "M Plan 套餐" : "按量余额"
+        case .opendesign:
+            return "Control Key"
         }
     }
 
@@ -1064,7 +1139,8 @@ struct CredentialEditorView: View {
                 newAPIBaseURL: newAPIBaseURL,
                 newAPIUserID: newAPIUserID,
                 xiaomiUsageKind: xiaomiUsageKind,
-                websiteURL: websiteURL
+                websiteURL: websiteURL,
+                workspaceId: workspaceId
             )
             isSaving = true
             errorMessage = nil
