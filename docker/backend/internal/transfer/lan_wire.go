@@ -103,6 +103,7 @@ var lanMetadataAllowlist = map[string]bool{
 	"usageKind":               true,
 	"websiteURL":              true,
 	"balanceWarningThreshold": true,
+	"workspaceId":             true,
 }
 
 // lanParsedCredential is a schema-validated credential plus its decoded uuid.

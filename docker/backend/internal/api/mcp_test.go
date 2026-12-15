@@ -619,11 +619,15 @@ func TestMCPProviderCapabilitiesEmbedded(t *testing.T) {
 	if err := json.Unmarshal([]byte(toolText(t, output)), &capabilities); err != nil {
 		t.Fatalf("decode capabilities: %v", err)
 	}
-	if capabilities.SchemaVersion != 1 || len(capabilities.Providers) != 10 {
+	if capabilities.SchemaVersion != 1 || len(capabilities.Providers) != 11 {
 		t.Fatalf("capabilities = %+v", capabilities)
 	}
 	if capabilities.Providers[0].ProviderID != "routin" || capabilities.Providers[0].Capabilities["fiveHour"] != true {
 		t.Fatalf("first provider = %+v", capabilities.Providers[0])
+	}
+	last := capabilities.Providers[len(capabilities.Providers)-1]
+	if last.ProviderID != "opendesign" || last.Capabilities["balance"] != true || last.Capabilities["weekly"] != true {
+		t.Fatalf("last provider = %+v", last)
 	}
 }
 

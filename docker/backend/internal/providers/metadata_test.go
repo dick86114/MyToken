@@ -103,6 +103,12 @@ func TestMetadataValidation(t *testing.T) {
 			secret:     "sk-test",
 		},
 		{
+			name:       "opendesign_unknown_metadata",
+			providerID: "opendesign",
+			credential: model.Credential{CredentialKind: "apiKey", Metadata: map[string]string{"usageKind": "plan", "evil": "x"}},
+			secret:     "vela_ctrl_test",
+		},
+		{
 			name:       "deepseek_bad_threshold",
 			providerID: "deepseek",
 			credential: model.Credential{CredentialKind: "apiKey", Metadata: map[string]string{"balanceWarningThreshold": "-1"}},

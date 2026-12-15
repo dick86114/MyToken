@@ -351,6 +351,7 @@ var redactedMetadataAllowlist = []string{
 	"usageKind",
 	"userID",
 	"websiteURL",
+	"workspaceId",
 }
 
 func redactedMetadata(metadata map[string]string) map[string]string {

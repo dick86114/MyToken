@@ -75,6 +75,7 @@ func TestCapabilityMatrixMatchesSharedContract(t *testing.T) {
 		"opencode":    {"bearerAPIKey"},
 		"stepfun":     {"apiKey"},
 		"minimax":     {"apiKey"},
+		"opendesign":  {"apiKey"},
 	}
 	wantFlags := map[string]capabilityFlags{
 		"routin":      {FiveHour: true, Weekly: true, Balance: false, RemainingQuota: true, ResetTime: true},
@@ -87,6 +88,7 @@ func TestCapabilityMatrixMatchesSharedContract(t *testing.T) {
 		"opencode":    {FiveHour: true, Weekly: true, Balance: false, RemainingQuota: true, ResetTime: true},
 		"stepfun":     {FiveHour: false, Weekly: false, Balance: true, RemainingQuota: true, ResetTime: true},
 		"minimax":     {FiveHour: true, Weekly: true, Balance: true, RemainingQuota: true, ResetTime: true},
+		"opendesign":  {FiveHour: true, Weekly: true, Balance: true, RemainingQuota: true, ResetTime: true},
 	}
 	wantVariants := map[string][]string{
 		"volcengine": {"agentPlan", "codingPlan"},
