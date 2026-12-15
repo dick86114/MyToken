@@ -11,7 +11,7 @@ import {
 } from '../../src/domain/metadata'
 
 describe('metadata allowlist', () => {
-  it('contains exactly the eight shared keys', () => {
+  it('contains exactly the nine shared keys', () => {
     expect([...METADATA_ALLOWLIST].sort()).toEqual(
       [
         'accessKeyID',
@@ -22,6 +22,7 @@ describe('metadata allowlist', () => {
         'usageKind',
         'userID',
         'websiteURL',
+        'workspaceId',
       ].sort(),
     )
   })
@@ -76,6 +77,12 @@ describe('metadata allowlist', () => {
     expect(() => providerMetadata('minimax', { usageKind: 'api' })).not.toThrow()
     expect(() => providerMetadata('minimax', { usageKind: '' })).not.toThrow()
     expect(() => providerMetadata('minimax', { usageKind: 'periodic' })).toThrow(MetadataError)
+    expect(() =>
+      providerMetadata('opendesign', { workspaceId: 'ws-123' }),
+    ).not.toThrow()
+    expect(() => parseMetadata({ workspaceId: 'ws-123' }).workspaceId).toBeTruthy()
+    expect(parseMetadata({ workspaceId: '  ws-123  ' }).workspaceId).toBe('ws-123')
+    expect(() => providerMetadata('opendesign', { surprise: '1' })).toThrow(MetadataError)
   })
 
   it('validates thresholds and integers', () => {

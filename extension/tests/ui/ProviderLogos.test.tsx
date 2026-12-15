@@ -39,4 +39,11 @@ describe('ProviderLogoSvg', () => {
     expect(new Set(ids).size).toBe(ids.length)
     for (const reference of references) expect(ids).toContain(reference)
   })
+
+  it('draws the OpenDesign placeholder glyph with its placeholder color', () => {
+    const html = renderToStaticMarkup(<ProviderLogoSvg providerId="opendesign" />)
+    expect(html).toContain('data-provider-logo="opendesign"')
+    expect(html).toContain('stroke="#734D33"')
+    expect(html).not.toContain('#475569')
+  })
 })

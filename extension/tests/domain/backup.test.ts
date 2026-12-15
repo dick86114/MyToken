@@ -181,6 +181,42 @@ describe('ConfigurationBackupV1', () => {
     expect(applied.credentials.map((entry) => entry.metadata.usageKind)).toEqual(['plan', 'api'])
   })
 
+  it('keeps OpenDesign workspaceId metadata across export and import', () => {
+    const id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+    const credentials: Credential[] = [
+      {
+        id,
+        name: 'OpenDesign 主力',
+        providerId: 'opendesign',
+        credentialKind: 'apiKey',
+        isEnabled: true,
+        sortOrder: 0,
+        metadata: { workspaceId: 'ws-123', balanceWarningThreshold: '1' },
+        keySuffix: '7c1d',
+      },
+    ]
+    const document = buildBackup(
+      {
+        settings: DEFAULT_SETTINGS,
+        credentials,
+        displayOrder: [id],
+        secrets: { [id]: 'vela_ctrl_demo' },
+        now: new Date('2026-12-16T09:30:00Z'),
+      },
+      'full',
+    )
+    expect(document.credentials[0].providerID).toBe('opendesign')
+    expect(document.credentials[0].metadata.workspaceId).toBe('ws-123')
+
+    const parsed = parseBackup(document as ConfigurationBackupV1)
+    expect(parsed.credentials[0].providerId).toBe('opendesign')
+    expect(parsed.credentials[0].metadata.workspaceId).toBe('ws-123')
+    expect(parsed.credentials[0].metadata.balanceWarningThreshold).toBe('1')
+
+    const applied = applyImport(parsed, [], 'merge')
+    expect(applied.credentials[0].metadata.workspaceId).toBe('ws-123')
+  })
+
   it('rejects bad schemas, duplicate ids and invalid metadata', () => {
     expect(() => parseBackup({ schemaVersion: 2 } as unknown as ConfigurationBackupV1)).toThrow(
       /schemaVersion/,

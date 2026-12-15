@@ -56,7 +56,10 @@ afterEach(() => {
 
 describe('MiniMax capability definition', () => {
   it('registers minimax after stepfun with plan/api variants from the shared contract', () => {
-    expect(PROVIDER_ORDER[PROVIDER_ORDER.length - 1]).toBe('minimax')
+    expect(PROVIDER_ORDER.indexOf('minimax')).toBeGreaterThan(
+      PROVIDER_ORDER.indexOf('stepfun'),
+    )
+    expect(PROVIDER_ORDER[PROVIDER_ORDER.length - 1]).toBe('opendesign')
     const definition = PROVIDERS.minimax
     expect(definition.credentialKinds).toEqual(['apiKey'])
     expect(definition.defaultBaseURL).toBe('https://api.minimax.cn')

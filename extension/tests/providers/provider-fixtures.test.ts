@@ -53,6 +53,7 @@ const FIXTURES = [
   'opencode',
   'stepfun',
   'minimax',
+  'opendesign',
 ] as const
 
 function loadFixture(dir: string, name: string): Fixture {
