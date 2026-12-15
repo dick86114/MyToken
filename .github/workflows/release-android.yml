@@ -17,7 +17,7 @@ on:
         required: true
         type: string
       version_code:
-        description: 'Android versionCode（不得低于当前正式版；预览版建议与之后正式版一致，便于覆盖安装）'
+        description: 'Android versionCode（不得低于 master 当前 versionCode，低于时流水线直接失败；预览版/重发可与当前值相同）'
         required: true
         type: string
       preview_iteration:
@@ -79,6 +79,18 @@ jobs:
           fi
           if (( RELEASE_VERSION_CODE > 2100000000 )); then
             echo "::error::versionCode 不能超过 2100000000"
+            exit 1
+          fi
+          # 防止 versionCode 降级：低于 master 当前值时，客户端会判定为旧版本，
+          # 且 Android 拒绝覆盖安装更高 versionCode 的已装应用。
+          # 只拦截严格小于：stable 重发与 preview 覆盖安装都允许与当前值相同。
+          current_version_code="$(sed -n 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' android/app/build.gradle.kts | head -n 1)"
+          if [[ ! "${current_version_code}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::无法从 android/app/build.gradle.kts 解析当前 versionCode"
+            exit 1
+          fi
+          if (( 10#${RELEASE_VERSION_CODE} < 10#${current_version_code} )); then
+            echo "::error::versionCode ${RELEASE_VERSION_CODE} 低于 master 当前 versionCode ${current_version_code}，会导致更新检测判旧且无法覆盖安装；请填写不小于 ${current_version_code} 的值（正式版新版本建议 $((current_version_code + 1))，预览版至少与之后正式版一致）"
             exit 1
           fi
           if [[ "${RELEASE_CHANNEL}" != "stable" && "${RELEASE_CHANNEL}" != "preview" ]]; then
