@@ -24,6 +24,10 @@ targets:
         CFBundleDisplayName: MyToken
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        # 声明支持中文，让系统生成的菜单项（关于/退出/编辑/视图等）跟随系统语言。
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
         LSUIElement: true
         NSLocalNetworkUsageDescription: "MyToken 需要访问本地网络，以便向 Android 客户端一次性加密迁移凭证。"
         CFBundleURLTypes:
