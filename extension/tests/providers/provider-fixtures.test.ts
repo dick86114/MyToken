@@ -5,12 +5,6 @@ import type { Credential, ProviderID } from '../../src/domain/types'
 import { fetchCredentialSnapshot } from '../../src/providers/registry'
 
 const fixtureDir = resolve(process.cwd(), '../docker/backend/testdata/provider-responses')
-/**
- * Extension-local fixtures for providers whose Docker contract fixture has not
- * landed yet (MiniMax ships in the same Phase 2 wave as this adapter).
- */
-const localFixtureDir = resolve(process.cwd(), 'tests/fixtures/providers')
-
 interface FixtureResponse {
   method: string
   path: string
@@ -58,9 +52,8 @@ const FIXTURES = [
   'xiaomi',
   'opencode',
   'stepfun',
+  'minimax',
 ] as const
-
-const LOCAL_FIXTURES = ['minimax'] as const
 
 function loadFixture(dir: string, name: string): Fixture {
   return JSON.parse(readFileSync(resolve(dir, `${name}.json`), 'utf8')) as Fixture
@@ -175,17 +168,6 @@ describe.each(FIXTURES)('%s adapter contract', (fixtureName) => {
 
   it.each(fixture.cases.map((testCase) => [testCase.name, testCase] as const))(
     'matches the Docker fixture: %s',
-    async (_name, testCase) => {
-      await expectFixtureCase(fixture, testCase)
-    },
-  )
-})
-
-describe.each(LOCAL_FIXTURES)('%s adapter contract (extension fixture)', (fixtureName) => {
-  const fixture = loadFixture(localFixtureDir, fixtureName)
-
-  it.each(fixture.cases.map((testCase) => [testCase.name, testCase] as const))(
-    'matches the extension fixture: %s',
     async (_name, testCase) => {
       await expectFixtureCase(fixture, testCase)
     },
