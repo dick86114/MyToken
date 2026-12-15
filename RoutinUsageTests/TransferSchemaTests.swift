@@ -151,17 +151,17 @@ final class TransferSchemaTests: XCTestCase {
         }
     }
 
-    func testschema和能力清单资源可解析且包含十个provider及Volcengine两个variant() throws {
+    func testschema和能力清单资源可解析且包含十一个provider及Volcengine两个variant() throws {
         let schemaURL = try XCTUnwrap(fixtureBundle.url(forResource: "transfer-schema-v1", withExtension: "json"))
         let capabilityURL = try XCTUnwrap(fixtureBundle.url(forResource: "provider-capabilities", withExtension: "json"))
         let schema = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: schemaURL)) as? [String: Any])
         let capabilities = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capabilityURL)) as? [String: Any])
         XCTAssertEqual(schema["$id"] as? String, "https://mytoken.routin.ai/schema/transfer/v1")
         let providers = try XCTUnwrap(capabilities["providers"] as? [[String: Any]])
-        XCTAssertEqual(providers.count, 10)
+        XCTAssertEqual(providers.count, 11)
         XCTAssertEqual(
             providers.map { $0["providerId"] as? String },
-            ["routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun", "minimax"]
+            ["routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun", "minimax", "opendesign"]
         )
         let volcengine = try XCTUnwrap(providers.first { $0["providerId"] as? String == "volcengine" })
         XCTAssertEqual((volcengine["variants"] as? [[String: Any]])?.count, 2)
@@ -170,12 +170,47 @@ final class TransferSchemaTests: XCTestCase {
             (minimax["variants"] as? [[String: Any]])?.compactMap { $0["variantId"] as? String },
             ["plan", "api"]
         )
+        let opendesign = try XCTUnwrap(providers.first { $0["providerId"] as? String == "opendesign" })
+        XCTAssertNil(opendesign["variants"])
+        XCTAssertEqual(opendesign["credentialKinds"] as? [String], ["apiKey"])
+        let opendesignCapabilities = try XCTUnwrap(opendesign["capabilities"] as? [String: Bool])
+        XCTAssertEqual(opendesignCapabilities["fiveHour"], true)
+        XCTAssertEqual(opendesignCapabilities["weekly"], true)
+        XCTAssertEqual(opendesignCapabilities["balance"], true)
+        XCTAssertEqual(opendesignCapabilities["remainingQuota"], true)
+        XCTAssertEqual(opendesignCapabilities["resetTime"], true)
         let credential = try XCTUnwrap(schema["$defs"] as? [String: Any])["credential"]
         let credentialProperties = try XCTUnwrap((credential as? [String: Any])?["properties"] as? [String: Any])
         let providerID = try XCTUnwrap(credentialProperties["providerId"] as? [String: Any])
         XCTAssertTrue((providerID["enum"] as? [String])?.contains("opencode") == true)
         XCTAssertTrue((providerID["enum"] as? [String])?.contains("stepfun") == true)
         XCTAssertTrue((providerID["enum"] as? [String])?.contains("minimax") == true)
+        XCTAssertTrue((providerID["enum"] as? [String])?.contains("opendesign") == true)
+        let metadata = try XCTUnwrap(credentialProperties["metadata"] as? [String: Any])
+        let metadataProperties = try XCTUnwrap(metadata["properties"] as? [String: Any])
+        XCTAssertNotNil(metadataProperties["workspaceId"])
+    }
+
+    func testOpenDesign的workspaceId经传输编解码后不丢失() throws {
+        let credential = TransferCredential(
+            credentialId: UUID(),
+            providerId: "opendesign",
+            credentialKind: "apiKey",
+            name: "OpenDesign",
+            metadata: ["workspaceId": "ws-123", "balanceWarningThreshold": "5"]
+        )
+        let package = TransferPackageV1(
+            credentials: [credential],
+            preferences: TransferPreferences(),
+            exportedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let encoded = try TransferSchemaCodec.encode(package)
+        let decoded = try TransferSchemaCodec.decode(encoded)
+        let restored = try XCTUnwrap(decoded.credentials.first)
+        XCTAssertEqual(restored.providerId, "opendesign")
+        XCTAssertEqual(ProviderID(rawValue: restored.providerId), .opendesign)
+        XCTAssertEqual(restored.metadata["workspaceId"], "ws-123")
+        XCTAssertEqual(restored.metadata["balanceWarningThreshold"], "5")
     }
 
     func testMiniMax两种模式的usageKind经传输编解码后不丢失() throws {

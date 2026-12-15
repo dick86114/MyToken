@@ -31,6 +31,10 @@ final class ProviderModelsTests: XCTestCase {
             CredentialWebsiteDefaults.suggestedURL(for: .opencode),
             "https://opencode.ai/console"
         )
+        XCTAssertEqual(
+            CredentialWebsiteDefaults.suggestedURL(for: .opendesign),
+            "https://open-design.ai"
+        )
     }
 
     func testNewAPI默认官网跟随自定义接口地址() {
@@ -119,6 +123,9 @@ final class ProviderModelsTests: XCTestCase {
             CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .newAPI)
         )
         XCTAssertTrue(
+            CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .opendesign)
+        )
+        XCTAssertTrue(
             CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .xiaomi)
         )
         XCTAssertFalse(
@@ -183,7 +190,7 @@ final class ProviderModelsTests: XCTestCase {
 
         XCTAssertEqual(
             descriptors.map(\.id),
-            [.routin, .deepseek, .glm, .volcengine, .newAPI, .commandCode, .xiaomi, .opencode, .stepfun, .minimax]
+            [.routin, .deepseek, .glm, .volcengine, .newAPI, .commandCode, .xiaomi, .opencode, .stepfun, .minimax, .opendesign]
         )
         XCTAssertEqual(descriptors.first(where: { $0.id == .deepseek })?.shortCode, "DS")
         XCTAssertEqual(descriptors.first(where: { $0.id == .glm })?.shortCode, "GLM")
@@ -203,6 +210,10 @@ final class ProviderModelsTests: XCTestCase {
         XCTAssertEqual(descriptors.first(where: { $0.id == .minimax })?.shortCode, "MM")
         XCTAssertTrue(descriptors.first(where: { $0.id == .minimax })?.capabilities.contains(.balance) == true)
         XCTAssertTrue(descriptors.first(where: { $0.id == .minimax })?.capabilities.contains(.quotaWindow) == true)
+        XCTAssertEqual(descriptors.first(where: { $0.id == .opendesign })?.shortCode, "OD")
+        XCTAssertTrue(descriptors.first(where: { $0.id == .opendesign })?.capabilities.contains(.balance) == true)
+        XCTAssertTrue(descriptors.first(where: { $0.id == .opendesign })?.capabilities.contains(.quotaWindow) == true)
+        XCTAssertTrue(descriptors.first(where: { $0.id == .opendesign })?.capabilities.contains(.resetTime) == true)
     }
 
     func test旧KeyConfiguration默认映射为Routin凭证() throws {

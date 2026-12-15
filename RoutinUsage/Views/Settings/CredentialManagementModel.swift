@@ -401,6 +401,9 @@ final class CredentialManagementModel {
         if configuration.providerID == .minimax {
             return configuration.metadata["usageKind"] == "api" ? "按量余额" : "M Plan 套餐"
         }
+        if configuration.providerID == .opendesign {
+            return "Control Key"
+        }
         switch configuration.credentialKind {
         case .bearerAPIKey:
             return configuration.providerID == .routin ? "Plan Key" : "Bearer Token"

@@ -183,6 +183,16 @@ struct ProviderRegistry: Sendable {
             credentialSchemas: [
                 .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
             ]
+        ),
+        ProviderDescriptor(
+            id: .opendesign,
+            displayName: "OpenDesign",
+            shortCode: "OD",
+            iconName: "square.stack.3d.up",
+            capabilities: [.balance, .quotaWindow, .resetTime, .planDetection],
+            credentialSchemas: [
+                .apiKey: [CredentialField(id: "secret", label: "Control Key", isSecret: true)]
+            ]
         )
     ]
 }

@@ -75,6 +75,11 @@ enum UsageMetricGridPolicy {
                 // 套餐只有百分比，隐藏「8 / 100」这类会被误读为绝对额度的明细。
                 showsAmountDetails: !isPlan
             )
+        case .opendesign:
+            return UsageMetricGridLayout(
+                metrics: metrics,
+                columns: metrics.count == 1 ? 1 : 2
+            )
         }
     }
 }

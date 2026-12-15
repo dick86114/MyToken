@@ -546,7 +546,8 @@ enum UsageRowPresentation {
             if configuration.providerID == .deepseek
                 || configuration.providerID == .xiaomi
                 || configuration.providerID == .stepfun
-                || configuration.providerID == .minimax,
+                || configuration.providerID == .minimax
+                || configuration.providerID == .opendesign,
                let currencyCode = snapshot.normalizedMetrics
                 .first(where: { $0.presentation == .balance })?
                 .currencyCode,
@@ -586,7 +587,7 @@ enum UsageRowPresentation {
         case .stepfun where configuration.metadata["usageKind"] == "plan":
             guard let end else { return nil }
             return "订阅至 \(cycleDateText(end))"
-        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi, .stepfun, .minimax:
+        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi, .stepfun, .minimax, .opendesign:
             return nil
         }
     }
@@ -607,6 +608,8 @@ enum UsageRowPresentation {
             return configuration.metadata["usageKind"] == "plan" ? "Step Plan" : "API 按量"
         case .minimax:
             return configuration.metadata["usageKind"] == "api" ? "按量余额" : "M Plan 套餐"
+        case .opendesign:
+            return "Coding Plan"
         case .glm, .commandCode, .opencode:
             return nil
         }
@@ -618,7 +621,7 @@ enum UsageRowPresentation {
             return true
         case .xiaomi:
             return configuration.metadata["usageKind"] == "plan"
-        case .routin, .deepseek, .glm, .newAPI, .commandCode, .minimax:
+        case .routin, .deepseek, .glm, .newAPI, .commandCode, .minimax, .opendesign:
             return false
         }
     }
@@ -689,7 +692,7 @@ private extension UsageRowView {
         case .stepfun:
             return state.configuration.metadata["usageKind"] == "plan"
                 && metrics.contains { $0.id == "plan-status" }
-        case .routin, .deepseek, .volcengine, .commandCode, .opencode, .minimax:
+        case .routin, .deepseek, .volcengine, .commandCode, .opencode, .minimax, .opendesign:
             return false
         }
     }

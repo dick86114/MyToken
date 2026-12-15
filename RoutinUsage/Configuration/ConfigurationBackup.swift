@@ -224,7 +224,8 @@ enum ConfigurationBackupService {
         "planType",
         "usageKind",
         "userID",
-        "websiteURL"
+        "websiteURL",
+        "workspaceId"
     ]
 
     private static var encoder: JSONEncoder {

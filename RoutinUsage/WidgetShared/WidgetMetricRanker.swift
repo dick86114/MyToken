@@ -92,6 +92,11 @@ enum WidgetMetricRanker {
                     "availability"
                 ]
             )
+        case "opendesign":
+            return orderedByPriority(
+                metrics,
+                priority: ["five-hour", "weekly", "balance"]
+            )
         default:
             return metrics
         }
