@@ -70,7 +70,7 @@ internal fun formatFullTime(instant: Instant?): String {
 
 internal fun credentialKindLabel(kind: CredentialKind, provider: ProviderId): String = when (kind) {
     CredentialKind.BearerApiKey -> if (provider == ProviderId.Routin) "Plan Key" else "Bearer Token"
-    CredentialKind.ApiKey -> "API Key"
+    CredentialKind.ApiKey -> if (provider == ProviderId.OpenDesign) "Control Key" else "API Key"
     CredentialKind.AccessKeyPair -> "Access Key Pair"
 }
 
@@ -323,6 +323,7 @@ internal fun planName(card: CredentialCardUi): String {
             if (card.credential.metadata[CredentialMetadataKey.UsageKind] == "plan") "Step Plan" else "API 按量"
         ProviderId.MiniMax ->
             if (card.credential.metadata[CredentialMetadataKey.UsageKind] == "api") "按量余额" else "M Plan 套餐"
+        ProviderId.OpenDesign -> "Coding Plan"
     }
 }
 
@@ -352,6 +353,7 @@ internal fun metadataLabel(key: CredentialMetadataKey): String = when (key) {
     CredentialMetadataKey.Region -> "区域"
     CredentialMetadataKey.PlanType -> "计划类型"
     CredentialMetadataKey.UsageKind -> "用量类型"
+    CredentialMetadataKey.WorkspaceID -> "Workspace ID"
     CredentialMetadataKey.WebsiteURL -> "官网地址"
     CredentialMetadataKey.BalanceWarningThreshold -> "低余额预警值"
 }

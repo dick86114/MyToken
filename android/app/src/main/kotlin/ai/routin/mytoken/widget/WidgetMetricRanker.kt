@@ -76,6 +76,7 @@ object WidgetMetricRanker {
                     "owedAmount",
                     "availability",
                 )
+            ProviderId.OpenDesign -> listOf("five-hour", "weekly", "balance")
             ProviderId.Volcengine, ProviderId.Xiaomi, null -> emptyList()
         }
 

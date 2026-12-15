@@ -22,6 +22,7 @@ object CredentialAlertCapabilities {
         when (providerId) {
             ProviderId.DeepSeek,
             ProviderId.NewAPI,
+            ProviderId.OpenDesign,
             -> true
             ProviderId.Xiaomi -> usageKind?.trim()?.lowercase() == "api"
             ProviderId.StepFun -> usageKind?.trim()?.lowercase() != "plan"

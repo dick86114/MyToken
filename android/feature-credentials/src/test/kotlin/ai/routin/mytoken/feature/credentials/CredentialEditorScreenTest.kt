@@ -474,6 +474,41 @@ class CredentialEditorScreenTest {
     }
 
     @Test
+    fun openDesignShowsControlKeyWorkspaceAndWarningFields() {
+        setContent()
+
+        viewModel.setProviderId(ProviderId.OpenDesign)
+        composeRule.waitForIdle()
+
+        // 单凭证：Control Key + 可选 Workspace ID，无计费方式分段。
+        composeRule.onNodeWithText("Control Key", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("open-design.ai/cloud/api-keys", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithText("计费方式", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("editor_workspace_id", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Workspace ID（可选）", useUnmergedTree = true).assertExists()
+        // 余额预警与百分比提醒阈值都可用（双窗口 + 余额）。
+        composeRule.onNodeWithTag("editor_balance_warning_threshold", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("提醒阈值（可选）", useUnmergedTree = true).assertExists()
+
+        composeRule.onNodeWithTag("editor_name").performTextInput("主力")
+        composeRule.onNodeWithTag("editor_api_key").performTextInput("sk-wrong")
+        composeRule.onNodeWithText("保存").performClick()
+        waitUntilVm { viewModel.state.value.validationError != null }
+        composeRule.waitForIdle()
+
+        assertEquals(
+            "Control Key 必须以 vela_ctrl_ 开头",
+            viewModel.state.value.validationError,
+        )
+        assertFalse(viewModel.state.value.saveCompleted)
+    }
+
+    @Test
     fun miniMaxBillingModeSwitchesKeyLabelHelpAndWarningThreshold() {
         setContent()
 

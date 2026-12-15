@@ -105,6 +105,23 @@ class CredentialAlertCapabilitiesTest {
     }
 
     @Test
+    fun `opendesign exposes percent thresholds and balance warnings regardless of usage kind`() {
+        assertTrue(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.OpenDesign, null)
+        )
+        assertTrue(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.OpenDesign, null)
+        )
+        // OpenDesign 单凭证无 usageKind；即便历史数据带上也不改变可见性。
+        assertTrue(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.OpenDesign, "api")
+        )
+        assertTrue(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.OpenDesign, "api")
+        )
+    }
+
+    @Test
     fun `usage kind matching is trimmed and case insensitive`() {
         assertTrue(
             CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.Xiaomi, " PLAN ")

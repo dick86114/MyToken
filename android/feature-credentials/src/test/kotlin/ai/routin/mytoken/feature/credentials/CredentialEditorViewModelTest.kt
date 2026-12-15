@@ -99,6 +99,48 @@ class CredentialEditorViewModelTest {
     }
 
     @Test
+    fun selectingOpenDesignDefaultsToApiKeyWithoutUsageKind() = runTest(dispatcher) {
+        val vm = newViewModel()
+        advanceUntilIdle()
+
+        vm.setProviderId(ProviderId.OpenDesign)
+
+        assertEquals(CredentialKind.ApiKey, vm.state.value.credentialKind)
+        assertEquals("", vm.state.value.workspaceId)
+        // OpenDesign 单凭证：切换供应商不注入 usageKind 默认值。
+        assertEquals("api", vm.state.value.xiaomiUsageKind)
+    }
+
+    @Test
+    fun openDesignEditorPrefillsWorkspaceIdAndBalanceThreshold() = runTest(dispatcher) {
+        val credential = Credential(
+            id = UUID.randomUUID(),
+            providerId = ProviderId.OpenDesign,
+            credentialKind = CredentialKind.ApiKey,
+            name = "OpenDesign 主力",
+            metadata = mapOf(
+                CredentialMetadataKey.WorkspaceID to "ws-manual",
+                CredentialMetadataKey.BalanceWarningThreshold to "5",
+            ),
+        )
+        repository = StaticCredentialRepository(
+            listOf(credential),
+            mapOf(credential.id to CredentialSecret.ApiKey("vela_ctrl_key-0001")),
+        )
+        val vm = CredentialEditorViewModel(
+            repository = repository,
+            providers = providers,
+            alertThresholdStore = alertThresholdStore,
+            credentialId = credential.id,
+        )
+        advanceUntilIdle()
+
+        assertEquals("ws-manual", vm.state.value.workspaceId)
+        assertEquals("5", vm.state.value.balanceWarningThreshold)
+        assertEquals("vela_ctrl_key-0001", vm.state.value.apiKey)
+    }
+
+    @Test
     fun saveFailsValidationAndPreservesForm() = runTest(dispatcher) {
         val vm = newViewModel()
         advanceUntilIdle()

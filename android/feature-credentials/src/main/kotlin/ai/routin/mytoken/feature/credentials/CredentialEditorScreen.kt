@@ -98,6 +98,7 @@ fun CredentialEditorScreen(
     onXiaomiUsageKindChange: (String) -> Unit,
     onWebsiteURLChange: (String) -> Unit,
     onBalanceWarningThresholdChange: (String) -> Unit = {},
+    onWorkspaceIDChange: (String) -> Unit = {},
     onCustomAlertThresholdChange: (Boolean) -> Unit = {},
     onAlertThresholdRangeChange: (Int, Int) -> Unit = { _, _ -> },
     onToggleSecretVisible: () -> Unit,
@@ -197,7 +198,35 @@ fun CredentialEditorScreen(
                 }
 
                 MyTokenSection(title = "凭证") {
-                    if (state.providerId == ProviderId.MiniMax) {
+                    if (state.providerId == ProviderId.OpenDesign) {
+                        SecretField(
+                            label = "Control Key",
+                            value = state.apiKey,
+                            onValueChange = onApiKeyChange,
+                            isVisible = state.isSecretVisible,
+                            onToggleVisible = onToggleSecretVisible,
+                            testTag = "editor_api_key",
+                        )
+                        Text(
+                            text = "Control Key 在 open-design.ai/cloud/api-keys 获取，以 vela_ctrl_ 开头；" +
+                                "用于查询 Coding Plan 额度与钱包余额。",
+                            style = MyTokenType.caption,
+                            color = colors.muted,
+                        )
+                        MyTokenTextField(
+                            value = state.workspaceId,
+                            onValueChange = onWorkspaceIDChange,
+                            label = "Workspace ID（可选）",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_workspace_id"),
+                        )
+                        Text(
+                            text = "留空时自动识别当前工作区；解析失败时可手动填写",
+                            style = MyTokenType.caption,
+                            color = colors.muted,
+                        )
+                    } else if (state.providerId == ProviderId.MiniMax) {
                         Text(
                             text = "计费方式",
                             style = MyTokenType.label,

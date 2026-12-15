@@ -235,6 +235,10 @@ internal fun FullSplitUsageContent(
             }
         }
 
+        card.credential.providerId == ProviderId.OpenDesign -> {
+            FullOpenDesignSplit(card = card, metrics = metrics)
+        }
+
         else -> {
             val progress = metrics.filter {
                 it.presentation == UsageMetricPresentation.Progress
@@ -243,6 +247,105 @@ internal fun FullSplitUsageContent(
                 primary = progress.firstOrNull(),
                 secondary = progress.drop(1),
                 leftLabel = windowLabel(progress.firstOrNull() ?: return),
+            )
+        }
+    }
+}
+
+/**
+ * OpenDesign：Coding Plan 窗口（5 小时 / 每周 / period-*）为主，钱包余额作为页脚；
+ * Coding Plan 未开通时只剩余额，直接显示余额主视觉并附上状态文案。
+ */
+@Composable
+private fun FullOpenDesignSplit(
+    card: CredentialCardUi,
+    metrics: List<UsageMetric>,
+) {
+    val byId = remember(metrics) { metrics.associateBy(UsageMetric::id) }
+    val progress = metrics.filter { it.presentation == UsageMetricPresentation.Progress }
+    val ordered = listOfNotNull(byId["five-hour"], byId["weekly"]) +
+        progress.filter { it.id != "five-hour" && it.id != "weekly" }
+    val balance = byId["balance"]
+        ?: metrics.firstOrNull { it.presentation == UsageMetricPresentation.Balance }
+    val statusText = card.snapshot?.statusText?.takeIf { it.isNotBlank() }
+
+    if (ordered.isNotEmpty()) {
+        val primary = ordered.first()
+        val footer: (@Composable () -> Unit)? = if (balance != null) {
+            { OpenDesignBalanceFooter(metric = balance, statusText = statusText) }
+        } else {
+            null
+        }
+        FullQuotaSplit(
+            primary = primary,
+            secondary = ordered.drop(1),
+            leftLabel = windowLabel(primary),
+            footer = footer,
+        )
+    } else if (balance != null) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            val currency = balance.currencyCode?.trim()?.uppercase().orEmpty()
+            Text(
+                text = if (currency.isEmpty()) "账户余额" else "账户余额 · $currency",
+                style = MyTokenType.caption,
+                color = MyTokenThemeTokens.colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = formatCurrency(balance.value, balance.currencyCode),
+                modifier = Modifier.padding(top = 8.dp),
+                style = MyTokenType.displayCompact,
+                color = MyTokenThemeTokens.colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            statusText?.let { text ->
+                Text(
+                    text = text,
+                    modifier = Modifier.padding(top = 6.dp),
+                    style = MyTokenType.caption,
+                    color = MyTokenThemeTokens.colors.muted,
+                )
+            }
+        }
+    } else {
+        EmptyUsageText()
+    }
+}
+
+@Composable
+private fun OpenDesignBalanceFooter(
+    metric: UsageMetric,
+    statusText: String?,
+) {
+    val colors = MyTokenThemeTokens.colors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "可用余额",
+                modifier = Modifier.weight(1f),
+                style = MyTokenType.caption,
+                color = colors.muted,
+            )
+            Text(
+                text = formatCurrency(metric.value, metric.currencyCode),
+                style = MyTokenType.label.copy(fontWeight = FontWeight(650)),
+                color = colors.ink,
+                maxLines = 1,
+            )
+        }
+        statusText?.let { text ->
+            Text(
+                text = text,
+                style = MyTokenType.caption,
+                color = colors.muted,
             )
         }
     }

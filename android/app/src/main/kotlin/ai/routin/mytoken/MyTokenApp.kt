@@ -663,6 +663,7 @@ private fun CredentialEditorRoute(
         onXiaomiUsageKindChange = editorViewModel::setXiaomiUsageKind,
         onWebsiteURLChange = editorViewModel::setWebsiteURL,
         onBalanceWarningThresholdChange = editorViewModel::setBalanceWarningThreshold,
+        onWorkspaceIDChange = editorViewModel::setWorkspaceID,
         onCustomAlertThresholdChange = editorViewModel::setCustomAlertThresholdEnabled,
         onAlertThresholdRangeChange = editorViewModel::setAlertThresholdRange,
         onToggleSecretVisible = editorViewModel::toggleSecretVisible,

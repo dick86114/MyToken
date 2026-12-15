@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [CredentialEntity::class, UsageSnapshotEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class MyTokenDatabase : RoomDatabase() {
@@ -21,6 +21,13 @@ abstract class MyTokenDatabase : RoomDatabase() {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE credentials ADD COLUMN balanceWarningThreshold TEXT")
+            }
+        }
+
+        /** v3 新增 OpenDesign 手动 Workspace ID；旧数据按未填写（null）处理，留空时自动解析。 */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE credentials ADD COLUMN workspaceId TEXT")
             }
         }
     }

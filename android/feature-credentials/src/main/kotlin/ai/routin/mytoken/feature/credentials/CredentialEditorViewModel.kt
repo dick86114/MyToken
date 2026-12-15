@@ -37,6 +37,7 @@ data class CredentialEditorUiState(
     val xiaomiUsageKind: String = "api",
     val websiteURL: String = "",
     val balanceWarningThreshold: String = "",
+    val workspaceId: String = "",
     val customAlertThresholdEnabled: Boolean = false,
     val alertThresholdLowPercent: Int = AlertThresholds.DEFAULT.lowPercent,
     val alertThresholdHighPercent: Int = AlertThresholds.DEFAULT.highPercent,
@@ -125,6 +126,7 @@ class CredentialEditorViewModel(
                     websiteURL = existing.metadata[CredentialMetadataKey.WebsiteURL].orEmpty(),
                     balanceWarningThreshold =
                         existing.metadata[CredentialMetadataKey.BalanceWarningThreshold].orEmpty(),
+                    workspaceId = existing.metadata[CredentialMetadataKey.WorkspaceID].orEmpty(),
                     customAlertThresholdEnabled = alertThreshold != null,
                     alertThresholdLowPercent =
                         alertThreshold?.lowPercent ?: globalAlertThresholds.lowPercent,
@@ -192,6 +194,8 @@ class CredentialEditorViewModel(
     fun setWebsiteURL(value: String) = _state.update { it.copy(websiteURL = value) }
     fun setBalanceWarningThreshold(value: String) =
         _state.update { it.copy(balanceWarningThreshold = value) }
+
+    fun setWorkspaceID(value: String) = _state.update { it.copy(workspaceId = value) }
 
     fun setCustomAlertThresholdEnabled(enabled: Boolean) =
         _state.update { it.copy(customAlertThresholdEnabled = enabled) }
@@ -342,6 +346,7 @@ class CredentialEditorViewModel(
             xiaomiUsageKind = s.xiaomiUsageKind,
             websiteURL = s.websiteURL,
             balanceWarningThreshold = s.balanceWarningThreshold,
+            workspaceId = s.workspaceId,
         )
     }
 
@@ -355,7 +360,7 @@ internal fun defaultUsageKind(providerId: ProviderId): String =
 internal fun defaultKind(providerId: ProviderId): CredentialKind = when (providerId) {
     ProviderId.Routin, ProviderId.NewAPI, ProviderId.CommandCode, ProviderId.OpenCode,
     ProviderId.Xiaomi -> CredentialKind.BearerApiKey
-    ProviderId.DeepSeek, ProviderId.Glm, ProviderId.StepFun, ProviderId.MiniMax ->
-        CredentialKind.ApiKey
+    ProviderId.DeepSeek, ProviderId.Glm, ProviderId.StepFun, ProviderId.MiniMax,
+    ProviderId.OpenDesign -> CredentialKind.ApiKey
     ProviderId.Volcengine -> CredentialKind.AccessKeyPair
 }

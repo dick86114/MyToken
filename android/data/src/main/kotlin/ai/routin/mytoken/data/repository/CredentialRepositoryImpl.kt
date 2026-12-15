@@ -142,7 +142,8 @@ class CredentialRepositoryImpl(
         planType = metadata[CredentialMetadataKey.PlanType],
         usageKind = metadata[CredentialMetadataKey.UsageKind],
         websiteURL = metadata[CredentialMetadataKey.WebsiteURL],
-        balanceWarningThreshold = metadata[CredentialMetadataKey.BalanceWarningThreshold]
+        balanceWarningThreshold = metadata[CredentialMetadataKey.BalanceWarningThreshold],
+        workspaceId = metadata[CredentialMetadataKey.WorkspaceID]
     )
 
     private fun CredentialEntity.toDomain(): Credential = Credential(
@@ -160,6 +161,7 @@ class CredentialRepositoryImpl(
             usageKind?.let { put(CredentialMetadataKey.UsageKind, it) }
             websiteURL?.let { put(CredentialMetadataKey.WebsiteURL, it) }
             balanceWarningThreshold?.let { put(CredentialMetadataKey.BalanceWarningThreshold, it) }
+            workspaceId?.let { put(CredentialMetadataKey.WorkspaceID, it) }
         }
     )
 }

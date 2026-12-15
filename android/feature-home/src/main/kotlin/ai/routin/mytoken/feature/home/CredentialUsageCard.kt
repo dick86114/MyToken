@@ -484,6 +484,9 @@ private fun compactValueParts(metric: UsageMetric): CompactValueParts = when {
     metric.presentation == UsageMetricPresentation.Balance ->
         CompactValueParts(formatCurrency(metric.value, metric.currencyCode))
 
+    metric.presentation == UsageMetricPresentation.Progress ->
+        CompactValueParts(formatPercent(progressPercent(metric)))
+
     metric.presentation == UsageMetricPresentation.Status ->
         CompactValueParts("—")
 
