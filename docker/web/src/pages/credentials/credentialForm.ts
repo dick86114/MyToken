@@ -13,6 +13,7 @@ export const CREDENTIAL_KIND_BY_PROVIDER: Record<string, string> = {
   opencode: 'bearerAPIKey',
   stepfun: 'apiKey',
   minimax: 'apiKey',
+  opendesign: 'apiKey',
 }
 
 export const CREDENTIAL_KIND_LABELS: Record<string, string> = {
@@ -42,8 +43,13 @@ export const MINIMAX_PLAN_SECRET_HINT =
 export const MINIMAX_API_SECRET_HINT =
   '按量付费余额需 Admin Key；Admin API 为 Beta，需联系销售开通；Admin Key 与订阅/推理 Key 不通用。'
 
+/** OpenDesign uses a single Control Key for Coding Plan windows and wallet balance. */
+export const OPENDESIGN_CONTROL_KEY_HINT =
+  'Control Key 在 open-design.ai/cloud/api-keys 获取，以 vela_ctrl_ 开头；用于查询 Coding Plan 额度与钱包余额。'
+
 export function secretLabel(providerId: string, usageKind?: string): string {
   if (providerId === 'newAPI') return '用户访问令牌'
+  if (providerId === 'opendesign') return 'Control Key'
   if (providerId === 'minimax') return usageKind === 'api' ? 'Admin Key' : '订阅 Key'
   return providerId === 'volcengine' ? 'Secret Access Key' : 'Secret'
 }
@@ -55,6 +61,7 @@ export function secretPlaceholder(
 ): string {
   if (credential) return `留空保持不变 · ${credential.maskedSecret || '已保存'}`
   if (providerId === 'newAPI') return '粘贴 New API 用户访问令牌'
+  if (providerId === 'opendesign') return '粘贴 vela_ctrl_ 开头的 Control Key'
   if (providerId === 'minimax') {
     return usageKind === 'api' ? '粘贴 Admin Key' : '粘贴 M Plan 订阅 Key'
   }
@@ -65,6 +72,7 @@ export function secretPlaceholder(
 
 export function secretHint(providerId: string, usageKind?: string): string | undefined {
   if (providerId === 'newAPI') return NEWAPI_ACCESS_TOKEN_HINT
+  if (providerId === 'opendesign') return OPENDESIGN_CONTROL_KEY_HINT
   if (providerId === 'minimax') {
     return usageKind === 'api' ? MINIMAX_API_SECRET_HINT : MINIMAX_PLAN_SECRET_HINT
   }
@@ -152,6 +160,16 @@ export function metadataFieldsFor(providerId: string): MetadataFieldDef[] {
           ],
         },
       ]
+    case 'opendesign':
+      return [
+        {
+          key: 'workspaceId',
+          label: 'Workspace ID（可选）',
+          type: 'text',
+          placeholder: '留空自动识别',
+          hint: '留空时自动解析当前工作区；解析失败时可手动填写',
+        },
+      ]
     case 'volcengine':
       return [
         {
@@ -198,7 +216,14 @@ export function metadataFieldsFor(providerId: string): MetadataFieldDef[] {
 }
 
 /** Provider-specific keys that must not leak across a provider switch. */
-const PROVIDER_METADATA_KEYS = ['accessKeyID', 'region', 'planType', 'usageKind', 'userID']
+const PROVIDER_METADATA_KEYS = [
+  'accessKeyID',
+  'region',
+  'planType',
+  'usageKind',
+  'userID',
+  'workspaceId',
+]
 
 export function providerOptions(): Array<{ value: string; label: string }> {
   return PROVIDER_ORDER.map((id) => ({ value: id, label: providerMeta(id).name }))
@@ -288,6 +313,11 @@ export function validateCredentialForm(
   if (secret && state.providerId === 'routin') {
     if (!secret.startsWith('plan-') || secret.length < 9) {
       errors.secret = '需以 plan- 开头且至少 9 个字符'
+    }
+  }
+  if (secret && state.providerId === 'opendesign') {
+    if (!secret.toLowerCase().startsWith('vela_ctrl_')) {
+      errors.secret = 'Control Key 需以 vela_ctrl_ 开头'
     }
   }
 

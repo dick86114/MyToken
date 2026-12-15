@@ -78,3 +78,36 @@ describe('mock MiniMax fixtures', () => {
     expect(minimax.every((credential) => credential.secret === '')).toBe(true)
   })
 })
+
+describe('mock OpenDesign fixtures', () => {
+  it('shows the OpenDesign Coding Plan account with dual windows and USD balance', () => {
+    const accounts = mockSummary().accounts.filter((account) => account.providerId === 'opendesign')
+    expect(accounts).toHaveLength(1)
+    const [account] = accounts
+    expect(account.kind).toBe('progress')
+    expect(account.metadata?.workspaceId).toBe('ws-demo')
+    expect(account.metrics.map((metric) => metric.id)).toEqual(['five-hour', 'weekly', 'balance'])
+    expect(account.metrics[2]).toMatchObject({
+      semantic: 'balance',
+      currency: 'USD',
+      balance: 0.64,
+    })
+  })
+
+  it('keeps workspaceId metadata in a masked backup export without secrets', async () => {
+    const blob = mockBackupBlob('masked')
+    const payload = JSON.parse(await blob.text()) as {
+      credentials: Array<{
+        providerID: string
+        secret: string
+        metadata: Record<string, string>
+      }>
+    }
+    const opendesign = payload.credentials.filter(
+      (credential) => credential.providerID === 'opendesign',
+    )
+    expect(opendesign).toHaveLength(1)
+    expect(opendesign[0].metadata.workspaceId).toBe('ws-demo')
+    expect(opendesign[0].secret).toBe('')
+  })
+})

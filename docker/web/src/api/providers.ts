@@ -17,6 +17,8 @@ export const PROVIDERS: Record<string, ProviderMeta> = {
   commandCode: { id: 'commandCode', name: 'CommandCode', short: 'CC', color: '#2563EB' },
   stepfun: { id: 'stepfun', name: '阶跃星辰', short: 'STEP', color: '#0F3DB8' },
   minimax: { id: 'minimax', name: 'MiniMax', short: 'MM', color: '#E2167E' },
+  // 占位色：待 OpenDesign 官方品牌色确认后替换。
+  opendesign: { id: 'opendesign', name: 'OpenDesign', short: 'OD', color: '#734D33' },
 }
 
 export const PROVIDER_ORDER = [
@@ -30,6 +32,7 @@ export const PROVIDER_ORDER = [
   'commandCode',
   'stepfun',
   'minimax',
+  'opendesign',
 ] as const
 
 export function providerMeta(providerId: string): ProviderMeta {

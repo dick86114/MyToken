@@ -3,6 +3,7 @@ import type { Credential } from '../../api/types'
 import {
   MINIMAX_API_SECRET_HINT,
   MINIMAX_PLAN_SECRET_HINT,
+  OPENDESIGN_CONTROL_KEY_HINT,
   NEWAPI_ACCESS_TOKEN_HINT,
   REFRESH_PRESETS_MINUTES,
   buildCredentialCreate,
@@ -373,5 +374,80 @@ describe('credential form payloads', () => {
     const payload = buildCredentialUpdate(CREDENTIAL, state)
     expect(payload.metadata).toEqual({ balanceWarningThreshold: '10' })
     expect(payload.credentialKind).toBe('apiKey')
+  })
+})
+
+describe('credential form OpenDesign wiring', () => {
+  it('wires OpenDesign to a single apiKey credential with an optional workspaceId', () => {
+    expect(credentialKindForProvider('opendesign')).toBe('apiKey')
+    const fields = metadataFieldsFor('opendesign')
+    expect(fields.map((field) => field.key)).toEqual(['workspaceId'])
+    expect(fields[0].label).toBe('Workspace ID（可选）')
+    expect(fields[0].placeholder).toBe('留空自动识别')
+    expect(fields[0].required).toBeFalsy()
+    expect(emptyCredentialForm('opendesign').metadata).toEqual({})
+  })
+
+  it('labels the secret as Control Key with api-key help and vela_ctrl_ prefix validation', () => {
+    expect(secretLabel('opendesign')).toBe('Control Key')
+    expect(secretPlaceholder('opendesign', null)).toBe('粘贴 vela_ctrl_ 开头的 Control Key')
+    expect(secretHint('opendesign')).toBe(OPENDESIGN_CONTROL_KEY_HINT)
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('open-design.ai/cloud/api-keys')
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('vela_ctrl_')
+
+    expect(
+      validateCredentialForm(
+        form('opendesign', { name: 'OD', secret: 'sk-wrong-prefix' }),
+        'create',
+      ).secret,
+    ).toBe('Control Key 需以 vela_ctrl_ 开头')
+    expect(
+      validateCredentialForm(
+        form('opendesign', { name: 'OD', secret: 'VELA_CTRL_abc' }),
+        'create',
+      ).secret,
+    ).toBeUndefined()
+    expect(validateCredentialForm(form('opendesign', { name: 'OD', secret: '' }), 'create').secret).toBe(
+      '必填',
+    )
+  })
+
+  it('keeps workspaceId metadata across create, update and provider switch', () => {
+    const created = buildCredentialCreate(
+      form('opendesign', {
+        name: 'OpenDesign 主力',
+        secret: 'vela_ctrl_demo',
+        metadata: { workspaceId: ' ws-1 ' },
+      }),
+    )
+    expect(created).toMatchObject({
+      providerId: 'opendesign',
+      credentialKind: 'apiKey',
+      metadata: { workspaceId: 'ws-1' },
+    })
+    expect(created.metadata).not.toHaveProperty('usageKind')
+
+    const credential: Credential = {
+      ...CREDENTIAL,
+      id: 'cred-od',
+      name: 'OpenDesign 主力',
+      providerId: 'opendesign',
+      credentialKind: 'apiKey',
+      maskedSecret: 'vela_…****7c1d',
+      metadata: { workspaceId: 'ws-1', balanceWarningThreshold: '1' },
+    }
+    const state = credentialFormFrom(credential)
+    expect(state.metadata).toEqual({ workspaceId: 'ws-1' })
+    const payload = buildCredentialUpdate(credential, state)
+    expect('secret' in payload).toBe(false)
+    expect(payload.metadata).toEqual({ workspaceId: 'ws-1', balanceWarningThreshold: '1' })
+    expect(payload.credentialKind).toBe('apiKey')
+
+    const switched = buildCredentialUpdate(credential, {
+      ...state,
+      providerId: 'glm',
+      metadata: {},
+    })
+    expect(switched.metadata).toEqual({ balanceWarningThreshold: '1' })
   })
 })

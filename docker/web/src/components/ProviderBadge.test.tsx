@@ -8,7 +8,7 @@ import { ProviderBadge, type ProviderBadgeSize } from './ProviderBadge'
 import { normalizeProviderLogoKey, ProviderLogoSvg } from './ProviderLogos'
 
 describe('ProviderBadge & real SVG provider logos', () => {
-  it('normalizes provider IDs case-insensitively across all 10 providers', () => {
+  it('normalizes provider IDs case-insensitively across all 11 providers', () => {
     expect(normalizeProviderLogoKey('glm')).toBe('glm')
     expect(normalizeProviderLogoKey('newapi')).toBe('newAPI')
     expect(normalizeProviderLogoKey('newAPI')).toBe('newAPI')
@@ -18,10 +18,12 @@ describe('ProviderBadge & real SVG provider logos', () => {
     expect(normalizeProviderLogoKey('step')).toBe('stepfun')
     expect(normalizeProviderLogoKey('minimax')).toBe('minimax')
     expect(normalizeProviderLogoKey('MiniMax')).toBe('minimax')
+    expect(normalizeProviderLogoKey('opendesign')).toBe('opendesign')
+    expect(normalizeProviderLogoKey('OpenDesign')).toBe('opendesign')
     expect(normalizeProviderLogoKey('unknown-provider')).toBeNull()
   })
 
-  it('renders distinct vector SVG graphics for all 10 providers across 20px, 28px and 34px', () => {
+  it('renders distinct vector SVG graphics for all 11 providers across 20px, 28px and 34px', () => {
     const sizes: ProviderBadgeSize[] = [20, 28, 34]
     const seen = new Set<string>()
     for (const providerId of PROVIDER_ORDER) {
@@ -39,7 +41,15 @@ describe('ProviderBadge & real SVG provider logos', () => {
         }
       }
     }
-    expect(seen.size).toBe(10)
+    expect(seen.size).toBe(11)
+  })
+
+  it('draws the OpenDesign placeholder glyph with its placeholder color', () => {
+    const html = renderToStaticMarkup(<ProviderLogoSvg providerId="opendesign" />)
+    expect(html).toContain('data-provider-logo="opendesign"')
+    expect(html).toContain('stroke="#734D33"')
+    expect(html).not.toContain('#475569')
+    expect(PROVIDERS.opendesign.color).toBe('#734D33')
   })
 
   it('uses crisp light/dark backing plates without sub-12px typography', () => {

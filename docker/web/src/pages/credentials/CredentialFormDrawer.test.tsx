@@ -242,3 +242,24 @@ describe('CredentialForm MiniMax billing mode guidance', () => {
     expect(secretInput.placeholder).toBe('粘贴 Admin Key')
   })
 })
+
+describe('CredentialForm OpenDesign guidance', () => {
+  it('shows Control Key copy, help link and optional Workspace ID field', () => {
+    renderForm({ mode: 'create', credential: null })
+
+    const providerSelect = container.querySelector('select') as HTMLSelectElement
+    act(() => {
+      providerSelect.value = 'opendesign'
+      providerSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    expect(container.textContent).toContain('Control Key')
+    expect(container.textContent).toContain('open-design.ai/cloud/api-keys')
+    expect(container.textContent).toContain('Workspace ID（可选）')
+    expect(container.textContent).toContain('留空时自动解析当前工作区')
+    const secretInput = container.querySelector('input[type="password"]') as HTMLInputElement
+    expect(secretInput.placeholder).toBe('粘贴 vela_ctrl_ 开头的 Control Key')
+    const workspaceInput = container.querySelector('input[placeholder="留空自动识别"]')
+    expect(workspaceInput).not.toBeNull()
+  })
+})
