@@ -1,7 +1,18 @@
+import AppKit
 import XCTest
 @testable import RoutinUsage
 
 final class MiniMaxPresentationTests: XCTestCase {
+    func test主题色为官方品牌色() {
+        let accent = NSColor(ProviderTheme.accentColor(for: .minimax))
+            .usingColorSpace(.sRGB)!
+
+        // #E2167E
+        XCTAssertEqual(accent.redComponent, 226 / 255, accuracy: 0.002)
+        XCTAssertEqual(accent.greenComponent, 22 / 255, accuracy: 0.002)
+        XCTAssertEqual(accent.blueComponent, 126 / 255, accuracy: 0.002)
+    }
+
     func test套餐简洁卡取双窗口() {
         let spec = UsageCardDensityPolicy.compactSpec(providerID: .minimax, metadata: ["usageKind": "plan"])
         XCTAssertEqual(spec.metricIDs, ["five-hour", "weekly"])

@@ -241,7 +241,8 @@ enum ProviderTheme {
         case .stepfun:
             return Color(red: 0.08, green: 0.24, blue: 0.70)
         case .minimax:
-            return Color(red: 0.72, green: 0.45, blue: 0.15)
+            // MiniMax 官方品牌色 #E2167E。
+            return Color(red: 0.886, green: 0.086, blue: 0.494)
         }
     }
 
