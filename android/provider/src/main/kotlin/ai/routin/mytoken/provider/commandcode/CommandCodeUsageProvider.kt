@@ -221,17 +221,24 @@ class CommandCodeUsageProvider(
         }
     }
 
+    /**
+     * 只要接口返回有效的滚动窗口就输出 5 小时/周指标。
+     * `windowLimits.limited` 表示账号受窗口约束而非「正在限流」：
+     * 真实响应在用量为 0% 时也返回 `limited: true` 与两份窗口，
+     * 且不限流/占位响应也可能携带窗口字段；窗口是否适用由 `cap > 0` 判定。
+     */
     private fun windowMetrics(limits: JsonObject?): List<UsageMetric> {
-        if (limits?.boolOrNull("limited") != true) return emptyList()
+        if (limits == null) return emptyList()
         return listOfNotNull(
             limits.objOrNull("fiveHour")?.let { usageWindow("five-hour", "5 小时", it) },
             limits.objOrNull("weekly")?.let { usageWindow("weekly", "周", it) },
         )
     }
 
-    private fun usageWindow(id: String, label: String, data: JsonObject): UsageMetric {
-        val used = (data.decimalOrNull("used") ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+    private fun usageWindow(id: String, label: String, data: JsonObject): UsageMetric? {
         val cap = (data.decimalOrNull("cap") ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
+        if (cap.signum() <= 0) return null
+        val used = (data.decimalOrNull("used") ?: BigDecimal.ZERO).max(BigDecimal.ZERO)
         return UsageMetric(
             id = id,
             label = label,

@@ -53,6 +53,7 @@ type commandCodeCredits struct {
 }
 
 type commandCodeWindowLimits struct {
+	// Limited 表示账号受窗口约束而非「正在限流」，仅保留解码，不参与窗口指标过滤。
 	Limited  *flexBool               `json:"limited"`
 	FiveHour *commandCodeUsageWindow `json:"fiveHour"`
 	Weekly   *commandCodeUsageWindow `json:"weekly"`
@@ -275,8 +276,12 @@ func (p *CommandCodeProvider) fetchModels(ctx context.Context, secret string) []
 	return models
 }
 
+// commandCodeWindowMetrics 只要接口返回有效的滚动窗口就输出 5 小时/周指标。
+// windowLimits.limited 表示账号受窗口约束而非「正在限流」：
+// 真实响应在用量为 0% 时也返回 limited: true 与两份窗口，
+// 且不限流/占位响应也可能携带窗口字段；窗口是否适用由 cap > 0 判定。
 func commandCodeWindowMetrics(limits *commandCodeWindowLimits) []model.NormalizedUsageMetric {
-	if limits == nil || limits.Limited == nil || !limits.Limited.Bool() {
+	if limits == nil {
 		return nil
 	}
 	metrics := make([]model.NormalizedUsageMetric, 0, 2)
@@ -291,8 +296,12 @@ func commandCodeWindowMetrics(limits *commandCodeWindowLimits) []model.Normalize
 		if window.data == nil {
 			continue
 		}
+		capValue := floatPointerValue(window.data.Cap)
+		if !(capValue > 0) {
+			continue
+		}
 		used := maxFloat(0, floatPointerValue(window.data.Used))
-		limit := maxFloat(0, floatPointerValue(window.data.Cap))
+		limit := maxFloat(0, capValue)
 		metrics = append(metrics, model.NormalizedUsageMetric{
 			ID:          window.id,
 			Label:       window.label,
