@@ -410,6 +410,35 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
       { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（CNY · 可选）' },
     ],
   },
+  opendesign: {
+    providerId: 'opendesign',
+    displayName: 'OpenDesign',
+    shortName: 'OpenDesign',
+    credentialKinds: ['apiKey'],
+    capabilities: { fiveHour: true, weekly: true, balance: true, remainingQuota: true, resetTime: true },
+    defaultBaseURL: 'https://amr-api.open-design.ai',
+    siteHosts: ['open-design.ai'],
+    hasBalanceWarning: true,
+    fields: [
+      ...BASE_FIELDS,
+      {
+        key: 'secret',
+        label: 'Control Key',
+        type: 'password',
+        required: true,
+        placeholder: 'vela_ctrl_...',
+        hint: 'Control Key 在 open-design.ai/cloud/api-keys 获取，以 vela_ctrl_ 开头；用于查询 Coding Plan 额度与钱包余额。',
+      },
+      {
+        key: 'workspaceId',
+        label: 'Workspace ID（可选）',
+        type: 'text',
+        placeholder: '留空自动识别',
+        hint: '留空时自动解析当前工作区；解析失败时可手动填写。',
+      },
+      { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（USD · 可选）' },
+    ],
+  },
 }
 
 export const PROVIDER_ORDER: ProviderID[] = [
@@ -423,6 +452,7 @@ export const PROVIDER_ORDER: ProviderID[] = [
   'opencode',
   'stepfun',
   'minimax',
+  'opendesign',
 ]
 
 export function capabilitiesFor(

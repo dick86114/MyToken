@@ -1,7 +1,7 @@
 import type { ProviderID } from './types'
 
 /**
- * Strict eight-key allowlist mirrored from `transfer/types.go` and
+ * Strict nine-key allowlist mirrored from `transfer/types.go` and
  * `providers/metadata.go`. Anything else is rejected by the adapter path and
  * dropped with a warning by the backup importer.
  */
@@ -14,6 +14,7 @@ export const METADATA_ALLOWLIST = [
   'usageKind',
   'userID',
   'websiteURL',
+  'workspaceId',
 ] as const
 
 export type MetadataKey = (typeof METADATA_ALLOWLIST)[number]
@@ -28,6 +29,7 @@ export interface ParsedMetadata {
   accessKeyID: string
   balanceWarningThreshold: number | null
   websiteURL: string
+  workspaceId: string
 }
 
 export class MetadataError extends Error {
@@ -131,6 +133,7 @@ export function parseMetadata(
     accessKeyID: '',
     balanceWarningThreshold: null,
     websiteURL: '',
+    workspaceId: '',
   }
 
   const threshold = String(metadata?.balanceWarningThreshold ?? '').trim()
@@ -159,6 +162,7 @@ export function parseMetadata(
   parsed.usageKind = String(metadata?.usageKind ?? '').trim()
   parsed.accessKeyID = String(metadata?.accessKeyID ?? '').trim()
   parsed.websiteURL = String(metadata?.websiteURL ?? '').trim()
+  parsed.workspaceId = String(metadata?.workspaceId ?? '').trim()
 
   if (parsed.websiteURL) {
     try {

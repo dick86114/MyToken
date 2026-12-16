@@ -11,6 +11,7 @@ export type CanonicalProviderLogoId =
   | 'commandCode'
   | 'stepfun'
   | 'minimax'
+  | 'opendesign'
 
 const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   glm: 'glm',
@@ -28,6 +29,7 @@ const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   step: 'stepfun',
   minimax: 'minimax',
   minimaxi: 'minimax',
+  opendesign: 'opendesign',
 }
 
 export function normalizeProviderLogoKey(providerId: string): CanonicalProviderLogoId | null {
@@ -319,6 +321,16 @@ function MiniMaxLogo() {
   )
 }
 
+function OpenDesignLogo() {
+  // 占位标识：OD 轮廓，待官方 SVG 确认后替换（docs/brand）。
+  return (
+    <g fill="none" stroke="#734D33" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="11" cy="16" r="5.2" />
+      <path d="M19 10.8h3a5.2 5.2 0 0 1 0 10.4h-3V10.8Z" />
+    </g>
+  )
+}
+
 function FallbackProviderLogo() {
   return (
     <g fill="none" stroke="#475569" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -365,6 +377,8 @@ export function ProviderLogoSvg({
         <StepFunLogo />
       ) : canonical === 'minimax' ? (
         <MiniMaxLogo />
+      ) : canonical === 'opendesign' ? (
+        <OpenDesignLogo />
       ) : (
         <FallbackProviderLogo />
       )}
