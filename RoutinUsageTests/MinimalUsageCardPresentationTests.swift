@@ -153,17 +153,14 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         )
         XCTAssertEqual(MinimalUsageCardMetrics.barHeight, 5)
         XCTAssertEqual(
-            MinimalUsageCardMetrics.actionSlotWidth,
-            MinimalUsageCardMetrics.actionSize * 2
-        )
-        XCTAssertEqual(
             MinimalUsageCardMetrics.headerWidth,
             MinimalUsageCardMetrics.avatarSize
                 + MinimalUsageCardMetrics.nameWidth
-                + MinimalUsageCardMetrics.statusDotSize
-                + MinimalUsageCardMetrics.actionSlotWidth
-                + MinimalUsageCardMetrics.headerSpacing * 3
+                + MinimalUsageCardMetrics.actionSize
+                + MinimalUsageCardMetrics.headerSpacing * 2,
+            accuracy: 0.01
         )
+        XCTAssertEqual(MinimalUsageCardMetrics.headerWidth, 108, accuracy: 0.01)
 
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "MinimalUsageCardView.swift"
@@ -173,16 +170,34 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing)"
         ))
         XCTAssertTrue(source.contains("header\n            contentRow"))
-        // 名称列与头部定宽，悬停按钮槽位定宽，跨卡用量列左边缘对齐。
+        // v4：名称列与头部定宽，跨卡用量列左边缘对齐。
         XCTAssertTrue(source.contains(
             ".frame(width: MinimalUsageCardMetrics.nameWidth, alignment: .leading)"
         ))
         XCTAssertTrue(source.contains(
             ".frame(width: MinimalUsageCardMetrics.headerWidth, height: MinimalUsageCardMetrics.cardContentHeight)"
         ))
-        XCTAssertTrue(source.contains(
-            ".frame(width: MinimalUsageCardMetrics.actionSlotWidth, alignment: .trailing)"
-        ))
+        // v4：头部顺序为 logo → 别名 → 悬停刷新按钮，无状态圆点、无右侧双按钮槽位。
+        let headerStart = try XCTUnwrap(
+            source.range(of: "private var header: some View")
+        ).lowerBound
+        let headerEnd = try XCTUnwrap(
+            source.range(of: "private var refreshButton: some View")
+        ).lowerBound
+        let headerSlice = source[headerStart..<headerEnd]
+        let logoIndex = try XCTUnwrap(headerSlice.range(of: "logoButton")).lowerBound
+        let nameIndex = try XCTUnwrap(
+            headerSlice.range(of: "Text(state.configuration.displayName)")
+        ).lowerBound
+        let refreshIndex = try XCTUnwrap(
+            headerSlice.range(of: "refreshButton")
+        ).lowerBound
+        XCTAssertTrue(logoIndex < nameIndex)
+        XCTAssertTrue(nameIndex < refreshIndex)
+        XCTAssertFalse(headerSlice.contains("Spacer"))
+        XCTAssertFalse(source.contains("statusDot"))
+        XCTAssertFalse(source.contains("statusDotSize"))
+        XCTAssertFalse(source.contains("actionSlotWidth"))
         // 列等宽、垂直居中，聚合型余额固定宽度收在行尾。
         XCTAssertTrue(source.contains(
             "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.columnSpacing)"
@@ -603,13 +618,118 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertTrue(source.contains(".opacity(isHovered ? 1 : 0)"))
         XCTAssertTrue(source.contains(".allowsHitTesting(isHovered)"))
         XCTAssertTrue(source.contains("arrow.clockwise"))
-        XCTAssertTrue(source.contains("arrow.up.right.square"))
+        // v4：分享/跳转按钮已移除，改为点击供应商 logo 打开官网/控制台。
+        XCTAssertFalse(source.contains("arrow.up.right.square"))
+        XCTAssertFalse(source.contains("onShare"))
+        XCTAssertTrue(source.contains("openURL(url)"))
+        XCTAssertTrue(source.contains("pointingHandCursorOnHover()"))
+        XCTAssertTrue(source.contains(".help(\"打开 \\(providerName) 官网\")"))
+        XCTAssertTrue(source.contains(".accessibilityLabel(\"打开 \\(providerName) 官网\")"))
+        XCTAssertTrue(source.contains("RefreshFailurePopover("))
+        XCTAssertTrue(source.contains("查看刷新失败详情"))
+        XCTAssertTrue(source.contains("showsFailureDetails = true"))
+        XCTAssertTrue(source.contains("UsageRowPresentation.providerName("))
+        XCTAssertTrue(source.contains("MinimalUsageCardPresentation.logoAction("))
         XCTAssertTrue(source.contains("BalanceCompositionPolicy"))
 
         // 极简卡片只以条长和颜色表达进度，不渲染任何百分比数字。
         XCTAssertFalse(source.contains("displayPercentText"))
         XCTAssertFalse(source.contains("compactPercentText"))
         XCTAssertFalse(source.contains("%"))
+    }
+
+    func test极简logo跳转目标解析与失败态优先() {
+        let custom = KeyConfiguration(
+            id: UUID(),
+            name: "GLM 自定义",
+            keySuffix: "",
+            sortOrder: 0,
+            providerID: .glm,
+            credentialKind: .apiKey,
+            metadata: ["websiteURL": "https://custom.example/console"]
+        )
+        let customURL = URL(string: "https://custom.example/console")!
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoDestination(for: custom),
+            customURL
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAction(hasError: false, configuration: custom),
+            .open(customURL)
+        )
+
+        let fallback = KeyConfiguration(
+            id: UUID(),
+            name: "GLM",
+            keySuffix: "",
+            sortOrder: 1,
+            providerID: .glm,
+            credentialKind: .apiKey,
+            metadata: [:]
+        )
+        let glmDefault = URL(string: "https://open.bigmodel.cn")!
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoDestination(for: fallback),
+            glmDefault
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAction(hasError: false, configuration: fallback),
+            .open(glmDefault)
+        )
+
+        let blankWebsite = KeyConfiguration(
+            id: UUID(),
+            name: "GLM 空官网",
+            keySuffix: "",
+            sortOrder: 2,
+            providerID: .glm,
+            credentialKind: .apiKey,
+            metadata: ["websiteURL": ""]
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoDestination(for: blankWebsite),
+            glmDefault
+        )
+
+        let commandCode = KeyConfiguration(
+            id: UUID(),
+            name: "CommandCode",
+            keySuffix: "",
+            sortOrder: 3,
+            providerID: .commandCode,
+            credentialKind: .bearerAPIKey,
+            metadata: [:]
+        )
+        let commandCodeURL = URL(string: "https://commandcode.ai")!
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoDestination(for: commandCode),
+            commandCodeURL
+        )
+
+        let noDestination = KeyConfiguration(
+            id: UUID(),
+            name: "New API",
+            keySuffix: "",
+            sortOrder: 4,
+            providerID: .newAPI,
+            credentialKind: .bearerAPIKey,
+            metadata: [:]
+        )
+        XCTAssertNil(MinimalUsageCardPresentation.logoDestination(for: noDestination))
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAction(hasError: false, configuration: noDestination),
+            .disabled
+        )
+
+        // 失败态优先于官网跳转，即便配置了自定义官网。
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAction(hasError: true, configuration: custom),
+            .failureDetails
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAction(hasError: true, configuration: noDestination),
+            .failureDetails
+        )
     }
 
     func test极简入口接入分段控件与弹窗开关() throws {

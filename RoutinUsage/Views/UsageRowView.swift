@@ -65,8 +65,7 @@ struct UsageRowView: View {
             state: state,
             now: now,
             refreshCredential: refreshCredential,
-            retryCredential: retryCredential,
-            onShare: onShare
+            retryCredential: retryCredential
         )
     }
 

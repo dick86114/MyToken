@@ -9,12 +9,10 @@ enum MinimalUsageCardMetrics {
     static let avatarSize: CGFloat = 18
     /// 名称列定宽，保证不同长度名称的卡片在用量列左边缘跨卡对齐。
     static let nameWidth: CGFloat = 60
-    static let statusDotSize: CGFloat = 5
     static let actionSize: CGFloat = 20
-    /// 悬停按钮槽位定宽（刷新 + 分享），显隐不引起头部宽度变化。
-    static var actionSlotWidth: CGFloat { actionSize * 2 }
+    /// 头部只保留 logo + 定宽别名 + 单个刷新按钮，宽度收窄，余量交给用量列。
     static var headerWidth: CGFloat {
-        avatarSize + nameWidth + statusDotSize + actionSlotWidth + headerSpacing * 3
+        avatarSize + nameWidth + actionSize + headerSpacing * 2
     }
     static let headerContentSpacing: CGFloat = 10
     static let columnSpacing: CGFloat = 10
@@ -55,6 +53,37 @@ enum MinimalUsageCardPresentation {
     enum Content: Equatable {
         case balance(Balance)
         case windows(columns: [Column], trailingBalance: TrailingBalance?)
+    }
+
+    enum LogoAction: Equatable {
+        case failureDetails
+        case open(URL)
+        case disabled
+    }
+
+    /// 极简卡 logo 点击目标：优先凭证自定义官网，其次供应商默认控制台；均无则不可点击。
+    static func logoDestination(for configuration: KeyConfiguration) -> URL? {
+        if let websiteURL = configuration.websiteURL {
+            return websiteURL
+        }
+        guard let rawValue = configuration.providerID.defaultConsoleURL,
+              let url = URL(string: rawValue)
+        else {
+            return nil
+        }
+        return url
+    }
+
+    /// 失败态优先于官网跳转：出错时点击 logo 仍打开刷新失败详情。
+    static func logoAction(
+        hasError: Bool,
+        configuration: KeyConfiguration
+    ) -> LogoAction {
+        if hasError { return .failureDetails }
+        guard let destination = logoDestination(for: configuration) else {
+            return .disabled
+        }
+        return .open(destination)
     }
 
     static func content(
@@ -236,6 +265,7 @@ enum MinimalUsageCardPresentation {
 
 struct MinimalUsageCardView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.openURL) private var openURL
     @State private var isHovered = false
     @State private var showsFailureDetails = false
 
@@ -243,7 +273,6 @@ struct MinimalUsageCardView: View {
     let now: Date
     var refreshCredential: () -> Void = {}
     var retryCredential: () -> Void = {}
-    var onShare: (() -> Void)? = nil
 
     private var content: MinimalUsageCardPresentation.Content {
         MinimalUsageCardPresentation.content(
@@ -255,7 +284,7 @@ struct MinimalUsageCardView: View {
     }
 
     var body: some View {
-        // v3：头部（头像 + 名称 + 状态点 + 悬停按钮）与用量列合并为同一行、垂直居中。
+        // v3/v4：头部（logo + 别名 + 悬停刷新按钮）与用量列合并为同一行、垂直居中。
         HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
             header
             contentRow
@@ -297,10 +326,10 @@ struct MinimalUsageCardView: View {
     }
 
     private var header: some View {
-        // 固定头部宽度由头像 + 名称列 + 状态点 + 悬停按钮槽位组成；
-        // 剩余间距留给列间 Spacer，使各卡用量列左边缘对齐且按钮不溢出。
+        // v4 头部顺序：供应商 logo → 定宽别名 → 刷新按钮（仅悬停显隐，紧跟别名之后）；
+        // 头部定宽收窄后余量留给用量列，多卡之间列左边缘仍保持对齐。
         HStack(alignment: .center, spacing: 0) {
-            avatarWithStatus
+            logoButton
 
             Text(state.configuration.displayName)
                 .font(.system(size: MinimalUsageCardMetrics.nameSize, weight: .semibold))
@@ -310,60 +339,49 @@ struct MinimalUsageCardView: View {
                 .frame(width: MinimalUsageCardMetrics.nameWidth, alignment: .leading)
                 .padding(.leading, MinimalUsageCardMetrics.headerSpacing)
 
-            statusDot
+            refreshButton
                 .padding(.leading, MinimalUsageCardMetrics.headerSpacing)
-
-            Spacer(minLength: 0)
-
-            actionButtons
-                .frame(width: MinimalUsageCardMetrics.actionSlotWidth, alignment: .trailing)
-                .opacity(isHovered ? 1 : 0)
-                .allowsHitTesting(isHovered)
         }
         .frame(width: MinimalUsageCardMetrics.headerWidth, height: MinimalUsageCardMetrics.cardContentHeight)
     }
 
-    private var actionButtons: some View {
-        HStack(spacing: 0) {
-            MinimalCardActionButton(
-                action: refreshCredential,
-                help: "刷新 \(state.configuration.displayName)",
-                disabled: state.isRefreshing || !state.configuration.isEnabled
-            ) {
-                Group {
-                    if state.isRefreshing {
-                        ProgressView()
-                            .controlSize(.mini)
-                    } else {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10.5, weight: .semibold))
-                    }
+    private var refreshButton: some View {
+        MinimalCardActionButton(
+            action: refreshCredential,
+            help: "刷新 \(state.configuration.displayName)",
+            disabled: state.isRefreshing || !state.configuration.isEnabled
+        ) {
+            Group {
+                if state.isRefreshing {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 10.5, weight: .semibold))
                 }
-            }
-            .accessibilityLabel("刷新 \(state.configuration.displayName)")
-
-            if onShare != nil {
-                MinimalCardActionButton(
-                    action: { onShare?() },
-                    help: "分享 \(state.configuration.displayName) 当前用量",
-                    disabled: state.snapshot == nil
-                ) {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 10.5, weight: .medium))
-                }
-                .accessibilityLabel("分享 \(state.configuration.displayName) 当前用量")
             }
         }
+        .accessibilityLabel("刷新 \(state.configuration.displayName)")
+        .opacity(isHovered ? 1 : 0)
+        .allowsHitTesting(isHovered)
     }
 
     @ViewBuilder
-    private var avatarWithStatus: some View {
+    private var logoButton: some View {
         let avatar = CompactAccountAvatar(
             providerID: state.configuration.providerID,
             size: MinimalUsageCardMetrics.avatarSize
         )
+        let providerName = UsageRowPresentation.providerName(
+            for: state.configuration.providerID
+        )
+        let action = MinimalUsageCardPresentation.logoAction(
+            hasError: state.error != nil,
+            configuration: state.configuration
+        )
 
-        if state.error != nil {
+        switch action {
+        case .failureDetails:
             Button {
                 showsFailureDetails = true
             } label: {
@@ -390,7 +408,23 @@ struct MinimalUsageCardView: View {
             }
             .help(UsageFormatter.refreshFailureTooltip(state: state))
             .accessibilityLabel("查看刷新失败详情")
-        } else {
+        case let .open(url):
+            Button {
+                openURL(url)
+            } label: {
+                avatar
+                    .contentShape(
+                        RoundedRectangle(
+                            cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button),
+                            style: .continuous
+                        )
+                    )
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursorOnHover()
+            .help("打开 \(providerName) 官网")
+            .accessibilityLabel("打开 \(providerName) 官网")
+        case .disabled:
             avatar
         }
     }
@@ -409,41 +443,6 @@ struct MinimalUsageCardView: View {
                     .strokeBorder(.white.opacity(0.85), lineWidth: 1)
             }
             .offset(x: 4, y: -4)
-    }
-
-    private var statusDot: some View {
-        Circle()
-            .fill(cardStatusColor)
-            .frame(
-                width: MinimalUsageCardMetrics.statusDotSize,
-                height: MinimalUsageCardMetrics.statusDotSize
-            )
-            .overlay {
-                Circle()
-                    .stroke(cardStatusColor.opacity(0.16), lineWidth: 2)
-            }
-            .accessibilityHidden(true)
-    }
-
-    private var cardStatusColor: Color {
-        if state.error != nil {
-            return CompactPopoverPalette.criticalColor
-        }
-        if state.isStale {
-            return CompactPopoverPalette.warningColor
-        }
-
-        let healthStates = state.snapshot?.normalizedMetrics.map(\.healthState) ?? []
-        if healthStates.contains(where: { $0 == .critical || $0 == .unavailable }) {
-            return CompactPopoverPalette.criticalColor
-        }
-        if healthStates.contains(.warning) {
-            return CompactPopoverPalette.warningColor
-        }
-        if healthStates.contains(.normal) {
-            return CompactPopoverPalette.positive(colorScheme)
-        }
-        return Color.secondary.opacity(0.55)
     }
 
     private var statusRow: some View {
