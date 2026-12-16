@@ -16,6 +16,7 @@ MyToken 是一个 macOS 菜单栏用量监控工具，用于查看多个大模�
 - `RoutinUsageTests/` — 单元测试
 - `scripts/` — 测试、DMG 构建和 Xcode 版本校验脚本
 - `docs/` — 首次运行说明及品牌资源
+- `docs/provider-integration-spec.md` — 多端供应商接入与显示规范：接入新供应商或修改供应商显示前必读（决策树、联动面、指标契约与两套显示逻辑「套餐/余额模式」都在其中，新供应商按其模板归类施工）
 - `project.yml` — XcodeGen 工程配置
 - `.github/workflows/` — CI 测试、打包和发布工作流
 
