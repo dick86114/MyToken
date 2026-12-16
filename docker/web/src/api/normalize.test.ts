@@ -228,6 +228,133 @@ describe('summary normalization', () => {
     expect(summary.accounts[0].kind).toBe('balance')
   })
 
+  it('classifies MiniMax and StepFun snapshots by billing mode through real inferKind', () => {
+    // 原始 Go 快照形态：套餐 kind=periodic + usedPercent 窗口；按量 kind=balance + balanceValue。
+    const summary = normalizeSummary({
+      accounts: [
+        {
+          credential_id: 'id-mm-plan',
+          name: 'MiniMax M Plan',
+          provider_id: 'minimax',
+          credential_kind: 'apiKey',
+          kind: 'periodic',
+          health_status: 'normal',
+          plan_name: 'M Plan',
+          metrics: [
+            { id: 'five-hour', label: '5 小时用量', semantic: 'usedQuota', usedPercent: 8, resetAt: 1797397200 },
+            { id: 'weekly', label: '每周用量', semantic: 'usedQuota', usedPercent: 42.5, resetAt: 1797897600 },
+          ],
+        },
+        {
+          credential_id: 'id-mm-api',
+          name: 'MiniMax 按量',
+          provider_id: 'minimax',
+          credential_kind: 'apiKey',
+          kind: 'balance',
+          health_status: 'normal',
+          plan_name: '按量余额',
+          metrics: [
+            { id: 'balance', label: '可用余额', semantic: 'balance', balanceValue: 128.4, currency: 'CNY' },
+            { id: 'cashBalance', label: '现金余额', semantic: 'value', value: 100, currency: 'CNY' },
+            { id: 'voucherBalance', label: '代金券', semantic: 'value', value: 28.4, currency: 'CNY' },
+            { id: 'availability', label: '账户状态', semantic: 'status', value: 1 },
+          ],
+        },
+        {
+          credential_id: 'id-sf-plan',
+          name: '阶跃星辰 Step Plan',
+          provider_id: 'stepfun',
+          credential_kind: 'apiKey',
+          kind: 'periodic',
+          health_status: 'normal',
+          plan_name: 'Token-Plus-月付',
+          metrics: [
+            { id: 'bonus-bonus', label: '加油包额度', semantic: 'usedQuota', usedPercent: 43.75 },
+            { id: 'plan-total', label: '本月额度', semantic: 'usedQuota', usedPercent: 63 },
+            { id: 'plan-status', label: '订阅状态', semantic: 'status', value: 1 },
+          ],
+        },
+        {
+          credential_id: 'id-sf-api',
+          name: '阶跃星辰 API',
+          provider_id: 'stepfun',
+          credential_kind: 'apiKey',
+          kind: 'balance',
+          health_status: 'normal',
+          plan_name: 'API 余额',
+          metrics: [
+            { id: 'balance', label: '余额', semantic: 'balance', balanceValue: 128.4, currency: 'CNY' },
+            { id: 'toppedUpBalance', label: '充值余额', semantic: 'value', value: 100, currency: 'CNY' },
+            { id: 'grantedBalance', label: '赠金余额', semantic: 'value', value: 28.4, currency: 'CNY' },
+            { id: 'availability', label: '账户状态', semantic: 'status', value: 1 },
+          ],
+        },
+      ],
+    })
+
+    const [mmPlan, mmApi, sfPlan, sfApi] = summary.accounts
+    expect(mmPlan.kind).toBe('progress')
+    expect(mmPlan.metrics.map((metric) => metric.id)).toEqual(['five-hour', 'weekly'])
+    expect(mmPlan.metrics.map((metric) => metric.percent)).toEqual([8, 42.5])
+
+    // 显式 kind=balance 早退，按量余额不会被同卡的其他指标误判。
+    expect(mmApi.kind).toBe('balance')
+    expect(mmApi.balance?.amount).toBeCloseTo(128.4)
+    expect(mmApi.balance?.currency).toBe('CNY')
+    expect(mmApi.metrics.map((metric) => metric.id)).toEqual([
+      'balance',
+      'cashBalance',
+      'voucherBalance',
+      'availability',
+    ])
+
+    // 套餐含多个百分比窗口：即使首个窗口是加油包或带 status 指标，也保持 progress。
+    expect(sfPlan.kind).toBe('progress')
+    expect(sfPlan.metrics.filter((metric) => metric.percent != null).map((metric) => metric.id)).toEqual([
+      'bonus-bonus',
+      'plan-total',
+    ])
+
+    expect(sfApi.kind).toBe('balance')
+    expect(sfApi.balance?.amount).toBeCloseTo(128.4)
+    expect(sfApi.balance?.currency).toBe('CNY')
+    expect(sfApi.metrics.map((metric) => metric.id)).toEqual([
+      'balance',
+      'toppedUpBalance',
+      'grantedBalance',
+      'availability',
+    ])
+  })
+
+  it('falls back to balance for api snapshots without explicit kind and progress for plan windows', () => {
+    const summary = normalizeSummary({
+      accounts: [
+        {
+          id: 'id-sf-api-untyped',
+          name: '阶跃星辰 API',
+          provider_id: 'stepfun',
+          health_status: 'normal',
+          metrics: [
+            { id: 'balance', label: '余额', semantic: 'balance', balanceValue: 12, currency: 'CNY' },
+            { id: 'toppedUpBalance', label: '充值余额', semantic: 'value', value: 10, currency: 'CNY' },
+          ],
+        },
+        {
+          id: 'id-mm-plan-untyped',
+          name: 'MiniMax M Plan',
+          provider_id: 'minimax',
+          health_status: 'normal',
+          metrics: [
+            { id: 'five-hour', label: '5 小时用量', semantic: 'usedQuota', usedPercent: 12 },
+            { id: 'weekly', label: '每周用量', semantic: 'usedQuota', usedPercent: 3 },
+          ],
+        },
+      ],
+    })
+    expect(summary.accounts[0].kind).toBe('balance')
+    expect(summary.accounts[1].kind).toBe('progress')
+  })
+
   it('normalizes account detail with a balance object', () => {
     const detail = normalizeAccountDetail({
       account: {

@@ -410,3 +410,128 @@ describe('OpenDesign Coding Plan card', () => {
     expect(markup).toContain('$3.25')
   })
 })
+
+describe('MiniMax / StepFun dual-mode cards (normalized Go snapshot shape)', () => {
+  const accounts = normalizeSummary({
+    accounts: [
+      {
+        credential_id: 'cred-mm-plan',
+        name: 'MiniMax M Plan',
+        provider_id: 'minimax',
+        credential_kind: 'apiKey',
+        kind: 'periodic',
+        health_status: 'normal',
+        plan_name: 'M Plan',
+        metadata_json: '{"usageKind":"plan"}',
+        metrics_json: JSON.stringify([
+          { id: 'five-hour', label: '5 小时用量', semantic: 'usedQuota', usedPercent: 8, resetAt: 1797397200 },
+          { id: 'weekly', label: '每周用量', semantic: 'usedQuota', usedPercent: 42.5, resetAt: 1797897600 },
+        ]),
+      },
+      {
+        credential_id: 'cred-mm-api',
+        name: 'MiniMax 按量',
+        provider_id: 'minimax',
+        credential_kind: 'apiKey',
+        kind: 'balance',
+        health_status: 'normal',
+        plan_name: '按量余额',
+        metadata_json: '{"usageKind":"api"}',
+        metrics_json: JSON.stringify([
+          { id: 'balance', label: '可用余额', semantic: 'balance', balanceValue: 128.4, currency: 'CNY' },
+          { id: 'cashBalance', label: '现金余额', semantic: 'value', value: 100, currency: 'CNY' },
+          { id: 'voucherBalance', label: '代金券', semantic: 'value', value: 28.4, currency: 'CNY' },
+          { id: 'availability', label: '账户状态', semantic: 'status', value: 1 },
+        ]),
+      },
+      {
+        credential_id: 'cred-sf-plan',
+        name: '阶跃星辰 Step Plan',
+        provider_id: 'stepfun',
+        credential_kind: 'apiKey',
+        kind: 'periodic',
+        health_status: 'normal',
+        plan_name: 'Token-Plus-月付',
+        metadata_json: '{"usageKind":"plan"}',
+        metrics_json: JSON.stringify([
+          { id: 'bonus-bonus', label: '加油包额度', semantic: 'usedQuota', usedPercent: 43.75 },
+          { id: 'plan-total', label: '本月额度', semantic: 'usedQuota', usedPercent: 63 },
+          { id: 'plan-status', label: '订阅状态', semantic: 'status', value: 1 },
+        ]),
+      },
+      {
+        credential_id: 'cred-sf-api',
+        name: '阶跃星辰 API',
+        provider_id: 'stepfun',
+        credential_kind: 'apiKey',
+        kind: 'balance',
+        health_status: 'normal',
+        plan_name: 'API 余额',
+        metadata_json: '{"usageKind":"api"}',
+        metrics_json: JSON.stringify([
+          { id: 'balance', label: '余额', semantic: 'balance', balanceValue: 128.4, currency: 'CNY' },
+          { id: 'toppedUpBalance', label: '充值余额', semantic: 'value', value: 100, currency: 'CNY' },
+          { id: 'grantedBalance', label: '赠金余额', semantic: 'value', value: 28.4, currency: 'CNY' },
+          { id: 'availability', label: '账户状态', semantic: 'status', value: 1 },
+        ]),
+      },
+    ],
+  }).accounts
+
+  const render = (account: AccountSummary, density: 'full' | 'compact') =>
+    renderWithTheme(
+      <AccountCard
+        account={account}
+        palette={palette}
+        mode="light"
+        density={density}
+        onSelect={vi.fn()}
+      />,
+    )
+
+  it('renders MiniMax plan as dual percent windows in both densities without a balance block', () => {
+    const account = accounts[0]
+    expect(account.kind).toBe('progress')
+    for (const density of ['full', 'compact'] as const) {
+      const markup = render(account, density)
+      expect(markup).toContain('5 小时用量')
+      expect(markup).toContain('每周用量')
+      expect(markup).not.toContain('balance-block')
+    }
+  })
+
+  it('renders MiniMax api as a balance card in both densities', () => {
+    const account = accounts[1]
+    expect(account.kind).toBe('balance')
+    for (const density of ['full', 'compact'] as const) {
+      const markup = render(account, density)
+      expect(markup).toContain('balance-block')
+      expect(markup).toContain('¥128.40')
+      expect(markup).not.toContain('5 小时用量')
+      expect(markup).not.toContain('现金余额')
+    }
+  })
+
+  it('renders StepFun plan as percent windows including the bonus bucket in both densities', () => {
+    const account = accounts[2]
+    expect(account.kind).toBe('progress')
+    for (const density of ['full', 'compact'] as const) {
+      const markup = render(account, density)
+      expect(markup).toContain('本月额度')
+      expect(markup).toContain('加油包额度')
+      expect(markup).not.toContain('balance-block')
+    }
+  })
+
+  it('renders StepFun api as a balance card in both densities', () => {
+    const account = accounts[3]
+    expect(account.kind).toBe('balance')
+    for (const density of ['full', 'compact'] as const) {
+      const markup = render(account, density)
+      expect(markup).toContain('balance-block')
+      expect(markup).toContain('¥128.40')
+      expect(markup).not.toContain('本月额度')
+      expect(markup).not.toContain('充值余额')
+    }
+  })
+})

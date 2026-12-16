@@ -5,6 +5,7 @@ import ai.routin.mytoken.domain.model.Credential
 import ai.routin.mytoken.domain.model.CredentialKind
 import ai.routin.mytoken.domain.model.CredentialMetadataKey
 import ai.routin.mytoken.domain.model.ProviderId
+import ai.routin.mytoken.domain.model.UsageCardDensity
 import ai.routin.mytoken.domain.model.UsageMetric
 import ai.routin.mytoken.domain.model.UsageMetricHealthState
 import ai.routin.mytoken.domain.model.UsageMetricPresentation
@@ -13,6 +14,7 @@ import ai.routin.mytoken.domain.model.UsageMetricUnit
 import ai.routin.mytoken.domain.model.UsageSnapshot
 import ai.routin.mytoken.domain.usage.RefreshStatus
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import java.math.BigDecimal
 import java.time.Instant
@@ -83,10 +85,15 @@ class MiniMaxFullCardTest {
         healthState = UsageMetricHealthState.Normal,
     )
 
-    private fun setContent(card: CredentialCardUi) {
+    private fun setContent(card: CredentialCardUi, density: UsageCardDensity = UsageCardDensity.FULL) {
         composeRule.setContent {
             MyTokenTheme {
-                CredentialUsageCard(card, onOpen = {}, onRetry = {})
+                CredentialUsageCard(
+                    card = card,
+                    onOpen = {},
+                    onRetry = {},
+                    usageCardDensity = density,
+                )
             }
         }
     }
@@ -126,5 +133,45 @@ class MiniMaxFullCardTest {
         composeRule.onNodeWithText("现金 ¥100.00", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("代金券 ¥28.40", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("刚刚更新", substring = true, useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun planCompactCardUsesFocusRingAndWeeklyBar() {
+        setContent(
+            card(
+                usageKind = "plan",
+                metrics = listOf(
+                    percent("five-hour", "5 小时用量", "8"),
+                    percent("weekly", "每周用量", "42"),
+                ),
+            ),
+            density = UsageCardDensity.COMPACT,
+        )
+
+        // 与 OpenDesign plan 简洁卡同形态：聚焦环主指标 + 次窗口进度条，不混入余额。
+        composeRule.onNodeWithTag("compact_ring_primary", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("compact_window_row_weekly", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("42%", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun apiCompactCardShowsMainBalanceAndGrantedCompositionOnly() {
+        setContent(
+            card(
+                usageKind = "api",
+                metrics = listOf(
+                    balance("balance", "可用余额", "128.40"),
+                    balance("cashBalance", "现金余额", "100.00"),
+                    balance("voucherBalance", "代金券", "28.40"),
+                ),
+            ),
+            density = UsageCardDensity.COMPACT,
+        )
+
+        composeRule.onNodeWithText("¥128.40", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("含赠金 ¥28.40", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("现金余额", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("代金券", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("compact_ring_primary", useUnmergedTree = true).assertDoesNotExist()
     }
 }

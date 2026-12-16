@@ -63,8 +63,8 @@ struct UsageRowView: View {
 
         return Group {
             if arrangement == .balance, let metric = metrics.first {
-                let compositionMetrics = Self.balanceCompositionMetrics(
-                    in: state.snapshot?.normalizedMetrics
+                let compositionMetrics = BalanceCompositionPolicy.compactMetrics(
+                    in: state.snapshot?.normalizedMetrics ?? []
                 )
                 compactBalanceCard(
                     metric: metric,
@@ -201,15 +201,6 @@ struct UsageRowView: View {
             metadata: state.configuration.metadata,
             metrics: snapshot.normalizedMetrics
         )
-    }
-
-    private static func balanceCompositionMetrics(
-        in metrics: [NormalizedUsageMetric]?
-    ) -> [NormalizedUsageMetric] {
-        guard let metrics else { return [] }
-        return ["toppedUpBalance", "grantedBalance", "cash-balance", "gift-balance"].compactMap { metricID in
-            metrics.first { $0.id == metricID && ($0.value ?? 0) > 0 }
-        }
     }
 }
 

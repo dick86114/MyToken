@@ -43,7 +43,9 @@ internal object UsageCardCompactSpec {
             ProviderId.StepFun -> if (usageKind == "plan") {
                 listOf("plan-total", "bonus-bonus")
             } else {
-                listOf("balance", "toppedUpBalance", "grantedBalance")
+                // 余额卡只取主余额，充值 / 赠金由 CompactBalanceCompositionPolicy 组合，
+                // 与 MiniMax api 简洁卡同形态。
+                listOf("balance")
             }
             ProviderId.MiniMax -> if (usageKind == "api") {
                 // 余额卡只取主余额，现金 / 代金券由 CompactBalanceCompositionPolicy 组合。

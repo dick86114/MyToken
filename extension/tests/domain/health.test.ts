@@ -140,6 +140,64 @@ describe('quota period selection', () => {
     expect(secondaryQuotaMetrics(metrics).map((item) => item.id)).toEqual(['weekly'])
   })
 
+  it('keeps StepFun plan-total as the ring even when the bonus bucket is emitted first', () => {
+    const metrics: NormalizedMetric[] = [
+      metric('bonus-bonus', '加油包额度', 43.75, 1_797_000_000),
+      metric('plan-total', '本月额度', 63, 1_797_897_600),
+      {
+        id: 'plan-status',
+        label: '订阅状态',
+        semantic: 'status',
+        usedPercent: null,
+        balanceValue: null,
+        value: 1,
+        currency: '',
+        resetAt: null,
+      },
+    ]
+
+    expect(gaugeMetric(metrics)?.id).toBe('plan-total')
+    expect(secondaryQuotaMetrics(metrics).map((item) => item.id)).toEqual(['bonus-bonus'])
+  })
+
+  it('routes MiniMax api balance metrics to the balance strip, not the gauge path', () => {
+    const metrics: NormalizedMetric[] = [
+      {
+        id: 'balance',
+        label: '可用余额',
+        semantic: 'balance',
+        usedPercent: null,
+        balanceValue: 128.4,
+        value: null,
+        currency: 'CNY',
+        resetAt: null,
+      },
+      {
+        id: 'cashBalance',
+        label: '现金余额',
+        semantic: 'value',
+        usedPercent: null,
+        balanceValue: null,
+        value: 100,
+        currency: 'CNY',
+        resetAt: null,
+      },
+      {
+        id: 'voucherBalance',
+        label: '代金券',
+        semantic: 'value',
+        usedPercent: null,
+        balanceValue: null,
+        value: 28.4,
+        currency: 'CNY',
+        resetAt: null,
+      },
+    ]
+
+    expect(gaugeMetric(metrics)).toBeNull()
+    expect(secondaryQuotaMetrics(metrics)).toEqual([])
+  })
+
   it('drives the toolbar display percent from the five-hour window', () => {
     const snapshot = snapshotFor('c1', [
       metric('credit-progress', '月', 50),
