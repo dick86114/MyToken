@@ -484,6 +484,11 @@ class CredentialEditorScreenTest {
         composeRule.onNodeWithText("Control Key", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("open-design.ai/cloud/api-keys", substring = true, useUnmergedTree = true)
             .assertExists()
+        // 联调纠偏：Control Key 来自桌面客户端，网页 api-keys 页发的是查不了用量的 API Key。
+        composeRule.onNodeWithText("桌面客户端", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithText("同一账号", substring = true, useUnmergedTree = true)
+            .assertExists()
         composeRule.onNodeWithText("计费方式", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("editor_workspace_id", useUnmergedTree = true)
             .performScrollTo()

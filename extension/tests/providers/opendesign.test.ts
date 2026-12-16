@@ -124,6 +124,10 @@ describe('OpenDesign capability definition', () => {
     expect(secretField?.label).toBe('Control Key')
     expect(secretField?.hint).toContain('open-design.ai/cloud/api-keys')
     expect(secretField?.hint).toContain('vela_ctrl_')
+    // 联调纠偏：Control Key 来自桌面客户端，网页 api-keys 页发的是查不了用量的 API Key。
+    expect(secretField?.hint).toContain('桌面客户端')
+    expect(secretField?.hint).toContain('API Key，无法查询用量')
+    expect(secretField?.hint).toContain('同一账号')
     const workspaceField = definition.fields.find((field) => field.key === 'workspaceId')
     expect(workspaceField?.label).toBe('Workspace ID（可选）')
     expect(workspaceField?.placeholder).toBe('留空自动识别')
