@@ -1,15 +1,100 @@
 import AppKit
+import ImageIO
 import XCTest
 @testable import RoutinUsage
 
 final class OpenDesignPresentationTests: XCTestCase {
-    func test主题色为占位色() {
+    func test主题色为官方品牌色() {
         let accent = NSColor(ProviderTheme.accentColor(for: .opendesign))
             .usingColorSpace(.sRGB)!
 
-        XCTAssertEqual(accent.redComponent, 0.45, accuracy: 0.002)
-        XCTAssertEqual(accent.greenComponent, 0.30, accuracy: 0.002)
-        XCTAssertEqual(accent.blueComponent, 0.20, accuracy: 0.002)
+        // #26251E（docs/brand/opendesign.png 主导色）
+        XCTAssertEqual(accent.redComponent, 38 / 255, accuracy: 0.002)
+        XCTAssertEqual(accent.greenComponent, 37 / 255, accuracy: 0.002)
+        XCTAssertEqual(accent.blueComponent, 30 / 255, accuracy: 0.002)
+    }
+
+    func test主题色取自留档源的主导色() throws {
+        let dominant = try Self.dominantOpaqueRGB(
+            of: try Self.readBrandFile("opendesign.png")
+        )
+        // 主导不透明像素色 == 主题色 #26251E（允许色彩空间转换 ±1 量化误差）。
+        XCTAssertTrue(abs(dominant.0 - 38) <= 1, "主导色 R = \(dominant.0)")
+        XCTAssertTrue(abs(dominant.1 - 37) <= 1, "主导色 G = \(dominant.1)")
+        XCTAssertTrue(abs(dominant.2 - 30) <= 1, "主导色 B = \(dominant.2)")
+    }
+
+    func testimageset与留档源逐字节一致() throws {
+        let source = try Self.readBrandFile("opendesign.png")
+        let imageset = Self.repoRoot
+            .appendingPathComponent("RoutinUsage/Assets.xcassets/ProviderOpenDesignLogo.imageset")
+
+        // 2x rep 直接使用留档源文件。
+        let twoX = try Data(contentsOf: imageset.appendingPathComponent("logo@2x.png"))
+        XCTAssertEqual(twoX, source)
+
+        // 1x rep 为源图的 128px 高质量缩放，Contents.json 声明两档倍率。
+        let oneX = try Data(contentsOf: imageset.appendingPathComponent("logo.png"))
+        let oneXImage = try XCTUnwrap(NSImage(data: oneX))
+        XCTAssertEqual(oneXImage.size.width, 128)
+        XCTAssertEqual(oneXImage.size.height, 128)
+
+        let contents = try String(
+            contentsOf: imageset.appendingPathComponent("Contents.json"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(contents.contains(#""scale" : "2x""#))
+    }
+
+    private static var repoRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private static func readBrandFile(_ name: String) throws -> Data {
+        try Data(contentsOf: repoRoot.appendingPathComponent("docs/brand/\(name)"))
+    }
+
+    /// 留档 PNG 的主导不透明像素色（sRGB 0–255）。
+    private static func dominantOpaqueRGB(of data: Data) throws -> (Int, Int, Int) {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let width = image.width
+        let height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(
+            CGContext(
+                data: &pixels,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    | CGBitmapInfo.byteOrder32Big.rawValue
+            )
+        )
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var counts: [UInt32: Int] = [:]
+        var index = 0
+        while index < pixels.count {
+            let alpha = pixels[index + 3]
+            if alpha >= 128 {
+                let key = UInt32(pixels[index]) << 16
+                    | UInt32(pixels[index + 1]) << 8
+                    | UInt32(pixels[index + 2])
+                counts[key, default: 0] += 1
+            }
+            index += 4
+        }
+        let dominant = try XCTUnwrap(counts.max { $0.value < $1.value }?.key)
+        return (
+            Int((dominant >> 16) & 0xFF),
+            Int((dominant >> 8) & 0xFF),
+            Int(dominant & 0xFF)
+        )
     }
 
     func test简洁卡取双窗口与余额() {
