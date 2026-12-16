@@ -119,7 +119,7 @@ class OpenDesignFullCardTest {
     }
 
     @Test
-    fun compactCardRendersWindowsAsValueTiles() {
+    fun compactCardRendersFocusRingAndWeeklyBarWithoutBalance() {
         val (card, density) = card(
             metrics = listOf(
                 percent("five-hour", "5 小时用量", "0.5", "5"),
@@ -130,10 +130,26 @@ class OpenDesignFullCardTest {
         )
         setContent(card, density)
 
-        composeRule.onNodeWithText("5 小时用量", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("10%", useUnmergedTree = true).assertExists()
+        // 与 MiniMax / StepFun plan 简洁卡同形态：聚焦环主指标 + 次窗口进度条，不显示余额。
+        composeRule.onNodeWithTag("compact_ring_primary", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("5 小时", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("compact_window_row_weekly", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("5%", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("$0.64", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("$0.64", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("可用余额", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun compactIneligiblePlanFallsBackToBalanceInsteadOfBlank() {
+        val (card, density) = card(
+            metrics = listOf(balance("3.25")),
+            statusText = "Coding Plan 未开通或不可用",
+            density = UsageCardDensity.COMPACT,
+        )
+        setContent(card, density)
+
+        composeRule.onNodeWithText("$3.25", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("compact_ring_primary", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

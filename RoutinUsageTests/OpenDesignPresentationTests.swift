@@ -97,10 +97,33 @@ final class OpenDesignPresentationTests: XCTestCase {
         )
     }
 
-    func test简洁卡取双窗口与余额() {
+    func test简洁卡只取双窗口不显示余额() {
         let spec = UsageCardDensityPolicy.compactSpec(providerID: .opendesign, metadata: [:])
-        XCTAssertEqual(spec.metricIDs, ["five-hour", "weekly", "balance"])
+        XCTAssertEqual(spec.metricIDs, ["five-hour", "weekly"])
         XCTAssertTrue(spec.showsResetTime)
+
+        let metrics = [
+            NormalizedUsageMetric(id: "five-hour", label: "5 小时用量", used: Decimal(string: "0.5"), limit: 5, remaining: Decimal(string: "4.5"), unit: .currency, windowEnd: Date(timeIntervalSince1970: 1_000), presentation: .progress, semantic: .usedQuota, currencyCode: "USD"),
+            NormalizedUsageMetric(id: "weekly", label: "每周用量", used: 12, limit: 220, remaining: 208, unit: .currency, windowEnd: Date(timeIntervalSince1970: 2_000), presentation: .progress, semantic: .usedQuota, currencyCode: "USD"),
+            NormalizedUsageMetric(id: "balance", label: "可用余额", value: Decimal(string: "0.64"), unit: .currency, presentation: .balance, semantic: .balance, currencyCode: "USD")
+        ]
+        let ordered = UsageCardDensityPolicy.orderedMetrics(
+            providerID: .opendesign,
+            metadata: [:],
+            metrics: metrics
+        )
+        XCTAssertEqual(ordered.map(\.id), ["five-hour", "weekly"])
+        // 与 MiniMax plan 等订阅卡一致的简洁卡形态（竖排仪表 + 进度条），不是余额卡或数值格子。
+        XCTAssertEqual(CompactUsageCardPresentation.arrangement(for: ordered), .verticalGauges)
+
+        // 未开通 Coding Plan（只有余额指标）时回退余额，避免简洁卡空白。
+        let fallback = UsageCardDensityPolicy.orderedMetrics(
+            providerID: .opendesign,
+            metadata: [:],
+            metrics: [metrics[2]]
+        )
+        XCTAssertEqual(fallback.map(\.id), ["balance"])
+        XCTAssertEqual(CompactUsageCardPresentation.arrangement(for: fallback), .balance)
     }
 
     func test指标网格列数与金额明细() {
