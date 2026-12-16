@@ -89,6 +89,10 @@ final class OpenDesignPresentationTests: XCTestCase {
         XCTAssertTrue(editor.contains("Control Key"))
         XCTAssertTrue(editor.contains("open-design.ai/cloud/api-keys"))
         XCTAssertTrue(editor.contains("vela_ctrl_"))
+        // 联调纠偏：Control Key 来自桌面客户端，网页 api-keys 页发的是查不了用量的 API Key。
+        XCTAssertTrue(editor.contains("桌面客户端"))
+        XCTAssertTrue(editor.contains("API Key，无法查询用量"))
+        XCTAssertTrue(editor.contains("同一账号"))
         XCTAssertTrue(editor.contains("留空自动识别"))
         XCTAssertTrue(editor.contains("case .opendesign:"))
 

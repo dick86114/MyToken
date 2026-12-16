@@ -255,6 +255,8 @@ describe('CredentialForm OpenDesign guidance', () => {
 
     expect(container.textContent).toContain('Control Key')
     expect(container.textContent).toContain('open-design.ai/cloud/api-keys')
+    expect(container.textContent).toContain('桌面客户端')
+    expect(container.textContent).toContain('同一账号')
     expect(container.textContent).toContain('Workspace ID（可选）')
     expect(container.textContent).toContain('留空时自动解析当前工作区')
     const secretInput = container.querySelector('input[type="password"]') as HTMLInputElement

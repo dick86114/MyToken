@@ -394,6 +394,10 @@ describe('credential form OpenDesign wiring', () => {
     expect(secretHint('opendesign')).toBe(OPENDESIGN_CONTROL_KEY_HINT)
     expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('open-design.ai/cloud/api-keys')
     expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('vela_ctrl_')
+    // 联调纠偏：Control Key 来自桌面客户端，网页 api-keys 页发的是查不了用量的 API Key。
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('桌面客户端')
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('API Key，无法查询用量')
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('同一账号')
 
     expect(
       validateCredentialForm(

@@ -427,7 +427,7 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
         type: 'password',
         required: true,
         placeholder: 'vela_ctrl_...',
-        hint: 'Control Key 在 open-design.ai/cloud/api-keys 获取，以 vela_ctrl_ 开头；用于查询 Coding Plan 额度与钱包余额。',
+        hint: 'Control Key 在 OpenDesign 桌面客户端登录后生成（vela_ctrl_ 开头）；open-design.ai/cloud/api-keys 页面发的是 API Key，无法查询用量；套餐与 Key 须为同一账号。',
       },
       {
         key: 'workspaceId',

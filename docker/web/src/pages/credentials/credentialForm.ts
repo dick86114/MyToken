@@ -45,7 +45,7 @@ export const MINIMAX_API_SECRET_HINT =
 
 /** OpenDesign uses a single Control Key for Coding Plan windows and wallet balance. */
 export const OPENDESIGN_CONTROL_KEY_HINT =
-  'Control Key 在 open-design.ai/cloud/api-keys 获取，以 vela_ctrl_ 开头；用于查询 Coding Plan 额度与钱包余额。'
+  'Control Key 在 OpenDesign 桌面客户端登录后生成（vela_ctrl_ 开头）；open-design.ai/cloud/api-keys 页面发的是 API Key，无法查询用量；套餐与 Key 须为同一账号。'
 
 export function secretLabel(providerId: string, usageKind?: string): string {
   if (providerId === 'newAPI') return '用户访问令牌'
