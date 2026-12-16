@@ -110,6 +110,48 @@ class WidgetMetricRankerTest {
     }
 
     @Test
+    fun `stepfun ranks plan-total then bonus before status and balance first in api mode`() {
+        val planStatus = UsageMetric(
+            id = "plan-status",
+            label = "订阅状态",
+            value = BigDecimal.ONE,
+            unit = UsageMetricUnit.Boolean_,
+            presentation = UsageMetricPresentation.Status,
+            semantic = UsageMetricSemantic.Status,
+            healthState = UsageMetricHealthState.Normal,
+        )
+        val selection = WidgetMetricRanker.rank(
+            providerId = ProviderId.StepFun,
+            metrics = listOf(planStatus, progress("bonus-bonus", 44), progress("plan-total", 63)),
+            fixedMetricId = null,
+            capacity = 3,
+        )
+        assertEquals("plan-total", selection.primary?.id)
+        assertEquals(
+            listOf("plan-total", "bonus-bonus", "plan-status"),
+            selection.orderedMetrics.map { it.id },
+        )
+
+        val balance = UsageMetric(
+            id = "balance",
+            label = "余额",
+            value = BigDecimal("128.40"),
+            unit = UsageMetricUnit.Currency,
+            presentation = UsageMetricPresentation.Balance,
+            semantic = UsageMetricSemantic.Balance,
+            currencyCode = "CNY",
+            healthState = UsageMetricHealthState.Normal,
+        )
+        val apiSelection = WidgetMetricRanker.rank(
+            providerId = ProviderId.StepFun,
+            metrics = listOf(planStatus, balance, progress("grantedBalance", 1), progress("toppedUpBalance", 1)),
+            fixedMetricId = null,
+            capacity = 4,
+        )
+        assertEquals("balance", apiSelection.primary?.id)
+    }
+
+    @Test
     fun `missing fixed metric is reported while real metrics remain`() {
         val selection = WidgetMetricRanker.rank(
             providerId = ProviderId.CommandCode,

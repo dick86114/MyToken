@@ -69,6 +69,9 @@ final class SettingsAndCardAppearanceTests: XCTestCase {
         let compactViews = try sourceText(
             at: "RoutinUsage/Views/CompactUsageCardViews.swift"
         )
+        let compositionPolicy = try sourceText(
+            at: "RoutinUsage/Views/BalanceCompositionPolicy.swift"
+        )
 
         XCTAssertTrue(compactViews.contains("struct BalanceCompositionDetails"))
         XCTAssertTrue(compactViews.contains("struct BalanceCompositionDetailItem"))
@@ -78,10 +81,12 @@ final class SettingsAndCardAppearanceTests: XCTestCase {
         XCTAssertTrue(compactViews.contains("HStack(alignment: .firstTextBaseline, spacing: 6)"))
         XCTAssertTrue(compactViews.contains("Text(segment.compactLabel)"))
         XCTAssertTrue(compactViews.contains("UsageFormatter.currencyText(segment.value, currencyCode: currencyCode)"))
-        XCTAssertTrue(compactViews.contains("case \"toppedUpBalance\":"))
-        XCTAssertTrue(compactViews.contains("case \"grantedBalance\":"))
-        XCTAssertTrue(compactViews.contains("case \"cash-balance\":"))
-        XCTAssertTrue(compactViews.contains("case \"gift-balance\":"))
+        // 构成标签与顺序统一收敛到 BalanceCompositionPolicy（与 Android 同口径）。
+        XCTAssertTrue(compositionPolicy.contains("case \"toppedUpBalance\":"))
+        XCTAssertTrue(compositionPolicy.contains("case \"grantedBalance\":"))
+        XCTAssertTrue(compositionPolicy.contains("case \"cash-balance\", \"cashBalance\":"))
+        XCTAssertTrue(compositionPolicy.contains("case \"gift-balance\":"))
+        XCTAssertTrue(compositionPolicy.contains("case \"voucherBalance\":"))
         XCTAssertTrue(compactViews.contains("Circle()"))
         XCTAssertFalse(compactViews.contains("separatorSize"))
         XCTAssertFalse(compactViews.contains("static let width: CGFloat = 164"))
@@ -101,21 +106,31 @@ final class SettingsAndCardAppearanceTests: XCTestCase {
         let source = try sourceText(
             at: "RoutinUsage/Views/UsageRowView.swift"
         )
-        let selectorStart = try XCTUnwrap(source.range(of: "private static func balanceCompositionMetrics"))
-        let selectorEnd = try XCTUnwrap(
-            source.range(of: "\n}", range: selectorStart.lowerBound..<source.endIndex)
+        let compositionPolicy = try sourceText(
+            at: "RoutinUsage/Views/BalanceCompositionPolicy.swift"
         )
-        let selector = String(source[selectorStart.lowerBound..<selectorEnd.lowerBound])
+        let selectorStart = try XCTUnwrap(compositionPolicy.range(of: "static let compactMetricIDs"))
+        let selectorEnd = try XCTUnwrap(
+            compositionPolicy.range(of: "]", range: selectorStart.lowerBound..<compositionPolicy.endIndex)
+        )
+        let selector = String(compositionPolicy[selectorStart.lowerBound..<selectorEnd.lowerBound])
         let balanceStart = try XCTUnwrap(source.range(of: "private func compactBalanceCard"))
         let headerStart = try XCTUnwrap(
             source.range(of: "private func compactHeader", range: balanceStart.lowerBound..<source.endIndex)
         )
         let balanceCard = String(source[balanceStart.lowerBound..<headerStart.lowerBound])
 
+        XCTAssertFalse(source.contains("private static func balanceCompositionMetrics"))
+        XCTAssertTrue(source.contains("BalanceCompositionPolicy.compactMetrics"))
         XCTAssertFalse(balanceCard.contains("balanceStatusText"))
         XCTAssertFalse(balanceCard.contains("Capsule().fill(balanceAccent.opacity(0.10))"))
         XCTAssertTrue(balanceCard.contains("compositionMetrics"))
-        XCTAssertTrue(selector.contains("[\"toppedUpBalance\", \"grantedBalance\", \"cash-balance\", \"gift-balance\"]"))
+        XCTAssertTrue(selector.contains("\"toppedUpBalance\""))
+        XCTAssertTrue(selector.contains("\"grantedBalance\""))
+        XCTAssertTrue(selector.contains("\"cash-balance\""))
+        XCTAssertTrue(selector.contains("\"gift-balance\""))
+        XCTAssertTrue(selector.contains("\"cashBalance\""))
+        XCTAssertTrue(selector.contains("\"voucherBalance\""))
     }
 
     func test简洁指标卡使用一层细描边() throws {

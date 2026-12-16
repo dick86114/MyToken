@@ -197,7 +197,10 @@ enum UsageShareContentBuilder {
             groupMultiplierText: currentGroup.map { UsageFormatter.groupMultiplierText([$0]) },
             metrics: metricItems(
                 snapshot: snapshot,
-                providerID: providerID,
+                showsAmountDetails: showsAmountDetails(
+                    providerID: providerID,
+                    metadata: state.configuration.metadata
+                ),
                 now: now,
                 timeZone: timeZone
             ),
@@ -261,15 +264,23 @@ enum UsageShareContentBuilder {
         return "MyToken-\(safe)-\(fileStamp(date, timeZone: timeZone)).png"
     }
 
+    /// GLM 卡片本身不展示已用/剩余金额；MiniMax 套餐只有百分比，分享卡不得渲染
+    /// 「已用 8 / 100」这类伪绝对额度（与 Android 分享卡口径一致）。
+    static func showsAmountDetails(providerID: ProviderID, metadata: [String: String]) -> Bool {
+        if providerID == .glm { return false }
+        if providerID == .minimax,
+           (metadata["usageKind"] ?? MiniMaxUsageProvider.defaultUsageKind) != "api" {
+            return false
+        }
+        return true
+    }
+
     private static func metricItems(
         snapshot: UsageSnapshot,
-        providerID: ProviderID,
+        showsAmountDetails: Bool,
         now: Date,
         timeZone: TimeZone
     ) -> [UsageShareMetricItem] {
-        // GLM 卡片本身不展示已用/剩余金额，分享图与卡片保持一致。
-        let showsAmountDetails = providerID != .glm
-
         let source = snapshot.normalizedMetrics.filter { metric in
             !metric.id.hasSuffix("-cost")
         }

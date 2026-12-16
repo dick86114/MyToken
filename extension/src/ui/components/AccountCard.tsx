@@ -44,6 +44,10 @@ function credentialSubtitle(credential: Credential, snapshot: AccountSnapshot | 
       return credential.metadata.usageKind === 'plan' ? 'Token Plan' : 'API 按量'
     case 'opencode':
       return snapshot?.planName || 'OpenCode Go'
+    case 'stepfun':
+      return credential.metadata.usageKind === 'plan' ? 'Step Plan' : 'API 按量'
+    case 'minimax':
+      return credential.metadata.usageKind === 'api' ? '按量余额' : 'M Plan 套餐'
     default:
       return ''
   }
@@ -59,6 +63,8 @@ function providerLabel(providerId: string): string {
     commandCode: 'Command Code',
     xiaomi: '小米 MiMo',
     opencode: 'OpenCode',
+    stepfun: '阶跃星辰',
+    minimax: 'MiniMax',
   }
   return labels[providerId] ?? providerId
 }
@@ -206,12 +212,31 @@ function gaugeDetail(snapshot: AccountSnapshot | undefined): string {
 function balanceDetail(snapshot: AccountSnapshot | undefined, now: number): string {
   if (!snapshot) return ''
   const parts: string[] = []
-  const granted = snapshot.metrics.find((metric) => /granted|gift|赠送|赠金/i.test(metric.label) && metric.semantic === 'value')
-  const topped = snapshot.metrics.find((metric) => /topped|cash|充值|现金/i.test(metric.label) && metric.semantic === 'value')
-  if (topped?.value != null) parts.push(`充值 ${formatCurrency(topped.value, topped.currency)}`)
-  if (granted?.value != null) parts.push(`赠金 ${formatCurrency(granted.value, granted.currency)}`)
+  const valued = snapshot.metrics.filter((metric) => metric.semantic === 'value' && metric.value !== null)
+  const find = (ids: string[], fallback: RegExp) =>
+    valued.find((metric) => ids.some((id) => metric.id === id || metric.id.startsWith(`${id}-`))) ??
+    valued.find((metric) => fallback.test(metric.label))
+  // 与 macOS / Android 同一套构成口径：StepFun 充值 / 赠金、MiniMax 现金 / 代金券。
+  const topped = find(['toppedUpBalance', 'cashBalance', 'cash-balance'], /topped|cash|充值|现金/i)
+  const granted = find(
+    ['grantedBalance', 'voucherBalance', 'gift-balance'],
+    /granted|gift|赠送|赠金|代金券|voucher/i,
+  )
+  if (topped?.value != null) {
+    parts.push(`${compositionLabel(topped.id, 'topped')} ${formatCurrency(topped.value, topped.currency)}`)
+  }
+  if (granted?.value != null) {
+    parts.push(`${compositionLabel(granted.id, 'granted')} ${formatCurrency(granted.value, granted.currency)}`)
+  }
   if (snapshot.subscriptionEndAt) parts.push(formatApproxEnd(snapshot.subscriptionEndAt, now))
   return parts.join(' · ')
+}
+
+function compositionLabel(metricId: string, kind: 'topped' | 'granted'): string {
+  if (metricId === 'cashBalance' || metricId.startsWith('cash-balance')) return '现金'
+  if (metricId === 'voucherBalance') return '代金券'
+  if (metricId.startsWith('gift-balance')) return '赠送'
+  return kind === 'topped' ? '充值' : '赠金'
 }
 
 function formatApproxEnd(unixSeconds: number, now: number): string {

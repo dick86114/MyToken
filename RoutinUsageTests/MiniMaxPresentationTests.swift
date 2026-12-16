@@ -95,4 +95,70 @@ final class MiniMaxPresentationTests: XCTestCase {
         XCTAssertEqual(selection.primary?.id, "five-hour")
         XCTAssertEqual(selection.secondary.map(\.id), ["weekly", "balance"])
     }
+
+    func test按量简洁卡构成含现金与代金券() {
+        let metrics = [
+            NormalizedUsageMetric(id: "balance", label: "可用余额", value: Decimal(string: "128.40"), unit: .currency, presentation: .balance, semantic: .balance, currencyCode: "CNY"),
+            NormalizedUsageMetric(id: "cashBalance", label: "现金余额", value: 100, unit: .currency, presentation: .value, semantic: .value, currencyCode: "CNY"),
+            NormalizedUsageMetric(id: "voucherBalance", label: "代金券", value: Decimal(string: "28.40"), unit: .currency, presentation: .value, semantic: .value, currencyCode: "CNY"),
+            NormalizedUsageMetric(id: "overdraftLimit", label: "授信额度", value: 50, unit: .currency, presentation: .value, semantic: .value, currencyCode: "CNY")
+        ]
+        let compact = BalanceCompositionPolicy.compactMetrics(in: metrics)
+        XCTAssertEqual(compact.map(\.id), ["cashBalance", "voucherBalance"])
+        let entries = compact.map(BalanceCompositionPolicy.compactEntry(for:))
+        XCTAssertEqual(entries.map(\.compactLabel), ["现金", "代金券"])
+        XCTAssertEqual(entries.map(\.kind), [.toppedUp, .granted])
+
+        // 完整卡三列：余额 / 现金 / 代金券，与 Android FullBalanceHero 一致。
+        let composition = BalanceCompositionPolicy.fullCardComposition(
+            balance: metrics[0],
+            in: metrics,
+            isMultiCurrency: false
+        )
+        XCTAssertEqual(composition.toppedUp?.id, "cashBalance")
+        XCTAssertEqual(composition.toppedUpLabel, "现金")
+        XCTAssertEqual(composition.granted?.id, "voucherBalance")
+        XCTAssertEqual(composition.grantedLabel, "代金券")
+    }
+
+    func test套餐分享卡隐藏伪绝对额度() throws {
+        let snapshot = UsageSnapshot(
+            planName: "M Plan",
+            kind: .periodic,
+            fiveHour: nil,
+            weekly: nil,
+            token: nil,
+            allowedModels: [],
+            fetchedAt: .now,
+            providerID: .minimax,
+            metrics: [
+                NormalizedUsageMetric(id: "five-hour", label: "5 小时用量", used: 8, limit: 100, remaining: 92, unit: .token, windowEnd: Date(timeIntervalSince1970: 1_000), presentation: .progress, semantic: .usedQuota),
+                NormalizedUsageMetric(id: "weekly", label: "每周用量", used: 42, limit: 100, remaining: 58, unit: .token, windowEnd: Date(timeIntervalSince1970: 2_000), presentation: .progress, semantic: .usedQuota)
+            ]
+        )
+        let state = KeyUsageState(
+            configuration: KeyConfiguration(
+                id: UUID(), name: "MiniMax", keySuffix: "test", sortOrder: 0,
+                providerID: .minimax, credentialKind: .apiKey, metadata: ["usageKind": "plan"]
+            ),
+            snapshot: snapshot,
+            lastSuccessAt: snapshot.fetchedAt,
+            isRefreshing: false,
+            isStale: false,
+            error: nil
+        )
+        let content = try XCTUnwrap(
+            UsageShareContentBuilder.build(state: state, now: .now)
+        )
+        XCTAssertEqual(content.metrics.map(\.headline), ["8%", "42%"])
+        XCTAssertTrue(content.metrics.allSatisfy { $0.amountDetails.isEmpty })
+        XCTAssertTrue(content.metrics.allSatisfy { $0.usedText == nil && $0.limitText == nil && $0.remainingAmountText == nil })
+
+        // 按量余额模式保留金额与币种；stepfun 两种模式都展示真实数量。
+        XCTAssertFalse(UsageShareContentBuilder.showsAmountDetails(providerID: .minimax, metadata: [:]))
+        XCTAssertFalse(UsageShareContentBuilder.showsAmountDetails(providerID: .minimax, metadata: ["usageKind": "plan"]))
+        XCTAssertTrue(UsageShareContentBuilder.showsAmountDetails(providerID: .minimax, metadata: ["usageKind": "api"]))
+        XCTAssertTrue(UsageShareContentBuilder.showsAmountDetails(providerID: .stepfun, metadata: ["usageKind": "plan"]))
+        XCTAssertTrue(UsageShareContentBuilder.showsAmountDetails(providerID: .stepfun, metadata: ["usageKind": "api"]))
+    }
 }

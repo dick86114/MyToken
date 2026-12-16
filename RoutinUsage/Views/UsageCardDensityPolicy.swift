@@ -48,7 +48,10 @@ enum UsageCardDensityPolicy {
             )
         case .stepfun:
             return UsageCardCompactSpec(
-                metricIDs: [metadata["usageKind"] == "plan" ? "plan-total" : "balance"],
+                // 套餐简洁卡：主额度 + 加油包窗口（与 Android 简洁卡一致），余额模式只取主余额。
+                metricIDs: metadata["usageKind"] == "plan"
+                    ? ["plan-total", "bonus-bonus"]
+                    : ["balance"],
                 showsResetTime: true
             )
         case .minimax:

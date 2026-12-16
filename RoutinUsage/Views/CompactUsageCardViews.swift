@@ -540,26 +540,12 @@ private struct BalanceCompositionSegment: Identifiable, Equatable {
     let kind: BalanceCompositionKind
 
     init(_ metric: NormalizedUsageMetric) {
+        let entry = BalanceCompositionPolicy.compactEntry(for: metric)
         id = metric.id
         label = metric.label
+        compactLabel = entry.compactLabel
         value = metric.value ?? 0
-        switch metric.id {
-        case "toppedUpBalance":
-            compactLabel = "充值"
-            kind = .toppedUp
-        case "grantedBalance":
-            compactLabel = "赠金"
-            kind = .granted
-        case "cash-balance":
-            compactLabel = "现金"
-            kind = .toppedUp
-        case "gift-balance":
-            compactLabel = "赠送"
-            kind = .granted
-        default:
-            compactLabel = metric.label
-            kind = .toppedUp
-        }
+        kind = entry.kind
     }
 
     func color(_ scheme: ColorScheme, theme: AppThemeFamily) -> Color {
@@ -570,11 +556,6 @@ private struct BalanceCompositionSegment: Identifiable, Equatable {
             return theme.palette(for: scheme).accent.color
         }
     }
-}
-
-private enum BalanceCompositionKind: Equatable {
-    case toppedUp
-    case granted
 }
 
 private struct BalanceComposition: Equatable {

@@ -76,7 +76,7 @@ enum WidgetMetricRanker {
         case "stepfun":
             return orderedByPriority(
                 metrics,
-                priority: ["plan-total", "balance", "toppedUpBalance", "grantedBalance", "availability", "plan-status"]
+                priority: ["plan-total", "bonus-bonus", "balance", "toppedUpBalance", "grantedBalance", "availability", "plan-status"]
             )
         case "minimax":
             return orderedByPriority(

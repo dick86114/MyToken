@@ -8,12 +8,14 @@ struct DeepSeekMetricsView: View {
     let allowedModels: [String]
     var visualStyle: UsageMetricsVisualStyle = .standard
 
-    /// 每个币种一组：余额 / 充值 / 赠金。
+    /// 每个币种一组：余额 / 充值（或现金）/ 赠金（或代金券）。
     private struct CurrencyGroup: Identifiable {
         let id: String
         let balance: NormalizedUsageMetric?
         let toppedUp: NormalizedUsageMetric?
+        let toppedUpLabel: String
         let granted: NormalizedUsageMetric?
+        let grantedLabel: String
 
         var currencyCode: String? { balance?.currencyCode }
     }
@@ -23,15 +25,18 @@ struct DeepSeekMetricsView: View {
         guard !balances.isEmpty else { return [] }
         let isMultiCurrency = balances.count > 1
         return balances.map { balance in
-            let currency = balance.currencyCode?.uppercased() ?? ""
-            let suffix = isMultiCurrency && !currency.isEmpty ? "-\(currency)" : ""
+            let composition = BalanceCompositionPolicy.fullCardComposition(
+                balance: balance,
+                in: metrics,
+                isMultiCurrency: isMultiCurrency
+            )
             return CurrencyGroup(
                 id: balance.id,
                 balance: balance,
-                toppedUp: metrics.first { $0.id == "toppedUpBalance\(suffix)" }
-                    ?? metrics.first { !isMultiCurrency && $0.id == "toppedUpBalance" },
-                granted: metrics.first { $0.id == "grantedBalance\(suffix)" }
-                    ?? metrics.first { !isMultiCurrency && $0.id == "grantedBalance" }
+                toppedUp: composition.toppedUp,
+                toppedUpLabel: composition.toppedUpLabel,
+                granted: composition.granted,
+                grantedLabel: composition.grantedLabel
             )
         }
     }
@@ -51,8 +56,8 @@ struct DeepSeekMetricsView: View {
                     }
                     metricRow([
                         ("余额", group.balance),
-                        ("充值", group.toppedUp),
-                        ("赠金", group.granted)
+                        (group.toppedUpLabel, group.toppedUp),
+                        (group.grantedLabel, group.granted)
                     ])
                 }
             }
