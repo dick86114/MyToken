@@ -22,12 +22,9 @@ struct TransferProviderSummary: Equatable, Identifiable {
 /// outer session AEAD, and the Android importer validates those fields
 /// lexically only (see shared/transfer-schema/wire-contract.md).
 enum TransferPackageBuilder {
-    // Mirrors the allowlist enforced by TransferCredential decoding; keep in
-    // sync with the transfer schema v1 metadata contract.
-    private static let metadataAllowlist: Set<String> = [
-        "baseURL", "userID", "region", "planType", "usageKind", "websiteURL",
-        "balanceWarningThreshold"
-    ]
+    /// Reuses the allowlist enforced by `TransferCredential` decoding so export
+    /// never drops a metadata key that the transfer schema v1 accepts.
+    private static var metadataAllowlist: Set<String> { TransferCredential.metadataAllowlist }
 
     /// Unpadded URL-safe Base64 (RFC 4648 §5): the lexical contract shared by
     /// transfer-schema-v1.json `base64url` and the Android secret-entry decoder.
