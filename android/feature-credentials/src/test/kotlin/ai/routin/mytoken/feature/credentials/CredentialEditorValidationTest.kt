@@ -28,6 +28,7 @@ class CredentialEditorValidationTest {
         xiaomiUsageKind: String = "api",
         websiteURL: String = "",
         balanceWarningThreshold: String = "",
+        workspaceId: String = "",
     ) = CredentialEditorValidation.validate(
         providerId = providerId,
         fields = CredentialEditorValidation.FormFields(
@@ -41,6 +42,7 @@ class CredentialEditorValidationTest {
             xiaomiUsageKind = xiaomiUsageKind,
             websiteURL = websiteURL,
             balanceWarningThreshold = balanceWarningThreshold,
+            workspaceId = workspaceId,
         ),
     )
 
@@ -56,11 +58,12 @@ class CredentialEditorValidationTest {
         xiaomiUsageKind: String = "api",
         websiteURL: String = "",
         balanceWarningThreshold: String = "",
+        workspaceId: String = "",
     ): String = try {
         validate(
             providerId, name, apiKey, accessKeyID, secretAccessKey,
             region, newAPIBaseURL, newAPIUserID, xiaomiUsageKind, websiteURL,
-            balanceWarningThreshold,
+            balanceWarningThreshold, workspaceId,
         )
         ""
     } catch (error: CredentialValidationException) {
@@ -377,6 +380,40 @@ class CredentialEditorValidationTest {
         assertEquals(CredentialKind.BearerApiKey, input.credentialKind)
         assertEquals("oc_sk_test", (input.secret as CredentialSecret.BearerToken).token)
         assertEquals("https://opencode.ai/", input.metadata[CredentialMetadataKey.WebsiteURL])
+    }
+
+    @Test
+    fun openDesignRequiresControlKeyPrefixAndKeepsOptionalWorkspace() {
+        assertEquals("请输入 Control Key", failure(ProviderId.OpenDesign, name = "OpenDesign"))
+        assertEquals(
+            "Control Key 必须以 vela_ctrl_ 开头",
+            failure(ProviderId.OpenDesign, name = "OpenDesign", apiKey = "sk-not-a-control-key"),
+        )
+
+        // 大小写不敏感前缀；secret 只 trim 不改大小写。
+        val input = validate(
+            ProviderId.OpenDesign,
+            name = "OpenDesign",
+            apiKey = "  VELA_CTRL_key-0001  ",
+            workspaceId = "  ws-manual  ",
+            balanceWarningThreshold = "5",
+        )
+        assertEquals(CredentialKind.ApiKey, input.credentialKind)
+        assertEquals("VELA_CTRL_key-0001", (input.secret as CredentialSecret.ApiKey).key)
+        assertEquals("ws-manual", input.metadata[CredentialMetadataKey.WorkspaceID])
+        assertEquals("5", input.metadata[CredentialMetadataKey.BalanceWarningThreshold])
+        // OpenDesign 单凭证无 usageKind。
+        assertFalse(input.metadata.containsKey(CredentialMetadataKey.UsageKind))
+
+        // 留空 Workspace ID 时由请求期自动识别，不落库。
+        val auto = validate(
+            ProviderId.OpenDesign,
+            name = "OpenDesign",
+            apiKey = "vela_ctrl_key-0001",
+            balanceWarningThreshold = "5",
+        )
+        assertFalse(auto.metadata.containsKey(CredentialMetadataKey.WorkspaceID))
+        assertEquals("5", auto.metadata[CredentialMetadataKey.BalanceWarningThreshold])
     }
 
     // ---- per-credential alert thresholds ---------------------------------------

@@ -265,6 +265,44 @@ class TransferRepositoryImportTest {
         assertEquals("api", api.metadata[CredentialMetadataKey.UsageKind])
     }
 
+    @Test
+    fun `opendesign workspace id survives transfer import`() = runTest {
+        val store = FakeCredentialRepository()
+        val repository = TransferRepositoryImpl(client(), store)
+        val base = TransferPackageCodec.decode(TransferFixtures.PACKAGE_JSON.toByteArray())
+        val packageData = base.copy(
+            credentials = listOf(
+                base.credentials[0].copy(
+                    credentialId = credentialId,
+                    providerId = "opendesign",
+                    credentialKind = "apiKey",
+                    name = "OpenDesign 主力",
+                    metadata = mapOf("workspaceId" to "ws-manual"),
+                ),
+            ),
+            secretEnvelope = base.secretEnvelope.copy(
+                entries = listOf(
+                    EncryptedSecretEntry(credentialId, apiKey = b64("vela_ctrl_key-0001")),
+                ),
+            ),
+        )
+        // 契约校验必须接受 opendesign 与 workspaceId，不丢失字段。
+        TransferPackageCodec.validate(packageData)
+
+        val summary = repository.import(packageData, ImportConflictMode.SKIP).getOrThrow()
+
+        assertEquals(1, summary.importedCount)
+        val imported = store.credentials.getValue(UUID.fromString(credentialId))
+        assertEquals(ProviderId.OpenDesign, imported.providerId)
+        assertEquals(CredentialKind.ApiKey, imported.credentialKind)
+        assertEquals(
+            "ws-manual",
+            imported.metadata[CredentialMetadataKey.WorkspaceID],
+        )
+        // OpenDesign 不写 usageKind。
+        assertFalse(imported.metadata.containsKey(CredentialMetadataKey.UsageKind))
+    }
+
     // -- decrypt validation ---------------------------------------------------
 
     @Test

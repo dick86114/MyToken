@@ -546,6 +546,7 @@ internal fun DetailFactsSection(card: CredentialCardUi) {
                         if (snapshot.usageKind == "plan") "Step Plan" else "API 按量"
                     ProviderId.MiniMax ->
                         if (snapshot.usageKind == "api") "按量余额" else "M Plan 套餐"
+                    ProviderId.OpenDesign -> "Coding Plan"
                     else -> usageType(snapshot.usageKind)
                 },
                 "状态" to (snapshot.statusText ?: subscriptionStatus(card, snapshot.status)),

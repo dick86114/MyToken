@@ -21,6 +21,7 @@ class ProviderCatalogTest {
             ProviderId.OpenCode to R.drawable.share_provider_opencode_logo,
             ProviderId.StepFun to R.drawable.share_provider_stepfun_logo,
             ProviderId.MiniMax to R.drawable.share_provider_minimax_logo,
+            ProviderId.OpenDesign to R.drawable.share_provider_opendesign_logo,
         )
 
         assertEquals(expected, ProviderId.entries.associateWith(ProviderCatalog::logoRes))

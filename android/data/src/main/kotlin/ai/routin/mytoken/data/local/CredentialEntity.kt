@@ -17,5 +17,6 @@ data class CredentialEntity(
     val planType: String?,
     val usageKind: String?,
     val websiteURL: String?,
-    val balanceWarningThreshold: String? = null
+    val balanceWarningThreshold: String? = null,
+    val workspaceId: String? = null
 )

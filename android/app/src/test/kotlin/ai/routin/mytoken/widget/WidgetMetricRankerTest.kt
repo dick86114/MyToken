@@ -81,6 +81,35 @@ class WidgetMetricRankerTest {
     }
 
     @Test
+    fun `opendesign ranks windows before balance metrics`() {
+        val balance = UsageMetric(
+            id = "balance",
+            label = "可用余额",
+            value = BigDecimal("0.64"),
+            unit = UsageMetricUnit.Currency,
+            presentation = UsageMetricPresentation.Balance,
+            semantic = UsageMetricSemantic.Balance,
+            currencyCode = "USD",
+            healthState = UsageMetricHealthState.Normal,
+        )
+        val fiveHour = progress("five-hour", 10)
+        val weekly = progress("weekly", 5)
+
+        val selection = WidgetMetricRanker.rank(
+            providerId = ProviderId.OpenDesign,
+            metrics = listOf(balance, weekly, fiveHour),
+            fixedMetricId = null,
+            capacity = 3,
+        )
+
+        assertEquals("five-hour", selection.primary?.id)
+        assertEquals(
+            listOf("five-hour", "weekly", "balance"),
+            selection.orderedMetrics.map { it.id },
+        )
+    }
+
+    @Test
     fun `missing fixed metric is reported while real metrics remain`() {
         val selection = WidgetMetricRanker.rank(
             providerId = ProviderId.CommandCode,

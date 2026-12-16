@@ -19,6 +19,7 @@ object ProviderCatalog {
         ProviderId.OpenCode -> "OpenCode"
         ProviderId.StepFun -> "阶跃星辰"
         ProviderId.MiniMax -> "MiniMax"
+        ProviderId.OpenDesign -> "OpenDesign"
     }
 
     @DrawableRes
@@ -33,5 +34,6 @@ object ProviderCatalog {
         ProviderId.OpenCode -> R.drawable.share_provider_opencode_logo
         ProviderId.StepFun -> R.drawable.share_provider_stepfun_logo
         ProviderId.MiniMax -> R.drawable.share_provider_minimax_logo
+        ProviderId.OpenDesign -> R.drawable.share_provider_opendesign_logo
     }
 }

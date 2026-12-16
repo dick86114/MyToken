@@ -52,6 +52,7 @@ internal object UsageCardCompactSpec {
                 // 缺省按套餐处理，与 MiniMaxUsageProvider 的默认 usageKind 一致。
                 listOf("five-hour", "weekly")
             }
+            ProviderId.OpenDesign -> listOf("five-hour", "weekly", "balance")
         }
         val byId = metrics.associateBy { it.id }
         val ordered = ids.mapNotNull { byId[it] }
@@ -61,6 +62,12 @@ internal object UsageCardCompactSpec {
         // 简洁模式取首个余额型指标，避免整卡空白。
         if (providerId == ProviderId.DeepSeek) {
             return listOfNotNull(metrics.firstOrNull { it.presentation == UsageMetricPresentation.Balance })
+        }
+        // OpenDesign 未开通 Coding Plan 时只有钱包余额，简洁卡仍要显示余额而不是空白。
+        if (providerId == ProviderId.OpenDesign) {
+            return listOfNotNull(
+                metrics.firstOrNull { it.presentation == UsageMetricPresentation.Balance },
+            )
         }
         return ordered
     }

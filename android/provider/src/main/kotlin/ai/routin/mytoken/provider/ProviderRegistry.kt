@@ -9,6 +9,7 @@ import ai.routin.mytoken.provider.http.JavaHttpTransport
 import ai.routin.mytoken.provider.minimax.MiniMaxUsageProvider
 import ai.routin.mytoken.provider.newapi.NewAPIUsageProvider
 import ai.routin.mytoken.provider.opencode.OpenCodeUsageProvider
+import ai.routin.mytoken.provider.opendesign.OpenDesignUsageProvider
 import ai.routin.mytoken.provider.routin.RoutinUsageProvider
 import ai.routin.mytoken.provider.stepfun.StepFunUsageProvider
 import ai.routin.mytoken.provider.volcengine.VolcengineUsageProvider
@@ -32,5 +33,6 @@ fun defaultUsageProviders(): Map<ProviderId, UsageProvider> {
         ProviderId.OpenCode to OpenCodeUsageProvider(transport),
         ProviderId.StepFun to StepFunUsageProvider(transport),
         ProviderId.MiniMax to MiniMaxUsageProvider(transport),
+        ProviderId.OpenDesign to OpenDesignUsageProvider(transport),
     )
 }

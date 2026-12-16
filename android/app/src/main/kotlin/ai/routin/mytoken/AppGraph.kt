@@ -35,7 +35,7 @@ class AppGraph(context: Context) {
 
     val database: MyTokenDatabase by lazy {
         Room.databaseBuilder(appContext, MyTokenDatabase::class.java, MyTokenDatabase.NAME)
-            .addMigrations(MyTokenDatabase.MIGRATION_1_2)
+            .addMigrations(MyTokenDatabase.MIGRATION_1_2, MyTokenDatabase.MIGRATION_2_3)
             .build()
     }
 

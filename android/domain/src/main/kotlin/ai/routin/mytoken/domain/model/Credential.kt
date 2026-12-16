@@ -13,7 +13,8 @@ enum class ProviderId(val rawValue: String) {
     Xiaomi("xiaomi"),
     OpenCode("opencode"),
     StepFun("stepfun"),
-    MiniMax("minimax");
+    MiniMax("minimax"),
+    OpenDesign("opendesign");
 
     companion object {
         fun fromRawValue(value: String): ProviderId? = entries.firstOrNull { it.rawValue == value }
@@ -38,6 +39,7 @@ enum class CredentialMetadataKey(val rawValue: String) {
     Region("region"),
     PlanType("planType"),
     UsageKind("usageKind"),
+    WorkspaceID("workspaceId"),
     WebsiteURL("websiteURL"),
     BalanceWarningThreshold("balanceWarningThreshold")
 }

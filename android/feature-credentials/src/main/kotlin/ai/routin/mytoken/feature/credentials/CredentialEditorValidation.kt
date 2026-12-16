@@ -41,6 +41,7 @@ object CredentialEditorValidation {
         val xiaomiUsageKind: String = "api",
         val websiteURL: String = "",
         val balanceWarningThreshold: String = "",
+        val workspaceId: String = "",
     )
 
     fun validate(providerId: ProviderId, fields: FormFields): ValidatedCredentialInput {
@@ -138,6 +139,25 @@ object CredentialEditorValidation {
                     name = normalizedName,
                     secret = CredentialSecret.BearerToken(secret),
                     metadata = websiteMetadata,
+                )
+            }
+            ProviderId.OpenDesign -> {
+                val secret = fields.apiKey.trim()
+                if (secret.isEmpty()) throw CredentialValidationException("请输入 Control Key")
+                if (!secret.startsWith("vela_ctrl_", ignoreCase = true)) {
+                    throw CredentialValidationException("Control Key 必须以 vela_ctrl_ 开头")
+                }
+                val workspaceId = fields.workspaceId.trim()
+                val workspaceMetadata = if (workspaceId.isEmpty()) {
+                    emptyMap()
+                } else {
+                    mapOf(CredentialMetadataKey.WorkspaceID to workspaceId)
+                }
+                ValidatedCredentialInput(
+                    credentialKind = CredentialKind.ApiKey,
+                    name = normalizedName,
+                    secret = CredentialSecret.ApiKey(secret),
+                    metadata = workspaceMetadata + websiteMetadata + balanceMetadata,
                 )
             }
             ProviderId.MiniMax -> {

@@ -89,7 +89,8 @@ class CredentialRepositoryContractTest {
         metadata = mapOf(
             CredentialMetadataKey.BaseURL to "https://example.invalid/api",
             CredentialMetadataKey.PlanType to "personal",
-            CredentialMetadataKey.BalanceWarningThreshold to "10"
+            CredentialMetadataKey.BalanceWarningThreshold to "10",
+            CredentialMetadataKey.WorkspaceID to "ws-manual"
         )
     )
 
