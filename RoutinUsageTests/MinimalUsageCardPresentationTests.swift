@@ -9,6 +9,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertEqual(UsageCardDensity.full.title, "完整")
         XCTAssertEqual(UsageCardDensity.allCases.count, 3)
         XCTAssertTrue(UsageCardDensity.allCases.contains(.minimal))
+        XCTAssertEqual(UsageCardDensity.allCases, [.minimal, .compact, .full])
 
         let encoded = try JSONEncoder().encode(UsageCardDensity.minimal)
         XCTAssertEqual(String(data: encoded, encoding: .utf8), "\"minimal\"")
@@ -19,6 +20,238 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertEqual(UsageCardDensity(rawValue: "compact"), .compact)
         XCTAssertEqual(UsageCardDensity(rawValue: "full"), .full)
         XCTAssertNil(UsageCardDensity(rawValue: "dense"))
+    }
+
+    func test分段顺序改为极简简洁完整并覆盖点击拖拽与键盘映射() {
+        XCTAssertEqual(UsageCardDensity.displayOrder, [.minimal, .compact, .full])
+        XCTAssertEqual(UsageCardDensity.displayOrder.map(\.title), ["极简", "简洁", "完整"])
+        XCTAssertEqual(UsageCardDensity.displayIndex(of: .minimal), 0)
+        XCTAssertEqual(UsageCardDensity.displayIndex(of: .compact), 1)
+        XCTAssertEqual(UsageCardDensity.displayIndex(of: .full), 2)
+        XCTAssertEqual(UsageCardDensity.density(atDisplayIndex: 0), .minimal)
+        XCTAssertEqual(UsageCardDensity.density(atDisplayIndex: 1), .compact)
+        XCTAssertEqual(UsageCardDensity.density(atDisplayIndex: 2), .full)
+        XCTAssertEqual(UsageCardDensity.density(atDisplayIndex: -3), .minimal)
+        XCTAssertEqual(UsageCardDensity.density(atDisplayIndex: 9), .full)
+
+        // 点击、键盘左右方向键与辅助功能增减统一按展示顺序步进并在两端夹取。
+        XCTAssertEqual(UsageCardDensity.minimal.stepped(by: 1), .compact)
+        XCTAssertEqual(UsageCardDensity.compact.stepped(by: -1), .minimal)
+        XCTAssertEqual(UsageCardDensity.compact.stepped(by: 1), .full)
+        XCTAssertEqual(UsageCardDensity.minimal.stepped(by: -1), .minimal)
+        XCTAssertEqual(UsageCardDensity.full.stepped(by: 1), .full)
+        XCTAssertEqual(UsageCardDensity.minimal.cycled(), .compact)
+        XCTAssertEqual(UsageCardDensity.compact.cycled(), .full)
+        XCTAssertEqual(UsageCardDensity.full.cycled(), .minimal)
+
+        // 拖拽时指示器与图标高亮按 segmentWidth 线性插值，越界夹在轨道内。
+        let segmentWidth: CGFloat = 27
+        XCTAssertEqual(
+            UsageCardDensity.displayedIndex(
+                selectedIndex: 0,
+                translation: 0,
+                segmentWidth: segmentWidth
+            ),
+            0
+        )
+        XCTAssertEqual(
+            UsageCardDensity.displayedIndex(
+                selectedIndex: 0,
+                translation: segmentWidth,
+                segmentWidth: segmentWidth
+            ),
+            1
+        )
+        XCTAssertEqual(
+            UsageCardDensity.displayedIndex(
+                selectedIndex: 2,
+                translation: -2 * segmentWidth,
+                segmentWidth: segmentWidth
+            ),
+            0
+        )
+        XCTAssertEqual(
+            UsageCardDensity.displayedIndex(
+                selectedIndex: 0,
+                translation: -segmentWidth,
+                segmentWidth: segmentWidth
+            ),
+            0
+        )
+        XCTAssertEqual(
+            UsageCardDensity.displayedIndex(
+                selectedIndex: 1,
+                translation: 0.4 * segmentWidth,
+                segmentWidth: segmentWidth
+            ),
+            1
+        )
+        XCTAssertEqual(
+            UsageCardDensity.displayedIndex(
+                selectedIndex: 1,
+                translation: 0.6 * segmentWidth,
+                segmentWidth: segmentWidth
+            ),
+            2
+        )
+
+        // 松手落点按预测终点位移取整并夹取，再映射回对应档位。
+        XCTAssertEqual(
+            UsageCardDensity.dragTargetIndex(
+                selectedIndex: 0,
+                projectedTranslation: segmentWidth * 1.4,
+                segmentWidth: segmentWidth
+            ),
+            1
+        )
+        XCTAssertEqual(
+            UsageCardDensity.dragTargetIndex(
+                selectedIndex: 1,
+                projectedTranslation: -segmentWidth * 0.4,
+                segmentWidth: segmentWidth
+            ),
+            1
+        )
+        XCTAssertEqual(
+            UsageCardDensity.dragTargetIndex(
+                selectedIndex: 2,
+                projectedTranslation: segmentWidth * 5,
+                segmentWidth: segmentWidth
+            ),
+            2
+        )
+        XCTAssertEqual(
+            UsageCardDensity.dragTargetIndex(
+                selectedIndex: 0,
+                projectedTranslation: -segmentWidth * 5,
+                segmentWidth: segmentWidth
+            ),
+            0
+        )
+        let target = UsageCardDensity.dragTargetIndex(
+            selectedIndex: 0,
+            projectedTranslation: segmentWidth,
+            segmentWidth: segmentWidth
+        )
+        XCTAssertEqual(UsageCardDensity.density(atDisplayIndex: target), .compact)
+    }
+
+    func test极简单行布局度量满足32pt与跨卡对齐约束() throws {
+        XCTAssertEqual(MinimalUsageCardMetrics.cardHeight, 32, accuracy: 0.01)
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.cardContentHeight
+                + MinimalUsageCardMetrics.cardVerticalPadding * 2,
+            32,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.columnTopHeight
+                + MinimalUsageCardMetrics.columnTopSpacing
+                + MinimalUsageCardMetrics.barHeight,
+            MinimalUsageCardMetrics.cardContentHeight,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(MinimalUsageCardMetrics.barHeight, 5)
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.actionSlotWidth,
+            MinimalUsageCardMetrics.actionSize * 2
+        )
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.headerWidth,
+            MinimalUsageCardMetrics.avatarSize
+                + MinimalUsageCardMetrics.nameWidth
+                + MinimalUsageCardMetrics.statusDotSize
+                + MinimalUsageCardMetrics.actionSlotWidth
+                + MinimalUsageCardMetrics.headerSpacing * 3
+        )
+
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "MinimalUsageCardView.swift"
+        ])
+        // 头部与用量内容在同一水平行、垂直居中。
+        XCTAssertTrue(source.contains(
+            "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing)"
+        ))
+        XCTAssertTrue(source.contains("header\n            contentRow"))
+        // 名称列与头部定宽，悬停按钮槽位定宽，跨卡用量列左边缘对齐。
+        XCTAssertTrue(source.contains(
+            ".frame(width: MinimalUsageCardMetrics.nameWidth, alignment: .leading)"
+        ))
+        XCTAssertTrue(source.contains(
+            ".frame(width: MinimalUsageCardMetrics.headerWidth, height: MinimalUsageCardMetrics.cardContentHeight)"
+        ))
+        XCTAssertTrue(source.contains(
+            ".frame(width: MinimalUsageCardMetrics.actionSlotWidth, alignment: .trailing)"
+        ))
+        // 列等宽、垂直居中，聚合型余额固定宽度收在行尾。
+        XCTAssertTrue(source.contains(
+            "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.columnSpacing)"
+        ))
+        XCTAssertTrue(source.contains(".frame(maxWidth: .infinity, alignment: .leading)"))
+        XCTAssertTrue(source.contains(".fixedSize(horizontal: true, vertical: false)"))
+        XCTAssertFalse(source.contains(".padding(.top, 13)"))
+        // 列内：上方小字行「周期左 · 重置右」，下方 5pt 进度条。
+        XCTAssertTrue(source.contains("Spacer(minLength: 1)"))
+        XCTAssertTrue(source.contains("height: MinimalUsageCardMetrics.barHeight"))
+        let progressColumn = try XCTUnwrap(
+            source.range(of: "private var progressColumn: some View")
+        )
+        let progressSlice = source[progressColumn.lowerBound...]
+        let resetIndex = try XCTUnwrap(
+            progressSlice.range(of: "if let resetText = column.resetText")
+        ).lowerBound
+        let barIndex = try XCTUnwrap(
+            progressSlice.range(of: "UsageMetricProgressBar(")
+        ).lowerBound
+        XCTAssertTrue(resetIndex < barIndex)
+    }
+
+    func test极简CommandCode在窗口指标存在时展示三列且缺失时退回月度() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let creditProgress = progressMetric(
+            id: "credit-progress",
+            label: "月",
+            percent: 50,
+            windowEnd: now.addingTimeInterval(20 * 86400)
+        )
+        let fiveHour = progressMetric(
+            id: "five-hour",
+            label: "5 小时",
+            percent: 25,
+            windowEnd: now.addingTimeInterval(2 * 3600)
+        )
+        let weekly = progressMetric(
+            id: "weekly",
+            label: "周",
+            percent: 40,
+            windowEnd: now.addingTimeInterval(5 * 86400)
+        )
+
+        let full = MinimalUsageCardPresentation.content(
+            providerID: .commandCode,
+            metadata: [:],
+            metrics: [creditProgress, fiveHour, weekly],
+            now: now
+        )
+        guard case let .windows(fullColumns, fullTrailing) = full else {
+            return XCTFail("CommandCode 带窗口指标时应展示三列")
+        }
+        XCTAssertEqual(fullColumns.map(\.id), ["five-hour", "weekly", "credit-progress"])
+        XCTAssertEqual(fullColumns.map(\.title), ["5h", "周", "月"])
+        XCTAssertEqual(fullColumns[0].resetText, "剩 2h")
+        XCTAssertNil(fullTrailing)
+
+        let monthlyOnly = MinimalUsageCardPresentation.content(
+            providerID: .commandCode,
+            metadata: [:],
+            metrics: [creditProgress],
+            now: now
+        )
+        guard case let .windows(monthColumns, _) = monthlyOnly else {
+            return XCTFail("无窗口指标时应退回月度列")
+        }
+        XCTAssertEqual(monthColumns.map(\.id), ["credit-progress"])
+        XCTAssertEqual(monthColumns.map(\.title), ["月"])
     }
 
     func test极简列选择复用简洁清单并按指标数展开() {
@@ -390,7 +623,15 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             "RoutinUsage", "Views", "UsageRowView.swift"
         ])
 
-        XCTAssertTrue(segmented.contains("UsageCardDensity.allCases"))
+        XCTAssertTrue(segmented.contains("UsageCardDensity.displayOrder"))
+        XCTAssertTrue(segmented.contains("UsageCardDensity.dragTargetIndex"))
+        XCTAssertTrue(segmented.contains("UsageCardDensity.displayedIndex"))
+        XCTAssertTrue(segmented.contains("selection.stepped(by: -1)"))
+        XCTAssertTrue(segmented.contains("selection.stepped(by: 1)"))
+        XCTAssertTrue(segmented.contains("selection.cycled()"))
+        XCTAssertTrue(segmented.contains("使用左右方向键切换极简、简洁或完整模式"))
+        XCTAssertFalse(segmented.contains("切换简洁、完整或极简"))
+        XCTAssertFalse(segmented.contains("UsageCardDensity.allCases"))
         XCTAssertTrue(segmented.contains("case .minimal:"))
         XCTAssertTrue(popover.contains("minimalCardViews"))
         XCTAssertTrue(popover.contains("density: .minimal"))

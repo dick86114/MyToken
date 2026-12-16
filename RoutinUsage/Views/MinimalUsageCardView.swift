@@ -2,22 +2,32 @@ import SwiftUI
 
 enum MinimalUsageCardMetrics {
     static let cardHorizontalPadding: CGFloat = 10
-    static let cardVerticalPadding: CGFloat = 4
+    static let cardVerticalPadding: CGFloat = 6
+    /// 整卡单行内容高度：13pt 小字行 + 2pt 间距 + 5pt 进度条。
+    static let cardContentHeight: CGFloat = 20
+    static let headerSpacing: CGFloat = 5
     static let avatarSize: CGFloat = 18
-    static let headerHeight: CGFloat = 20
-    static let headerSpacing: CGFloat = 7
-    static let contentSpacing: CGFloat = 3
-    static let columnSpacing: CGFloat = 10
-    static let labelWidth: CGFloat = 22
-    static let labelSpacing: CGFloat = 5
-    static let resetLeading: CGFloat = 27
-    static let barHeight: CGFloat = 5
-    static let labelSize: CGFloat = 10
-    static let resetSize: CGFloat = 9
-    static let valueSize: CGFloat = 11
-    static let balanceAmountSize: CGFloat = 15
-    static let compositionSize: CGFloat = 10
+    /// 名称列定宽，保证不同长度名称的卡片在用量列左边缘跨卡对齐。
+    static let nameWidth: CGFloat = 60
+    static let statusDotSize: CGFloat = 5
     static let actionSize: CGFloat = 20
+    /// 悬停按钮槽位定宽（刷新 + 分享），显隐不引起头部宽度变化。
+    static var actionSlotWidth: CGFloat { actionSize * 2 }
+    static var headerWidth: CGFloat {
+        avatarSize + nameWidth + statusDotSize + actionSlotWidth + headerSpacing * 3
+    }
+    static let headerContentSpacing: CGFloat = 10
+    static let columnSpacing: CGFloat = 10
+    static let columnTopHeight: CGFloat = 13
+    static let columnTopSpacing: CGFloat = 2
+    static let barHeight: CGFloat = 5
+    static let nameSize: CGFloat = 12
+    static let labelSize: CGFloat = 10
+    static let resetSize: CGFloat = 9.5
+    static let valueSize: CGFloat = 10.5
+    static let balanceAmountSize: CGFloat = 14
+    static let compositionSize: CGFloat = 10
+    static var cardHeight: CGFloat { cardContentHeight + cardVerticalPadding * 2 }
 }
 
 /// 极简卡片的纯展示规则：列选择沿用简洁卡清单，进度只交给条长和健康度颜色。
@@ -245,27 +255,13 @@ struct MinimalUsageCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: MinimalUsageCardMetrics.contentSpacing) {
+        // v3：头部（头像 + 名称 + 状态点 + 悬停按钮）与用量列合并为同一行、垂直居中。
+        HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
             header
-
-            if state.snapshot != nil {
-                switch content {
-                case let .balance(balance):
-                    MinimalBalanceRow(model: balance)
-                case let .windows(columns, trailingBalance):
-                    if columns.isEmpty && trailingBalance == nil {
-                        statusRow
-                    } else {
-                        MinimalWindowColumnsRow(
-                            columns: columns,
-                            trailingBalance: trailingBalance
-                        )
-                    }
-                }
-            } else {
-                statusRow
-            }
+            contentRow
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(height: MinimalUsageCardMetrics.cardContentHeight)
         .padding(.horizontal, MinimalUsageCardMetrics.cardHorizontalPadding)
         .padding(.vertical, MinimalUsageCardMetrics.cardVerticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -279,25 +275,52 @@ struct MinimalUsageCardView: View {
         .accessibilityLabel(accessibilityLabel)
     }
 
+    @ViewBuilder
+    private var contentRow: some View {
+        if state.snapshot != nil {
+            switch content {
+            case let .balance(balance):
+                MinimalBalanceRow(model: balance)
+            case let .windows(columns, trailingBalance):
+                if columns.isEmpty && trailingBalance == nil {
+                    statusRow
+                } else {
+                    MinimalWindowColumnsRow(
+                        columns: columns,
+                        trailingBalance: trailingBalance
+                    )
+                }
+            }
+        } else {
+            statusRow
+        }
+    }
+
     private var header: some View {
-        HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerSpacing) {
+        // 固定头部宽度由头像 + 名称列 + 状态点 + 悬停按钮槽位组成；
+        // 剩余间距留给列间 Spacer，使各卡用量列左边缘对齐且按钮不溢出。
+        HStack(alignment: .center, spacing: 0) {
             avatarWithStatus
 
             Text(state.configuration.displayName)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: MinimalUsageCardMetrics.nameSize, weight: .semibold))
                 .tracking(-0.01)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
+                .frame(width: MinimalUsageCardMetrics.nameWidth, alignment: .leading)
+                .padding(.leading, MinimalUsageCardMetrics.headerSpacing)
 
             statusDot
+                .padding(.leading, MinimalUsageCardMetrics.headerSpacing)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
 
             actionButtons
+                .frame(width: MinimalUsageCardMetrics.actionSlotWidth, alignment: .trailing)
                 .opacity(isHovered ? 1 : 0)
                 .allowsHitTesting(isHovered)
         }
-        .frame(height: MinimalUsageCardMetrics.headerHeight)
+        .frame(width: MinimalUsageCardMetrics.headerWidth, height: MinimalUsageCardMetrics.cardContentHeight)
     }
 
     private var actionButtons: some View {
@@ -391,7 +414,10 @@ struct MinimalUsageCardView: View {
     private var statusDot: some View {
         Circle()
             .fill(cardStatusColor)
-            .frame(width: 5, height: 5)
+            .frame(
+                width: MinimalUsageCardMetrics.statusDotSize,
+                height: MinimalUsageCardMetrics.statusDotSize
+            )
             .overlay {
                 Circle()
                     .stroke(cardStatusColor.opacity(0.16), lineWidth: 2)
@@ -427,7 +453,6 @@ struct MinimalUsageCardView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 24, alignment: .leading)
     }
 
     private var isSubscriptionExpired: Bool {
@@ -492,11 +517,12 @@ private struct MinimalCardActionButton<Label: View>: View {
 }
 
 private struct MinimalWindowColumnsRow: View {
+    @Environment(\.colorScheme) private var colorScheme
     let columns: [MinimalUsageCardPresentation.Column]
     let trailingBalance: MinimalUsageCardPresentation.TrailingBalance?
 
     var body: some View {
-        HStack(alignment: .top, spacing: MinimalUsageCardMetrics.columnSpacing) {
+        HStack(alignment: .center, spacing: MinimalUsageCardMetrics.columnSpacing) {
             ForEach(columns) { column in
                 MinimalWindowColumn(column: column)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -506,12 +532,13 @@ private struct MinimalWindowColumnsRow: View {
                 trailingBalanceView(trailingBalance)
             }
         }
+        .frame(height: MinimalUsageCardMetrics.cardContentHeight)
     }
 
     private func trailingBalanceView(
         _ balance: MinimalUsageCardPresentation.TrailingBalance
     ) -> some View {
-        HStack(spacing: 3) {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text("余额")
             Text(balance.amountText)
                 .font(.system(
@@ -526,12 +553,9 @@ private struct MinimalWindowColumnsRow: View {
         .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
-        .padding(.top, 13)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("余额 \(balance.amountText)")
     }
-
-    @Environment(\.colorScheme) private var colorScheme
 }
 
 struct MinimalWindowColumn: View {
@@ -539,7 +563,7 @@ struct MinimalWindowColumn: View {
     let column: MinimalUsageCardPresentation.Column
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        Group {
             switch column.presentation {
             case .progress:
                 progressColumn
@@ -552,53 +576,55 @@ struct MinimalWindowColumn: View {
         .accessibilityLabel(accessibilityLabel)
     }
 
+    /// v3 列内结构：上方小字行「周期居左 · 重置倒计时居右」，下方 5pt 进度条。
     private var progressColumn: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .center, spacing: MinimalUsageCardMetrics.labelSpacing) {
+        VStack(alignment: .leading, spacing: MinimalUsageCardMetrics.columnTopSpacing) {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(column.title)
                     .font(.system(
                         size: MinimalUsageCardMetrics.labelSize,
-                        weight: .medium
+                        weight: .semibold
                     ))
                     .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
-                    .frame(
-                        width: MinimalUsageCardMetrics.labelWidth,
-                        alignment: .leading
-                    )
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
 
-                UsageMetricProgressBar(
-                    percent: column.metric.displayedPercent ?? 0,
-                    height: MinimalUsageCardMetrics.barHeight
-                )
-            }
+                Spacer(minLength: 1)
 
-            if let resetText = column.resetText {
-                Text(resetText)
-                    .font(.system(
-                        size: MinimalUsageCardMetrics.resetSize,
-                        weight: .medium
-                    ))
-                    .monospacedDigit()
-                    .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .padding(.leading, MinimalUsageCardMetrics.resetLeading)
+                if let resetText = column.resetText {
+                    Text(resetText)
+                        .font(.system(
+                            size: MinimalUsageCardMetrics.resetSize,
+                            weight: .medium
+                        ))
+                        .monospacedDigit()
+                        .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
             }
+            .frame(height: MinimalUsageCardMetrics.columnTopHeight, alignment: .center)
+
+            UsageMetricProgressBar(
+                percent: column.metric.displayedPercent ?? 0,
+                height: MinimalUsageCardMetrics.barHeight
+            )
         }
     }
 
+    /// 数值列与进度列共享同一小字行基线：周期居左、数值居右，保持跨列对齐。
     private var valueColumn: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
             Text(column.title)
                 .font(.system(
                     size: MinimalUsageCardMetrics.labelSize,
-                    weight: .medium
+                    weight: .semibold
                 ))
                 .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+
+            Spacer(minLength: 1)
 
             Text(column.valueText ?? "—")
                 .font(.system(
@@ -611,6 +637,8 @@ struct MinimalWindowColumn: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
+        .frame(height: MinimalUsageCardMetrics.columnTopHeight, alignment: .center)
+        .frame(height: MinimalUsageCardMetrics.cardContentHeight, alignment: .top)
     }
 
     private var accessibilityLabel: String {
@@ -629,7 +657,7 @@ struct MinimalBalanceRow: View {
     let model: MinimalUsageCardPresentation.Balance
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(model.amountText)
                 .font(.system(
                     size: MinimalUsageCardMetrics.balanceAmountSize,
