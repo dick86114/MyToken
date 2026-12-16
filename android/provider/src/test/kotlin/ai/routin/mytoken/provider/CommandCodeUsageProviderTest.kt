@@ -168,4 +168,91 @@ class CommandCodeUsageProviderTest {
         assertTrue(result.isFailure)
         assertTrue(result.exceptionOrNull() is UsageProviderException.Unauthorized)
     }
+
+    @Test
+    fun fetchUsageEmitsWindowsWhenLimitedIsFalseAndCapsArePositive() = runTest {
+        val provider = providerWithCredits(
+            """{"credits":{"planId":"individual-goat","monthlyCredits":42,"purchasedCredits":10,"freeCredits":3},"windowLimits":{"limited":false,"fiveHour":{"used":7,"cap":14,"resetAt":1789046400000},"weekly":{"used":25,"cap":35,"resetAt":1789646400000}}}""",
+        )
+
+        val snapshot = provider.fetchUsage(
+            credential(),
+            CredentialSecret.BearerToken("cmd-token"),
+        ).getOrThrow()
+
+        val ids = snapshot.metrics.map { it.id }
+        assertTrue("five-hour" in ids)
+        assertTrue("weekly" in ids)
+        val fiveHour = snapshot.metrics.single { it.id == "five-hour" }
+        assertEquals("5 小时", fiveHour.label)
+        assertEquals(0, fiveHour.used!!.compareTo(BigDecimal("7")))
+        assertEquals(0, fiveHour.limit!!.compareTo(BigDecimal("14")))
+        assertEquals(0, fiveHour.remaining!!.compareTo(BigDecimal("7")))
+        assertEquals(UsageMetricUnit.Currency, fiveHour.unit)
+        assertEquals(UsageMetricPresentation.Progress, fiveHour.presentation)
+        assertEquals(UsageMetricSemantic.UsedQuota, fiveHour.semantic)
+        assertEquals(Instant.ofEpochMilli(1789046400000), fiveHour.windowEnd)
+        assertEquals(UsageMetricHealthState.Normal, fiveHour.healthState)
+
+        val weekly = snapshot.metrics.single { it.id == "weekly" }
+        assertEquals("周", weekly.label)
+        assertEquals(0, weekly.used!!.compareTo(BigDecimal("25")))
+        assertEquals(0, weekly.limit!!.compareTo(BigDecimal("35")))
+        assertEquals(0, weekly.remaining!!.compareTo(BigDecimal("10")))
+        assertEquals(Instant.ofEpochMilli(1789646400000), weekly.windowEnd)
+    }
+
+    @Test
+    fun fetchUsageSkipsWindowsWithNonPositiveOrMissingCap() = runTest {
+        val provider = providerWithCredits(
+            """{"credits":{"planId":"individual-goat","monthlyCredits":42},"windowLimits":{"limited":false,"fiveHour":{"used":0,"cap":0,"resetAt":0},"weekly":{"used":1}}}""",
+        )
+
+        val snapshot = provider.fetchUsage(
+            credential(),
+            CredentialSecret.BearerToken("cmd-token"),
+        ).getOrThrow()
+
+        val ids = snapshot.metrics.map { it.id }
+        assertFalse("five-hour" in ids)
+        assertFalse("weekly" in ids)
+        assertTrue("credit-progress" in ids)
+    }
+
+    @Test
+    fun fetchUsageKeepsPositiveWindowAndSkipsZeroCapWindowWhenLimitedIsTrue() = runTest {
+        val provider = providerWithCredits(
+            """{"credits":{"planId":"individual-goat","monthlyCredits":42},"windowLimits":{"limited":true,"fiveHour":{"used":0,"cap":0,"resetAt":0},"weekly":{"used":1,"cap":16,"resetAt":1789646400000}}}""",
+        )
+
+        val snapshot = provider.fetchUsage(
+            credential(),
+            CredentialSecret.BearerToken("cmd-token"),
+        ).getOrThrow()
+
+        val ids = snapshot.metrics.map { it.id }
+        assertFalse("five-hour" in ids)
+        val weekly = snapshot.metrics.single { it.id == "weekly" }
+        assertEquals(0, weekly.used!!.compareTo(BigDecimal("1")))
+        assertEquals(0, weekly.limit!!.compareTo(BigDecimal("16")))
+    }
+
+    private fun providerWithCredits(creditsBody: String): CommandCodeUsageProvider {
+        val transport = HttpTransport { request ->
+            val body = when (request.url.substringBefore("?")) {
+                "https://api.commandcode.ai/alpha/whoami" ->
+                    """{"success":true,"org":null,"user":{"id":"u1","userName":"alice"}}"""
+                "https://api.commandcode.ai/alpha/billing/credits" -> creditsBody
+                "https://api.commandcode.ai/alpha/billing/subscriptions" ->
+                    """{"data":{"planId":"individual-goat","status":"active","currentPeriodStart":"2026-09-01T00:00:00Z","currentPeriodEnd":"2026-10-01T00:00:00Z"}}"""
+                "https://api.commandcode.ai/alpha/usage/summary" ->
+                    """{"totalCost":25.5,"totalCount":123}"""
+                "https://api.commandcode.ai/provider/v1/models" ->
+                    """{"object":"list","data":[]}"""
+                else -> error("unexpected url: ${request.url}")
+            }
+            ProviderHttpResponse(200, body.toByteArray())
+        }
+        return CommandCodeUsageProvider(transport, fixedClock)
+    }
 }

@@ -10,7 +10,6 @@ import {
 } from './http'
 import {
   type AdapterOptions,
-  boolField,
   finalizeSnapshot,
   firstNonEmpty,
   flexibleNumber,
@@ -35,6 +34,7 @@ interface CreditsResponse {
     freeCredits?: number | string
   }
   windowLimits?: {
+    /** 仅表示账号受窗口约束而非「正在限流」，保留解码，不参与窗口指标过滤。 */
     limited?: boolean | string
     fiveHour?: { used?: number | string; cap?: number | string; resetAt?: number | string }
     weekly?: { used?: number | string; cap?: number | string; resetAt?: number | string }
@@ -105,10 +105,12 @@ function statusText(status: string): string {
   }
 }
 
+// 只要接口返回有效的滚动窗口就输出 5 小时/周指标。
+// windowLimits.limited 表示账号受窗口约束而非「正在限流」：
+// 真实响应在用量为 0% 时也返回 limited: true 与两份窗口，
+// 且不限流/占位响应也可能携带窗口字段；窗口是否适用由 cap > 0 判定。
 function windowMetrics(limits: CreditsResponse['windowLimits']): NormalizedMetric[] {
   if (!limits) return []
-  const limited = boolField(limits, 'limited')
-  if (!limited) return []
   const metrics: NormalizedMetric[] = []
   const windows: Array<{ id: string; label: string; data?: { used?: number | string; cap?: number | string; resetAt?: number | string } }> = [
     { id: 'five-hour', label: '5 小时', data: limits.fiveHour },
@@ -116,8 +118,9 @@ function windowMetrics(limits: CreditsResponse['windowLimits']): NormalizedMetri
   ]
   for (const window of windows) {
     if (!window.data) continue
-    const used = maxFloat(0, flexibleNumber(window.data.used) ?? 0)
     const cap = maxFloat(0, flexibleNumber(window.data.cap) ?? 0)
+    if (cap <= 0) continue
+    const used = maxFloat(0, flexibleNumber(window.data.used) ?? 0)
     metrics.push({
       id: window.id,
       label: window.label,
