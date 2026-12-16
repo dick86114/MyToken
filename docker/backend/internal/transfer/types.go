@@ -46,6 +46,7 @@ var MetadataAllowlist = []string{
 	"usageKind",
 	"userID",
 	"websiteURL",
+	"workspaceId",
 }
 
 // Backup is the top-level ConfigurationBackupV1 document. Settings stays raw

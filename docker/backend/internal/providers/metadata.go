@@ -19,6 +19,7 @@ var metadataAllowlist = map[string]bool{
 	"usageKind":               true,
 	"userID":                  true,
 	"websiteURL":              true,
+	"workspaceId":             true,
 }
 
 type credentialMetadata struct {
@@ -31,6 +32,7 @@ type credentialMetadata struct {
 	AccessKeyID             string
 	BalanceWarningThreshold *float64
 	WebsiteURL              string
+	WorkspaceID             string
 }
 
 func parseCredentialMetadata(credential model.Credential, allowPrivate bool) (credentialMetadata, error) {
@@ -68,6 +70,7 @@ func parseCredentialMetadata(credential model.Credential, allowPrivate bool) (cr
 	parsed.UsageKind = strings.TrimSpace(credential.Metadata["usageKind"])
 	parsed.AccessKeyID = strings.TrimSpace(credential.Metadata["accessKeyID"])
 	parsed.WebsiteURL = strings.TrimSpace(credential.Metadata["websiteURL"])
+	parsed.WorkspaceID = strings.TrimSpace(credential.Metadata["workspaceId"])
 	return parsed, nil
 }
 

@@ -1336,10 +1336,11 @@ One credential DTO, or `404 not_found`.
 ```
 
 - `providerId` must be one of `routin`, `deepseek`, `glm`, `volcengine`,
-  `newAPI`, `commandCode`, `xiaomi`, `opencode`, `stepfun`, `minimax`.
+  `newAPI`, `commandCode`, `xiaomi`, `opencode`, `stepfun`, `minimax`, `opendesign`.
 - `credentialKind` must be `bearerAPIKey`, `apiKey` or `accessKeyPair`.
 - `metadata` keys are restricted to `accessKeyID`, `balanceWarningThreshold`,
-  `baseURL`, `region`, `planType`, `usageKind`, `userID`, `websiteURL`.
+  `baseURL`, `region`, `planType`, `usageKind`, `userID`, `websiteURL`,
+  `workspaceId`.
 - `routin` secrets must start with `plan-` and have at least 4 more characters.
 - `refreshIntervalSec` must be 60–86400; defaults to 300 (900 for
   `deepseek`/`xiaomi`/`commandCode`).
