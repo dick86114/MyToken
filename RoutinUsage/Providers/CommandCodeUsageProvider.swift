@@ -318,15 +318,19 @@ struct CommandCodeUsageProvider: UsageProvider {
 
     private static let modelsCacheLifetime: TimeInterval = 24 * 60 * 60
 
+    /// 只要接口返回有效的滚动窗口就展示 5 小时/周指标。
+    /// `windowLimits.limited` 表示账号受窗口约束而非「正在限流」：
+    /// 真实响应在用量为 0% 时也返回 `limited: true` 与两份窗口（CommandCodeAI/command-code#1081），
+    /// 且不限流/占位响应也会携带窗口字段；窗口是否适用由 `cap > 0` 判定。
     private func windowMetrics(
         from limits: CommandCodeWindowLimits?
     ) -> [NormalizedUsageMetric] {
-        guard limits?.limited == true else { return [] }
+        guard let limits else { return [] }
         var metrics: [NormalizedUsageMetric] = []
-        if let fiveHour = limits?.fiveHour {
+        if let fiveHour = limits.fiveHour, (fiveHour.cap ?? 0) > 0 {
             metrics.append(windowMetric(id: "five-hour", label: "5 小时", limit: fiveHour))
         }
-        if let weekly = limits?.weekly {
+        if let weekly = limits.weekly, (weekly.cap ?? 0) > 0 {
             metrics.append(windowMetric(id: "weekly", label: "周", limit: weekly))
         }
         return metrics
@@ -558,6 +562,7 @@ private struct CommandCodeCredits: Decodable, Sendable {
 }
 
 private struct CommandCodeWindowLimits: Decodable, Sendable {
+    // 仅表示账号是否受滚动窗口约束，不用于判断「当前是否限流」或过滤窗口指标。
     let limited: Bool?
     let fiveHour: CommandCodeUsageWindow?
     let weekly: CommandCodeUsageWindow?

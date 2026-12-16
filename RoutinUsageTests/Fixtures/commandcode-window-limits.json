@@ -1,0 +1,21 @@
+{
+  "credits": {
+    "planId": "individual-goat",
+    "monthlyCredits": 42,
+    "purchasedCredits": 10,
+    "freeCredits": 3
+  },
+  "windowLimits": {
+    "limited": false,
+    "fiveHour": {
+      "used": 7,
+      "cap": 14,
+      "resetAt": 1796101200000
+    },
+    "weekly": {
+      "used": 25,
+      "cap": 35,
+      "resetAt": 1796342400000
+    }
+  }
+}

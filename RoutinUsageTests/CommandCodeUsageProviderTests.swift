@@ -244,6 +244,122 @@ final class CommandCodeUsageProviderTests: XCTestCase {
         }
     }
 
+    func test不限流账号返回窗口数据时仍输出五小时和周指标() async throws {
+        let creditsFixture = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .appendingPathComponent("Fixtures")
+                .appendingPathComponent("commandcode-window-limits.json"),
+            encoding: .utf8
+        )
+        let now = try XCTUnwrap(
+            ISO8601DateFormatter().date(from: "2026-09-10T12:00:00Z")
+        )
+        let stub = URLProtocolStub.makeSession { request in
+            let path = request.url?.path ?? ""
+            let body: String
+            switch path {
+            case "/alpha/whoami":
+                body = #"{"success":true,"user":{"id":"user-1"},"org":{"id":"org-1"}}"#
+            case "/alpha/billing/credits":
+                body = creditsFixture
+            case "/alpha/billing/subscriptions":
+                body = #"{"data":{"planId":"individual-goat","status":"active","currentPeriodStart":"2026-09-01T00:00:00Z","currentPeriodEnd":"2026-10-01T00:00:00Z"}}"#
+            case "/alpha/usage/summary":
+                body = #"{"totalCost":4.5,"totalCount":42}"#
+            case "/provider/v1/models":
+                body = #"{"object":"list","data":[]}"#
+            default:
+                XCTFail("意外请求：\(path)")
+                body = "{}"
+            }
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: try XCTUnwrap(request.url),
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            return (response, Data(body.utf8))
+        }
+        let provider = CommandCodeUsageProvider(session: stub.session)
+        let credential = ProviderCredential(
+            providerID: .commandCode,
+            kind: .bearerAPIKey,
+            secret: "cmd-api-key"
+        )
+
+        let fetched = try await provider.fetchUsage(credential, now: now)
+        let snapshot = try XCTUnwrap(fetched)
+
+        XCTAssertEqual(snapshot.normalizedMetrics.map(\.id), [
+            "credit-progress", "credit-balance", "monthly-remaining",
+            "purchased-remaining", "free-remaining", "period-spent",
+            "request-count", "five-hour", "weekly"
+        ])
+        let fiveHour = try XCTUnwrap(snapshot.normalizedMetrics.first { $0.id == "five-hour" })
+        XCTAssertEqual(fiveHour.used, 7)
+        XCTAssertEqual(fiveHour.limit, 14)
+        XCTAssertEqual(fiveHour.remaining, 7)
+        XCTAssertEqual(
+            fiveHour.windowEnd,
+            Date(timeIntervalSince1970: 1_796_101_200)
+        )
+        let weekly = try XCTUnwrap(snapshot.normalizedMetrics.first { $0.id == "weekly" })
+        XCTAssertEqual(weekly.used, 25)
+        XCTAssertEqual(weekly.limit, 35)
+        XCTAssertEqual(weekly.remaining, 10)
+        XCTAssertEqual(
+            weekly.windowEnd,
+            Date(timeIntervalSince1970: 1_796_342_400)
+        )
+    }
+
+    func test窗口额度为零时跳过对应窗口指标() async throws {
+        let now = Date(timeIntervalSince1970: 1_789_000_000)
+        let weeklyReset = Int64((now.addingTimeInterval(86_400)).timeIntervalSince1970 * 1_000)
+        let stub = URLProtocolStub.makeSession { request in
+            let path = request.url?.path ?? ""
+            let body: String
+            switch path {
+            case "/alpha/whoami":
+                body = #"{"success":true,"user":{"id":"user-1"},"org":{"id":"org-1"}}"#
+            case "/alpha/billing/credits":
+                body = """
+                {"credits":{"planId":"individual-provider","monthlyCredits":15},"windowLimits":{"limited":false,"fiveHour":{"used":0,"cap":0,"resetAt":0},"weekly":{"used":1,"cap":16,"resetAt":\(weeklyReset)}}}
+                """
+            case "/alpha/billing/subscriptions":
+                body = #"{"data":{"planId":"individual-provider","status":"active","currentPeriodStart":"2026-09-01T00:00:00Z","currentPeriodEnd":"2026-10-01T00:00:00Z"}}"#
+            case "/alpha/usage/summary":
+                body = #"{"totalCost":0,"totalCount":0}"#
+            case "/provider/v1/models":
+                body = #"{"object":"list","data":[]}"#
+            default:
+                XCTFail("意外请求：\(path)")
+                body = "{}"
+            }
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: try XCTUnwrap(request.url),
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            return (response, Data(body.utf8))
+        }
+        let provider = CommandCodeUsageProvider(session: stub.session)
+        let credential = ProviderCredential(
+            providerID: .commandCode,
+            kind: .bearerAPIKey,
+            secret: "cmd-api-key"
+        )
+
+        let fetched = try await provider.fetchUsage(credential, now: now)
+        let snapshot = try XCTUnwrap(fetched)
+
+        XCTAssertNil(snapshot.normalizedMetrics.first { $0.id == "five-hour" })
+        let weekly = try XCTUnwrap(snapshot.normalizedMetrics.first { $0.id == "weekly" })
+        XCTAssertEqual(weekly.windowEnd, now.addingTimeInterval(86_400))
+    }
+
     func test认证失败映射为统一错误() async {
         let stub = URLProtocolStub.makeSession { request in
             let response = try XCTUnwrap(HTTPURLResponse(

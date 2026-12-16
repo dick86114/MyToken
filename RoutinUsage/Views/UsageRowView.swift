@@ -17,10 +17,13 @@ struct UsageRowView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
-            if density == .compact {
+            switch density {
+            case .compact:
                 compactCard(now: timeline.date)
-            } else {
+            case .full:
                 fullCard(now: timeline.date)
+            case .minimal:
+                minimalCard(now: timeline.date)
             }
         }
     }
@@ -55,6 +58,15 @@ struct UsageRowView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel(now: now))
         .accessibilityHint(accessibilityHint)
+    }
+
+    private func minimalCard(now: Date) -> some View {
+        MinimalUsageCardView(
+            state: state,
+            now: now,
+            refreshCredential: refreshCredential,
+            retryCredential: retryCredential
+        )
     }
 
     private func compactCard(now: Date) -> some View {
@@ -325,7 +337,7 @@ private struct ProviderWebsiteLink: View {
     }
 }
 
-private struct UsageCardChrome: ViewModifier {
+struct UsageCardChrome: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appDecoration) private var appDecoration
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -1251,7 +1263,7 @@ private extension UsageRowView {
     }
 }
 
-private struct RefreshFailurePopover: View {
+struct RefreshFailurePopover: View {
     let state: KeyUsageState
     let retry: () -> Void
 

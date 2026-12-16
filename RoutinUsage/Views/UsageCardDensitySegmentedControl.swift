@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 两段式密度切换：支持直接点击和横向拖拽，拖拽时指示器与指针保持 1:1。
+/// 三段式密度切换（极简/简洁/完整，极简最左）：支持直接点击和横向拖拽，拖拽时指示器与指针保持 1:1。
 struct UsageCardDensitySegmentedControl: View {
     @Binding var selection: UsageCardDensity
 
@@ -18,14 +18,21 @@ struct UsageCardDensitySegmentedControl: View {
     private let segmentHeight: CGFloat = 23
     private let trackInset: CGFloat = 2
 
+    private var densities: [UsageCardDensity] {
+        UsageCardDensity.displayOrder
+    }
+
     private var selectedIndex: Int {
-        selection == .compact ? 0 : 1
+        UsageCardDensity.displayIndex(of: selection)
     }
 
     /// 拖拽过程中提前切换图标前景，避免松手后才出现颜色跳变。
     private var displayedIndex: Int {
-        let position = CGFloat(selectedIndex) + dragTranslation / segmentWidth
-        return position >= 0.5 ? 1 : 0
+        UsageCardDensity.displayedIndex(
+            selectedIndex: selectedIndex,
+            translation: dragTranslation,
+            segmentWidth: segmentWidth
+        )
     }
 
     private var animation: Animation {
@@ -43,13 +50,14 @@ struct UsageCardDensitySegmentedControl: View {
                 )
 
             HStack(spacing: 0) {
-                segmentButton(.compact)
-                segmentButton(.full)
+                ForEach(densities, id: \.self) { density in
+                    segmentButton(density)
+                }
             }
         }
         .padding(trackInset)
         .frame(
-            width: segmentWidth * 2 + trackInset * 2,
+            width: segmentWidth * CGFloat(densities.count) + trackInset * 2,
             height: segmentHeight + trackInset * 2
         )
         .background {
@@ -69,17 +77,17 @@ struct UsageCardDensitySegmentedControl: View {
         .focusEffectDisabled()
         .onKeyPress(.leftArrow) {
             keyboardFocusActive = true
-            selectDensity(.compact)
+            selectDensity(selection.stepped(by: -1))
             return .handled
         }
         .onKeyPress(.rightArrow) {
             keyboardFocusActive = true
-            selectDensity(.full)
+            selectDensity(selection.stepped(by: 1))
             return .handled
         }
         .onKeyPress(.space) {
             keyboardFocusActive = true
-            selectDensity(selection == .compact ? .full : .compact)
+            selectDensity(selection.cycled())
             return .handled
         }
         .onChange(of: isFocused) { _, focused in
@@ -90,13 +98,13 @@ struct UsageCardDensitySegmentedControl: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("卡片显示")
         .accessibilityValue(selection.title)
-        .accessibilityHint("使用左右方向键切换简洁或完整模式")
+        .accessibilityHint("使用左右方向键切换极简、简洁或完整模式")
         .accessibilityAdjustableAction { direction in
             switch direction {
             case .increment:
-                selectDensity(.full)
+                selectDensity(selection.stepped(by: 1))
             case .decrement:
-                selectDensity(.compact)
+                selectDensity(selection.stepped(by: -1))
             @unknown default:
                 break
             }
@@ -181,7 +189,8 @@ struct UsageCardDensitySegmentedControl: View {
     }
 
     private func segmentButton(_ density: UsageCardDensity) -> some View {
-        let isHighlighted = displayedIndex == (density == .compact ? 0 : 1)
+        let index = densities.firstIndex(of: density) ?? 0
+        let isHighlighted = displayedIndex == index
 
         return Button {
             isFocused = true
@@ -225,9 +234,12 @@ struct UsageCardDensitySegmentedControl: View {
             .onEnded { value in
                 guard isDragging else { return }
 
-                let projectedPosition = CGFloat(selectedIndex)
-                    + value.predictedEndTranslation.width / segmentWidth
-                let target = projectedPosition >= 0.5 ? UsageCardDensity.full : .compact
+                let targetIndex = UsageCardDensity.dragTargetIndex(
+                    selectedIndex: selectedIndex,
+                    projectedTranslation: value.predictedEndTranslation.width,
+                    segmentWidth: segmentWidth
+                )
+                let target = UsageCardDensity.density(atDisplayIndex: targetIndex)
 
                 withAnimation(animation) {
                     selection = target
@@ -243,13 +255,15 @@ struct UsageCardDensitySegmentedControl: View {
             return "rectangle.stack"
         case .full:
             return "list.bullet.rectangle"
+        case .minimal:
+            return "rectangle.compress.vertical"
         }
     }
 
     /// 越界后逐渐降低跟随幅度，给出可感知但不会脱离轨道的边界反馈。
     private func rubberBandedTranslation(_ translation: CGFloat) -> CGFloat {
         let lowerBound = -CGFloat(selectedIndex) * segmentWidth
-        let upperBound = CGFloat(1 - selectedIndex) * segmentWidth
+        let upperBound = CGFloat(densities.count - 1 - selectedIndex) * segmentWidth
 
         if translation < lowerBound {
             return lowerBound + (translation - lowerBound) * 0.22
