@@ -21,8 +21,14 @@ class ProviderLogoInkAssetTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test
-    fun `pure black provider logos are dark`() {
-        listOf(ProviderId.Xiaomi, ProviderId.CommandCode, ProviderId.OpenCode).forEach { provider ->
+    fun `dark provider logos are classified dark`() {
+        listOf(
+            ProviderId.Xiaomi,
+            ProviderId.CommandCode,
+            ProviderId.OpenCode,
+            // OpenDesign 官方图标为近黑 #26251E（docs/brand/opendesign.png）。
+            ProviderId.OpenDesign,
+        ).forEach { provider ->
             assertTrue(
                 "${provider.rawValue} 的纯黑 logo 应判定为深色",
                 ProviderLogoInk.isDarkLogo(context, ProviderCatalog.logoRes(provider)),
@@ -39,7 +45,6 @@ class ProviderLogoInkAssetTest {
             ProviderId.NewAPI,
             ProviderId.Volcengine,
             ProviderId.MiniMax,
-            ProviderId.OpenDesign,
         ).forEach { provider ->
             assertFalse(
                 "${provider.rawValue} 的彩色 logo 不应触发浅色底盘",

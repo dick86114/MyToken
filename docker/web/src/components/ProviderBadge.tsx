@@ -46,8 +46,8 @@ const BADGE_TONES: Record<string, { light: BadgeTone; dark: BadgeTone }> = {
     dark: { bg: 'rgba(226,22,126,0.19)', border: 'rgba(226,22,126,0.34)', fg: '#EF5FA8' },
   },
   opendesign: {
-    light: { bg: 'rgba(115,77,51,0.11)', border: 'rgba(115,77,51,0.22)', fg: '#734D33' },
-    dark: { bg: 'rgba(115,77,51,0.19)', border: 'rgba(115,77,51,0.34)', fg: '#B08D6E' },
+    light: { bg: 'rgba(38,37,30,0.11)', border: 'rgba(38,37,30,0.22)', fg: '#26251E' },
+    dark: { bg: 'rgba(38,37,30,0.19)', border: 'rgba(38,37,30,0.34)', fg: '#9D9C9A' },
   },
 }
 

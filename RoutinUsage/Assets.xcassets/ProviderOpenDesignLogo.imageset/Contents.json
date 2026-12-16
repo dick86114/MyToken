@@ -4,6 +4,11 @@
       "filename" : "logo.png",
       "idiom" : "universal",
       "scale" : "1x"
+    },
+    {
+      "filename" : "logo@2x.png",
+      "idiom" : "universal",
+      "scale" : "2x"
     }
   ],
   "info" : {

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { PROVIDERS, PROVIDER_ORDER } from '../api/providers'
 import { ThemeProvider } from '../theme/ThemeProvider'
-import { ProviderBadge, type ProviderBadgeSize } from './ProviderBadge'
+import { ProviderBadge, providerBadgeTone, type ProviderBadgeSize } from './ProviderBadge'
 import { normalizeProviderLogoKey, ProviderLogoSvg } from './ProviderLogos'
 
 describe('ProviderBadge & real SVG provider logos', () => {
@@ -44,12 +44,20 @@ describe('ProviderBadge & real SVG provider logos', () => {
     expect(seen.size).toBe(11)
   })
 
-  it('draws the OpenDesign placeholder glyph with its placeholder color', () => {
+  it('embeds the official OpenDesign PNG byte-identical to the archived source', () => {
+    // 官方 PNG 留档于 docs/brand/opendesign.png，内嵌 data URI 必须与之逐字节一致。
+    // 源为位图，选 base64 内嵌而非描摹 SVG：描摹会引入像素偏差、无法逐字节对账。
+    const official = readFileSync(resolve(process.cwd(), '../../docs/brand/opendesign.png'))
+    const expected = `data:image/png;base64,${official.toString('base64')}`
+
     const html = renderToStaticMarkup(<ProviderLogoSvg providerId="opendesign" />)
     expect(html).toContain('data-provider-logo="opendesign"')
-    expect(html).toContain('stroke="#734D33"')
+    expect(html).toContain(expected)
+    expect(html).not.toContain('#734D33')
     expect(html).not.toContain('#475569')
-    expect(PROVIDERS.opendesign.color).toBe('#734D33')
+    expect(PROVIDERS.opendesign.color).toBe('#26251E')
+    expect(providerBadgeTone('opendesign', 'light').fg).toBe('#26251E')
+    expect(providerBadgeTone('opendesign', 'dark').fg).toBe('#9D9C9A')
   })
 
   it('uses crisp light/dark backing plates without sub-12px typography', () => {
