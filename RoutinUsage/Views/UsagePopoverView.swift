@@ -356,6 +356,8 @@ private extension UsagePopoverView {
             compactCardViews
         case .full:
             fullCardViews
+        case .minimal:
+            minimalCardViews
         }
     }
 
@@ -370,6 +372,13 @@ private extension UsagePopoverView {
     private var fullCardViews: some View {
         ForEach(Array(filteredPopoverKeyIDs.enumerated()), id: \.element) { index, id in
             usageRow(for: id, density: .full)
+        }
+    }
+
+    @ViewBuilder
+    private var minimalCardViews: some View {
+        ForEach(filteredPopoverKeyIDs, id: \.self) { id in
+            usageRow(for: id, density: .minimal)
         }
     }
 
