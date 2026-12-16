@@ -143,6 +143,91 @@ describe('summary normalization', () => {
     expect(summary.accounts[0].kind).toBe('valueGrid')
   })
 
+  it('keeps periodic accounts with percent windows and a balance metric on progress', () => {
+    // OpenDesign：Go 快照 kind=periodic + 双 usedPercent 窗口 + balanceValue 指标。
+    // 旧逻辑被 balance 语义抢走归类，AccountCard 的 balance 分支会跳过全部窗口。
+    const summary = normalizeSummary({
+      accounts: [
+        {
+          credential_id: 'id-opendesign',
+          name: 'OpenDesign 主力',
+          provider_id: 'opendesign',
+          credential_kind: 'apiKey',
+          kind: 'periodic',
+          health_status: 'normal',
+          plan_name: 'OpenDesign Go',
+          metrics: [
+            { id: 'five-hour', label: '5 小时用量', semantic: 'usedQuota', usedPercent: 10, currency: 'USD', resetAt: 1797397200 },
+            { id: 'weekly', label: '每周用量', semantic: 'usedQuota', usedPercent: 5.45, currency: 'USD', resetAt: 1797897600 },
+            { id: 'balance', label: '可用余额', semantic: 'balance', balanceValue: 0.64, currency: 'USD' },
+          ],
+        },
+      ],
+    })
+    const account = summary.accounts[0]
+    expect(account.kind).toBe('progress')
+    expect(account.metrics.map((metric) => metric.id)).toEqual(['five-hour', 'weekly', 'balance'])
+    expect(account.metrics[0].percent).toBe(10)
+    expect(account.metrics[2].percent ?? null).toBeNull()
+    expect(account.balance?.amount).toBeCloseTo(0.64)
+    expect(account.balance?.currency).toBe('USD')
+  })
+
+  it('prefers percent windows over a top-level balance field', () => {
+    const summary = normalizeSummary({
+      accounts: [
+        {
+          id: 'id-od-top-balance',
+          name: 'OpenDesign',
+          provider_id: 'opendesign',
+          kind: 'periodic',
+          balance: { amount: 1.2, currency: 'USD' },
+          metrics: [
+            { id: 'five-hour', label: '5 小时用量', semantic: 'usedQuota', usedPercent: 12 },
+            { id: 'weekly', label: '每周用量', semantic: 'usedQuota', usedPercent: 3 },
+          ],
+        },
+      ],
+    })
+    expect(summary.accounts[0].kind).toBe('progress')
+  })
+
+  it('falls back to balance for periodic accounts without any percent window', () => {
+    // Coding Plan 未开通（eligible=false）时只剩余额指标，保持余额卡形态。
+    const summary = normalizeSummary({
+      accounts: [
+        {
+          id: 'id-od-off',
+          name: 'OpenDesign 未开通',
+          provider_id: 'opendesign',
+          kind: 'periodic',
+          metrics: [
+            { id: 'balance', label: '可用余额', semantic: 'balance', balanceValue: 3.25, currency: 'USD' },
+          ],
+        },
+      ],
+    })
+    expect(summary.accounts[0].kind).toBe('balance')
+  })
+
+  it('keeps explicit balance kind even when percent metrics are present', () => {
+    const summary = normalizeSummary({
+      accounts: [
+        {
+          id: 'id-mm-api',
+          name: 'MiniMax 按量',
+          provider_id: 'minimax',
+          kind: 'balance',
+          metrics: [
+            { id: 'balance', label: '可用余额', semantic: 'balance', balanceValue: 12, currency: 'CNY' },
+            { id: 'some-percent', label: '额度', semantic: 'usedQuota', usedPercent: 30 },
+          ],
+        },
+      ],
+    })
+    expect(summary.accounts[0].kind).toBe('balance')
+  })
+
   it('normalizes account detail with a balance object', () => {
     const detail = normalizeAccountDetail({
       account: {

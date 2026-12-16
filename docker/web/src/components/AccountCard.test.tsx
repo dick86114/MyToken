@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { normalizeSummary } from '../api/normalize'
 import type { AccountSummary } from '../api/types'
 import { THEMES } from '../theme/palettes'
 import { ThemeProvider } from '../theme/ThemeProvider'
@@ -344,6 +345,49 @@ describe('OpenDesign Coding Plan card', () => {
     expect(markup).toContain('可用余额')
     expect(markup).toContain('$0.64')
     expect(markup).toContain('OpenDesign Go')
+  })
+
+  it('renders a normalized periodic snapshot as dual windows with the balance as a secondary tile', () => {
+    // 走真实 normalizeSummary 路径（Go 快照原始形态：kind=periodic + usedPercent 窗口 + balanceValue）。
+    const summary = normalizeSummary({
+      accounts: [
+        {
+          credential_id: 'cred-od-go',
+          name: 'OpenDesign 主力',
+          provider_id: 'opendesign',
+          credential_kind: 'apiKey',
+          kind: 'periodic',
+          health_status: 'normal',
+          plan_name: 'OpenDesign Go',
+          metrics: [
+            { id: 'five-hour', label: '5 小时用量', semantic: 'usedQuota', usedPercent: 10, currency: 'USD', resetAt: 1797397200 },
+            { id: 'weekly', label: '每周用量', semantic: 'usedQuota', usedPercent: 5.45, currency: 'USD', resetAt: 1797897600 },
+            { id: 'balance', label: '可用余额', semantic: 'balance', balanceValue: 0.64, currency: 'USD' },
+          ],
+        },
+      ],
+    })
+    const account = summary.accounts[0]
+    expect(account.kind).toBe('progress')
+
+    const full = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="full" onSelect={vi.fn()} />,
+    )
+    expect(full).toContain('5 小时用量')
+    expect(full).toContain('每周用量')
+    expect(full).toContain('可用余额')
+    expect(full).toContain('$0.64')
+    // 余额为次级瓦片，而非整卡余额主视觉
+    expect(full).not.toContain('balance-block')
+
+    const compact = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="compact" onSelect={vi.fn()} />,
+    )
+    expect(compact).toContain('5 小时用量')
+    expect(compact).toContain('每周用量')
+    expect(compact).not.toContain('balance-block')
+    // 简洁模式只保留窗口，次级余额瓦片隐藏
+    expect(compact).not.toContain('可用余额')
   })
 
   it('shows the Coding Plan unavailable status without fabricating progress', () => {

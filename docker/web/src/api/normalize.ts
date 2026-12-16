@@ -185,18 +185,27 @@ function normalizeMetadata(source: RecordLike): Record<string, unknown> {
   return isRecord(raw) ? raw : {}
 }
 
-function inferKind(source: RecordLike, metrics: UsageMetric[]): AccountKind {
+export function inferKind(source: RecordLike, metrics: UsageMetric[]): AccountKind {
   const explicit = pickString(source, ['kind', 'accountKind', 'account_kind'])
   if (explicit === 'balance' || explicit === 'valueGrid') return explicit
   if (explicit === 'progress') return 'progress'
-  if (metrics.some((metric) => metric.semantic === 'balance') || pick(source, ['balance'])) {
-    return 'balance'
-  }
+
   const percentCount = metrics.filter(
     (metric) => metric.percent !== null && metric.percent !== undefined,
   ).length
   const valueCount = metrics.filter((metric) => metric.semantic === 'value').length
-  if (valueCount > 0 && percentCount <= 1) return 'valueGrid'
+
+  // 有百分比窗口时优先按窗口卡归类：OpenDesign 等「窗口 + 余额同卡」的 periodic 凭证
+  // 若落入 balance 分支，AccountCard 会跳过全部 percent 窗口只显示余额。
+  // 纯余额账户（DeepSeek / MiniMax 按量 / 小米与阶跃 API）由显式 kind=balance 命中，
+  // 无显式 kind 时仅在没有任何 percent 指标时才走 balance 兜底。
+  if (percentCount > 0) {
+    return valueCount > 0 && percentCount <= 1 ? 'valueGrid' : 'progress'
+  }
+  if (metrics.some((metric) => metric.semantic === 'balance') || pick(source, ['balance'])) {
+    return 'balance'
+  }
+  if (valueCount > 0) return 'valueGrid'
   return 'progress'
 }
 
