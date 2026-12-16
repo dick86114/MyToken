@@ -314,3 +314,55 @@ describe('AccountCard refresh timestamp and interval suppression', () => {
     expect(unsyncedMarkup).not.toContain('15m')
   })
 })
+
+describe('OpenDesign Coding Plan card', () => {
+  it('renders dual USD windows and wallet balance with an OpenDesign Go subtitle', () => {
+    const account: AccountSummary = {
+      id: 'cred-od',
+      name: 'OpenDesign 主力',
+      providerId: 'opendesign',
+      credentialKind: 'apiKey',
+      kind: 'progress',
+      healthStatus: 'normal',
+      enabled: true,
+      planName: 'OpenDesign Go',
+      metadata: { workspaceId: 'ws-demo' },
+      refreshIntervalSec: 300,
+      metrics: [
+        { id: 'five-hour', label: '5 小时用量', semantic: 'usedQuota', percent: 10 },
+        { id: 'weekly', label: '每周用量', semantic: 'usedQuota', percent: 5.5 },
+        { id: 'balance', label: '可用余额', semantic: 'balance', balance: 0.64, currency: 'USD' },
+      ],
+    }
+    expect(accountSubtitle(account)).toBe('OpenDesign Go')
+
+    const markup = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="full" onSelect={vi.fn()} />,
+    )
+    expect(markup).toContain('5 小时用量')
+    expect(markup).toContain('每周用量')
+    expect(markup).toContain('可用余额')
+    expect(markup).toContain('$0.64')
+    expect(markup).toContain('OpenDesign Go')
+  })
+
+  it('shows the Coding Plan unavailable status without fabricating progress', () => {
+    const account: AccountSummary = {
+      id: 'cred-od-off',
+      name: 'OpenDesign 未开通',
+      providerId: 'opendesign',
+      credentialKind: 'apiKey',
+      kind: 'progress',
+      healthStatus: 'normal',
+      enabled: true,
+      planName: 'OpenDesign Go',
+      statusText: 'Coding Plan 未开通或不可用',
+      metrics: [{ id: 'balance', label: '可用余额', semantic: 'balance', balance: 3.25, currency: 'USD' }],
+    }
+    const markup = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="full" onSelect={vi.fn()} />,
+    )
+    expect(markup).toContain('Coding Plan 未开通或不可用')
+    expect(markup).toContain('$3.25')
+  })
+})
