@@ -80,12 +80,24 @@ class OpenDesignPresentationTest {
     )
 
     @Test
-    fun compactCardOrdersWindowsBeforeBalance() {
+    fun compactCardKeepsDualWindowsOnlyAndMatchesSubscriptionShape() {
         val metrics = listOf(balance("0.6375"), progress("weekly", "每周用量", "12", "220"), progress("five-hour", "5 小时用量", "0.5", "5"))
+        val ordered = UsageCardCompactSpec.orderedMetrics(ProviderId.OpenDesign, emptyMap(), metrics)
+        // 简洁卡只取双窗口，余额不进简洁卡清单（留给完整模式）。
+        assertEquals(listOf("five-hour", "weekly"), ordered.map { it.id })
+        // 与 MiniMax / StepFun plan 等订阅卡同一渲染形态：聚焦环 + 次窗口进度条。
         assertEquals(
-            listOf("five-hour", "weekly", "balance"),
-            UsageCardCompactSpec.orderedMetrics(ProviderId.OpenDesign, emptyMap(), metrics)
-                .map { it.id },
+            CompactUsageArrangement.RingWithWindows,
+            CompactUsageCardPresentation.arrangement(ordered),
+        )
+        val minimaxPlan = UsageCardCompactSpec.orderedMetrics(
+            ProviderId.MiniMax,
+            mapOf(ai.routin.mytoken.domain.model.CredentialMetadataKey.UsageKind to "plan"),
+            metrics,
+        )
+        assertEquals(
+            CompactUsageCardPresentation.arrangement(minimaxPlan),
+            CompactUsageCardPresentation.arrangement(ordered),
         )
     }
 
