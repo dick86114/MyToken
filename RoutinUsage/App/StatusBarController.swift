@@ -3,6 +3,67 @@ import Observation
 import QuartzCore
 import SwiftUI
 
+/// 菜单栏图标首帧渲染门控。
+/// 冷启动时字体与外观服务可能尚未就绪，带延迟绘制回调的 NSImage 不能在应用
+/// 激活完成前挂到状态栏按钮上；激活通知或兜底超时后再补绘首帧，避免空白图标。
+struct MenuBarFirstFrameGate: Equatable {
+    enum Phase: Equatable {
+        case waitingForActivation
+        case ready
+    }
+
+    enum Event: Equatable {
+        case updateRequested(isApplicationActive: Bool)
+        case applicationDidBecomeActive
+        case fallbackTimeoutFired
+    }
+
+    enum Effect: Equatable {
+        case deferRender
+        case scheduleFallback
+        case cancelFallback
+        case renderNow
+    }
+
+    private(set) var phase: Phase = .waitingForActivation
+    private var hasScheduledFallback = false
+
+    var allowsRendering: Bool { phase == .ready }
+
+    mutating func handle(_ event: Event) -> [Effect] {
+        switch event {
+        case let .updateRequested(isApplicationActive):
+            if phase == .waitingForActivation {
+                guard isApplicationActive else {
+                    var effects: [Effect] = [.deferRender]
+                    if !hasScheduledFallback {
+                        hasScheduledFallback = true
+                        effects.append(.scheduleFallback)
+                    }
+                    return effects
+                }
+                return activate()
+            }
+            return [.renderNow]
+        case .applicationDidBecomeActive:
+            if phase == .waitingForActivation {
+                return activate()
+            }
+            return [.renderNow]
+        case .fallbackTimeoutFired:
+            guard phase == .waitingForActivation else { return [] }
+            return activate()
+        }
+    }
+
+    private mutating func activate() -> [Effect] {
+        phase = .ready
+        return hasScheduledFallback
+            ? [.cancelFallback, .renderNow]
+            : [.renderNow]
+    }
+}
+
 @MainActor
 final class StatusBarController: NSObject, NSPopoverDelegate {
     static weak var shared: StatusBarController?
@@ -20,6 +81,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private var lastIndicatorStyles: [MenuBarIndicatorStyle] = []
     private var popoverWindowResignObserver: NSObjectProtocol?
     private var applicationDidBecomeActiveObserver: NSObjectProtocol?
+    private var firstFrameGate = MenuBarFirstFrameGate()
+    private var firstFrameFallbackTask: Task<Void, Never>?
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -57,7 +120,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.restoreStatusItemIfNeeded()
+                self?.handleApplicationDidBecomeActive()
             }
         }
 
@@ -77,6 +140,14 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         configurePopover()
         configureStatusButton()
         updateStatusButton()
+    }
+
+    private func handleApplicationDidBecomeActive() {
+        let effects = firstFrameGate.handle(.applicationDidBecomeActive)
+        if effects.contains(.cancelFallback) {
+            cancelFirstFrameFallback()
+        }
+        restoreStatusItemIfNeeded()
     }
 
     private func restoreStatusItemIfNeeded() {
@@ -269,6 +340,47 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func updateStatusButton() {
+        applyFirstFrameEffects(
+            firstFrameGate.handle(.updateRequested(isApplicationActive: NSApp.isActive))
+        )
+    }
+
+    private func applyFirstFrameEffects(_ effects: [MenuBarFirstFrameGate.Effect]) {
+        for effect in effects {
+            switch effect {
+            case .deferRender:
+                // 激活完成前不把延迟绘制回调挂到状态栏按钮上。
+                break
+            case .scheduleFallback:
+                scheduleFirstFrameFallback()
+            case .cancelFallback:
+                cancelFirstFrameFallback()
+            case .renderNow:
+                cancelFirstFrameFallback()
+                renderStatusButton()
+            }
+        }
+    }
+
+    private func scheduleFirstFrameFallback() {
+        guard firstFrameFallbackTask == nil else { return }
+        firstFrameFallbackTask = Task { @MainActor [weak self] in
+            // 登录启动等未收到激活通知的场景，兜底放行首帧，避免状态栏长期空白。
+            try? await Task.sleep(for: .milliseconds(1000))
+            guard !Task.isCancelled, let self else { return }
+            self.firstFrameFallbackTask = nil
+            self.applyFirstFrameEffects(
+                self.firstFrameGate.handle(.fallbackTimeoutFired)
+            )
+        }
+    }
+
+    private func cancelFirstFrameFallback() {
+        firstFrameFallbackTask?.cancel()
+        firstFrameFallbackTask = nil
+    }
+
+    private func renderStatusButton() {
         guard let statusItem, let button = statusItem.button else {
             return
         }

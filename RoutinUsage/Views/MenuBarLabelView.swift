@@ -223,10 +223,7 @@ enum MenuBarMultiUsageIcon {
     static let stackedTracking: CGFloat = 0.75
     static let stackedValueFontSize: CGFloat = 12
     static var stackedValueFont: NSFont {
-        NSFont.monospacedSystemFont(
-            ofSize: stackedValueFontSize,
-            weight: .bold
-        )
+        resolvedBoldMonospacedFont(ofSize: stackedValueFontSize)
     }
 
     static func imageWidth(for count: Int) -> CGFloat {
@@ -274,17 +271,127 @@ enum MenuBarMultiUsageIcon {
         return image
     }
 
-    static func codeFont(for characterCount: Int) -> NSFont {
-        let size: CGFloat
+    /// 校验字体是否具有可用于 CoreText 的有效字号与成员值。
+    /// 冷启动字体服务尚未就绪时，系统构造出的 NSFont 可能处于无效状态。
+    static func isUsableFont(_ font: NSFont?) -> Bool {
+        guard let font else { return false }
+        let size = font.pointSize
+        guard size.isFinite, size > 0 else { return false }
+        guard !font.fontName.isEmpty else { return false }
+        let ascender = font.ascender
+        let descender = font.descender
+        let capHeight = font.capHeight
+        let leading = font.leading
+        return ascender.isFinite && ascender > 0
+            && descender.isFinite
+            && capHeight.isFinite && capHeight > 0
+            && leading.isFinite
+    }
+
+    /// 返回经过校验的字体；首选字体无效时依次回退到传入字体与系统字体。
+    static func validatedFont(_ font: NSFont?, fallback: NSFont? = nil) -> NSFont {
+        if let font, isUsableFont(font) {
+            return font
+        }
+        if let fallback, isUsableFont(fallback) {
+            return fallback
+        }
+        let system = NSFont.systemFont(ofSize: 12)
+        if isUsableFont(system) {
+            return system
+        }
+        return NSFont.systemFont(ofSize: 13)
+    }
+
+    static func validatedColor(
+        _ color: NSColor?,
+        fallback: NSColor = .white
+    ) -> NSColor {
+        if let color, color.usingColorSpace(.sRGB) != nil {
+            return color
+        }
+        if let resolvedFallback = fallback.usingColorSpace(.sRGB) {
+            return resolvedFallback
+        }
+        return NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+    }
+
+    /// 构造文本绘制属性：字体与颜色都经过校验并带兜底值，
+    /// 避免冷启动时把无效对象交给 CoreText 测量或绘制。
+    static func textAttributes(
+        font: NSFont?,
+        color: NSColor?,
+        tracking: CGFloat? = nil,
+        fallbackFont: NSFont? = nil
+    ) -> [NSAttributedString.Key: Any] {
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: validatedFont(font, fallback: fallbackFont),
+            .foregroundColor: validatedColor(color)
+        ]
+        if let tracking, tracking.isFinite {
+            attributes[.kern] = tracking
+        }
+        return attributes
+    }
+
+    static func shortCodeTextAttributes(
+        font: NSFont?,
+        foregroundColor: NSColor?,
+        characterCount: Int
+    ) -> [NSAttributedString.Key: Any] {
+        textAttributes(
+            font: font,
+            color: foregroundColor,
+            fallbackFont: codeFont(for: characterCount)
+        )
+    }
+
+    static func resolvedBoldMonospacedFont(
+        ofSize size: CGFloat,
+        preferredProvider: (CGFloat, NSFont.Weight) -> NSFont? = { size, weight in
+            NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+        },
+        fallbackProvider: (CGFloat, NSFont.Weight) -> NSFont? = { size, weight in
+            NSFont.systemFont(ofSize: size, weight: weight)
+        }
+    ) -> NSFont {
+        if let preferred = preferredProvider(size, .bold), isUsableFont(preferred) {
+            return preferred
+        }
+        if let fallback = fallbackProvider(size, .bold), isUsableFont(fallback) {
+            return fallback
+        }
+        return validatedFont(nil, fallback: NSFont.systemFont(ofSize: size))
+    }
+
+    static func codeFontSize(for characterCount: Int) -> CGFloat {
         switch characterCount {
         case ..<2:
-            size = 9.5
+            return 9.5
         case 2:
-            size = 8.4
+            return 8.4
         default:
-            size = 7
+            return 7
         }
-        return NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
+    }
+
+    static func codeFont(
+        for characterCount: Int,
+        preferredProvider: (CGFloat) -> NSFont? = { size in
+            NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
+        },
+        fallbackProvider: (CGFloat) -> NSFont? = { size in
+            NSFont.systemFont(ofSize: size, weight: .bold)
+        }
+    ) -> NSFont {
+        let size = codeFontSize(for: characterCount)
+        if let preferred = preferredProvider(size), isUsableFont(preferred) {
+            return preferred
+        }
+        if let fallback = fallbackProvider(size), isUsableFont(fallback) {
+            return fallback
+        }
+        return validatedFont(nil, fallback: NSFont.systemFont(ofSize: size))
     }
 
     static func codeSlotHeight(for characterCount: Int) -> CGFloat {
@@ -368,13 +475,15 @@ enum MenuBarMultiUsageIcon {
         tracking: CGFloat
     ) -> CGFloat {
         guard !text.isEmpty else { return 0 }
+        let attributes = textAttributes(
+            font: font,
+            color: nil,
+            tracking: tracking
+        )
         let line = CTLineCreateWithAttributedString(
             NSAttributedString(
                 string: text,
-                attributes: [
-                    .font: font,
-                    .kern: tracking
-                ]
+                attributes: attributes
             )
         )
         return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
@@ -437,16 +546,17 @@ enum MenuBarMultiUsageIcon {
 
     private static func drawVerticalShortCode(
         indicator: MenuBarIndicatorModel,
-        foregroundColor: NSColor,
+        foregroundColor: NSColor?,
         in rect: NSRect
     ) {
-        let text = indicator.shortCode
-        let characters = Array(text.prefix(3))
+        let characters = Array(indicator.shortCode.prefix(3))
+        guard !characters.isEmpty else { return }
         let font = codeFont(for: characters.count)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: foregroundColor
-        ]
+        let attributes = shortCodeTextAttributes(
+            font: font,
+            foregroundColor: foregroundColor,
+            characterCount: characters.count
+        )
         let textCenter = rect.minX + 4.5
 
         characters.enumerated().forEach { index, character in
@@ -504,15 +614,19 @@ enum MenuBarMultiUsageIcon {
         text: String,
         font: NSFont,
         tracking: CGFloat,
-        color: NSColor,
+        color: NSColor?,
         baselineY: CGFloat,
         in rect: NSRect
     ) {
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: color,
-            .kern: tracking
-        ]
+        guard !text.isEmpty else { return }
+        guard let context = NSGraphicsContext.current?.cgContext else {
+            return
+        }
+        let attributes = textAttributes(
+            font: font,
+            color: color,
+            tracking: tracking
+        )
         let line = CTLineCreateWithAttributedString(
             NSAttributedString(string: text, attributes: attributes)
         )
@@ -524,9 +638,6 @@ enum MenuBarMultiUsageIcon {
                 nil
             )
         )
-        guard let context = NSGraphicsContext.current?.cgContext else {
-            return
-        }
         context.saveGState()
         context.textPosition = CGPoint(
             x: rect.midX - width / 2,
@@ -588,10 +699,9 @@ extension MenuBarMultiUsageIcon {
 
         var fontSize = preferredSize
         while fontSize > 5 {
-            let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
-            let width = NSString(string: text).size(withAttributes: [
-                .font: font
-            ]).width
+            let font = resolvedBoldMonospacedFont(ofSize: fontSize)
+            let attributes = textAttributes(font: font, color: nil)
+            let width = NSString(string: text).size(withAttributes: attributes).width
             if width <= balanceTextMaximumWidth {
                 break
             }
@@ -601,10 +711,7 @@ extension MenuBarMultiUsageIcon {
     }
 
     static func balanceFont(for text: String) -> NSFont {
-        NSFont.monospacedSystemFont(
-            ofSize: balanceFontSize(for: text),
-            weight: .bold
-        )
+        resolvedBoldMonospacedFont(ofSize: balanceFontSize(for: text))
     }
 
     static func imageWidth(for indicators: [MenuBarIndicatorModel]) -> CGFloat {
@@ -705,11 +812,13 @@ extension MenuBarMultiUsageIcon {
     }
 
     static func balanceTextAttributes(
-        font: NSFont,
-        color: NSColor
+        font: NSFont?,
+        color: NSColor?
     ) -> [NSAttributedString.Key: Any] {
+        let validatedFont = validatedFont(font)
+        let color = validatedColor(color)
         return [
-            .font: font,
+            .font: validatedFont,
             .foregroundColor: color
         ]
     }
