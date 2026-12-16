@@ -113,7 +113,9 @@ struct TransferCredential: Codable, Equatable, Sendable {
         }
     }
 
-    private static let metadataAllowlist: Set<String> = [
+    /// Single source of truth for the metadata keys allowed by transfer schema v1.
+    /// Shared with `TransferPackageBuilder` so export and decode cannot drift.
+    static let metadataAllowlist: Set<String> = [
         "baseURL", "userID", "region", "planType", "usageKind", "websiteURL",
         "balanceWarningThreshold", "workspaceId"
     ]

@@ -213,6 +213,71 @@ final class TransferSchemaTests: XCTestCase {
         XCTAssertEqual(restored.metadata["balanceWarningThreshold"], "5")
     }
 
+    func testPackageBuilder导出保留workspaceId及其余七个元数据键() throws {
+        let id = UUID()
+        let fullMetadata: [String: String] = [
+            "baseURL": "https://example.com/api",
+            "userID": "user-1",
+            "region": "cn-beijing",
+            "planType": "personal",
+            "usageKind": "api",
+            "websiteURL": "https://example.com",
+            "balanceWarningThreshold": "5",
+            "workspaceId": "ws-123"
+        ]
+        let configuration = KeyConfiguration(
+            id: id,
+            name: "OpenDesign",
+            keySuffix: "1234",
+            sortOrder: 0,
+            providerID: .opendesign,
+            credentialKind: .apiKey,
+            metadata: fullMetadata.merging(["accessKeyID": "must-be-dropped"], uniquingKeysWith: { _, new in new })
+        )
+        let package = try TransferPackageBuilder.makePackage(
+            credentials: [configuration],
+            secretReader: { _ in "sk-test-secret" },
+            exportedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let encoded = try TransferSchemaCodec.encode(package)
+        let decoded = try TransferSchemaCodec.decode(encoded)
+        let restored = try XCTUnwrap(decoded.credentials.first)
+        XCTAssertEqual(restored.metadata, fullMetadata)
+        XCTAssertEqual(restored.metadata["workspaceId"], "ws-123")
+        XCTAssertNil(restored.metadata["accessKeyID"])
+    }
+
+    func testPackageBuilder白名单与schema及TransferCredential元数据键集合一致() throws {
+        let schemaURL = try XCTUnwrap(fixtureBundle.url(forResource: "transfer-schema-v1", withExtension: "json"))
+        let schema = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: schemaURL)) as? [String: Any])
+        let definitions = try XCTUnwrap(schema["$defs"] as? [String: Any])
+        let credential = try XCTUnwrap(definitions["credential"] as? [String: Any])
+        let credentialProperties = try XCTUnwrap(credential["properties"] as? [String: Any])
+        let metadata = try XCTUnwrap(credentialProperties["metadata"] as? [String: Any])
+        let schemaKeys = Set(try XCTUnwrap(metadata["properties"] as? [String: Any]).keys)
+        XCTAssertEqual(schemaKeys.count, 8)
+        XCTAssertTrue(schemaKeys.contains("workspaceId"))
+        XCTAssertEqual(TransferCredential.metadataAllowlist, schemaKeys)
+
+        // The builder must accept every schema key and drop anything outside the schema.
+        let metadataWithUnknown = Dictionary(
+            uniqueKeysWithValues: schemaKeys.map { ($0, "value-\($0)") }
+        ).merging(["notInSchema": "dropped"]) { current, _ in current }
+        let configuration = KeyConfiguration(
+            id: UUID(),
+            name: "OpenDesign",
+            keySuffix: "1234",
+            sortOrder: 0,
+            providerID: .opendesign,
+            credentialKind: .apiKey,
+            metadata: metadataWithUnknown
+        )
+        let package = try TransferPackageBuilder.makePackage(credentials: [configuration], exportedAt: Date())
+        let exportedMetadata = try XCTUnwrap(package.credentials.first?.metadata)
+        XCTAssertEqual(Set(exportedMetadata.keys), schemaKeys)
+        XCTAssertEqual(exportedMetadata, Dictionary(uniqueKeysWithValues: schemaKeys.map { ($0, "value-\($0)") }))
+    }
+
     func testMiniMax两种模式的usageKind经传输编解码后不丢失() throws {
         for usageKind in ["plan", "api"] {
             let credential = TransferCredential(
