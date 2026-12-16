@@ -118,6 +118,28 @@ describe('quota period selection', () => {
     expect(gaugeMetric([metric('quota-progress', '账户额度', 28)])?.id).toBe('quota-progress')
   })
 
+  it('keeps OpenDesign dual windows on the gauge path even with a balance metric', () => {
+    // 扩展按指标形态（usedQuota 窗口优先，无窗口才显示余额）选渲染，不看 snapshot.kind：
+    // OpenDesign 同卡的 balance 指标不能把列表卡挤成纯余额或挤掉聚焦环。
+    const metrics: NormalizedMetric[] = [
+      metric('five-hour', '5 小时用量', 10, 1_797_397_200),
+      metric('weekly', '每周用量', 5.45, 1_797_897_600),
+      {
+        id: 'balance',
+        label: '可用余额',
+        semantic: 'balance',
+        usedPercent: null,
+        balanceValue: 0.64,
+        value: null,
+        currency: 'USD',
+        resetAt: null,
+      },
+    ]
+
+    expect(gaugeMetric(metrics)?.id).toBe('five-hour')
+    expect(secondaryQuotaMetrics(metrics).map((item) => item.id)).toEqual(['weekly'])
+  })
+
   it('drives the toolbar display percent from the five-hour window', () => {
     const snapshot = snapshotFor('c1', [
       metric('credit-progress', '月', 50),

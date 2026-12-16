@@ -42,7 +42,7 @@ import type {
   VersionInfo,
 } from './types'
 import { ApiError } from './errors'
-import { normalizeSettings } from './normalize'
+import { inferKind, normalizeSettings } from './normalize'
 import { sanitizeSummaryForHideBalance } from './embed'
 import { isDensity, isAppearance, isThemeId } from '../theme/palettes'
 import {
@@ -86,6 +86,21 @@ function metric(
 }
 
 function buildAccounts(): AccountSummary[] {
+  // OpenDesign 是「窗口 + 余额同卡」的周期凭证：按 Go 快照的原始形态（kind=periodic +
+  // 双 percent 窗口 + balance 指标）构造后交给真实 inferKind 归类，不再手写 kind，
+  // 这样分类逻辑若回归（余额优先于 percent）mock 测试会直接失败。
+  const openDesignMetrics: UsageMetric[] = [
+    metric('five-hour', '5 小时用量', 10, 3 * 3600 + 52 * 60),
+    metric('weekly', '每周用量', 5.5, 4 * 86400 + 11 * 3600),
+    {
+      id: 'balance',
+      label: '可用余额',
+      semantic: 'balance',
+      balance: 0.64,
+      currency: 'USD',
+      tone: 'normal',
+    },
+  ]
   return [
     {
       id: 'A1B2C3D4-1111-4000-8000-000000000001',
@@ -348,24 +363,13 @@ function buildAccounts(): AccountSummary[] {
       name: 'OpenDesign 主力',
       providerId: 'opendesign',
       credentialKind: 'apiKey',
-      kind: 'progress',
+      kind: inferKind({ kind: 'periodic' }, openDesignMetrics),
       healthStatus: 'normal',
       subtitle: 'OpenDesign Go',
       planName: 'OpenDesign Go',
       keyMasked: 'vela_…****7c1d',
       metadata: { workspaceId: 'ws-demo' },
-      metrics: [
-        metric('five-hour', '5 小时用量', 10, 3 * 3600 + 52 * 60),
-        metric('weekly', '每周用量', 5.5, 4 * 86400 + 11 * 3600),
-        {
-          id: 'balance',
-          label: '可用余额',
-          semantic: 'balance',
-          balance: 0.64,
-          currency: 'USD',
-          tone: 'normal',
-        },
-      ],
+      metrics: openDesignMetrics,
       fetchedAt: agoIso(60),
       refreshIntervalSec: 300,
       uptime24h: 100,
