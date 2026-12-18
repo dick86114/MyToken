@@ -27,6 +27,7 @@ const (
 	openDesignManualWorkspaceHint        = "OpenDesign：无法自动识别工作区，请在凭证设置中手动填写 Workspace ID"
 	openDesignPaymentRequiredMessage     = "OpenDesign：额度或资金不足，或当前模型不适用（HTTP 402），这不是凭证失效"
 	openDesignWorkspaceNotFoundMessage   = "OpenDesign：工作区不存在或无权访问，请检查凭证中的 Workspace ID"
+	openDesignUnauthorizedMessage        = "OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证"
 	openDesignIneligibleStatusText       = "Coding Plan 未开通或不可用"
 	openDesignInvalidBillingSummaryError = "opendesign: invalid billing summary response"
 )
@@ -106,7 +107,7 @@ func (p *OpenDesignProvider) resolveWorkspaceID(ctx context.Context, secret stri
 	if response.status < 200 || response.status > 299 {
 		switch {
 		case response.status == http.StatusUnauthorized || response.status == http.StatusForbidden:
-			return "", model.Unauthorized("OpenDesign: Control Key rejected")
+			return "", model.Unauthorized(openDesignUnauthorizedMessage)
 		case response.status == http.StatusTooManyRequests:
 			return "", model.RateLimited(parseRetryAfter(response.header.Get("Retry-After"), time.Now()), "upstream rate limited")
 		case response.status >= 500 && response.status <= 599:
@@ -362,7 +363,7 @@ func (p *OpenDesignProvider) get(
 func openDesignHTTPError(response openDesignHTTPResponse) error {
 	switch {
 	case response.status == http.StatusUnauthorized || response.status == http.StatusForbidden:
-		return model.Unauthorized("OpenDesign: Control Key rejected")
+		return model.Unauthorized(openDesignUnauthorizedMessage)
 	case response.status == http.StatusPaymentRequired:
 		return errors.New(openDesignPaymentRequiredMessage)
 	case response.status == http.StatusNotFound:

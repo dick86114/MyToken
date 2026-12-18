@@ -36,6 +36,8 @@ class OpenDesignUsageProviderTest {
     private val fixedClock: Clock =
         Clock.fixed(Instant.parse("2026-12-16T08:09:10Z"), ZoneOffset.UTC)
     private val secret = CredentialSecret.ApiKey("vela_ctrl_test-key")
+    private val expectedUnauthorizedMessage =
+        "OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证"
 
     private class PathRoutedTransport(
         private val baseURL: String = DEFAULT_BASE_URL,
@@ -305,11 +307,12 @@ class OpenDesignUsageProviderTest {
 
     @Test
     fun httpStatusErrorsMapToTypedFailures() = runTest {
-        // 401 → unauthorized
-        run {
-            val transport = PathRoutedTransport(preflight = { 401 to "" })
+        // 401/403 → unauthorized，携带 Control Key 失效指引文案
+        for (status in listOf(401, 403)) {
+            val transport = PathRoutedTransport(preflight = { status to "" })
             val error = provider(transport).fetchUsage(credential(), secret).exceptionOrNull()
             assertIs<UsageProviderException.Unauthorized>(error)
+            assertEquals(expectedUnauthorizedMessage, error.message)
         }
         // 402 → providerMessage（额度/资金不足或模型不适用，非凭证问题）
         run {
@@ -429,14 +432,15 @@ class OpenDesignUsageProviderTest {
             assertIs<UsageProviderException.ProviderMessage>(error)
             assertTrue(error.message!!.contains("Workspace ID"))
         }
-        // 401 保持未授权语义
-        run {
+        // 401/403 保持未授权语义并携带 Control Key 失效指引文案
+        for (status in listOf(401, 403)) {
             val transport = PathRoutedTransport(
-                current = { 401 to "{}" },
+                current = { status to "{}" },
                 preflight = { 200 to preflightBothWindows },
             )
             val error = provider(transport).fetchUsage(credential(), secret).exceptionOrNull()
             assertIs<UsageProviderException.Unauthorized>(error)
+            assertEquals(expectedUnauthorizedMessage, error.message)
         }
         // 5xx → providerUnavailable
         run {

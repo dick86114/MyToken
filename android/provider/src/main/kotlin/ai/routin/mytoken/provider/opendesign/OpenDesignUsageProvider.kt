@@ -93,7 +93,7 @@ class OpenDesignUsageProvider(
         val (status, body) = request(CURRENT_WORKSPACE_PATH, controlKey)
         if (status !in 200..299) {
             throw when (status) {
-                401, 403 -> UsageProviderException.Unauthorized()
+                401, 403 -> UsageProviderException.Unauthorized(UNAUTHORIZED_MESSAGE)
                 429 -> UsageProviderException.RateLimited()
                 in 500..599 -> UsageProviderException.ProviderUnavailable()
                 else -> UsageProviderException.ProviderMessage(MANUAL_WORKSPACE_HINT)
@@ -271,7 +271,7 @@ class OpenDesignUsageProvider(
     // MARK: - 错误映射
 
     private fun httpError(statusCode: Int): UsageProviderException = when (statusCode) {
-        401, 403 -> UsageProviderException.Unauthorized()
+        401, 403 -> UsageProviderException.Unauthorized(UNAUTHORIZED_MESSAGE)
         // 上游拒绝：额度/资金不足或模型不适用，不是凭证失效。
         402 -> UsageProviderException.ProviderMessage(
             "OpenDesign：额度或资金不足，或当前模型不适用（HTTP 402），这不是凭证失效",
@@ -319,6 +319,8 @@ class OpenDesignUsageProvider(
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         const val MANUAL_WORKSPACE_HINT =
             "OpenDesign：无法自动识别工作区，请在凭证设置中手动填写 Workspace ID"
+        const val UNAUTHORIZED_MESSAGE =
+            "OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证"
         const val INELIGIBLE_STATUS_TEXT = "Coding Plan 未开通或不可用"
 
         private val MATH_CONTEXT = MathContext(34, RoundingMode.HALF_UP)

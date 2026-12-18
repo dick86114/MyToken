@@ -247,6 +247,31 @@ final class UsageStoreTests: XCTestCase {
         )
     }
 
+    func testOpenDesign认证失败保留无效Key分类并展示新文案() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let key = try context.repository.add(
+            name: "OpenDesign",
+            secret: "vela_ctrl_test-key",
+            providerID: .opendesign,
+            credentialKind: .apiKey,
+            metadata: [:]
+        )
+        let providerRegistry = ProviderRegistry(providers: [UnauthorizedMessageUsageProvider()])
+        let store = context.makeStore(providerRegistry: providerRegistry)
+
+        await store.refresh(keyID: key.id)
+
+        let state = try XCTUnwrap(store.state(for: key.id))
+        XCTAssertEqual(state.error, .invalidKey)
+        XCTAssertEqual(state.failureMessage, openDesignUnauthorizedTestMessage)
+        XCTAssertTrue(state.failureIsAuthentication)
+        XCTAssertTrue(
+            UsageFormatter.refreshFailureTooltip(state: state)
+                .contains(openDesignUnauthorizedTestMessage)
+        )
+    }
+
     func test重复刷新同一Key只创建一个请求() async throws {
         let context = try makeContext()
         defer { context.cleanUp() }
@@ -1245,6 +1270,20 @@ private struct ProviderMessageUsageProvider: UsageProvider {
 
     func fetchUsage(_ credential: ProviderCredential, now: Date) async throws -> UsageSnapshot? {
         throw UsageProviderError.providerMessage("小米 MiMo：未登录")
+    }
+}
+
+private let openDesignUnauthorizedTestMessage = "OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证"
+
+private struct UnauthorizedMessageUsageProvider: UsageProvider {
+    let descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .opendesign })!
+
+    func validate(_ credential: ProviderCredential, now: Date) async throws -> UsageSnapshot? {
+        try await fetchUsage(credential, now: now)
+    }
+
+    func fetchUsage(_ credential: ProviderCredential, now: Date) async throws -> UsageSnapshot? {
+        throw UsageProviderError.unauthorizedMessage(openDesignUnauthorizedTestMessage)
     }
 }
 

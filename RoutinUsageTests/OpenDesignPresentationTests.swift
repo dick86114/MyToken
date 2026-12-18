@@ -192,6 +192,29 @@ final class OpenDesignPresentationTests: XCTestCase {
         XCTAssertEqual(selection.secondary.map(\.id), ["weekly", "balance"])
     }
 
+    func test认证失败悬浮提示展示ControlKey失效指引文案() {
+        let message = "OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证"
+        let configuration = KeyConfiguration(
+            id: UUID(), name: "OpenDesign", keySuffix: "test", sortOrder: 0,
+            providerID: .opendesign, credentialKind: .apiKey, metadata: [:]
+        )
+        let state = KeyUsageState(
+            configuration: configuration,
+            snapshot: nil,
+            lastSuccessAt: nil,
+            isRefreshing: false,
+            isStale: false,
+            error: .invalidKey,
+            failureMessage: message,
+            failureIsAuthentication: true
+        )
+
+        let tooltip = UsageFormatter.refreshFailureTooltip(state: state)
+        XCTAssertTrue(tooltip.contains(message))
+        XCTAssertTrue(tooltip.contains("暂无可用缓存"))
+        XCTAssertTrue(state.failureIsAuthentication)
+    }
+
     func test编辑器与详情页的OpenDesign文案接线() throws {
         let editor = try TestSourceReader.read(["RoutinUsage", "Views", "CredentialEditorView.swift"])
         XCTAssertTrue(editor.contains("Control Key"))

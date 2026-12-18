@@ -13,6 +13,8 @@ import (
 	"github.com/mytoken/server/internal/model"
 )
 
+const openDesignExpectedUnauthorizedMessage = "OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证"
+
 type openDesignStubResponse struct {
 	status  int
 	headers map[string]string
@@ -408,6 +410,10 @@ func TestOpenDesignWorkspaceResolutionFailureGuidesManualEntry(t *testing.T) {
 	if kind, ok := model.KindOf(err); !ok || kind != model.ErrorUnauthorized {
 		t.Errorf("401 current: error = %v, want unauthorized", err)
 	}
+	var providerErr *model.ProviderError
+	if !errors.As(err, &providerErr) || providerErr.Message != openDesignExpectedUnauthorizedMessage {
+		t.Errorf("401 current: error = %v, want message %q", err, openDesignExpectedUnauthorizedMessage)
+	}
 
 	// 5xx keeps provider unavailable semantics
 	server503, _ := openDesignTestServer(t, map[string]openDesignStubResponse{
@@ -425,15 +431,17 @@ func TestOpenDesignWorkspaceResolutionFailureGuidesManualEntry(t *testing.T) {
 
 func TestOpenDesignHTTPStatusMapping(t *testing.T) {
 	cases := []struct {
-		name      string
-		status    int
-		headers   map[string]string
-		body      string
-		wantTyped bool
-		wantKind  model.ErrorKind
-		wantText  string
+		name        string
+		status      int
+		headers     map[string]string
+		body        string
+		wantTyped   bool
+		wantKind    model.ErrorKind
+		wantText    string
+		wantMessage string
 	}{
-		{name: "401", status: http.StatusUnauthorized, wantTyped: true, wantKind: model.ErrorUnauthorized},
+		{name: "401", status: http.StatusUnauthorized, wantTyped: true, wantKind: model.ErrorUnauthorized, wantMessage: openDesignExpectedUnauthorizedMessage},
+		{name: "403", status: http.StatusForbidden, wantTyped: true, wantKind: model.ErrorUnauthorized, wantMessage: openDesignExpectedUnauthorizedMessage},
 		{name: "402", status: http.StatusPaymentRequired, wantText: "402"},
 		{name: "404", status: http.StatusNotFound, wantText: "Workspace ID"},
 		{name: "429", status: http.StatusTooManyRequests, headers: map[string]string{"Retry-After": "3"}, wantTyped: true, wantKind: model.ErrorRateLimited},
@@ -467,6 +475,12 @@ func TestOpenDesignHTTPStatusMapping(t *testing.T) {
 			}
 			if testCase.wantText != "" && !strings.Contains(err.Error(), testCase.wantText) {
 				t.Errorf("error = %q, want it to contain %q", err.Error(), testCase.wantText)
+			}
+			if testCase.wantMessage != "" {
+				var providerErr *model.ProviderError
+				if !errors.As(err, &providerErr) || providerErr.Message != testCase.wantMessage {
+					t.Errorf("error = %v, want message %q", err, testCase.wantMessage)
+				}
 			}
 			if testCase.name == "429" {
 				var providerErr *model.ProviderError
