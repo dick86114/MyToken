@@ -84,6 +84,28 @@ ditto \
   "$derived_data_dir/Build/Products/Release/MyToken.app" \
   "$dist_dir/MyToken.app"
 
+# 打 DMG 前对整包做 ad-hoc 签名并自校验：xcodebuild 使用 CODE_SIGNING_ALLOWED=NO，
+# 链接器只会给主可执行文件加裸 ad-hoc 签名，包内缺少 _CodeSignature/CodeResources，
+# 新版 macOS 会把这种包判为签名无效/已损坏（图标显示禁止符号）。
+# 嵌套 Mach-O 必须「先内后外」逐个签名，否则外层签完后内层再签会破坏外层封装；
+# 若未来包内增加 Frameworks/PlugIns 等嵌套可执行文件，需按由内到外的顺序先签它们。
+# ad-hoc 签名不能带时间戳，使用 --timestamp=none，无需网络。
+app_bundle="$dist_dir/MyToken.app"
+appex_bundle="$app_bundle/Contents/PlugIns/RoutinUsageWidget.appex"
+if [[ ! -d "$appex_bundle" ]]; then
+  echo "错误：未找到嵌套扩展 $appex_bundle，无法完成整包签名。" >&2
+  exit 1
+fi
+
+codesign --force --sign - --timestamp=none \
+  --entitlements "$repo_root/RoutinUsageWidget/RoutinUsageWidget.entitlements" \
+  "$appex_bundle"
+codesign --force --sign - --timestamp=none \
+  --entitlements "$repo_root/RoutinUsage/RoutinUsage.entitlements" \
+  "$app_bundle"
+codesign --verify --deep --strict --verbose=2 "$app_bundle"
+codesign -dv --verbose=4 "$app_bundle" 2>&1 | grep -E 'Identifier=|Format=|CodeDirectory|Signature=|Info\.plist|Sealed Resources' || true
+
 ditto "$dist_dir/MyToken.app" "$staging_dir/MyToken.app"
 ditto "$repo_root/docs/首次运行说明.md" "$staging_dir/首次运行说明.md"
 
