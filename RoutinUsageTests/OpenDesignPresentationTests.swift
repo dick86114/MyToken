@@ -201,6 +201,12 @@ final class OpenDesignPresentationTests: XCTestCase {
         XCTAssertTrue(editor.contains("桌面客户端"))
         XCTAssertTrue(editor.contains("API Key，无法查询用量"))
         XCTAssertTrue(editor.contains("同一账号"))
+        // 配置文件路径：macOS/Linux 主目录 ~/.amr/config.json，Windows 为 C:\Users\<用户名>\.amr\config.json。
+        XCTAssertTrue(editor.contains("~/.amr/config.json"))
+        XCTAssertTrue(editor.contains(#"C:\\Users\\<用户名>\\.amr\\config.json"#))
+        XCTAssertTrue(editor.contains("config.json"))
+        XCTAssertTrue(editor.contains(#"C:\\Users"#))
+        XCTAssertTrue(editor.contains("文本编辑器"))
         XCTAssertTrue(editor.contains("留空自动识别"))
         XCTAssertTrue(editor.contains("case .opendesign:"))
 

@@ -427,7 +427,7 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
         type: 'password',
         required: true,
         placeholder: 'vela_ctrl_...',
-        hint: 'Control Key 在 OpenDesign 桌面客户端登录后生成（vela_ctrl_ 开头）；open-design.ai/cloud/api-keys 页面发的是 API Key，无法查询用量；套餐与 Key 须为同一账号。',
+        hint: 'Control Key 在 OpenDesign 桌面客户端登录后生成（vela_ctrl_ 开头），保存在本机用户主目录的 ~/.amr/config.json（Windows 为 C:\\Users\\<用户名>\\.amr\\config.json）；用文本编辑器打开该文件，复制 vela_ctrl_ 开头的值。open-design.ai/cloud/api-keys 页面发的是 API Key，无法查询用量；套餐与 Key 须为同一账号。',
       },
       {
         key: 'workspaceId',

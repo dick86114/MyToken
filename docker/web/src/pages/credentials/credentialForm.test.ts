@@ -398,6 +398,12 @@ describe('credential form OpenDesign wiring', () => {
     expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('桌面客户端')
     expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('API Key，无法查询用量')
     expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('同一账号')
+    // 配置文件路径：主目录 ~/.amr/config.json 与 Windows 路径。
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('~/.amr/config.json')
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('C:\\Users\\<用户名>\\.amr\\config.json')
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('config.json')
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('C:\\Users')
+    expect(OPENDESIGN_CONTROL_KEY_HINT).toContain('文本编辑器')
 
     expect(
       validateCredentialForm(

@@ -257,6 +257,11 @@ describe('CredentialForm OpenDesign guidance', () => {
     expect(container.textContent).toContain('open-design.ai/cloud/api-keys')
     expect(container.textContent).toContain('桌面客户端')
     expect(container.textContent).toContain('同一账号')
+    expect(container.textContent).toContain('~/.amr/config.json')
+    expect(container.textContent).toContain('C:\\Users\\<用户名>\\.amr\\config.json')
+    expect(container.textContent).toContain('config.json')
+    expect(container.textContent).toContain('C:\\Users')
+    expect(container.textContent).toContain('文本编辑器')
     expect(container.textContent).toContain('Workspace ID（可选）')
     expect(container.textContent).toContain('留空时自动解析当前工作区')
     const secretInput = container.querySelector('input[type="password"]') as HTMLInputElement
