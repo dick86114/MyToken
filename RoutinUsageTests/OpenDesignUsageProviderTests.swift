@@ -64,6 +64,8 @@ final class OpenDesignUsageProviderTests: XCTestCase {
         )
     }
 
+    private static let expectedUnauthorizedMessage = "OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证"
+
     private static let preflightBothWindows = #"""
     {
       "schemaVersion": 1,
@@ -300,14 +302,50 @@ final class OpenDesignUsageProviderTests: XCTestCase {
         }
     }
 
+    func test默认unauthorized文案与认证失败标记保持不变() {
+        XCTAssertEqual(UsageProviderError.unauthorized.errorDescription, "凭证无效或没有该供应商权限")
+        XCTAssertTrue(UsageProviderError.unauthorized.isAuthenticationFailure)
+
+        let custom = UsageProviderError.unauthorizedMessage(Self.expectedUnauthorizedMessage)
+        XCTAssertEqual(custom.errorDescription, Self.expectedUnauthorizedMessage)
+        XCTAssertTrue(custom.isAuthenticationFailure)
+    }
+
     func test错误状态映射() async {
-        // 401 → unauthorized
-        do {
-            let stub = makeStub(preflight: (401, ""))
-            _ = try await stub.provider.fetchUsage(credential(), now: .now)
-            XCTFail("预期 401 失败")
-        } catch {
-            XCTAssertEqual(error as? UsageProviderError, .unauthorized)
+        // 401/403 → unauthorizedMessage，携带 Control Key 失效指引文案
+        for status in [401, 403] {
+            do {
+                let stub = makeStub(preflight: (status, ""))
+                _ = try await stub.provider.fetchUsage(credential(), now: .now)
+                XCTFail("预期 \(status) 失败")
+            } catch let error as UsageProviderError {
+                guard case .unauthorizedMessage(let message) = error else {
+                    XCTFail("\(status) 应为 unauthorizedMessage，实际 \(error)")
+                    continue
+                }
+                XCTAssertEqual(message, Self.expectedUnauthorizedMessage)
+                XCTAssertEqual(error.errorDescription, Self.expectedUnauthorizedMessage)
+                XCTAssertTrue(error.isAuthenticationFailure)
+            } catch {
+                XCTFail("未知错误 \(error)")
+            }
+        }
+
+        // summary 401/403 同样携带该文案
+        for status in [401, 403] {
+            do {
+                let stub = makeStub(
+                    preflight: (200, Self.preflightBothWindows),
+                    summary: (status, "")
+                )
+                _ = try await stub.provider.fetchUsage(credential(), now: .now)
+                XCTFail("预期 summary \(status) 失败")
+            } catch let error as UsageProviderError {
+                XCTAssertEqual(error, .unauthorizedMessage(Self.expectedUnauthorizedMessage))
+                XCTAssertTrue(error.isAuthenticationFailure)
+            } catch {
+                XCTFail("未知错误 \(error)")
+            }
         }
 
         // 402 → providerMessage（额度/资金不足或模型不适用，非凭证问题）
@@ -319,7 +357,7 @@ final class OpenDesignUsageProviderTests: XCTestCase {
             guard case .providerMessage(let message) = error else {
                 return XCTFail("402 应为 providerMessage，实际 \(error)")
             }
-            XCTAssertTrue(message.contains("额度") || message.contains("资金"))
+            XCTAssertEqual(message, "OpenDesign：额度或资金不足，或当前模型不适用（HTTP 402），这不是凭证失效")
             XCTAssertTrue(message.contains("402"))
             XCTAssertFalse(error.isAuthenticationFailure)
         } catch {
@@ -335,7 +373,9 @@ final class OpenDesignUsageProviderTests: XCTestCase {
             guard case .providerMessage(let message) = error else {
                 return XCTFail("404 应为 providerMessage，实际 \(error)")
             }
+            XCTAssertEqual(message, "OpenDesign：工作区不存在或无权访问，请检查凭证中的 Workspace ID")
             XCTAssertTrue(message.contains("Workspace ID"))
+            XCTAssertFalse(error.isAuthenticationFailure)
         } catch {
             XCTFail("未知错误 \(error)")
         }
@@ -439,13 +479,18 @@ final class OpenDesignUsageProviderTests: XCTestCase {
             XCTAssertTrue(message.contains("Workspace ID"))
         }
 
-        // 401 保持未授权语义
-        do {
-            let stub = makeStub(current: (401, "{}"), preflight: (200, Self.preflightBothWindows))
-            _ = try await stub.provider.fetchUsage(credential(), now: .now)
-            XCTFail("预期未授权")
-        } catch {
-            XCTAssertEqual(error as? UsageProviderError, .unauthorized)
+        // 401/403 保持未授权语义并携带 Control Key 失效指引文案
+        for status in [401, 403] {
+            do {
+                let stub = makeStub(current: (status, "{}"), preflight: (200, Self.preflightBothWindows))
+                _ = try await stub.provider.fetchUsage(credential(), now: .now)
+                XCTFail("预期 \(status) 未授权")
+            } catch let error as UsageProviderError {
+                XCTAssertEqual(error, .unauthorizedMessage(Self.expectedUnauthorizedMessage))
+                XCTAssertTrue(error.isAuthenticationFailure)
+            } catch {
+                XCTFail("未知错误 \(error)")
+            }
         }
 
         // 5xx → providerUnavailable

@@ -827,7 +827,7 @@ final class UsageStore {
 
     nonisolated private static func apiError(from error: UsageProviderError) -> UsageAPIError {
         switch error {
-        case .invalidCredential, .unauthorized:
+        case .invalidCredential, .unauthorized, .unauthorizedMessage:
             return .invalidKey
         case .rateLimited:
             return .server(statusCode: 429)
@@ -846,6 +846,8 @@ final class UsageStore {
         switch error {
         case let .providerMessage(message):
             return message
+        case let .unauthorizedMessage(message):
+            return message
         default:
             return error.localizedDescription
         }
@@ -862,7 +864,7 @@ final class UsageStore {
 
     nonisolated private static func isAuthenticationFailure(_ error: UsageProviderError) -> Bool {
         switch error {
-        case .invalidCredential, .unauthorized:
+        case .invalidCredential, .unauthorized, .unauthorizedMessage:
             return true
         case let .providerMessage(message):
             let normalized = message.lowercased()

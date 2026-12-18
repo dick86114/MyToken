@@ -14,6 +14,8 @@ extension UsageProvider {
 enum UsageProviderError: LocalizedError, Equatable, Sendable {
     case invalidCredential
     case unauthorized
+    /// 认证失败，并携带供应商专属的可展示文案（例如 OpenDesign 的 Control Key 失效指引）。
+    case unauthorizedMessage(String)
     case rateLimited
     case transport
     case timeout
@@ -27,6 +29,8 @@ enum UsageProviderError: LocalizedError, Equatable, Sendable {
             return "凭证字段不完整，请检查输入"
         case .unauthorized:
             return "凭证无效或没有该供应商权限"
+        case let .unauthorizedMessage(message):
+            return message
         case .rateLimited:
             return "请求过于频繁，请稍后重试"
         case .transport:
@@ -45,7 +49,7 @@ enum UsageProviderError: LocalizedError, Equatable, Sendable {
     /// 只有登录态问题才值得尝试静默续期或提示重新登录。
     var isAuthenticationFailure: Bool {
         switch self {
-        case .unauthorized:
+        case .unauthorized, .unauthorizedMessage:
             return true
         case let .providerMessage(message):
             let normalized = message.lowercased()

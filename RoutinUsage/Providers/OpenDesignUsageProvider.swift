@@ -20,6 +20,7 @@ struct OpenDesignUsageProvider: UsageProvider {
     static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     static let controlKeyPrefix = "vela_ctrl_"
+    static let controlKeyUnauthorizedMessage = "OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证"
 
     let descriptor: ProviderDescriptor
     private let session: URLSession
@@ -117,7 +118,7 @@ struct OpenDesignUsageProvider: UsageProvider {
         guard (200..<300).contains(statusCode) else {
             switch statusCode {
             case 401, 403:
-                throw UsageProviderError.unauthorized
+                throw UsageProviderError.unauthorizedMessage(Self.controlKeyUnauthorizedMessage)
             case 429:
                 throw UsageProviderError.rateLimited
             case 500...599:
@@ -332,7 +333,7 @@ struct OpenDesignUsageProvider: UsageProvider {
     private static func httpError(statusCode: Int) -> UsageProviderError {
         switch statusCode {
         case 401, 403:
-            return .unauthorized
+            return .unauthorizedMessage(Self.controlKeyUnauthorizedMessage)
         case 402:
             // 上游拒绝：额度/资金不足或模型不适用，不是凭证失效。
             return .providerMessage("OpenDesign：额度或资金不足，或当前模型不适用（HTTP 402），这不是凭证失效")

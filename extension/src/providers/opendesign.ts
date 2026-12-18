@@ -38,6 +38,8 @@ const PAYMENT_REQUIRED_MESSAGE =
   'OpenDesign：额度或资金不足，或当前模型不适用（HTTP 402），这不是凭证失效'
 const WORKSPACE_NOT_FOUND_MESSAGE =
   'OpenDesign：工作区不存在或无权访问，请检查凭证中的 Workspace ID'
+const UNAUTHORIZED_MESSAGE =
+  'OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证'
 const INELIGIBLE_STATUS_TEXT = 'Coding Plan 未开通或不可用'
 const INVALID_SUMMARY_ERROR = 'opendesign: invalid billing summary response'
 
@@ -51,7 +53,7 @@ function headers(secret: string): Record<string, string> {
 
 function mapStatus(status: number, retryAfterSeconds: number): void {
   if (status === 401 || status === 403) {
-    throw new ProviderRequestError('unauthorized', 'OpenDesign：Control Key 无效或没有权限', {
+    throw new ProviderRequestError('unauthorized', UNAUTHORIZED_MESSAGE, {
       status,
     })
   }
@@ -80,7 +82,7 @@ async function resolveWorkspaceID(baseURL: string, secret: string): Promise<stri
     { headers: headers(secret) },
   )
   if (status === 401 || status === 403) {
-    throw new ProviderRequestError('unauthorized', 'OpenDesign：Control Key 无效或没有权限', {
+    throw new ProviderRequestError('unauthorized', UNAUTHORIZED_MESSAGE, {
       status,
     })
   }

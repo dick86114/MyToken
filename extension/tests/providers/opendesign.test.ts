@@ -8,6 +8,9 @@ import { ProviderRequestError } from '../../src/providers/http'
 
 const NOW = new Date('2026-12-16T08:09:10Z')
 
+const EXPECTED_UNAUTHORIZED_MESSAGE =
+  'OpenDesign：Control Key 无效或已失效（在 OpenDesign 桌面客户端登出或重新登录会使旧 Key 失效）；请重新登录桌面客户端并从 ~/.amr/config.json 复制新的 vela_ctrl_ 开头 Control Key 更新凭证'
+
 const credential = (metadata: Record<string, string> = {}): Credential => ({
   id: '55555555-5555-4555-8555-555555555555',
   name: 'OpenDesign',
@@ -361,6 +364,15 @@ describe('OpenDesign adapter', () => {
         check: (error) => {
           expect(error).toBeInstanceOf(ProviderRequestError)
           expect((error as ProviderRequestError).kind).toBe('unauthorized')
+          expect((error as Error).message).toBe(EXPECTED_UNAUTHORIZED_MESSAGE)
+        },
+      },
+      {
+        status: 403,
+        check: (error) => {
+          expect(error).toBeInstanceOf(ProviderRequestError)
+          expect((error as ProviderRequestError).kind).toBe('unauthorized')
+          expect((error as Error).message).toBe(EXPECTED_UNAUTHORIZED_MESSAGE)
         },
       },
       {
@@ -452,6 +464,15 @@ describe('OpenDesign adapter', () => {
     )
     expect(unauthorized).toBeInstanceOf(ProviderRequestError)
     expect((unauthorized as ProviderRequestError).kind).toBe('unauthorized')
+    expect((unauthorized as Error).message).toBe(EXPECTED_UNAUTHORIZED_MESSAGE)
+
+    mockResponses({ '/api/v1/workspaces/current': { status: 403, body: {} } })
+    const forbidden = await capture(
+      fetchCredentialSnapshot(credential(), 'vela_ctrl_test-key', { now: NOW }),
+    )
+    expect(forbidden).toBeInstanceOf(ProviderRequestError)
+    expect((forbidden as ProviderRequestError).kind).toBe('unauthorized')
+    expect((forbidden as Error).message).toBe(EXPECTED_UNAUTHORIZED_MESSAGE)
 
     mockResponses({ '/api/v1/workspaces/current': { status: 503, body: {} } })
     const unavailable = await capture(
