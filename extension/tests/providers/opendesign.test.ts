@@ -128,6 +128,12 @@ describe('OpenDesign capability definition', () => {
     expect(secretField?.hint).toContain('桌面客户端')
     expect(secretField?.hint).toContain('API Key，无法查询用量')
     expect(secretField?.hint).toContain('同一账号')
+    // 配置文件路径：主目录 ~/.amr/config.json 与 Windows 路径。
+    expect(secretField?.hint).toContain('~/.amr/config.json')
+    expect(secretField?.hint).toContain('C:\\Users\\<用户名>\\.amr\\config.json')
+    expect(secretField?.hint).toContain('config.json')
+    expect(secretField?.hint).toContain('C:\\Users')
+    expect(secretField?.hint).toContain('文本编辑器')
     const workspaceField = definition.fields.find((field) => field.key === 'workspaceId')
     expect(workspaceField?.label).toBe('Workspace ID（可选）')
     expect(workspaceField?.placeholder).toBe('留空自动识别')

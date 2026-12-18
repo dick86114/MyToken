@@ -489,6 +489,20 @@ class CredentialEditorScreenTest {
             .assertExists()
         composeRule.onNodeWithText("同一账号", substring = true, useUnmergedTree = true)
             .assertExists()
+        // 配置文件路径：主目录 ~/.amr/config.json 与 Windows 路径。
+        composeRule.onNodeWithText("~/.amr/config.json", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithText(
+            "C:\\Users\\<用户名>\\.amr\\config.json",
+            substring = true,
+            useUnmergedTree = true,
+        ).assertExists()
+        composeRule.onNodeWithText("config.json", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithText("C:\\Users", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithText("文本编辑器", substring = true, useUnmergedTree = true)
+            .assertExists()
         composeRule.onNodeWithText("计费方式", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("editor_workspace_id", useUnmergedTree = true)
             .performScrollTo()
