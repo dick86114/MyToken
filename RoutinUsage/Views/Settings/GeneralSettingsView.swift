@@ -10,6 +10,8 @@ struct GeneralSettingsView: View {
     @State private var showsImportConfirmation = false
     @State private var pendingImportURL: URL?
     @State private var showsTransferToAndroid = false
+    @State private var showsServerSync = false
+    @State private var pendingServerSyncNotice: String?
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -27,6 +29,7 @@ struct GeneralSettingsView: View {
             launchSection
             shortcutSection
             dataMigrationSection
+            serverSyncSection
             backupSection
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -47,6 +50,17 @@ struct GeneralSettingsView: View {
             TransferToAndroidView(environment: environment) {
                 showsTransferToAndroid = false
             }
+        }
+        .sheet(isPresented: $showsServerSync, onDismiss: presentPendingServerSyncNotice) {
+            ServerSyncView(
+                environment: environment,
+                onClose: {
+                    showsServerSync = false
+                },
+                onApplied: { summary in
+                    pendingServerSyncNotice = summary
+                }
+            )
         }
         .confirmationDialog(
             "确定导入并替换当前配置？",
@@ -197,6 +211,31 @@ struct GeneralSettingsView: View {
             )
             .padding(.bottom, 7)
         }
+    }
+
+    private var serverSyncSection: some View {
+        SettingsGroup(
+            title: "服务器同步",
+            subtitle: "从 MyToken Docker 服务端拉取已配置的凭证到本机；只同步凭证，不套用服务端偏好设置。"
+        ) {
+            SettingsRow(
+                systemImage: "arrow.down.circle",
+                title: "从服务器同步",
+                detail: "输入服务端地址和管理员密码，预览后选择增量合并或覆盖本地。"
+            ) {
+                Button("从服务器同步…") {
+                    showsServerSync = true
+                }
+                .liquidGlassButton()
+                .accessibilityLabel("从服务器同步凭证")
+            }
+        }
+    }
+
+    private func presentPendingServerSyncNotice() {
+        guard let notice = pendingServerSyncNotice else { return }
+        pendingServerSyncNotice = nil
+        operationNotice = notice
     }
 
     private var dataMigrationSection: some View {

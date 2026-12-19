@@ -387,6 +387,20 @@ final class UsageStore {
     private func synchronizeConfigurations() {
         let configurations = keyRepository.list()
         let validIDs = Set(configurations.map(\.id))
+        let trackedIDs = Set(states.keys)
+            .union(refreshGenerationByKeyID.keys)
+            .union(lastMenuBarPercentByKeyID.keys)
+            .union(invalidKeyFingerprintsByKeyID.keys)
+            .union(refreshingKeyIDs)
+        let removedIDs = trackedIDs.subtracting(validIDs)
+        for keyID in removedIDs {
+            try? cache.delete(for: keyID)
+            alertEvaluator.clearState(for: keyID)
+            refreshingKeyIDs.remove(keyID)
+        }
+        if !removedIDs.isEmpty {
+            isRefreshing = !refreshingKeyIDs.isEmpty
+        }
         states = states.filter { validIDs.contains($0.key) }
         refreshGenerationByKeyID = refreshGenerationByKeyID.filter { validIDs.contains($0.key) }
         lastMenuBarPercentByKeyID = lastMenuBarPercentByKeyID.filter { validIDs.contains($0.key) }
