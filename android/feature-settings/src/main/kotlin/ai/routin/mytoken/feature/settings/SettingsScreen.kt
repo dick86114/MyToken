@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.filled.History
@@ -150,6 +151,7 @@ fun SettingsScreen(
     onDecorationChange: (MyTokenDecoration) -> Unit = {},
     onAppIconChange: (AppIconVariant) -> Unit = {},
     onOpenTransfer: () -> Unit,
+    onOpenServerSync: () -> Unit = {},
     onCredentialFailureAlertsChange: (Boolean) -> Unit = {},
     onNotificationsEnabledChange: (Boolean) -> Unit = {},
     onAlertThresholdsChange: (Int, Int) -> Unit = { _, _ -> },
@@ -389,6 +391,23 @@ fun SettingsScreen(
                         iconSize = 22.dp,
                         onClick = onOpenTransfer,
                         modifier = Modifier.testTag("settings_import_from_mac"),
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MyTokenThemeTokens.colors.muted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                    )
+                    MyTokenRow(
+                        icon = Icons.Outlined.CloudDownload,
+                        title = "从服务器同步",
+                        supportingText = "从 MyToken Docker 服务端同步凭证",
+                        iconTint = MyTokenThemeTokens.colors.actionFill,
+                        iconSize = 22.dp,
+                        onClick = onOpenServerSync,
+                        modifier = Modifier.testTag("settings_server_sync"),
                         trailing = {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

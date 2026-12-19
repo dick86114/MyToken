@@ -12,8 +12,11 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- 「从服务器同步」允许用户填写局域网 MyToken Docker 服务端的 http:// 地址，
+         因此放行明文流量；界面会对 http:// 地址显示明文传输警告并建议 HTTPS。 -->
     <application
         android:name=".MyTokenApplication"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher_original"
         android:roundIcon="@mipmap/ic_launcher_original_round"
         android:label="@string/app_name"

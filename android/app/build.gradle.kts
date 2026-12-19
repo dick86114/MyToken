@@ -96,6 +96,7 @@ dependencies {
     implementation(project(":feature-credentials"))
     implementation(project(":feature-settings"))
     implementation(project(":feature-transfer"))
+    implementation(project(":feature-serversync"))
 
     // AppGraph 构造 Room 数据库时直接引用 androidx.room.Room，app 需要该依赖。
     implementation("androidx.room:room-runtime:2.6.1")

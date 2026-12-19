@@ -46,6 +46,7 @@ class SettingsScreenTest {
 
     private fun setContent(
         onOpenTransfer: () -> Unit = {},
+        onOpenServerSync: () -> Unit = {},
         updateState: AppUpdateUiState = AppUpdateUiState.Idle,
         mirrorBase: String = "",
         onOpenInstallPermissionSettings: () -> Unit = {},
@@ -99,6 +100,7 @@ class SettingsScreenTest {
                     onThemeFamilyChange = { displayStore.state.value = displayStore.state.value.copy(themeFamily = it) },
                     onDecorationChange = { displayStore.state.value = displayStore.state.value.copy(decoration = it) },
                     onOpenTransfer = onOpenTransfer,
+                    onOpenServerSync = onOpenServerSync,
                     onOpenInstallPermissionSettings = onOpenInstallPermissionSettings,
                     onCheckForUpdates = onCheckForUpdates,
                     onDownloadAndInstall = onDownloadAndInstall,
@@ -151,6 +153,18 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("从 Mac 导入").performClick()
 
         assertEquals(1, opened)
+    }
+
+    @Test
+    fun dataEntryInvokesServerSyncCallback() {
+        var opened = 0
+        setContent(onOpenServerSync = { opened++ })
+
+        composeRule.onNodeWithTag("settings_list").performScrollToNode(hasText("数据"))
+        composeRule.onNodeWithTag("settings_server_sync").performClick()
+
+        assertEquals(1, opened)
+        composeRule.onNodeWithText("从服务器同步").assertExists()
     }
 
     @Test
