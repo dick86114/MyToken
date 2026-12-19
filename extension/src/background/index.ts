@@ -16,6 +16,7 @@ import {
 } from '../domain/backup'
 import { originPatternFor } from '../domain/metadata'
 import { redactError } from '../domain/redact'
+import { ServerSyncError } from '../domain/serverSync'
 import { fetchCredentialSnapshot } from '../providers/registry'
 import {
   fetchDockerSummary,
@@ -25,6 +26,11 @@ import {
 } from '../docker/client'
 import { secretVault } from '../storage/secretVault'
 import {
+  createServerSyncService,
+  serverSyncErrorResponse,
+} from './serverSync'
+import {
+  DOCKER_SECRET_ID,
   deleteCredential,
   loadAlertState,
   loadConfig,
@@ -74,7 +80,6 @@ import {
 } from './notifications'
 
 const ALARM_NAME = 'mytoken-sync'
-const DOCKER_SECRET_ID = 'docker-token'
 
 // ---------------------------------------------------------------------------
 // Toolbar color scheme
@@ -438,6 +443,10 @@ function installListeners(): void {
       handleMessage(message)
         .then(sendResponse)
         .catch((error) => {
+          if (error instanceof ServerSyncError) {
+            sendResponse(serverSyncErrorResponse(error))
+            return
+          }
           sendResponse({ ok: false, error: redactError(error) })
         })
       // Keep the message channel open for the async handler.
@@ -456,6 +465,13 @@ function installListeners(): void {
 function success<T>(data: T): BackgroundResponse<T> {
   return { ok: true, data }
 }
+
+const serverSyncService = createServerSyncService({
+  afterApply: async (config) => {
+    await armAlarm(config.settings)
+    await updateToolbarIcon()
+  },
+})
 
 async function ensureOriginPermission(baseURL: string): Promise<boolean> {
   const pattern = originPatternFor(baseURL)
@@ -667,6 +683,23 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
 
     case 'importBackup':
       return handleImport(message)
+
+    case 'serverSyncPreview': {
+      const result = await serverSyncService.preview({
+        baseUrl: message.baseUrl,
+        password: message.password,
+      })
+      return success(result)
+    }
+
+    case 'serverSyncApply': {
+      const result = await serverSyncService.apply({
+        baseUrl: message.baseUrl,
+        password: message.password,
+        mode: message.mode,
+      })
+      return success(result)
+    }
 
     case 'exportBackup': {
       const config = await loadConfig()

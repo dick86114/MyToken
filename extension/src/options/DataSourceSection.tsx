@@ -5,6 +5,7 @@ import { sendBackgroundMessage } from '../domain/messages'
 import type { ConnectDockerResult, ExportBackupResult, ImportBackupResult } from '../domain/messages'
 import { originPatternFor } from '../domain/metadata'
 import { formatClock } from '../domain/health'
+import { ServerSyncSection } from './ServerSyncSection'
 
 export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
   const { state, updateSettings, reload } = hook
@@ -12,6 +13,7 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
   const [token, setToken] = useState('')
   const [status, setStatus] = useState('')
   const [testing, setTesting] = useState(false)
+  const [serverSyncOpen, setServerSyncOpen] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
 
   const connected = state.mode === 'docker' && state.docker.connected
@@ -178,6 +180,31 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
           </div>
           <span className="mt-field-hint">兼容 Mac 客户端与 Docker 导出包，AES-GCM 加密。</span>
         </div>
+      </div>
+
+      <div style={{ borderTop: '1px solid var(--mt-border)', paddingTop: 14 }}>
+        <div
+          className="mt-inline"
+          style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%' }}
+        >
+          <div>
+            <div className="mt-opt-sec-title">从服务器同步凭证</div>
+            <div className="mt-field-hint">
+              从 MyToken Docker 服务端拉取已配置凭证；只同步凭证，不套用服务端偏好设置。
+            </div>
+          </div>
+          <button
+            type="button"
+            className="mt-btn mt-btn-sm"
+            aria-expanded={serverSyncOpen}
+            onClick={() => setServerSyncOpen((open) => !open)}
+          >
+            {serverSyncOpen ? '收起' : '从服务器同步凭证'}
+          </button>
+        </div>
+        {serverSyncOpen && (
+          <ServerSyncSection hook={hook} onClose={() => setServerSyncOpen(false)} />
+        )}
       </div>
     </section>
   )

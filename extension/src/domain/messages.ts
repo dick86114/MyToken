@@ -1,5 +1,6 @@
 import type { Credential, ExtensionSettings, RuntimeState } from './types'
 import type { ImportMode, ImportPreview } from './backup'
+import type { ServerSyncMode } from './serverSync'
 import type { DockerCache } from '../storage/localStore'
 import type { TestConnectionResult } from '../docker/client'
 
@@ -19,6 +20,8 @@ export type BackgroundRequest =
   | { type: 'disconnectDocker' }
   | { type: 'importBackup'; json: string; mode: ImportMode; dryRun: boolean }
   | { type: 'exportBackup'; masked: boolean }
+  | { type: 'serverSyncPreview'; baseUrl: string; password: string }
+  | { type: 'serverSyncApply'; baseUrl: string; password: string; mode: ServerSyncMode }
   | { type: 'openOptions'; section?: string }
   /** Offscreen theme observer → service worker. */
   | SystemThemeChangedMessage
@@ -56,7 +59,7 @@ export interface ConnectDockerResult {
 
 export type BackgroundResponse<T = unknown> =
   | { ok: true; data: T }
-  | { ok: false; error: string }
+  | { ok: false; error: string; code?: string; retryAfterSeconds?: number }
 
 export type GetStateResult = RuntimeState
 
