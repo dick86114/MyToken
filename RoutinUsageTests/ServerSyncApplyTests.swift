@@ -965,7 +965,8 @@ final class ServerSyncApplyTests: XCTestCase {
             notificationSender: notificationSender,
             applicationNotificationCenter: NotificationCenter(),
             gitHubTokenStore: AppLocalGitHubTokenStore(defaults: defaults),
-            serverSyncPasswordStore: AppLocalServerSyncPasswordStore(defaults: defaults)
+            serverSyncPasswordStore: AppLocalServerSyncPasswordStore(defaults: defaults),
+            serverSyncAddressStore: AppLocalServerSyncAddressStore(defaults: defaults)
         )
     }
 

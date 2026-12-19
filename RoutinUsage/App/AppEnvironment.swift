@@ -89,6 +89,7 @@ final class AppEnvironment {
     @ObservationIgnored private let notificationTaskYield: @Sendable () async -> Void
     @ObservationIgnored let gitHubTokenStore: any GitHubTokenStoring
     @ObservationIgnored let serverSyncPasswordStore: any ServerSyncPasswordStoring
+    @ObservationIgnored let serverSyncAddressStore: any ServerSyncAddressStoring
     @ObservationIgnored private let applicationNotificationCenter: NotificationCenter
     @ObservationIgnored private var terminationObservation: ApplicationTerminationObservation?
     @ObservationIgnored private var isStarted = false
@@ -117,7 +118,8 @@ final class AppEnvironment {
         providerRegistry: ProviderRegistry? = nil,
         widgetSnapshotSynchronizer: WidgetSnapshotSynchronizer? = nil,
         gitHubTokenStore: any GitHubTokenStoring = AppLocalGitHubTokenStore(),
-        serverSyncPasswordStore: any ServerSyncPasswordStoring = AppLocalServerSyncPasswordStore()
+        serverSyncPasswordStore: any ServerSyncPasswordStoring = AppLocalServerSyncPasswordStore(),
+        serverSyncAddressStore: any ServerSyncAddressStoring = AppLocalServerSyncAddressStore()
     ) {
         self.settings = settings
         self.store = store
@@ -136,6 +138,7 @@ final class AppEnvironment {
         self.notificationTaskYield = notificationTaskYield
         self.gitHubTokenStore = gitHubTokenStore
         self.serverSyncPasswordStore = serverSyncPasswordStore
+        self.serverSyncAddressStore = serverSyncAddressStore
         self.providerRegistry = providerRegistry
         self.widgetSnapshotSynchronizer = widgetSnapshotSynchronizer
         updateCompletionNotice = UpdateCompletionNotice.consume()
@@ -158,6 +161,7 @@ final class AppEnvironment {
         )
         let gitHubTokenStore = AppLocalGitHubTokenStore(defaults: defaults)
         let serverSyncPasswordStore = AppLocalServerSyncPasswordStore(defaults: defaults)
+        let serverSyncAddressStore = AppLocalServerSyncAddressStore(defaults: defaults)
         let providerRegistry = ProviderRegistry(providers: [
             RoutinUsageProvider(client: apiClient),
             DeepSeekUsageProvider(session: .shared),
@@ -257,7 +261,8 @@ final class AppEnvironment {
             providerRegistry: providerRegistry,
             widgetSnapshotSynchronizer: widgetSnapshotSynchronizer,
             gitHubTokenStore: gitHubTokenStore,
-            serverSyncPasswordStore: serverSyncPasswordStore
+            serverSyncPasswordStore: serverSyncPasswordStore,
+            serverSyncAddressStore: serverSyncAddressStore
         )
     }
 

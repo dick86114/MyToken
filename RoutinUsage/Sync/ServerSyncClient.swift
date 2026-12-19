@@ -244,10 +244,19 @@ final class ServerSyncHTTPTransport: NSObject, URLSessionDataDelegate, @unchecke
     }
 }
 
+/// 供模型注入的同步拉取能力；生产环境由 `ServerSyncClient` 实现，测试可注入 stub。
+protocol ServerSyncBackupFetching: Sendable {
+    func fetchBackup(
+        from address: ServerSyncAddress,
+        password: String,
+        progress: (@Sendable (ServerSyncProgress) async -> Void)?
+    ) async throws -> ConfigurationBackupV1
+}
+
 /// MyToken Docker 服务端凭证同步客户端：healthz 探活 → 管理员密码登录 →
 /// 携带内存中的 mytoken_session 拉取 `backup/export?mode=full` 并解码校验。
 /// 不接触 KeyRepository，也不把密码、Cookie 或导出包写入磁盘或日志。
-final class ServerSyncClient: @unchecked Sendable {
+final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
     static let defaultExportSizeLimit = 10 * 1024 * 1024
     private static let healthSizeLimit = 64 * 1024
     private static let loginSizeLimit = 128 * 1024
@@ -591,5 +600,50 @@ final class AppLocalServerSyncPasswordStore: ServerSyncPasswordStoring, @uncheck
             return
         }
         defaults.set(data, forKey: storageKey)
+    }
+}
+
+/// 最近一次成功连接的服务端地址（普通偏好，非密钥）：独立 defaults key，
+/// 只保存规范化后的 canonicalString，按注入的 UserDefaults 隔离。
+protocol ServerSyncAddressStoring: Sendable {
+    func readLastAddress() -> ServerSyncAddress?
+    func saveLastAddress(_ address: ServerSyncAddress)
+    func removeLastAddress()
+}
+
+final class AppLocalServerSyncAddressStore: ServerSyncAddressStoring, @unchecked Sendable {
+    static let defaultStorageKey = "serverSync.lastAddress.v1"
+
+    private let defaults: UserDefaults
+    private let storageKey: String
+    private let lock = NSLock()
+
+    init(
+        defaults: UserDefaults = .standard,
+        storageKey: String = AppLocalServerSyncAddressStore.defaultStorageKey
+    ) {
+        self.defaults = defaults
+        self.storageKey = storageKey
+    }
+
+    func readLastAddress() -> ServerSyncAddress? {
+        lock.withLock {
+            guard let raw = defaults.string(forKey: storageKey), !raw.isEmpty else {
+                return nil
+            }
+            return try? ServerSyncAddress.parse(raw)
+        }
+    }
+
+    func saveLastAddress(_ address: ServerSyncAddress) {
+        lock.withLock {
+            defaults.set(address.canonicalString, forKey: storageKey)
+        }
+    }
+
+    func removeLastAddress() {
+        lock.withLock {
+            defaults.removeObject(forKey: storageKey)
+        }
     }
 }

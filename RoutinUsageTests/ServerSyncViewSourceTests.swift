@@ -209,4 +209,57 @@ final class ServerSyncViewSourceTests: XCTestCase {
         XCTAssertTrue(controller.contains("let visibility = environment.settings.displayOrder.visible(enabledIDs: enabledIDs)"))
         XCTAssertTrue(controller.contains("let selectedIndicators = visibility.menuBarIDs.compactMap"))
     }
+
+    func test同步页按上次地址自动连接并提供预览更换服务器入口() throws {
+        let viewSource = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ServerSyncView.swift"
+        ])
+        let clientSource = try TestSourceReader.read([
+            "RoutinUsage", "Sync", "ServerSyncClient.swift"
+        ])
+        let environmentSource = try TestSourceReader.read([
+            "RoutinUsage", "App", "AppEnvironment.swift"
+        ])
+
+        // 初始化回填上次地址与已存密码，打开 sheet 只触发一次自动连接。
+        XCTAssertTrue(viewSource.contains("restoreLastAddress()"))
+        XCTAssertTrue(viewSource.contains("func onAppear()"))
+        XCTAssertTrue(viewSource.contains("model.onAppear()"))
+        XCTAssertTrue(viewSource.contains("shouldAutoConnectOnAppear"))
+        XCTAssertTrue(viewSource.contains("hasHandledOnAppear"))
+        XCTAssertTrue(viewSource.contains("associatedAddress"))
+        XCTAssertTrue(viewSource.contains("client: any ServerSyncBackupFetching"))
+        XCTAssertTrue(viewSource.contains("addressStore.saveLastAddress(address)"))
+        XCTAssertTrue(viewSource.contains("addressStore.removeLastAddress()"))
+        XCTAssertTrue(viewSource.contains("guard !newValue.isEmpty else { return }"))
+
+        // 自动连接 401 清理失效密码并关闭记住密码；其他失败保留表单输入。
+        XCTAssertTrue(viewSource.contains("isAutomatic, error == .invalidPassword"))
+        XCTAssertTrue(viewSource.contains("passwordStore.removePassword(for: address)"))
+        XCTAssertTrue(viewSource.contains("rememberPassword = false"))
+        XCTAssertTrue(viewSource.contains("password = \"\""))
+
+        // 表单帮助文案、预览地址展示与返回表单入口。
+        XCTAssertTrue(viewSource.contains("上次使用的地址会自动记住"))
+        XCTAssertTrue(viewSource.contains("previewServerAddress"))
+        XCTAssertTrue(viewSource.contains("服务端：\\(model.previewServerAddress)"))
+        XCTAssertTrue(viewSource.contains("更换服务器"))
+        XCTAssertTrue(viewSource.contains("重新填写"))
+        XCTAssertTrue(viewSource.contains("returnToForm()"))
+
+        // 地址存储协议与独立 UserDefaults 实现，密码与会话约束保持。
+        XCTAssertTrue(clientSource.contains("protocol ServerSyncAddressStoring"))
+        XCTAssertTrue(clientSource.contains("AppLocalServerSyncAddressStore"))
+        XCTAssertTrue(clientSource.contains("serverSync.lastAddress.v1"))
+        XCTAssertTrue(clientSource.contains("readLastAddress()"))
+        XCTAssertTrue(clientSource.contains("saveLastAddress("))
+        XCTAssertTrue(clientSource.contains("removeLastAddress()"))
+        XCTAssertTrue(clientSource.contains("address.canonicalString"))
+        XCTAssertFalse(clientSource.contains("SecItem"))
+        XCTAssertFalse(clientSource.contains("kSecClass"))
+        XCTAssertTrue(environmentSource.contains("serverSyncAddressStore"))
+        XCTAssertTrue(environmentSource.contains("AppLocalServerSyncAddressStore(defaults: defaults)"))
+        XCTAssertFalse(viewSource.contains("settings.applyBackup"))
+        XCTAssertFalse(viewSource.contains("httpCookieStorage"))
+    }
 }

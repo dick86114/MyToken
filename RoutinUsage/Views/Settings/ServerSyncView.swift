@@ -22,20 +22,34 @@ final class ServerSyncModel {
     @ObservationIgnored private(set) var plan: ServerSyncPlan?
     @ObservationIgnored private let environment: AppEnvironment
     @ObservationIgnored private let passwordStore: any ServerSyncPasswordStoring
-    @ObservationIgnored private let client: ServerSyncClient
-    @ObservationIgnored private var serverCredentials: [ConfigurationBackupCredential] = []
-    @ObservationIgnored private var hasFetchedBackup = false
-    @ObservationIgnored private var associatedAddress: ServerSyncAddress?
+    @ObservationIgnored private let addressStore: any ServerSyncAddressStoring
+    @ObservationIgnored private let client: any ServerSyncBackupFetching
+    @ObservationIgnored private(set) var serverCredentials: [ConfigurationBackupCredential] = []
+    @ObservationIgnored private(set) var hasFetchedBackup = false
+    @ObservationIgnored private(set) var associatedAddress: ServerSyncAddress?
     @ObservationIgnored private var connectTask: Task<Void, Never>?
+    @ObservationIgnored private var shouldAutoConnectOnAppear = false
+    @ObservationIgnored private var hasHandledOnAppear = false
+
+    private enum ConnectionOrigin {
+        case manual
+        case automatic
+    }
 
     init(
         environment: AppEnvironment,
-        client: ServerSyncClient = ServerSyncClient()
+        client: any ServerSyncBackupFetching = ServerSyncClient()
     ) {
         self.environment = environment
         self.passwordStore = environment.serverSyncPasswordStore
+        self.addressStore = environment.serverSyncAddressStore
         self.client = client
         self.rememberPassword = false
+        restoreLastAddress()
+    }
+
+    var previewServerAddress: String {
+        associatedAddress?.canonicalString ?? ""
     }
 
     var usesPlainHTTP: Bool {
@@ -70,15 +84,27 @@ final class ServerSyncModel {
         return "将删除本地独有的 \(plan.localOnly.count) 条凭证，并导入服务端 \(plan.items.count) 条凭证。此操作无法撤销。"
     }
 
+    /// 打开 sheet 时只尝试一次自动连接（存在上次地址且勾选过记住密码）。
+    func onAppear() {
+        guard !hasHandledOnAppear else { return }
+        hasHandledOnAppear = true
+        guard shouldAutoConnectOnAppear else { return }
+        shouldAutoConnectOnAppear = false
+        guard phase == .form else { return }
+        beginConnect(origin: .automatic)
+    }
+
     func addressDidChange(_ newValue: String) {
         errorMessage = nil
         let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            // 清空地址时删除当前关联服务端的已保存密码。
+            // 清空地址时同时删除当前关联服务端的已保存密码与上次地址记录。
             if let previous = associatedAddress {
                 passwordStore.removePassword(for: previous)
             }
+            addressStore.removeLastAddress()
             associatedAddress = nil
+            shouldAutoConnectOnAppear = false
             password = ""
             rememberPassword = false
             isPasswordVisible = false
@@ -122,31 +148,22 @@ final class ServerSyncModel {
     }
 
     func startConnect() {
-        guard phase == .form else { return }
+        beginConnect(origin: .manual)
+    }
+
+    /// 从预览或连接中返回表单重新填写：保留当前地址、密码和记住密码勾选，
+    /// 清空本次预览数据，但不动已保存的上次地址/密码记录。
+    func returnToForm() {
         connectTask?.cancel()
+        connectTask = nil
+        phase = .form
         errorMessage = nil
-
-        let parsedAddress: ServerSyncAddress
-        do {
-            parsedAddress = try ServerSyncAddress.parse(address)
-        } catch {
-            errorMessage = ServerSyncError.invalidAddress.errorDescription
-            return
-        }
-        guard !password.isEmpty else {
-            errorMessage = "请输入管理员密码"
-            return
-        }
-
-        associatedAddress = parsedAddress
-        phase = .connecting
-        connectingMessage = ServerSyncProgress.checkingServer.message
-        let passwordSnapshot = password
-        connectTask = Task { [weak self] in
-            guard let self else { return }
-            await self.performConnect(address: parsedAddress, password: passwordSnapshot)
-            self.connectTask = nil
-        }
+        isPasswordVisible = false
+        shouldAutoConnectOnAppear = false
+        hasHandledOnAppear = true
+        serverCredentials = []
+        hasFetchedBackup = false
+        plan = nil
     }
 
     func cancel() {
@@ -160,6 +177,8 @@ final class ServerSyncModel {
 
     /// 关闭页面或应用完成后立即丢弃内存中的密码、服务端凭证与预览计划。
     func clearSensitiveState() {
+        connectTask?.cancel()
+        connectTask = nil
         password = ""
         isPasswordVisible = false
         serverCredentials = []
@@ -184,12 +203,67 @@ final class ServerSyncModel {
         }
     }
 
-    private func performConnect(address: ServerSyncAddress, password: String) async {
+    private func restoreLastAddress() {
+        guard let lastAddress = addressStore.readLastAddress() else { return }
+        address = lastAddress.canonicalString
+        associatedAddress = lastAddress
+        guard let savedPassword = passwordStore.readPassword(for: lastAddress),
+              !savedPassword.isEmpty else {
+            password = ""
+            rememberPassword = false
+            return
+        }
+        password = savedPassword
+        rememberPassword = true
+        shouldAutoConnectOnAppear = true
+    }
+
+    private func beginConnect(origin: ConnectionOrigin) {
+        guard phase == .form else { return }
+        connectTask?.cancel()
+        errorMessage = nil
+
+        let parsedAddress: ServerSyncAddress
+        do {
+            parsedAddress = try ServerSyncAddress.parse(address)
+        } catch {
+            errorMessage = ServerSyncError.invalidAddress.errorDescription
+            return
+        }
+        guard !password.isEmpty else {
+            errorMessage = "请输入管理员密码"
+            return
+        }
+
+        associatedAddress = parsedAddress
+        phase = .connecting
+        connectingMessage = ServerSyncProgress.checkingServer.message
+        let passwordSnapshot = password
+        let isAutomatic = origin == .automatic
+        connectTask = Task { [weak self] in
+            guard let self else { return }
+            await self.performConnect(
+                address: parsedAddress,
+                password: passwordSnapshot,
+                isAutomatic: isAutomatic
+            )
+            if !Task.isCancelled {
+                self.connectTask = nil
+            }
+        }
+    }
+
+    private func performConnect(
+        address: ServerSyncAddress,
+        password: String,
+        isAutomatic: Bool
+    ) async {
         do {
             let backup = try await client.fetchBackup(from: address, password: password) { [weak self] progress in
                 await self?.updateProgress(progress)
             }
             guard !Task.isCancelled else { return }
+            addressStore.saveLastAddress(address)
             serverCredentials = backup.credentials
             hasFetchedBackup = true
             associatedAddress = address
@@ -206,9 +280,17 @@ final class ServerSyncModel {
                 phase = .form
             }
         } catch let error as ServerSyncError {
+            guard !Task.isCancelled else { return }
+            if isAutomatic, error == .invalidPassword {
+                passwordStore.removePassword(for: address)
+                rememberPassword = false
+                self.password = ""
+                isPasswordVisible = false
+            }
             errorMessage = error.errorDescription ?? "连接服务端失败，请稍后重试"
             phase = .form
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = "连接服务端失败，请稍后重试"
             phase = .form
         }
@@ -297,12 +379,17 @@ struct ServerSyncView: View {
         .onChange(of: model.address) { _, newValue in
             model.addressDidChange(newValue)
         }
-        .onChange(of: model.password) { _, _ in
+        .onChange(of: model.password) { _, newValue in
+            // 自动连接 401 会程序化清空密码并保留错误提示，只有用户输入新内容时才清除旧错误。
+            guard !newValue.isEmpty else { return }
             model.clearError()
+        }
+        .onAppear {
+            model.onAppear()
         }
         .onExitCommand(perform: close)
         .onDisappear {
-            model.clearSensitiveState()
+            model.cancel()
         }
     }
 
@@ -337,7 +424,7 @@ struct ServerSyncView: View {
                     label: "服务端地址",
                     text: address,
                     prompt: "http://192.168.1.10:8080",
-                    helpText: "填写 MyToken Docker 服务端的访问地址，仅支持 http:// 或 https://。",
+                    helpText: "填写 MyToken Docker 服务端的访问地址，仅支持 http:// 或 https://；上次使用的地址会自动记住。",
                     autoFocus: true
                 )
 
@@ -457,11 +544,16 @@ struct ServerSyncView: View {
                 .padding(.vertical, 18)
             }
         } else {
-            ContentUnavailableView(
-                "没有可预览的同步内容",
-                systemImage: "arrow.triangle.2.circlepath",
-                description: Text("请返回重新连接服务端。")
-            )
+            ContentUnavailableView {
+                Label("没有可预览的同步内容", systemImage: "arrow.triangle.2.circlepath")
+            } description: {
+                Text("请返回重新连接服务端。")
+            } actions: {
+                Button("重新填写") {
+                    model.returnToForm()
+                }
+                .accessibilityLabel("重新填写服务器地址")
+            }
             .frame(minHeight: 200)
         }
     }
@@ -470,7 +562,7 @@ struct ServerSyncView: View {
         let counts = plan.finalCounts
         return SettingsGroup(
             title: "同步预览",
-            subtitle: "服务端共 \(plan.items.count) 条凭证"
+            subtitle: "服务端：\(model.previewServerAddress)，共 \(plan.items.count) 条凭证"
         ) {
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: 92), spacing: 6)],
@@ -603,6 +695,10 @@ struct ServerSyncView: View {
                     .accessibilityLabel("连接并预览服务端凭证")
                 case .connecting:
                     Spacer()
+                    Button("重新填写") {
+                        model.returnToForm()
+                    }
+                    .accessibilityLabel("重新填写服务器地址")
                     Button("取消", action: close)
                         .keyboardShortcut(.cancelAction)
                 case .preview:
@@ -611,6 +707,10 @@ struct ServerSyncView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 12)
+                    Button("更换服务器") {
+                        model.returnToForm()
+                    }
+                    .accessibilityLabel("更换服务器")
                     Button("取消", action: close)
                         .keyboardShortcut(.cancelAction)
                     Button("应用") {
