@@ -1,0 +1,511 @@
+package ai.routin.mytoken.feature.serversync
+
+import ai.routin.mytoken.domain.model.AppError
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class ServerSyncPhase {
+    FORM,
+    CONNECTING,
+    PREVIEW,
+    COMPLETED,
+}
+
+data class ServerSyncUiState(
+    val phase: ServerSyncPhase = ServerSyncPhase.FORM,
+    val address: String = "",
+    val password: String = "",
+    val rememberPassword: Boolean = false,
+    val passwordVisible: Boolean = false,
+    val connectingMessage: String = ServerSyncProgress.CheckingServer.message,
+    val mode: ServerSyncMode = ServerSyncMode.MERGE,
+    val previewAddress: String = "",
+    val plan: ServerSyncPlan? = null,
+    val isApplying: Boolean = false,
+    val applyResult: ServerSyncApplyResult? = null,
+    val errorMessage: String? = null,
+) {
+    /** 当前输入地址是否为可解析的明文 http 地址（用于表单警告）。 */
+    val usesPlainHttp: Boolean
+        get() = try {
+            ServerSyncAddress.parse(address).isPlainHttp
+        } catch (_: ServerSyncFailure) {
+            false
+        }
+
+    override fun toString(): String =
+        "ServerSyncUiState(phase=$phase, address=$address, password=<redacted>, " +
+            "rememberPassword=$rememberPassword, passwordVisible=$passwordVisible, " +
+            "connectingMessage=$connectingMessage, mode=$mode, previewAddress=$previewAddress, " +
+            "plan=$plan, isApplying=$isApplying, applyResult=$applyResult, " +
+            "errorMessage=$errorMessage)"
+}
+
+/**
+ * 状态机：表单 → 连接中 → 预览 → 完成。
+ *
+ * 与 macOS `ServerSyncModel` 行为对齐：
+ * - 打开时恢复上次地址；若同时存在已保存密码则自动连接一次并直接进预览；
+ * - 自动连接 401 清除已存密码并关闭「记住密码」，保留地址与错误提示；
+ *   网络错误保留地址/密码供重试，不循环自动连接；
+ * - 「记住地址」在连接成功后才保存规范化地址；「记住密码」默认关，
+ *   勾选且连接成功才经加密 SecretStore 保存，取消勾选或清空地址即删除；
+ * - 预览可「更换服务器」回表单，保留输入并清空本次预览数据，不动已保存记录。
+ */
+class ServerSyncViewModel(
+    private val repository: ServerSyncRepository,
+    private val settingsStore: ServerSyncSettingsStore,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(ServerSyncUiState())
+    val state: StateFlow<ServerSyncUiState> = _state.asStateFlow()
+
+    private var associatedAddress: ServerSyncAddress? = null
+    private var serverCredentials: List<ServerSyncCredential> = emptyList()
+    private var hasFetchedBackup = false
+    private var inputVersion = 0
+    private var addressLoadGeneration = 0
+    private var connectGeneration = 0
+    private var planGeneration = 0
+    private var applyGeneration = 0
+    private var restoreCompleted = false
+    private var appeared = false
+    private var autoConnectPending = false
+    private var autoConnectHandled = false
+    private var connectJob: Job? = null
+    private var applyJob: Job? = null
+
+    init {
+        viewModelScope.launch { restoreLastAddress() }
+    }
+
+    private suspend fun restoreLastAddress() {
+        val versionAtStart = inputVersion
+        val lastAddress = runCatching { settingsStore.readLastAddress() }.getOrNull()
+        if (lastAddress != null) {
+            val savedPassword = runCatching { settingsStore.readPassword(lastAddress) }
+                .getOrNull()
+                .orEmpty()
+            if (inputVersion == versionAtStart) {
+                associatedAddress = lastAddress
+                autoConnectPending = savedPassword.isNotEmpty()
+                _state.update {
+                    it.copy(
+                        address = lastAddress.canonicalString,
+                        password = savedPassword,
+                        rememberPassword = savedPassword.isNotEmpty(),
+                    )
+                }
+            }
+        }
+        restoreCompleted = true
+        maybeAutoConnect()
+    }
+
+    /** 页面首次显示时调用；只尝试一次自动连接（有上次地址且已存密码）。 */
+    fun onAppear() {
+        appeared = true
+        maybeAutoConnect()
+    }
+
+    private fun maybeAutoConnect() {
+        if (!appeared || !restoreCompleted || autoConnectHandled) return
+        autoConnectHandled = true
+        if (autoConnectPending) {
+            autoConnectPending = false
+            if (_state.value.phase == ServerSyncPhase.FORM) {
+                beginConnect(ConnectionOrigin.AUTOMATIC)
+            }
+        }
+    }
+
+    fun onAddressChange(newValue: String) {
+        inputVersion += 1
+        _state.update { it.copy(address = newValue, errorMessage = null) }
+        val trimmed = newValue.trim()
+        if (trimmed.isEmpty()) {
+            // 清空地址时同时删除当前关联服务端的已保存密码与上次地址记录。
+            val previous = associatedAddress
+            associatedAddress = null
+            autoConnectPending = false
+            autoConnectHandled = true
+            addressLoadGeneration += 1
+            _state.update {
+                it.copy(
+                    password = "",
+                    rememberPassword = false,
+                    passwordVisible = false,
+                )
+            }
+            viewModelScope.launch {
+                runCatching {
+                    if (previous != null) settingsStore.removePassword(previous)
+                    settingsStore.removeLastAddress()
+                }
+            }
+            return
+        }
+        val parsed = try {
+            ServerSyncAddress.parse(newValue)
+        } catch (_: ServerSyncFailure) {
+            // 输入尚未完整或暂不合法时保留当前输入，不误删已保存记录。
+            return
+        }
+        if (parsed == associatedAddress) return
+        // 地址变化视为新的服务端：旧地址的密码不会自动套用到新地址，
+        // 只加载新地址自己保存过的密码。
+        associatedAddress = parsed
+        autoConnectPending = false
+        val generation = ++addressLoadGeneration
+        val versionAtStart = inputVersion
+        viewModelScope.launch {
+            val saved = runCatching { settingsStore.readPassword(parsed) }.getOrNull().orEmpty()
+            if (generation != addressLoadGeneration ||
+                associatedAddress != parsed ||
+                inputVersion != versionAtStart
+            ) {
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    password = saved,
+                    rememberPassword = saved.isNotEmpty(),
+                    passwordVisible = false,
+                )
+            }
+        }
+    }
+
+    fun onPasswordChange(newValue: String) {
+        inputVersion += 1
+        _state.update { current ->
+            current.copy(
+                password = newValue,
+                // 自动连接 401 会程序化清空密码并保留错误提示，只有用户输入新内容时才清除旧错误。
+                errorMessage = if (newValue.isNotEmpty()) null else current.errorMessage,
+            )
+        }
+    }
+
+    fun togglePasswordVisibility() {
+        _state.update { it.copy(passwordVisible = !it.passwordVisible) }
+    }
+
+    fun clearError() {
+        _state.update { it.copy(errorMessage = null) }
+    }
+
+    fun onRememberPasswordChange(enabled: Boolean) {
+        _state.update { it.copy(rememberPassword = enabled) }
+        if (enabled) return
+        val target = associatedAddress ?: try {
+            ServerSyncAddress.parse(_state.value.address)
+        } catch (_: ServerSyncFailure) {
+            null
+        }
+        if (target != null) {
+            viewModelScope.launch {
+                runCatching { settingsStore.removePassword(target) }
+            }
+        }
+    }
+
+    fun startConnect() {
+        beginConnect(ConnectionOrigin.MANUAL)
+    }
+
+    private fun beginConnect(origin: ConnectionOrigin) {
+        val current = _state.value
+        if (current.phase != ServerSyncPhase.FORM) return
+        connectJob?.cancel()
+
+        val parsedAddress = try {
+            ServerSyncAddress.parse(current.address)
+        } catch (_: ServerSyncFailure) {
+            _state.update { it.copy(errorMessage = ServerSyncFailure.InvalidAddress.userMessage) }
+            return
+        }
+        if (current.password.isEmpty()) {
+            _state.update { it.copy(errorMessage = "请输入管理员密码") }
+            return
+        }
+
+        associatedAddress = parsedAddress
+        _state.update {
+            it.copy(
+                phase = ServerSyncPhase.CONNECTING,
+                connectingMessage = ServerSyncProgress.CheckingServer.message,
+                errorMessage = null,
+                passwordVisible = false,
+            )
+        }
+        val passwordSnapshot = current.password
+        val rememberSnapshot = current.rememberPassword
+        val isAutomatic = origin == ConnectionOrigin.AUTOMATIC
+        val generation = ++connectGeneration
+        connectJob = viewModelScope.launch {
+            val result = repository.fetchBackup(parsedAddress, passwordSnapshot) { progress ->
+                if (generation == connectGeneration) {
+                    _state.update { state ->
+                        if (state.phase == ServerSyncPhase.CONNECTING) {
+                            state.copy(connectingMessage = progress.message)
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+            if (generation != connectGeneration) return@launch
+            result.fold(
+                onSuccess = { backup ->
+                    handleConnectSuccess(
+                        address = parsedAddress,
+                        password = passwordSnapshot,
+                        rememberPassword = rememberSnapshot,
+                        backup = backup,
+                    )
+                },
+                onFailure = { cause ->
+                    handleConnectFailure(
+                        origin = origin,
+                        address = parsedAddress,
+                        cause = cause,
+                    )
+                },
+            )
+        }
+    }
+
+    private suspend fun handleConnectSuccess(
+        address: ServerSyncAddress,
+        password: String,
+        rememberPassword: Boolean,
+        backup: ServerSyncBackup,
+    ) {
+        // 连接成功后才持久化规范化地址与（勾选时的）加密密码。
+        runCatching {
+            settingsStore.saveLastAddress(address)
+            if (rememberPassword) {
+                settingsStore.savePassword(address, password)
+            } else {
+                settingsStore.removePassword(address)
+            }
+        }
+        associatedAddress = address
+        serverCredentials = backup.credentials
+        hasFetchedBackup = true
+        val mode = _state.value.mode
+        val planResult = repository.buildPlan(backup.credentials, mode)
+        planResult.fold(
+            onSuccess = { plan ->
+                _state.update {
+                    it.copy(
+                        phase = ServerSyncPhase.PREVIEW,
+                        previewAddress = address.canonicalString,
+                        plan = plan,
+                        applyResult = null,
+                        errorMessage = null,
+                        passwordVisible = false,
+                    )
+                }
+            },
+            onFailure = { cause ->
+                serverCredentials = emptyList()
+                hasFetchedBackup = false
+                _state.update {
+                    it.copy(
+                        phase = ServerSyncPhase.FORM,
+                        previewAddress = "",
+                        plan = null,
+                        errorMessage = applyFailureMessage(cause),
+                    )
+                }
+            },
+        )
+    }
+
+    private suspend fun handleConnectFailure(
+        origin: ConnectionOrigin,
+        address: ServerSyncAddress,
+        cause: Throwable,
+    ) {
+        val failure = cause as? ServerSyncFailure
+        val message = failure?.userMessage ?: "连接服务端失败，请稍后重试"
+        serverCredentials = emptyList()
+        hasFetchedBackup = false
+        if (origin == ConnectionOrigin.AUTOMATIC && failure is ServerSyncFailure.InvalidPassword) {
+            runCatching { settingsStore.removePassword(address) }
+            _state.update {
+                it.copy(
+                    phase = ServerSyncPhase.FORM,
+                    password = "",
+                    rememberPassword = false,
+                    passwordVisible = false,
+                    previewAddress = "",
+                    plan = null,
+                    errorMessage = message,
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    phase = ServerSyncPhase.FORM,
+                    previewAddress = "",
+                    plan = null,
+                    errorMessage = message,
+                )
+            }
+        }
+    }
+
+    /** 从预览或连接中返回表单：保留地址/密码/记住密码与已保存记录，清空本次预览数据。 */
+    fun returnToForm() {
+        connectGeneration += 1
+        planGeneration += 1
+        connectJob?.cancel()
+        connectJob = null
+        autoConnectPending = false
+        autoConnectHandled = true
+        serverCredentials = emptyList()
+        hasFetchedBackup = false
+        _state.update {
+            it.copy(
+                phase = ServerSyncPhase.FORM,
+                passwordVisible = false,
+                plan = null,
+                previewAddress = "",
+                applyResult = null,
+                errorMessage = null,
+                isApplying = false,
+                connectingMessage = ServerSyncProgress.CheckingServer.message,
+            )
+        }
+    }
+
+    fun onModeChange(mode: ServerSyncMode) {
+        val current = _state.value
+        if (current.phase != ServerSyncPhase.PREVIEW || current.mode == mode) return
+        _state.update { it.copy(mode = mode, plan = null, errorMessage = null) }
+        if (!hasFetchedBackup) return
+        rebuildPlan()
+    }
+
+    private fun rebuildPlan() {
+        val credentials = serverCredentials
+        val mode = _state.value.mode
+        val generation = ++planGeneration
+        viewModelScope.launch {
+            val result = repository.buildPlan(credentials, mode)
+            if (generation != planGeneration) return@launch
+            result.fold(
+                onSuccess = { plan ->
+                    _state.update { state ->
+                        if (state.phase == ServerSyncPhase.PREVIEW) {
+                            state.copy(plan = plan)
+                        } else {
+                            state
+                        }
+                    }
+                },
+                onFailure = {
+                    _state.update { it.copy(errorMessage = "生成同步预览失败，请稍后重试") }
+                },
+            )
+        }
+    }
+
+    fun apply() {
+        val current = _state.value
+        val plan = current.plan ?: return
+        if (current.phase != ServerSyncPhase.PREVIEW || current.isApplying) return
+        _state.update { it.copy(isApplying = true, errorMessage = null) }
+        val generation = ++applyGeneration
+        applyJob = viewModelScope.launch {
+            val result = repository.apply(plan)
+            if (generation != applyGeneration) return@launch
+            result.fold(
+                onSuccess = { applied ->
+                    serverCredentials = emptyList()
+                    hasFetchedBackup = false
+                    planGeneration += 1
+                    _state.update {
+                        it.copy(
+                            phase = ServerSyncPhase.COMPLETED,
+                            applyResult = applied,
+                            plan = null,
+                            previewAddress = "",
+                            password = "",
+                            passwordVisible = false,
+                            isApplying = false,
+                            errorMessage = null,
+                        )
+                    }
+                },
+                onFailure = { cause ->
+                    _state.update {
+                        it.copy(
+                            isApplying = false,
+                            errorMessage = applyFailureMessage(cause),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    /** 关闭页面或完成后丢弃内存中的密码、服务端凭证与预览计划。 */
+    fun cancel() {
+        connectGeneration += 1
+        planGeneration += 1
+        applyGeneration += 1
+        connectJob?.cancel()
+        connectJob = null
+        applyJob?.cancel()
+        applyJob = null
+        clearSensitiveState()
+    }
+
+    private fun clearSensitiveState() {
+        serverCredentials = emptyList()
+        hasFetchedBackup = false
+        _state.update {
+            it.copy(
+                phase = ServerSyncPhase.FORM,
+                password = "",
+                passwordVisible = false,
+                plan = null,
+                previewAddress = "",
+                applyResult = null,
+                isApplying = false,
+                errorMessage = null,
+            )
+        }
+    }
+
+    private fun applyFailureMessage(cause: Throwable): String = when (cause) {
+        is AppError.Storage -> "应用同步失败，未保存任何更改，请稍后重试"
+        else -> "应用同步失败，请稍后重试"
+    }
+
+    override fun onCleared() {
+        connectGeneration += 1
+        planGeneration += 1
+        applyGeneration += 1
+        connectJob?.cancel()
+        applyJob?.cancel()
+        serverCredentials = emptyList()
+        super.onCleared()
+    }
+
+    private enum class ConnectionOrigin {
+        MANUAL,
+        AUTOMATIC,
+    }
+}

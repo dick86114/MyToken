@@ -13,6 +13,10 @@ import ai.routin.mytoken.feature.settings.AppPreferencesNotificationSettingsStor
 import ai.routin.mytoken.feature.settings.AppPreferencesRefreshSettingsStore
 import ai.routin.mytoken.feature.settings.AppPreferencesUpdateSettingsStore
 import ai.routin.mytoken.feature.settings.DataStoreDisplaySettingsStore
+import ai.routin.mytoken.feature.serversync.DataStoreServerSyncSettingsStore
+import ai.routin.mytoken.feature.serversync.ServerSyncClient
+import ai.routin.mytoken.feature.serversync.ServerSyncRepositoryImpl
+import ai.routin.mytoken.feature.serversync.ServerSyncSettingsStore
 import ai.routin.mytoken.feature.transfer.TransferClient
 import ai.routin.mytoken.feature.transfer.TransferRepositoryImpl
 import ai.routin.mytoken.provider.defaultUsageProviders
@@ -116,6 +120,21 @@ class AppGraph(context: Context) {
 
     val transferRepository: TransferRepositoryImpl by lazy {
         TransferRepositoryImpl(TransferClient(), credentialRepository)
+    }
+
+    val serverSyncSettingsStore: ServerSyncSettingsStore by lazy {
+        DataStoreServerSyncSettingsStore(
+            context = appContext,
+            // 复用 Keystore AES-GCM 加密存储；独立 alias 前缀避免与凭证密钥混淆。
+            secretStore = AndroidKeystoreSecretStore(
+                context = appContext,
+                keyAliasPrefix = "mytoken.serverSync.password.",
+            ),
+        )
+    }
+
+    val serverSyncRepository: ServerSyncRepositoryImpl by lazy {
+        ServerSyncRepositoryImpl(ServerSyncClient(), credentialRepository)
     }
 
     val appUpdateController: GitHubAppUpdateController by lazy {

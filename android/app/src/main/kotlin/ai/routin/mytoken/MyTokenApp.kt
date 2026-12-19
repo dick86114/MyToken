@@ -15,6 +15,9 @@ import ai.routin.mytoken.feature.home.CredentialDetailScreen
 import ai.routin.mytoken.feature.settings.AppUpdateUiState
 import ai.routin.mytoken.feature.settings.SettingsScreen
 import ai.routin.mytoken.feature.settings.SettingsViewModel
+import ai.routin.mytoken.feature.serversync.ServerSyncPhase
+import ai.routin.mytoken.feature.serversync.ServerSyncScreen
+import ai.routin.mytoken.feature.serversync.ServerSyncViewModel
 import ai.routin.mytoken.feature.transfer.ImportConflictMode
 import ai.routin.mytoken.feature.transfer.TransferCompletedScreen
 import ai.routin.mytoken.feature.transfer.TransferPreviewScreen
@@ -85,6 +88,7 @@ sealed interface AppScreen {
     data class Detail(val credentialId: UUID) : AppScreen
     data class Editor(val credentialId: UUID?) : AppScreen
     data object Transfer : AppScreen
+    data object ServerSync : AppScreen
 }
 
 /** 首页卡片末尾的两个凭证入口；都从底部滑入。 */
@@ -344,6 +348,7 @@ fun MyTokenApp(
                         onDecorationChange = settingsViewModel::setDecoration,
                         onAppIconChange = settingsViewModel::setAppIcon,
                         onOpenTransfer = { navigate(AppScreen.Transfer) },
+                        onOpenServerSync = { navigate(AppScreen.ServerSync) },
                         onCredentialFailureAlertsChange = settingsViewModel::setCredentialFailureAlertsEnabled,
                         onNotificationsEnabledChange = settingsViewModel::setNotificationsEnabled,
                         onAlertThresholdsChange = settingsViewModel::setAlertThresholds,
@@ -478,6 +483,44 @@ fun MyTokenApp(
                 onBack = { goBack() },
                 onSaved = {
                     homeViewModel.refreshAfterExternalChange()
+                    goBack()
+                },
+            )
+        }
+
+        AppScreen.ServerSync -> {
+            val serverSyncViewModel = remember {
+                ServerSyncViewModel(graph.serverSyncRepository, graph.serverSyncSettingsStore)
+            }
+            val serverSyncState by serverSyncViewModel.state.collectAsStateWithLifecycle()
+            DisposableEffect(serverSyncViewModel) {
+                onDispose { serverSyncViewModel.cancel() }
+            }
+            LaunchedEffect(Unit) {
+                serverSyncViewModel.onAppear()
+            }
+            LaunchedEffect(serverSyncState.phase, serverSyncState.applyResult) {
+                if (serverSyncState.phase == ServerSyncPhase.COMPLETED) {
+                    homeViewModel.refreshAfterExternalChange()
+                }
+            }
+            ServerSyncScreen(
+                state = serverSyncState,
+                layoutMode = layoutMode,
+                onAddressChange = serverSyncViewModel::onAddressChange,
+                onPasswordChange = serverSyncViewModel::onPasswordChange,
+                onTogglePasswordVisibility = serverSyncViewModel::togglePasswordVisibility,
+                onRememberPasswordChange = serverSyncViewModel::onRememberPasswordChange,
+                onConnect = serverSyncViewModel::startConnect,
+                onReturnToForm = serverSyncViewModel::returnToForm,
+                onModeChange = serverSyncViewModel::onModeChange,
+                onApply = serverSyncViewModel::apply,
+                onDone = {
+                    serverSyncViewModel.cancel()
+                    goBack()
+                },
+                onClose = {
+                    serverSyncViewModel.cancel()
                     goBack()
                 },
             )
