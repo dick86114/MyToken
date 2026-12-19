@@ -25,7 +25,12 @@ export const STORAGE_KEYS = {
   refresh: 'mytoken.refresh',
   dockerCache: 'mytoken.dockerCache',
   systemTheme: 'mytoken.systemTheme',
+  serverSyncAddress: 'mytoken.serverSync.address',
+  serverSyncPasswords: 'mytoken.serverSync.passwords',
 } as const
+
+/** Reserved key in `config.secrets` for the Docker companion API token. */
+export const DOCKER_SECRET_ID = 'docker-token'
 
 /** Cached OS color scheme written by the offscreen observer. */
 export interface SystemThemeState {
