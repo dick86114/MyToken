@@ -146,4 +146,23 @@ final class MenuBarManagementViewTests: XCTestCase {
             1
         )
     }
+
+    func test菜单栏管理列表直接派生自实时displayOrder与store状态() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "MenuBarManagementView.swift"
+        ])
+
+        XCTAssertTrue(source.contains("@Bindable var environment: AppEnvironment"))
+        XCTAssertTrue(source.contains("environment.settings.displayOrder"))
+        XCTAssertTrue(source.contains("Set(environment.store.visibleKeyIDs)"))
+        XCTAssertTrue(source.contains("displayOrder.visible(enabledIDs: enabledIDs)"))
+        XCTAssertTrue(
+            source.contains("visibility.popoverIDs.compactMap { environment.store.state(for: $0) }")
+        )
+        XCTAssertTrue(
+            source.contains("visibility.menuBarIDs.compactMap { environment.store.state(for: $0) }")
+        )
+        XCTAssertTrue(source.contains("ReorderableCredentialCardList("))
+        XCTAssertTrue(source.contains("ids: unifiedStates.map(\\.configuration.id)"))
+    }
 }

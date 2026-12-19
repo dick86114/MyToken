@@ -310,7 +310,7 @@ struct ServerSyncView: View {
         HStack(alignment: .center, spacing: 12) {
             SettingsModalTitle(
                 "从服务器同步",
-                subtitle: "从 MyToken Docker 服务端拉取已配置凭证；只同步凭证，不改动本机偏好设置"
+                subtitle: "从 MyToken Docker 服务端拉取已配置凭证；只同步凭证，不套用服务端偏好设置"
             )
 
             Spacer()

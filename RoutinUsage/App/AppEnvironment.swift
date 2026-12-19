@@ -712,9 +712,11 @@ final class AppEnvironment {
         refreshIntervalDidChange(to: settings.refreshMinutes)
     }
 
-    /// 应用服务器同步计划：只写入凭证与密钥，不改动任何 settings；
+    /// 应用服务器同步计划：只写入凭证与密钥，不套用服务端的任何设置；
+    /// 仅维护本地凭证 ID 的展示顺序、清理已删除凭证的残留偏好，
     /// 随后重载配置并对新增/更新的已启用凭证触发一次刷新。
     func applyServerSync(_ plan: ServerSyncPlan) throws -> ServerSyncApplyResult {
+        let previousIDs = Set(store.orderedKeyIDs)
         switch plan.mode {
         case .merge:
             let imports = plan.items.compactMap { item -> KeyRepository.CredentialImport? in
@@ -736,6 +738,19 @@ final class AppEnvironment {
         }
 
         store.reloadConfigurations()
+        let enabledIDs = Set(store.visibleKeyIDs)
+        let reconciledOrder = ServerSyncDisplayOrderReconciler.reconcile(
+            current: settings.displayOrder,
+            plan: plan,
+            enabledIDs: enabledIDs
+        )
+        if reconciledOrder != settings.displayOrder {
+            settings.displayOrder = reconciledOrder
+        }
+        let removedIDs = previousIDs.subtracting(store.orderedKeyIDs)
+        for removedID in removedIDs where settings.storedUsagePreferences(for: removedID) != nil {
+            settings.removeUsagePreferences(for: removedID)
+        }
         synchronizeStoreSettings()
 
         let refreshIDs = plan.items.compactMap { item -> UUID? in

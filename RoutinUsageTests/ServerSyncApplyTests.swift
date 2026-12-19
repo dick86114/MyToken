@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import XCTest
 @testable import RoutinUsage
 
@@ -73,13 +74,17 @@ final class ServerSyncApplyTests: XCTestCase {
             "local-keep-secret": .success(snapshot)
         ])
         let notificationSender = NotificationSenderFake()
+        let widgetRecorder = ServerSyncWidgetRecorder()
         let store = makeStore(
             repository: repository,
             localStore: localStore,
             fetcher: fetcher,
             notificationSender: notificationSender,
             settings: settings,
-            defaults: defaults
+            defaults: defaults,
+            widgetPublisher: { states, orderedKeyIDs in
+                widgetRecorder.record(states: states, orderedKeyIDs: orderedKeyIDs)
+            }
         )
         let environment = makeEnvironment(
             settings: settings,
@@ -158,6 +163,37 @@ final class ServerSyncApplyTests: XCTestCase {
         XCTAssertEqual(store.orderedKeyIDs, expectedOrder)
         XCTAssertNil(store.state(for: duplicateID))
 
+        let expectedDisplayOrder = CredentialDisplayOrder(
+            menuBarCredentialIDs: [updatedID, localOnlyID, addedEnabledID],
+            popoverCredentialIDs: [localOnlyID, conflictID, updatedID, addedEnabledID, addedDisabledID]
+        )
+        XCTAssertEqual(settings.displayOrder, expectedDisplayOrder)
+        XCTAssertEqual(AppSettings(defaults: defaults).displayOrder, expectedDisplayOrder)
+
+        // 回归：同步后菜单栏管理、弹窗与状态栏读取同一份 displayOrder/store，
+        // 新增凭证无需切到凭证管理开关一次即可出现。
+        let enabledIDs = Set(store.visibleKeyIDs)
+        let visibility = settings.displayOrder.visible(enabledIDs: enabledIDs)
+        XCTAssertEqual(visibility.menuBarIDs, [updatedID, localOnlyID, addedEnabledID])
+        XCTAssertEqual(visibility.popoverIDs, [localOnlyID, conflictID, updatedID, addedEnabledID])
+        let unifiedStates = visibility.popoverIDs.compactMap { store.state(for: $0) }
+        XCTAssertEqual(
+            unifiedStates.map(\.configuration.name),
+            ["本地保留", "本地冲突", "服务端更新", "服务端新增启用"]
+        )
+        let menuBarStates = visibility.menuBarIDs.compactMap { store.state(for: $0) }
+        XCTAssertEqual(
+            menuBarStates.map(\.configuration.name),
+            ["服务端更新", "本地保留", "服务端新增启用"]
+        )
+        XCTAssertEqual(
+            visibility.popoverIDs.filter {
+                store.state(for: $0)?.configuration.providerID == .glm
+            },
+            [localOnlyID, addedEnabledID]
+        )
+        XCTAssertFalse(visibility.popoverIDs.contains(addedDisabledID))
+
         let updated = try XCTUnwrap(repository.list().first(where: { $0.id == updatedID }))
         XCTAssertEqual(updated.name, "服务端更新")
         XCTAssertEqual(updated.metadata["baseURL"], "https://api.deepseek.com")
@@ -203,7 +239,20 @@ final class ServerSyncApplyTests: XCTestCase {
         XCTAssertEqual(store.state(for: updatedID)?.snapshot?.planName, "合并刷新")
         XCTAssertEqual(store.state(for: addedEnabledID)?.snapshot?.planName, "合并刷新")
 
-        XCTAssertEqual(settings.backupSettings, settingsBefore)
+        await 等待条件 {
+            widgetRecorder.lastStates[updatedID]?.snapshot?.planName == "合并刷新"
+                && widgetRecorder.lastStates[addedEnabledID]?.snapshot?.planName == "合并刷新"
+        }
+        XCTAssertEqual(widgetRecorder.lastOrderedIDs, expectedOrder)
+        XCTAssertEqual(
+            widgetRecorder.lastStates[addedEnabledID]?.configuration.name,
+            "服务端新增启用"
+        )
+        XCTAssertNil(widgetRecorder.lastStates[duplicateID])
+
+        var expectedSettings = settingsBefore
+        expectedSettings.displayOrder = expectedDisplayOrder
+        XCTAssertEqual(settings.backupSettings, expectedSettings)
         XCTAssertEqual(settings.refreshMinutes, 30)
         XCTAssertEqual(settings.displayDimension, .weekly)
         XCTAssertEqual(settings.usageCardDensity, .compact)
@@ -211,10 +260,6 @@ final class ServerSyncApplyTests: XCTestCase {
         XCTAssertEqual(settings.menuBarStyle, .aliasLogoProgress)
         XCTAssertFalse(settings.notificationsEnabled)
         XCTAssertEqual(settings.thresholds, AlertThresholds(low: 20, high: 80))
-        XCTAssertEqual(settings.displayOrder, CredentialDisplayOrder(
-            menuBarCredentialIDs: [updatedID, localOnlyID],
-            popoverCredentialIDs: [localOnlyID, conflictID]
-        ))
         XCTAssertEqual(settings.usagePreferences(for: updatedID).menuBarMetricID, "weekly")
     }
 
@@ -252,7 +297,20 @@ final class ServerSyncApplyTests: XCTestCase {
         let settings = AppSettings(defaults: defaults)
         settings.refreshMinutes = 15
         settings.appearance = .light
+        settings.displayOrder = CredentialDisplayOrder(
+            menuBarCredentialIDs: [localOnlyID, replacedID],
+            popoverCredentialIDs: [localOnlyID, replacedID]
+        )
+        var removedPreferences = CredentialUsagePreferences.defaultValue
+        removedPreferences.menuBarMetricID = "weekly"
+        settings.setUsagePreferences(removedPreferences, for: localOnlyID)
+        var keptPreferences = CredentialUsagePreferences.defaultValue
+        keptPreferences.menuBarMetricID = "balance"
+        settings.setUsagePreferences(keptPreferences, for: replacedID)
 
+        let cache = InMemoryUsageCache()
+        try cache.save(makeSnapshot(planName: "将被删除的缓存"), for: localOnlyID)
+        let widgetRecorder = ServerSyncWidgetRecorder()
         let snapshot = makeSnapshot(planName: "覆盖刷新")
         let fetcher = ScriptedUsageFetcher(responses: [
             "vela_ctrl_replaced": .success(snapshot),
@@ -267,7 +325,11 @@ final class ServerSyncApplyTests: XCTestCase {
             fetcher: fetcher,
             notificationSender: notificationSender,
             settings: settings,
-            defaults: defaults
+            defaults: defaults,
+            cache: cache,
+            widgetPublisher: { states, orderedKeyIDs in
+                widgetRecorder.record(states: states, orderedKeyIDs: orderedKeyIDs)
+            }
         )
         let environment = makeEnvironment(
             settings: settings,
@@ -315,6 +377,16 @@ final class ServerSyncApplyTests: XCTestCase {
         XCTAssertNil(store.state(for: localOnlyID))
         XCTAssertNil(try localStore.read(for: localOnlyID))
 
+        let expectedDisplayOrder = CredentialDisplayOrder(
+            menuBarCredentialIDs: [replacedID],
+            popoverCredentialIDs: [replacedID, addedDisabledID]
+        )
+        XCTAssertEqual(settings.displayOrder, expectedDisplayOrder)
+        XCTAssertEqual(AppSettings(defaults: defaults).displayOrder, expectedDisplayOrder)
+        XCTAssertNil(settings.storedUsagePreferences(for: localOnlyID))
+        XCTAssertEqual(settings.usagePreferences(for: replacedID).menuBarMetricID, "balance")
+        XCTAssertNil(try cache.load(for: localOnlyID))
+
         let replaced = try XCTUnwrap(repository.list().first(where: { $0.id == replacedID }))
         XCTAssertEqual(replaced.providerID, .opendesign)
         XCTAssertEqual(replaced.credentialKind, .bearerAPIKey)
@@ -339,7 +411,20 @@ final class ServerSyncApplyTests: XCTestCase {
         XCTAssertEqual(oldSecretRequests, 0)
         XCTAssertEqual(store.state(for: replacedID)?.snapshot?.planName, "覆盖刷新")
 
-        XCTAssertEqual(settings.backupSettings, settingsBefore)
+        await 等待条件 {
+            widgetRecorder.lastStates[replacedID]?.snapshot?.planName == "覆盖刷新"
+        }
+        XCTAssertEqual(widgetRecorder.lastOrderedIDs, [replacedID, addedDisabledID])
+        XCTAssertNil(widgetRecorder.lastStates[localOnlyID])
+        XCTAssertEqual(
+            widgetRecorder.lastStates[replacedID]?.configuration.providerID,
+            .opendesign
+        )
+
+        var expectedSettings = settingsBefore
+        expectedSettings.displayOrder = expectedDisplayOrder
+        expectedSettings.credentialUsagePreferences.removeValue(forKey: localOnlyID.uuidString)
+        XCTAssertEqual(settings.backupSettings, expectedSettings)
         XCTAssertEqual(settings.refreshMinutes, 15)
         XCTAssertEqual(settings.appearance, .light)
     }
@@ -359,6 +444,17 @@ final class ServerSyncApplyTests: XCTestCase {
             importFor(id: secondID, name: "二", secret: "secret-2", sortOrder: 1)
         ])
         let settings = AppSettings(defaults: defaults)
+        settings.displayOrder = CredentialDisplayOrder(
+            menuBarCredentialIDs: [firstID],
+            popoverCredentialIDs: [firstID, secondID]
+        )
+        var preferences = CredentialUsagePreferences.defaultValue
+        preferences.menuBarMetricID = "weekly"
+        settings.setUsagePreferences(preferences, for: firstID)
+        let cache = InMemoryUsageCache()
+        try cache.save(makeSnapshot(planName: "缓存一"), for: firstID)
+        try cache.save(makeSnapshot(planName: "缓存二"), for: secondID)
+        let widgetRecorder = ServerSyncWidgetRecorder()
         let fetcher = ScriptedUsageFetcher(responses: [:])
         let store = makeStore(
             repository: repository,
@@ -366,7 +462,11 @@ final class ServerSyncApplyTests: XCTestCase {
             fetcher: fetcher,
             notificationSender: NotificationSenderFake(),
             settings: settings,
-            defaults: defaults
+            defaults: defaults,
+            cache: cache,
+            widgetPublisher: { states, orderedKeyIDs in
+                widgetRecorder.record(states: states, orderedKeyIDs: orderedKeyIDs)
+            }
         )
         let environment = makeEnvironment(
             settings: settings,
@@ -391,7 +491,18 @@ final class ServerSyncApplyTests: XCTestCase {
         XCTAssertTrue(store.orderedKeyIDs.isEmpty)
         XCTAssertNil(try localStore.read(for: firstID))
         XCTAssertNil(try localStore.read(for: secondID))
-        XCTAssertEqual(settings.backupSettings, settingsBefore)
+        XCTAssertEqual(settings.displayOrder, CredentialDisplayOrder())
+        XCTAssertEqual(AppSettings(defaults: defaults).displayOrder, CredentialDisplayOrder())
+        XCTAssertNil(settings.storedUsagePreferences(for: firstID))
+        XCTAssertNil(try cache.load(for: firstID))
+        XCTAssertNil(try cache.load(for: secondID))
+        XCTAssertEqual(widgetRecorder.lastOrderedIDs, [])
+        XCTAssertTrue(widgetRecorder.lastStates.isEmpty)
+
+        var expectedSettings = settingsBefore
+        expectedSettings.displayOrder = CredentialDisplayOrder()
+        expectedSettings.credentialUsagePreferences.removeValue(forKey: firstID.uuidString)
+        XCTAssertEqual(settings.backupSettings, expectedSettings)
     }
 
     func test合并同步写入失败时保持本地凭证与设置不变() throws {
@@ -482,6 +593,291 @@ final class ServerSyncApplyTests: XCTestCase {
         XCTAssertEqual(settings.backupSettings, settingsBefore)
     }
 
+    func test同步后菜单栏管理列表弹窗与凭证管理立即反映新凭证并触发观察回调() async throws {
+        let suiteName = "ServerSyncApplyTests.regression.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let localStore = LocalKeyStore(defaults: defaults)
+        let repository = KeyRepository(defaults: defaults, localStore: localStore)
+        let localID = UUID()
+        let addedEnabledID = UUID()
+        let addedDisabledID = UUID()
+        try repository.replaceAll(with: [
+            importFor(
+                id: localID,
+                name: "本地账号",
+                secret: "local-account-secret",
+                sortOrder: 0,
+                providerID: .deepseek,
+                credentialKind: .apiKey
+            )
+        ])
+
+        let settings = AppSettings(defaults: defaults)
+        settings.displayOrder = CredentialDisplayOrder(
+            menuBarCredentialIDs: [localID],
+            popoverCredentialIDs: [localID]
+        )
+        let snapshot = makeSnapshot(planName: "新增刷新")
+        let fetcher = ScriptedUsageFetcher(responses: [
+            "server-new-enabled": .success(snapshot)
+        ])
+        let notificationSender = NotificationSenderFake()
+        let store = makeStore(
+            repository: repository,
+            localStore: localStore,
+            fetcher: fetcher,
+            notificationSender: notificationSender,
+            settings: settings,
+            defaults: defaults
+        )
+        let environment = makeEnvironment(
+            settings: settings,
+            store: store,
+            repository: repository,
+            fetcher: fetcher,
+            notificationSender: notificationSender,
+            defaults: defaults
+        )
+        let local = store.orderedKeyIDs.compactMap { store.state(for: $0)?.configuration }
+        let plan = ServerSyncPlanner.makePlan(
+            local: local,
+            serverCredentials: [
+                ServerSyncFixtures.credential(
+                    id: addedEnabledID,
+                    name: "服务端新启用",
+                    secret: "server-new-enabled",
+                    sortOrder: 0,
+                    isEnabled: true,
+                    providerID: .glm,
+                    credentialKind: .apiKey
+                ),
+                ServerSyncFixtures.credential(
+                    id: addedDisabledID,
+                    name: "服务端新停用",
+                    secret: "server-new-disabled",
+                    sortOrder: 1,
+                    isEnabled: false,
+                    providerID: .commandCode,
+                    credentialKind: .bearerAPIKey
+                )
+            ],
+            mode: .merge
+        )
+
+        let observationExpectation = expectation(description: "同步更新 displayOrder 与 store 观察")
+        withObservationTracking {
+            _ = settings.displayOrder
+            _ = store.visibleKeyIDs
+            _ = store.orderedKeyIDs
+            _ = store.states
+        } onChange: {
+            observationExpectation.fulfill()
+        }
+
+        let result = try environment.applyServerSync(plan)
+        XCTAssertEqual(result, ServerSyncApplyResult(added: 2, updated: 0, skipped: 0, removed: 0))
+        await fulfillment(of: [observationExpectation], timeout: 1)
+
+        let enabledIDs = Set(store.visibleKeyIDs)
+        let visibility = settings.displayOrder.visible(enabledIDs: enabledIDs)
+        // 菜单栏管理与弹窗都按同一派生链读取：displayOrder.visible -> store.state(for:)。
+        let menuBarManagementStates = visibility.popoverIDs.compactMap { store.state(for: $0) }
+        XCTAssertEqual(menuBarManagementStates.map(\.configuration.id), [localID, addedEnabledID])
+        XCTAssertEqual(
+            menuBarManagementStates.map(\.configuration.name),
+            ["本地账号", "服务端新启用"]
+        )
+        XCTAssertEqual(visibility.menuBarIDs, [localID, addedEnabledID])
+        XCTAssertEqual(visibility.popoverIDs, [localID, addedEnabledID])
+
+        let providerCounts = visibility.popoverIDs.reduce(into: [ProviderID: Int]()) { counts, id in
+            guard let providerID = store.state(for: id)?.configuration.providerID else { return }
+            counts[providerID, default: 0] += 1
+        }
+        XCTAssertEqual(providerCounts[.deepseek], 1)
+        XCTAssertEqual(providerCounts[.glm], 1)
+        XCTAssertEqual(providerCounts[.commandCode], nil)
+
+        let filterOptions = ProviderFilterMenuModel.options(
+            counts: providerCounts,
+            allCount: visibility.popoverIDs.count,
+            providerName: { providerID in
+                ProviderRegistry.builtInDescriptors.first { $0.id == providerID }?.displayName
+                    ?? providerID.rawValue
+            }
+        )
+        XCTAssertEqual(filterOptions.first?.count, 2)
+        XCTAssertEqual(
+            filterOptions.first { $0.providerID == .glm }?.count,
+            1
+        )
+        XCTAssertFalse(filterOptions.contains { $0.providerID == .commandCode })
+
+        let ordering = CredentialOrderingController(
+            settings: settings,
+            addCredential: { _ in
+                CredentialAddOutcome(saveResult: .saved, addedCredentialID: nil)
+            },
+            setKeyEnabled: { _, _ in },
+            delete: { _ in }
+        )
+        let managementModel = CredentialManagementModel(
+            store: store,
+            settings: settings,
+            ordering: ordering,
+            updateCredential: { _, _ in .saved }
+        )
+        XCTAssertEqual(
+            managementModel.allStates.map(\.configuration.id),
+            [localID, addedEnabledID, addedDisabledID]
+        )
+        XCTAssertEqual(
+            managementModel.allStates.map(\.configuration.name),
+            ["本地账号", "服务端新启用", "服务端新停用"]
+        )
+        XCTAssertEqual(managementModel.enabledCount, 2)
+        XCTAssertEqual(managementModel.disabledCount, 1)
+        XCTAssertEqual(managementModel.providerCount, 3)
+        XCTAssertTrue(
+            managementModel.providerFilterDescriptors.contains { $0.id == .glm }
+        )
+        XCTAssertEqual(
+            managementModel.allStates.first { $0.configuration.id == addedEnabledID }?
+                .configuration.isEnabled,
+            true
+        )
+        XCTAssertEqual(
+            managementModel.allStates.first { $0.configuration.id == addedDisabledID }?
+                .configuration.isEnabled,
+            false
+        )
+
+        let persistedOrder = AppSettings(defaults: defaults).displayOrder
+        XCTAssertEqual(
+            persistedOrder,
+            CredentialDisplayOrder(
+                menuBarCredentialIDs: [localID, addedEnabledID],
+                popoverCredentialIDs: [localID, addedEnabledID, addedDisabledID]
+            )
+        )
+
+        await 等待条件 {
+            await fetcher.requestCount(for: "server-new-enabled") == 1
+        }
+        XCTAssertEqual(store.state(for: addedEnabledID)?.snapshot?.planName, "新增刷新")
+        XCTAssertNil(store.state(for: localID)?.snapshot)
+    }
+
+    func test覆盖同步删除正在刷新的凭证时清理缓存与刷新状态() async throws {
+        let suiteName = "ServerSyncApplyTests.refreshing-removed.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let localStore = LocalKeyStore(defaults: defaults)
+        let repository = KeyRepository(defaults: defaults, localStore: localStore)
+        let localOnlyID = UUID()
+        let keptID = UUID()
+        try repository.replaceAll(with: [
+            importFor(
+                id: localOnlyID,
+                name: "仅本地",
+                secret: "local-only-secret",
+                sortOrder: 0,
+                providerID: .deepseek,
+                credentialKind: .apiKey
+            ),
+            importFor(
+                id: keptID,
+                name: "保留本地",
+                secret: "local-kept-secret",
+                sortOrder: 1,
+                providerID: .deepseek,
+                credentialKind: .apiKey
+            )
+        ])
+        let settings = AppSettings(defaults: defaults)
+        settings.displayOrder = CredentialDisplayOrder(
+            menuBarCredentialIDs: [localOnlyID, keptID],
+            popoverCredentialIDs: [localOnlyID, keptID]
+        )
+        let cache = InMemoryUsageCache()
+        try cache.save(makeSnapshot(planName: "旧缓存"), for: localOnlyID)
+        let snapshot = makeSnapshot(planName: "保留刷新")
+        let fetcher = ScriptedUsageFetcher(responses: [
+            "local-only-secret": .suspended,
+            "server-kept-secret": .success(snapshot)
+        ])
+        let notificationSender = NotificationSenderFake()
+        let store = makeStore(
+            repository: repository,
+            localStore: localStore,
+            fetcher: fetcher,
+            notificationSender: notificationSender,
+            settings: settings,
+            defaults: defaults,
+            cache: cache
+        )
+        let environment = makeEnvironment(
+            settings: settings,
+            store: store,
+            repository: repository,
+            fetcher: fetcher,
+            notificationSender: notificationSender,
+            defaults: defaults
+        )
+
+        let refreshTask = Task { await store.refresh(keyID: localOnlyID) }
+        await 等待条件 {
+            let requested = await fetcher.requestCount(for: "local-only-secret")
+            return requested == 1 && store.state(for: localOnlyID)?.isRefreshing == true
+        }
+        XCTAssertTrue(store.isRefreshing)
+
+        let local = store.orderedKeyIDs.compactMap { store.state(for: $0)?.configuration }
+        let plan = ServerSyncPlanner.makePlan(
+            local: local,
+            serverCredentials: [
+                ServerSyncFixtures.credential(
+                    id: keptID,
+                    name: "服务端保留",
+                    secret: "server-kept-secret",
+                    sortOrder: 0,
+                    isEnabled: true,
+                    providerID: .deepseek,
+                    credentialKind: .apiKey
+                )
+            ],
+            mode: .overwrite
+        )
+        let result = try environment.applyServerSync(plan)
+
+        XCTAssertEqual(result, ServerSyncApplyResult(added: 0, updated: 1, skipped: 0, removed: 1))
+        XCTAssertNil(store.state(for: localOnlyID))
+        XCTAssertNil(try cache.load(for: localOnlyID))
+        XCTAssertFalse(store.isRefreshing)
+        XCTAssertEqual(store.state(for: keptID)?.configuration.name, "服务端保留")
+        XCTAssertEqual(
+            settings.displayOrder,
+            CredentialDisplayOrder(
+                menuBarCredentialIDs: [keptID],
+                popoverCredentialIDs: [keptID]
+            )
+        )
+
+        await fetcher.resume("local-only-secret", with: .success(nil))
+        await refreshTask.value
+        XCTAssertNil(store.state(for: localOnlyID))
+        XCTAssertFalse(store.isRefreshing)
+        await 等待条件 {
+            await fetcher.requestCount(for: "server-kept-secret") == 1
+        }
+        XCTAssertEqual(store.state(for: keptID)?.snapshot?.planName, "保留刷新")
+    }
+
     private func importFor(
         id: UUID,
         name: String,
@@ -532,18 +928,21 @@ final class ServerSyncApplyTests: XCTestCase {
         fetcher: ScriptedUsageFetcher,
         notificationSender: NotificationSenderFake,
         settings: AppSettings,
-        defaults: UserDefaults
+        defaults: UserDefaults,
+        cache: InMemoryUsageCache = InMemoryUsageCache(),
+        widgetPublisher: (@MainActor @Sendable ([UUID: KeyUsageState], [UUID]) -> Void)? = nil
     ) -> UsageStore {
         UsageStore(
             keyRepository: repository,
             localStore: localStore,
             apiClient: fetcher,
-            cache: InMemoryUsageCache(),
+            cache: cache,
             alertEvaluator: AlertEvaluator(defaults: defaults),
             notificationSender: notificationSender,
             defaults: defaults,
             refreshMinutes: settings.refreshMinutes,
             notificationsEnabled: settings.notificationsEnabled,
+            widgetPublisher: widgetPublisher,
             now: { Date(timeIntervalSince1970: 10_000) }
         )
     }
@@ -590,4 +989,14 @@ private final class ServerSyncRefreshSchedulerStub: RefreshScheduling {
 private struct ServerSyncLoginItemManagerStub: LoginItemManaging {
     var isEnabled: Bool { false }
     func setEnabled(_ enabled: Bool) throws {}
+}
+
+private final class ServerSyncWidgetRecorder {
+    private(set) var lastStates: [UUID: KeyUsageState] = [:]
+    private(set) var lastOrderedIDs: [UUID] = []
+
+    func record(states: [UUID: KeyUsageState], orderedKeyIDs: [UUID]) {
+        lastStates = states
+        lastOrderedIDs = orderedKeyIDs
+    }
 }

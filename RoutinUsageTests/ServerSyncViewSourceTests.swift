@@ -85,7 +85,7 @@ final class ServerSyncViewSourceTests: XCTestCase {
         XCTAssertTrue(source.contains("不会覆盖"))
     }
 
-    func test同步相关源码不写日志也不触碰设置() throws {
+    func test同步相关源码不写日志且不套用服务端设置() throws {
         let viewSource = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "ServerSyncView.swift"
         ])
@@ -124,10 +124,50 @@ final class ServerSyncViewSourceTests: XCTestCase {
         XCTAssertTrue(methodSource.contains("store.reloadConfigurations()"))
         XCTAssertTrue(methodSource.contains("synchronizeStoreSettings()"))
         XCTAssertTrue(methodSource.contains("store.refresh(keyID:"))
+        XCTAssertTrue(methodSource.contains("settings.displayOrder = reconciledOrder"))
+        XCTAssertTrue(methodSource.contains("settings.removeUsagePreferences(for:"))
+
+        // 服务器同步绝不套用服务端设置：仅允许本地展示顺序与已删除凭证偏好清理。
         XCTAssertFalse(methodSource.contains("settings.applyBackup"))
-        XCTAssertFalse(methodSource.contains("settings."))
         XCTAssertFalse(methodSource.contains("appearanceDidChange"))
         XCTAssertFalse(methodSource.contains("refreshIntervalDidChange"))
+        for forbiddenSetting in [
+            "settings.refreshMinutes",
+            "settings.displayDimension",
+            "settings.usageCardDensity",
+            "settings.appearance",
+            "settings.appTheme",
+            "settings.ringStyle",
+            "settings.headerDecoration",
+            "settings.progressStyle",
+            "settings.menuBarStyle",
+            "settings.menuBarHidesUnits",
+            "settings.notificationsEnabled",
+            "settings.thresholds",
+            "settings.menuBarColorRules",
+            "settings.launchAtLogin",
+            "settings.globalShortcut",
+            "settings.updateChannel",
+            "settings.updateCDNBase",
+            "settings.setUsagePreferences"
+        ] {
+            XCTAssertFalse(
+                methodSource.contains(forbiddenSetting),
+                "applyServerSync 不应触碰 \(forbiddenSetting)"
+            )
+        }
+
+        let storeSource = try TestSourceReader.read([
+            "RoutinUsage", "Usage", "UsageStore.swift"
+        ])
+        let syncStart = try XCTUnwrap(storeSource.range(of: "private func synchronizeConfigurations()"))
+        let syncTail = storeSource[syncStart.lowerBound...]
+        let syncEnd = try XCTUnwrap(syncTail.range(of: "\n    private func publishWidgetSnapshot()"))
+        let syncSource = String(syncTail[..<syncEnd.lowerBound])
+        XCTAssertTrue(syncSource.contains("try? cache.delete(for: keyID)"))
+        XCTAssertTrue(syncSource.contains("alertEvaluator.clearState(for: keyID)"))
+        XCTAssertTrue(syncSource.contains("refreshingKeyIDs.remove(keyID)"))
+        XCTAssertTrue(syncSource.contains("isRefreshing = !refreshingKeyIDs.isEmpty"))
     }
 
     func test本地网络用途说明同时覆盖服务器同步与Android迁移() throws {
@@ -144,5 +184,29 @@ final class ServerSyncViewSourceTests: XCTestCase {
         XCTAssertTrue(infoPlist.contains(description))
         XCTAssertFalse(project.contains("NSAllowsArbitraryLoads"))
         XCTAssertFalse(infoPlist.contains("NSAllowsArbitraryLoads"))
+    }
+
+    func test同步后弹窗与状态栏读取同一实时displayOrder观察链() throws {
+        let popover = try TestSourceReader.read([
+            "RoutinUsage", "Views", "UsagePopoverView.swift"
+        ])
+
+        XCTAssertTrue(popover.contains("let enabledIDs = Set(store.visibleKeyIDs)"))
+        XCTAssertTrue(popover.contains("let visibility = settings.displayOrder.visible(enabledIDs: enabledIDs)"))
+        XCTAssertTrue(popover.contains("return visibility.popoverIDs"))
+        XCTAssertTrue(popover.contains("ForEach(filteredPopoverKeyIDs, id: \\.self)"))
+        XCTAssertTrue(popover.contains("ProviderFilterMenu("))
+        XCTAssertTrue(popover.contains("options: filterOptions"))
+        XCTAssertTrue(popover.contains("popoverKeyIDs.reduce(into: [:])"))
+
+        let controller = try TestSourceReader.read([
+            "RoutinUsage", "App", "StatusBarController.swift"
+        ])
+
+        XCTAssertTrue(controller.contains("_ = environment.settings.displayOrder"))
+        XCTAssertTrue(controller.contains("_ = environment.store.states"))
+        XCTAssertTrue(controller.contains("let enabledIDs = Set(environment.store.visibleKeyIDs)"))
+        XCTAssertTrue(controller.contains("let visibility = environment.settings.displayOrder.visible(enabledIDs: enabledIDs)"))
+        XCTAssertTrue(controller.contains("let selectedIndicators = visibility.menuBarIDs.compactMap"))
     }
 }

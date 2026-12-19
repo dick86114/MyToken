@@ -225,3 +225,48 @@ enum ServerSyncPlanner {
         return localSecret == serverSecret
     }
 }
+
+/// 同步完成后只维护本地展示顺序与菜单栏成员关系所需的凭证 ID 簿记：
+/// 不读取、不套用服务端设置。保留本地已有凭证的相对展示顺序，
+/// 将新增或历史缺失的凭证追加到末尾，并移除已不在本地凭证集合中的 ID；
+/// 菜单栏成员保留仍然存在且已启用的旧成员，并仅对本次新增且启用的凭证
+/// 按既有手动新增规则补位（最多 5 个）。
+enum ServerSyncDisplayOrderReconciler {
+    static func reconcile(
+        current: CredentialDisplayOrder,
+        plan: ServerSyncPlan,
+        enabledIDs: Set<UUID>
+    ) -> CredentialDisplayOrder {
+        let finalOrder = plan.finalOrder
+        let finalIDs = Set(finalOrder)
+
+        let retainedPopoverIDs = current.popoverCredentialIDs.filter(finalIDs.contains)
+        let retainedSet = Set(retainedPopoverIDs)
+        let popoverIDs = retainedPopoverIDs + finalOrder.filter { !retainedSet.contains($0) }
+
+        let addedEnabledIDs = Set(plan.items.compactMap { item -> UUID? in
+            guard item.action == .add,
+                  item.serverCredential.isEnabled,
+                  enabledIDs.contains(item.serverCredential.id)
+            else {
+                return nil
+            }
+            return item.serverCredential.id
+        })
+
+        var menuBarIDs = current.menuBarCredentialIDs.filter {
+            finalIDs.contains($0) && enabledIDs.contains($0)
+        }
+        for keyID in finalOrder where addedEnabledIDs.contains(keyID) {
+            guard !menuBarIDs.contains(keyID),
+                  menuBarIDs.count < CredentialDisplayOrder.maximumMenuBarCount
+            else { continue }
+            menuBarIDs.append(keyID)
+        }
+
+        return CredentialDisplayOrder(
+            menuBarCredentialIDs: menuBarIDs,
+            popoverCredentialIDs: popoverIDs
+        )
+    }
+}

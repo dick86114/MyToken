@@ -216,7 +216,7 @@ struct GeneralSettingsView: View {
     private var serverSyncSection: some View {
         SettingsGroup(
             title: "服务器同步",
-            subtitle: "从 MyToken Docker 服务端拉取已配置的凭证到本机；只同步凭证，不同步偏好设置。"
+            subtitle: "从 MyToken Docker 服务端拉取已配置的凭证到本机；只同步凭证，不套用服务端偏好设置。"
         ) {
             SettingsRow(
                 systemImage: "arrow.down.circle",
