@@ -11,7 +11,7 @@ settings:
     CURRENT_PROJECT_VERSION: 1
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_LSUIElement: YES
-    INFOPLIST_KEY_NSLocalNetworkUsageDescription: "MyToken 需要访问本地网络，以便向 Android 客户端一次性加密迁移凭证。"
+    INFOPLIST_KEY_NSLocalNetworkUsageDescription: "MyToken 需要访问本地网络，以便连接局域网中的 MyToken 服务端同步凭证，或向 Android 客户端一次性加密迁移凭证。"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 targets:
   RoutinUsage:
@@ -29,7 +29,7 @@ targets:
           - en
           - zh-Hans
         LSUIElement: true
-        NSLocalNetworkUsageDescription: "MyToken 需要访问本地网络，以便向 Android 客户端一次性加密迁移凭证。"
+        NSLocalNetworkUsageDescription: "MyToken 需要访问本地网络，以便连接局域网中的 MyToken 服务端同步凭证，或向 Android 客户端一次性加密迁移凭证。"
         CFBundleURLTypes:
           - CFBundleURLName: cc.idickies.mytoken
             CFBundleURLSchemes:
@@ -129,6 +129,7 @@ targets:
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/HelpUpdateView.swift" "$resource_dir/HelpUpdateView.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/CredentialManagementView.swift" "$resource_dir/CredentialManagementView.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/TransferToAndroidView.swift" "$resource_dir/TransferToAndroidView.swift.txt"
+          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/ServerSyncView.swift" "$resource_dir/ServerSyncView.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/CredentialManagementModel.swift" "$resource_dir/CredentialManagementModel.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/CredentialAlertSettingsModel.swift" "$resource_dir/CredentialAlertSettingsModel.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/CredentialAlertSettingsView.swift" "$resource_dir/CredentialAlertSettingsView.swift.txt"

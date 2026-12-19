@@ -1,0 +1,595 @@
+import Foundation
+
+/// 用户可读的服务器同步错误。所有文案均为固定中文描述，不包含密码、
+/// 凭证密钥或服务端响应体内容。
+enum ServerSyncError: LocalizedError, Equatable, Sendable {
+    case invalidAddress
+    case unreachable
+    case timeout
+    case invalidPassword
+    case locked(retryAfterSeconds: Int?)
+    case setupRequired
+    case sessionExpired
+    case unsupportedServer
+    case invalidResponse
+    case serverError(statusCode: Int)
+    case responseTooLarge
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidAddress:
+            return "服务端地址无效，请输入以 http:// 或 https:// 开头的地址"
+        case .unreachable:
+            return "无法连接服务端，请检查地址、端口和网络连接"
+        case .timeout:
+            return "连接服务端超时，请检查网络后重试"
+        case .invalidPassword:
+            return "管理员密码错误，请重新输入"
+        case let .locked(retryAfterSeconds):
+            if let retryAfterSeconds, retryAfterSeconds > 0 {
+                return "登录尝试过多，已暂时锁定，请在\(Self.durationText(retryAfterSeconds))后重试"
+            }
+            return "登录尝试过多，已暂时锁定，请稍后重试"
+        case .setupRequired:
+            return "服务端尚未初始化管理员密码，请先打开服务端网页完成初始化"
+        case .sessionExpired:
+            return "登录会话已失效或没有权限，请重新连接"
+        case .unsupportedServer:
+            return "服务端版本不支持凭证同步，请先升级 MyToken Docker 服务端"
+        case .invalidResponse:
+            return "服务端返回的数据无效，请确认地址指向 MyToken 服务端并已升级到最新版本"
+        case let .serverError(statusCode):
+            return "服务端返回错误（HTTP \(statusCode)），请稍后重试"
+        case .responseTooLarge:
+            return "服务端返回的数据超过大小限制，已中止同步"
+        }
+    }
+
+    private static func durationText(_ seconds: Int) -> String {
+        if seconds >= 60 {
+            let minutes = (seconds + 59) / 60
+            return "约 \(minutes) 分钟"
+        }
+        return "约 \(seconds) 秒"
+    }
+}
+
+enum ServerSyncProgress: Equatable, Sendable {
+    case checkingServer
+    case signingIn
+    case downloadingCredentials
+
+    var message: String {
+        switch self {
+        case .checkingServer:
+            return "正在连接服务端…"
+        case .signingIn:
+            return "正在登录服务端…"
+        case .downloadingCredentials:
+            return "正在拉取服务端凭证…"
+        }
+    }
+}
+
+/// 规范化后的服务端地址：仅允许 http/https，无 query/fragment/userinfo，
+/// 去掉末尾 `/` 并对 scheme/host 做小写规范化。
+struct ServerSyncAddress: Equatable, Sendable {
+    let url: URL
+    let canonicalString: String
+
+    /// 明文 HTTP 地址会在 UI 中触发警告。
+    var isPlainHTTP: Bool {
+        url.scheme?.lowercased() == "http"
+    }
+
+    static func parse(_ raw: String) throws -> ServerSyncAddress {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard
+            !trimmed.isEmpty,
+            trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+            let components = URLComponents(string: trimmed),
+            let scheme = components.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let rawHost = components.host,
+            !rawHost.isEmpty,
+            components.user == nil,
+            components.password == nil,
+            components.query == nil,
+            components.fragment == nil
+        else {
+            throw ServerSyncError.invalidAddress
+        }
+
+        if let port = components.port, !(1...65535).contains(port) {
+            throw ServerSyncError.invalidAddress
+        }
+
+        var path = components.path
+        while path.hasSuffix("/") {
+            path.removeLast()
+        }
+        if !path.isEmpty {
+            let segments = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard !segments.contains("."), !segments.contains("..") else {
+                throw ServerSyncError.invalidAddress
+            }
+        }
+
+        var normalized = URLComponents()
+        normalized.scheme = scheme
+        normalized.host = rawHost.lowercased()
+        let isDefaultPort = (scheme == "http" && components.port == 80)
+            || (scheme == "https" && components.port == 443)
+        normalized.port = isDefaultPort ? nil : components.port
+        normalized.path = path
+        guard let url = normalized.url else {
+            throw ServerSyncError.invalidAddress
+        }
+        return ServerSyncAddress(url: url, canonicalString: url.absoluteString)
+    }
+}
+
+struct ServerSyncHTTPResponse: Sendable {
+    let statusCode: Int
+    let headers: [String: String]
+    let body: Data
+}
+
+enum ServerSyncTransportError: Error, Equatable, Sendable {
+    case responseTooLarge
+}
+
+/// 基于 URLSession 的小型传输层：同步收集响应体并在超过上限时立即取消请求，
+/// 避免异常响应占满内存。Cookie 只由调用方手动放进请求头，不经过 Cookie 存储。
+final class ServerSyncHTTPTransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private final class PendingRequest: @unchecked Sendable {
+        let maxResponseBytes: Int
+        var continuation: CheckedContinuation<ServerSyncHTTPResponse, Error>?
+        var response: HTTPURLResponse?
+        var body = Data()
+        var didExceedLimit = false
+
+        init(maxResponseBytes: Int) {
+            self.maxResponseBytes = maxResponseBytes
+        }
+    }
+
+    private let lock = NSLock()
+    private var pending: [Int: PendingRequest] = [:]
+
+    func perform(
+        session: URLSession,
+        request: URLRequest,
+        maxResponseBytes: Int
+    ) async throws -> ServerSyncHTTPResponse {
+        let task = session.dataTask(with: request)
+        let taskIdentifier = task.taskIdentifier
+        let pendingRequest = PendingRequest(maxResponseBytes: maxResponseBytes)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                pendingRequest.continuation = continuation
+                lock.withLock {
+                    pending[taskIdentifier] = pendingRequest
+                }
+                task.resume()
+            }
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        lock.withLock {
+            pending[dataTask.taskIdentifier]?.response = response as? HTTPURLResponse
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let exceeded: Bool = lock.withLock {
+            guard let pendingRequest = pending[dataTask.taskIdentifier] else {
+                return false
+            }
+            if pendingRequest.didExceedLimit {
+                return true
+            }
+            if pendingRequest.body.count + data.count > pendingRequest.maxResponseBytes {
+                pendingRequest.didExceedLimit = true
+                return true
+            }
+            pendingRequest.body.append(data)
+            return false
+        }
+        if exceeded {
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let completed: (continuation: CheckedContinuation<ServerSyncHTTPResponse, Error>?, request: PendingRequest?) = lock.withLock {
+            guard let pendingRequest = pending.removeValue(forKey: task.taskIdentifier) else {
+                return (nil, nil)
+            }
+            return (pendingRequest.continuation, pendingRequest)
+        }
+        guard let continuation = completed.continuation, let pendingRequest = completed.request else {
+            return
+        }
+        if pendingRequest.didExceedLimit {
+            continuation.resume(throwing: ServerSyncTransportError.responseTooLarge)
+            return
+        }
+        if let error {
+            continuation.resume(throwing: error)
+            return
+        }
+        guard let response = pendingRequest.response else {
+            continuation.resume(throwing: URLError(.badServerResponse))
+            return
+        }
+        var headers: [String: String] = [:]
+        for (key, value) in response.allHeaderFields {
+            headers[String(describing: key)] = String(describing: value)
+        }
+        continuation.resume(returning: ServerSyncHTTPResponse(
+            statusCode: response.statusCode,
+            headers: headers,
+            body: pendingRequest.body
+        ))
+    }
+}
+
+/// MyToken Docker 服务端凭证同步客户端：healthz 探活 → 管理员密码登录 →
+/// 携带内存中的 mytoken_session 拉取 `backup/export?mode=full` 并解码校验。
+/// 不接触 KeyRepository，也不把密码、Cookie 或导出包写入磁盘或日志。
+final class ServerSyncClient: @unchecked Sendable {
+    static let defaultExportSizeLimit = 10 * 1024 * 1024
+    private static let healthSizeLimit = 64 * 1024
+    private static let loginSizeLimit = 128 * 1024
+
+    private let session: URLSession
+    private let transport: ServerSyncHTTPTransport
+    private let exportSizeLimit: Int
+
+    init(
+        configuration: URLSessionConfiguration = ServerSyncClient.makeEphemeralConfiguration(),
+        exportSizeLimit: Int = ServerSyncClient.defaultExportSizeLimit
+    ) {
+        let transport = ServerSyncHTTPTransport()
+        self.transport = transport
+        self.exportSizeLimit = exportSizeLimit
+        self.session = URLSession(configuration: configuration, delegate: transport, delegateQueue: nil)
+    }
+
+    deinit {
+        session.invalidateAndCancel()
+    }
+
+    /// 生产会话：ephemeral + 禁用 Cookie 与缓存，避免会话材料落盘。
+    static func makeEphemeralConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 30
+        configuration.waitsForConnectivity = false
+        return configuration
+    }
+
+    static func normalizeAddress(_ raw: String) throws -> ServerSyncAddress {
+        try ServerSyncAddress.parse(raw)
+    }
+
+    func fetchBackup(
+        from rawAddress: String,
+        password: String,
+        progress: (@Sendable (ServerSyncProgress) async -> Void)? = nil
+    ) async throws -> ConfigurationBackupV1 {
+        let address = try ServerSyncAddress.parse(rawAddress)
+        return try await fetchBackup(from: address, password: password, progress: progress)
+    }
+
+    func fetchBackup(
+        from address: ServerSyncAddress,
+        password: String,
+        progress: (@Sendable (ServerSyncProgress) async -> Void)? = nil
+    ) async throws -> ConfigurationBackupV1 {
+        await progress?(.checkingServer)
+        try await checkHealth(address: address)
+        await progress?(.signingIn)
+        let sessionCookie = try await signIn(address: address, password: password)
+        await progress?(.downloadingCredentials)
+        return try await downloadBackup(address: address, sessionCookie: sessionCookie)
+    }
+
+    private func checkHealth(address: ServerSyncAddress) async throws {
+        guard let url = endpointURL(baseURL: address.url, path: "healthz") else {
+            throw ServerSyncError.invalidAddress
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 10
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let response: ServerSyncHTTPResponse
+        do {
+            response = try await send(request, maxResponseBytes: Self.healthSizeLimit)
+        } catch ServerSyncError.responseTooLarge {
+            throw ServerSyncError.unreachable
+        }
+        guard (200..<300).contains(response.statusCode) else {
+            throw ServerSyncError.unreachable
+        }
+    }
+
+    private func signIn(address: ServerSyncAddress, password: String) async throws -> String {
+        guard let url = endpointURL(baseURL: address.url, path: "api/auth/login") else {
+            throw ServerSyncError.invalidAddress
+        }
+        struct LoginPayload: Encodable {
+            let password: String
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(LoginPayload(password: password))
+
+        let response: ServerSyncHTTPResponse
+        do {
+            response = try await send(request, maxResponseBytes: Self.loginSizeLimit)
+        } catch ServerSyncError.responseTooLarge {
+            throw ServerSyncError.invalidResponse
+        }
+
+        switch response.statusCode {
+        case 200..<300:
+            guard let cookie = extractSessionCookie(from: response, url: url) else {
+                throw ServerSyncError.invalidResponse
+            }
+            return cookie
+        case 401:
+            throw ServerSyncError.invalidPassword
+        case 409:
+            if errorCode(in: response) == "setup_required" {
+                throw ServerSyncError.setupRequired
+            }
+            throw ServerSyncError.serverError(statusCode: 409)
+        case 429:
+            throw ServerSyncError.locked(retryAfterSeconds: retryAfterSeconds(in: response))
+        case 404:
+            throw ServerSyncError.unsupportedServer
+        default:
+            throw ServerSyncError.serverError(statusCode: response.statusCode)
+        }
+    }
+
+    private func downloadBackup(
+        address: ServerSyncAddress,
+        sessionCookie: String
+    ) async throws -> ConfigurationBackupV1 {
+        guard let url = endpointURL(
+            baseURL: address.url,
+            path: "api/v1/backup/export",
+            queryItems: [URLQueryItem(name: "mode", value: "full")]
+        ) else {
+            throw ServerSyncError.invalidAddress
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 30
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("mytoken_session=\(sessionCookie)", forHTTPHeaderField: "Cookie")
+
+        let response = try await send(request, maxResponseBytes: exportSizeLimit)
+
+        switch response.statusCode {
+        case 200..<300:
+            break
+        case 401, 403:
+            throw ServerSyncError.sessionExpired
+        case 404:
+            throw ServerSyncError.unsupportedServer
+        default:
+            throw ServerSyncError.serverError(statusCode: response.statusCode)
+        }
+
+        do {
+            return try ConfigurationBackupService.backup(from: response.body)
+        } catch let error as ConfigurationBackupError {
+            switch error {
+            case .unsupportedSchema:
+                throw ServerSyncError.unsupportedServer
+            case .duplicateCredentialID, .invalidCredential, .noCredentials:
+                throw ServerSyncError.invalidResponse
+            }
+        } catch {
+            throw ServerSyncError.invalidResponse
+        }
+    }
+
+    private func send(
+        _ request: URLRequest,
+        maxResponseBytes: Int
+    ) async throws -> ServerSyncHTTPResponse {
+        do {
+            return try await transport.perform(
+                session: session,
+                request: request,
+                maxResponseBytes: maxResponseBytes
+            )
+        } catch ServerSyncTransportError.responseTooLarge {
+            throw ServerSyncError.responseTooLarge
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError {
+            switch error.code {
+            case .timedOut:
+                throw ServerSyncError.timeout
+            case .cancelled where Task.isCancelled:
+                throw CancellationError()
+            default:
+                throw ServerSyncError.unreachable
+            }
+        } catch {
+            throw ServerSyncError.unreachable
+        }
+    }
+
+    private func endpointURL(
+        baseURL: URL,
+        path: String,
+        queryItems: [URLQueryItem]? = nil
+    ) -> URL? {
+        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        components.path = components.path + "/" + path
+        components.queryItems = queryItems
+        return components.url
+    }
+
+    private func extractSessionCookie(from response: ServerSyncHTTPResponse, url: URL) -> String? {
+        var cookieHeaders = response.headers
+        if let key = cookieHeaders.keys.first(where: { $0.lowercased() == "set-cookie" }),
+           let value = cookieHeaders[key] {
+            cookieHeaders["Set-Cookie"] = value
+        }
+        let cookies = HTTPCookie.cookies(withResponseHeaderFields: cookieHeaders, for: url)
+        if let token = cookies.first(where: { $0.name == "mytoken_session" })?.value,
+           !token.isEmpty {
+            return token
+        }
+
+        // 某些代理会把多条 Set-Cookie 合并成一个头；直接扫描目标 Cookie。
+        let prefix = "mytoken_session="
+        for (key, value) in response.headers where key.lowercased() == "set-cookie" {
+            for segment in value.split(separator: ",", omittingEmptySubsequences: true) {
+                let part = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard part.hasPrefix(prefix) else { continue }
+                let remainder = part.dropFirst(prefix.count)
+                let token = remainder.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: true)
+                    .first
+                    .map(String.init) ?? ""
+                if !token.isEmpty {
+                    return token
+                }
+            }
+        }
+        return nil
+    }
+
+    private struct ErrorEnvelope: Decodable {
+        struct Payload: Decodable {
+            let code: String?
+        }
+
+        let error: Payload?
+    }
+
+    /// 只读取错误码，忽略服务端错误消息，避免响应体中的内容进入本地错误文案。
+    private func errorCode(in response: ServerSyncHTTPResponse) -> String? {
+        try? JSONDecoder().decode(ErrorEnvelope.self, from: response.body).error?.code
+    }
+
+    private func retryAfterSeconds(in response: ServerSyncHTTPResponse) -> Int? {
+        guard
+            let rawValue = response.headers
+                .first(where: { $0.key.lowercased() == "retry-after" })?
+                .value
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+            let seconds = Int(rawValue),
+            seconds > 0
+        else {
+            return nil
+        }
+        return seconds
+    }
+}
+
+/// 「记住密码」存储：默认不保存，仅在用户勾选时写入本机应用偏好存储，
+/// 按规范化服务端地址区分。这里刻意不依赖系统钥匙串（理由同 GitHub 令牌：
+/// ad-hoc 签名更新容易触发授权弹窗）。
+protocol ServerSyncPasswordStoring: Sendable {
+    func readPassword(for address: ServerSyncAddress) -> String?
+    func savePassword(_ password: String, for address: ServerSyncAddress) throws
+    func removePassword(for address: ServerSyncAddress)
+}
+
+final class AppLocalServerSyncPasswordStore: ServerSyncPasswordStoring, @unchecked Sendable {
+    static let defaultStorageKey = "serverSync.rememberedPasswords.v1"
+
+    private let defaults: UserDefaults
+    private let storageKey: String
+    private let lock = NSLock()
+
+    init(
+        defaults: UserDefaults = .standard,
+        storageKey: String = AppLocalServerSyncPasswordStore.defaultStorageKey
+    ) {
+        self.defaults = defaults
+        self.storageKey = storageKey
+    }
+
+    func readPassword(for address: ServerSyncAddress) -> String? {
+        lock.withLock {
+            passwords()[address.canonicalString]
+        }
+    }
+
+    func savePassword(_ password: String, for address: ServerSyncAddress) throws {
+        lock.withLock {
+            var entries = passwords()
+            if password.isEmpty {
+                guard entries.removeValue(forKey: address.canonicalString) != nil else {
+                    return
+                }
+            } else {
+                entries[address.canonicalString] = password
+            }
+            persist(entries)
+        }
+    }
+
+    func removePassword(for address: ServerSyncAddress) {
+        lock.withLock {
+            var entries = passwords()
+            guard entries.removeValue(forKey: address.canonicalString) != nil else {
+                return
+            }
+            persist(entries)
+        }
+    }
+
+    private func passwords() -> [String: String] {
+        guard
+            let data = defaults.data(forKey: storageKey),
+            let entries = try? JSONDecoder().decode([String: String].self, from: data)
+        else {
+            return [:]
+        }
+        return entries
+    }
+
+    private func persist(_ entries: [String: String]) {
+        if entries.isEmpty {
+            defaults.removeObject(forKey: storageKey)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(entries) else {
+            return
+        }
+        defaults.set(data, forKey: storageKey)
+    }
+}

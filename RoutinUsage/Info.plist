@@ -39,6 +39,6 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>MyToken 需要访问本地网络，以便向 Android 客户端一次性加密迁移凭证。</string>
+	<string>MyToken 需要访问本地网络，以便连接局域网中的 MyToken 服务端同步凭证，或向 Android 客户端一次性加密迁移凭证。</string>
 </dict>
 </plist>

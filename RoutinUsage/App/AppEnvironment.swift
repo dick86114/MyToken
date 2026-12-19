@@ -88,6 +88,7 @@ final class AppEnvironment {
     @ObservationIgnored private let updateCheckScheduler: any UpdateCheckScheduling
     @ObservationIgnored private let notificationTaskYield: @Sendable () async -> Void
     @ObservationIgnored let gitHubTokenStore: any GitHubTokenStoring
+    @ObservationIgnored let serverSyncPasswordStore: any ServerSyncPasswordStoring
     @ObservationIgnored private let applicationNotificationCenter: NotificationCenter
     @ObservationIgnored private var terminationObservation: ApplicationTerminationObservation?
     @ObservationIgnored private var isStarted = false
@@ -115,7 +116,8 @@ final class AppEnvironment {
         logWriter: any AppLogWriting = NoopAppLogWriter(),
         providerRegistry: ProviderRegistry? = nil,
         widgetSnapshotSynchronizer: WidgetSnapshotSynchronizer? = nil,
-        gitHubTokenStore: any GitHubTokenStoring = AppLocalGitHubTokenStore()
+        gitHubTokenStore: any GitHubTokenStoring = AppLocalGitHubTokenStore(),
+        serverSyncPasswordStore: any ServerSyncPasswordStoring = AppLocalServerSyncPasswordStore()
     ) {
         self.settings = settings
         self.store = store
@@ -133,6 +135,7 @@ final class AppEnvironment {
         self.updateCheckScheduler = updateCheckScheduler ?? UpdateCheckScheduler()
         self.notificationTaskYield = notificationTaskYield
         self.gitHubTokenStore = gitHubTokenStore
+        self.serverSyncPasswordStore = serverSyncPasswordStore
         self.providerRegistry = providerRegistry
         self.widgetSnapshotSynchronizer = widgetSnapshotSynchronizer
         updateCompletionNotice = UpdateCompletionNotice.consume()
@@ -154,6 +157,7 @@ final class AppEnvironment {
             sender: UserNotificationSender()
         )
         let gitHubTokenStore = AppLocalGitHubTokenStore(defaults: defaults)
+        let serverSyncPasswordStore = AppLocalServerSyncPasswordStore(defaults: defaults)
         let providerRegistry = ProviderRegistry(providers: [
             RoutinUsageProvider(client: apiClient),
             DeepSeekUsageProvider(session: .shared),
@@ -252,7 +256,8 @@ final class AppEnvironment {
             logWriter: logWriter,
             providerRegistry: providerRegistry,
             widgetSnapshotSynchronizer: widgetSnapshotSynchronizer,
-            gitHubTokenStore: gitHubTokenStore
+            gitHubTokenStore: gitHubTokenStore,
+            serverSyncPasswordStore: serverSyncPasswordStore
         )
     }
 
@@ -705,6 +710,55 @@ final class AppEnvironment {
         store.reloadConfigurations()
         synchronizeStoreSettings()
         refreshIntervalDidChange(to: settings.refreshMinutes)
+    }
+
+    /// 应用服务器同步计划：只写入凭证与密钥，不改动任何 settings；
+    /// 随后重载配置并对新增/更新的已启用凭证触发一次刷新。
+    func applyServerSync(_ plan: ServerSyncPlan) throws -> ServerSyncApplyResult {
+        switch plan.mode {
+        case .merge:
+            let imports = plan.items.compactMap { item -> KeyRepository.CredentialImport? in
+                guard item.action.appliesToLocalStore else { return nil }
+                return KeyRepository.CredentialImport(
+                    configuration: item.serverCredential.configuration,
+                    secret: item.serverCredential.secret
+                )
+            }
+            try keyRepository.applyServerSync(imports: imports)
+        case .overwrite:
+            let imports = plan.items.map { item in
+                KeyRepository.CredentialImport(
+                    configuration: item.serverCredential.configuration,
+                    secret: item.serverCredential.secret
+                )
+            }
+            try keyRepository.replaceAll(with: imports)
+        }
+
+        store.reloadConfigurations()
+        synchronizeStoreSettings()
+
+        let refreshIDs = plan.items.compactMap { item -> UUID? in
+            guard item.action.appliesToLocalStore, item.serverCredential.isEnabled else {
+                return nil
+            }
+            return item.serverCredential.id
+        }
+        if !refreshIDs.isEmpty {
+            let store = store
+            Task { @MainActor in
+                for keyID in refreshIDs {
+                    await store.refresh(keyID: keyID)
+                }
+            }
+        }
+
+        return ServerSyncApplyResult(
+            added: plan.finalCounts.added,
+            updated: plan.finalCounts.updated,
+            skipped: plan.finalCounts.skippedConflict + plan.finalCounts.skippedDuplicate,
+            removed: plan.mode == .overwrite ? plan.localOnly.count : 0
+        )
     }
 
     func refreshCredential(_ keyID: UUID) async {

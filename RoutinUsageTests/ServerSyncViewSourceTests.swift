@@ -1,0 +1,148 @@
+import XCTest
+
+final class ServerSyncViewSourceTests: XCTestCase {
+    func test通用设置提供服务器同步入口和Sheet() throws {
+        let general = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "GeneralSettingsView.swift"
+        ])
+
+        XCTAssertTrue(general.contains("服务器同步"))
+        XCTAssertTrue(general.contains("从服务器同步"))
+        XCTAssertTrue(general.contains("ServerSyncView("))
+        XCTAssertTrue(general.contains("showsServerSync"))
+        XCTAssertTrue(general.contains(".sheet(isPresented: $showsServerSync"))
+        XCTAssertTrue(general.contains("onDismiss: presentPendingServerSyncNotice"))
+        XCTAssertTrue(general.contains("pendingServerSyncNotice"))
+        XCTAssertTrue(general.contains("serverSyncSection"))
+    }
+
+    func test同步表单提供地址密码记住密码默认关闭与HTTP明文警告() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ServerSyncView.swift"
+        ])
+
+        XCTAssertTrue(source.contains("struct ServerSyncView: View"))
+        XCTAssertTrue(source.contains("ServerSyncModel"))
+        XCTAssertTrue(source.contains("SettingsLabeledTextField("))
+        XCTAssertTrue(source.contains("isSecret: true"))
+        XCTAssertTrue(source.contains("visibility: passwordVisible"))
+        XCTAssertTrue(source.contains("http://192.168.1.10:8080"))
+
+        // 记住密码默认关闭，取消勾选或清空地址时删除旧记录。
+        XCTAssertTrue(source.contains("rememberPassword = false"))
+        XCTAssertTrue(source.contains("记住密码"))
+        XCTAssertTrue(source.contains("setRememberPassword"))
+        XCTAssertTrue(source.contains("removePassword(for:"))
+
+        // http:// 明文警告。
+        XCTAssertTrue(source.contains("usesPlainHTTP"))
+        XCTAssertTrue(source.contains("isPlainHTTP"))
+        XCTAssertTrue(source.contains("tone: .warning"))
+        XCTAssertTrue(source.contains("明文传输"))
+        XCTAssertTrue(source.contains("HTTPS"))
+        XCTAssertTrue(source.contains("可信局域网"))
+    }
+
+    func test覆盖本地提供破坏性警告和二次确认() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ServerSyncView.swift"
+        ])
+
+        XCTAssertTrue(source.contains("覆盖本地"))
+        XCTAssertTrue(source.contains("覆盖本地为破坏性操作"))
+        XCTAssertTrue(source.contains("confirmationDialog("))
+        XCTAssertTrue(source.contains("确定覆盖本地凭证？"))
+        XCTAssertTrue(source.contains("覆盖本地并导入"))
+        XCTAssertTrue(source.contains("role: .destructive"))
+        XCTAssertTrue(source.contains("此操作无法撤销"))
+        XCTAssertTrue(source.contains("将删除"))
+        XCTAssertTrue(source.contains("将删除的本地凭证"))
+        XCTAssertTrue(source.contains("仅本地保留"))
+        XCTAssertTrue(source.contains("仅本地保留的凭证"))
+    }
+
+    func test预览统计与状态机文案完整() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ServerSyncView.swift"
+        ])
+
+        XCTAssertTrue(source.contains("case form"))
+        XCTAssertTrue(source.contains("case connecting"))
+        XCTAssertTrue(source.contains("case preview"))
+        XCTAssertTrue(source.contains("case completed"))
+        XCTAssertTrue(source.contains("连接并预览"))
+        XCTAssertTrue(source.contains("同步模式"))
+        XCTAssertTrue(source.contains("增量合并"))
+        XCTAssertTrue(source.contains("覆盖本地"))
+        XCTAssertTrue(source.contains("新增 \\("))
+        XCTAssertTrue(source.contains("更新 \\("))
+        XCTAssertTrue(source.contains("冲突跳过 \\("))
+        XCTAssertTrue(source.contains("重复跳过 \\("))
+        XCTAssertTrue(source.contains("仅本地保留 \\("))
+        XCTAssertTrue(source.contains("将删除 \\("))
+        XCTAssertTrue(source.contains("冲突跳过"))
+        XCTAssertTrue(source.contains("重复跳过"))
+        XCTAssertTrue(source.contains("不会覆盖"))
+    }
+
+    func test同步相关源码不写日志也不触碰设置() throws {
+        let viewSource = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ServerSyncView.swift"
+        ])
+        let clientSource = try TestSourceReader.read([
+            "RoutinUsage", "Sync", "ServerSyncClient.swift"
+        ])
+        let plannerSource = try TestSourceReader.read([
+            "RoutinUsage", "Sync", "ServerSyncPlanner.swift"
+        ])
+
+        for source in [viewSource, clientSource, plannerSource] {
+            XCTAssertFalse(source.contains("print("))
+            XCTAssertFalse(source.contains("os_log"))
+            XCTAssertFalse(source.contains("Logger("))
+            XCTAssertFalse(source.contains("NSLog"))
+        }
+
+        XCTAssertTrue(clientSource.contains("URLSessionConfiguration.ephemeral"))
+        XCTAssertTrue(clientSource.contains("httpCookieStorage = nil"))
+        XCTAssertTrue(clientSource.contains("httpShouldSetCookies = false"))
+        XCTAssertTrue(clientSource.contains("urlCache = nil"))
+        XCTAssertTrue(clientSource.contains("defaultExportSizeLimit = 10 * 1024 * 1024"))
+        XCTAssertTrue(clientSource.contains("mytoken_session"))
+        XCTAssertTrue(clientSource.contains("ConfigurationBackupService.backup(from:"))
+
+        let environmentSource = try TestSourceReader.read([
+            "RoutinUsage", "App", "AppEnvironment.swift"
+        ])
+        let methodStart = try XCTUnwrap(environmentSource.range(of: "func applyServerSync("))
+        let tail = environmentSource[methodStart.lowerBound...]
+        let methodEnd = try XCTUnwrap(tail.range(of: "\n    func refreshCredential("))
+        let methodSource = String(tail[..<methodEnd.lowerBound])
+
+        XCTAssertTrue(methodSource.contains("keyRepository.applyServerSync"))
+        XCTAssertTrue(methodSource.contains("keyRepository.replaceAll"))
+        XCTAssertTrue(methodSource.contains("store.reloadConfigurations()"))
+        XCTAssertTrue(methodSource.contains("synchronizeStoreSettings()"))
+        XCTAssertTrue(methodSource.contains("store.refresh(keyID:"))
+        XCTAssertFalse(methodSource.contains("settings.applyBackup"))
+        XCTAssertFalse(methodSource.contains("settings."))
+        XCTAssertFalse(methodSource.contains("appearanceDidChange"))
+        XCTAssertFalse(methodSource.contains("refreshIntervalDidChange"))
+    }
+
+    func test本地网络用途说明同时覆盖服务器同步与Android迁移() throws {
+        let project = try TestSourceReader.read(["project.yml"])
+        let infoPlist = try TestSourceReader.read(["RoutinUsage", "Info.plist"])
+        let description = "MyToken 需要访问本地网络，以便连接局域网中的 MyToken 服务端同步凭证，或向 Android 客户端一次性加密迁移凭证。"
+
+        XCTAssertTrue(project.contains(description))
+        XCTAssertEqual(
+            project.components(separatedBy: description).count - 1,
+            2,
+            "project.yml 的全局设置与 target info 都应更新本地网络说明"
+        )
+        XCTAssertTrue(infoPlist.contains(description))
+        XCTAssertFalse(project.contains("NSAllowsArbitraryLoads"))
+        XCTAssertFalse(infoPlist.contains("NSAllowsArbitraryLoads"))
+    }
+}

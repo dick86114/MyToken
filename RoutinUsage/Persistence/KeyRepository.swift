@@ -199,6 +199,96 @@ final class KeyRepository {
         persist(normalized(configurations))
     }
 
+    /// 合并应用服务器同步结果：先对所有导入项做完整校验，再写入密钥与配置。
+    /// 同 ID 的本地凭证原位更新（保持本地排序位置，采用服务端的名称、密钥、
+    /// 类型、metadata 与启用状态），新 ID 按导入顺序追加到末尾；`removingLocal`
+    /// 中的本地独有凭证会被删除。任意校验失败都不会写入任何密钥或配置。
+    func applyServerSync(
+        imports: [CredentialImport],
+        removingLocal: Set<UUID> = []
+    ) throws {
+        let existing = list()
+        var existingByID: [UUID: KeyConfiguration] = [:]
+        for configuration in existing where existingByID[configuration.id] == nil {
+            existingByID[configuration.id] = configuration
+        }
+
+        var validatedImports: [(import: CredentialImport, normalizedName: String)] = []
+        validatedImports.reserveCapacity(imports.count)
+        var importedIDs: Set<UUID> = []
+        for credentialImport in imports {
+            let normalizedName = try Self.validateConfiguration(
+                name: credentialImport.configuration.name,
+                secret: credentialImport.secret,
+                providerID: credentialImport.configuration.providerID
+            )
+            guard importedIDs.insert(credentialImport.configuration.id).inserted else {
+                throw KeyRepositoryError.invalidConfiguration
+            }
+            if let existingConfiguration = existingByID[credentialImport.configuration.id],
+               existingConfiguration.providerID != credentialImport.configuration.providerID {
+                // 同 UUID 不同供应商属于冲突，合并路径绝不覆盖。
+                throw KeyRepositoryError.invalidConfiguration
+            }
+            validatedImports.append((credentialImport, normalizedName))
+        }
+
+        let importsByID = Dictionary(
+            validatedImports.map { ($0.import.configuration.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var merged: [KeyConfiguration] = []
+        merged.reserveCapacity(existing.count + validatedImports.count)
+        for configuration in existing {
+            if let update = importsByID[configuration.id] {
+                let imported = update.import.configuration
+                merged.append(KeyConfiguration(
+                    id: configuration.id,
+                    name: update.normalizedName,
+                    keySuffix: KeyCredentialPolicy.metadataSuffix(for: update.import.secret),
+                    sortOrder: configuration.sortOrder,
+                    isEnabled: imported.isEnabled,
+                    providerID: imported.providerID,
+                    credentialKind: imported.credentialKind,
+                    metadata: imported.metadata
+                ))
+            } else if removingLocal.contains(configuration.id) {
+                continue
+            } else {
+                merged.append(configuration)
+            }
+        }
+        for update in validatedImports where existingByID[update.import.configuration.id] == nil {
+            let imported = update.import.configuration
+            merged.append(KeyConfiguration(
+                id: imported.id,
+                name: update.normalizedName,
+                keySuffix: KeyCredentialPolicy.metadataSuffix(for: update.import.secret),
+                sortOrder: merged.count,
+                isEnabled: imported.isEnabled,
+                providerID: imported.providerID,
+                credentialKind: imported.credentialKind,
+                metadata: imported.metadata
+            ))
+        }
+
+        let normalizedConfigurations = normalized(merged)
+        let ids = normalizedConfigurations.map(\.id)
+        guard Set(ids).count == ids.count else {
+            throw KeyRepositoryError.invalidConfiguration
+        }
+
+        for update in validatedImports {
+            try localStore.save(update.import.secret, for: update.import.configuration.id)
+        }
+        for configuration in existing
+        where removingLocal.contains(configuration.id) && !importedIDs.contains(configuration.id) {
+            try? localStore.delete(for: configuration.id)
+        }
+        persist(normalizedConfigurations)
+    }
+
     private func validate(name: String, secret: String, providerID: ProviderID = .routin) throws -> String {
         try Self.validateConfiguration(name: name, secret: secret, providerID: providerID)
     }

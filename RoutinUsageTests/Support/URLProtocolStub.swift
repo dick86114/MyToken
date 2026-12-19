@@ -9,6 +9,16 @@ final class URLProtocolStub: URLProtocol, @unchecked Sendable {
     static func makeSession(
         handler: @escaping Handler
     ) -> (session: URLSession, registration: Registration) {
+        let (configuration, registration) = makeConfiguration(handler: handler)
+        return (
+            URLSession(configuration: configuration),
+            registration
+        )
+    }
+
+    static func makeConfiguration(
+        handler: @escaping Handler
+    ) -> (configuration: URLSessionConfiguration, registration: Registration) {
         let identifier = UUID().uuidString
         let state = SessionState(handler: handler)
         registry.register(state, for: identifier)
@@ -17,7 +27,7 @@ final class URLProtocolStub: URLProtocol, @unchecked Sendable {
         configuration.protocolClasses = [URLProtocolStub.self]
         configuration.httpAdditionalHeaders = [routingHeader: identifier]
         return (
-            URLSession(configuration: configuration),
+            configuration,
             Registration(identifier: identifier, state: state)
         )
     }
@@ -39,10 +49,11 @@ final class URLProtocolStub: URLProtocol, @unchecked Sendable {
             return
         }
 
-        state.lastRequest = capturedRequest(request)
+        let captured = capturedRequest(request)
+        state.lastRequest = captured
 
         do {
-            let (response, data) = try state.handler(request)
+            let (response, data) = try state.handler(captured)
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: data)
             client?.urlProtocolDidFinishLoading(self)
