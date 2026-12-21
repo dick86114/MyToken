@@ -10,7 +10,8 @@ object CredentialAlertCapabilities {
     /** Per-credential percent thresholds only apply to credentials with percent metrics. */
     fun supportsPercentAlertThreshold(providerId: ProviderId, usageKind: String?): Boolean =
         when (providerId) {
-            ProviderId.DeepSeek -> false
+            ProviderId.DeepSeek,
+            ProviderId.Grsai -> false
             ProviderId.Xiaomi -> usageKind?.trim()?.lowercase() == "plan"
             ProviderId.StepFun -> usageKind?.trim()?.lowercase() == "plan"
             ProviderId.MiniMax -> usageKind?.trim()?.lowercase() != "api"
@@ -23,6 +24,7 @@ object CredentialAlertCapabilities {
             ProviderId.DeepSeek,
             ProviderId.NewAPI,
             ProviderId.OpenDesign,
+            ProviderId.Grsai,
             -> true
             ProviderId.Xiaomi -> usageKind?.trim()?.lowercase() == "api"
             ProviderId.StepFun -> usageKind?.trim()?.lowercase() != "plan"

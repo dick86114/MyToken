@@ -5,6 +5,7 @@ import ai.routin.mytoken.domain.usage.UsageProvider
 import ai.routin.mytoken.provider.deepseek.DeepSeekUsageProvider
 import ai.routin.mytoken.provider.commandcode.CommandCodeUsageProvider
 import ai.routin.mytoken.provider.glm.GLMUsageProvider
+import ai.routin.mytoken.provider.grsai.GrsaiUsageProvider
 import ai.routin.mytoken.provider.http.JavaHttpTransport
 import ai.routin.mytoken.provider.minimax.MiniMaxUsageProvider
 import ai.routin.mytoken.provider.newapi.NewAPIUsageProvider
@@ -34,5 +35,6 @@ fun defaultUsageProviders(): Map<ProviderId, UsageProvider> {
         ProviderId.StepFun to StepFunUsageProvider(transport),
         ProviderId.MiniMax to MiniMaxUsageProvider(transport),
         ProviderId.OpenDesign to OpenDesignUsageProvider(transport),
+        ProviderId.Grsai to GrsaiUsageProvider(transport),
     )
 }

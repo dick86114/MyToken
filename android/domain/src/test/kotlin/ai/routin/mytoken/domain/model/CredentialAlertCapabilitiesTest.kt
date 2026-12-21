@@ -17,6 +17,22 @@ class CredentialAlertCapabilitiesTest {
     }
 
     @Test
+    fun `grsai hides percent thresholds but exposes balance warning`() {
+        assertFalse(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.Grsai, "api")
+        )
+        assertFalse(
+            CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.Grsai, null)
+        )
+        assertTrue(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.Grsai, "api")
+        )
+        assertTrue(
+            CredentialAlertCapabilities.supportsBalanceWarningThreshold(ProviderId.Grsai, null)
+        )
+    }
+
+    @Test
     fun `xiaomi visibility follows the usage kind`() {
         assertFalse(
             CredentialAlertCapabilities.supportsPercentAlertThreshold(ProviderId.Xiaomi, "api")

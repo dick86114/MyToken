@@ -233,6 +233,67 @@ class CredentialDetailScreenTest {
     }
 
     @Test
+    fun grsaiDetailShowsIntegralBalanceWithoutFabricatedCompositionAndListsKeyRemaining() {
+        val grsaiMetrics = listOf(
+            UsageMetric(
+                id = "balance",
+                label = "剩余积分",
+                value = BigDecimal("3800"),
+                unit = UsageMetricUnit.Currency,
+                presentation = UsageMetricPresentation.Balance,
+                semantic = UsageMetricSemantic.Balance,
+                currencyCode = "积分",
+                healthState = UsageMetricHealthState.Normal,
+            ),
+            UsageMetric(
+                id = "key-remaining",
+                label = "本 Key 剩余积分",
+                value = BigDecimal("1200"),
+                unit = UsageMetricUnit.Currency,
+                presentation = UsageMetricPresentation.Value,
+                semantic = UsageMetricSemantic.Value,
+                currencyCode = "积分",
+                healthState = UsageMetricHealthState.Normal,
+            ),
+        )
+        val grsaiCard = card(
+            credential = credential(ProviderId.Grsai).copy(credentialKind = CredentialKind.ApiKey),
+            metrics = grsaiMetrics,
+        ).let { it.copy(snapshot = it.snapshot?.copy(planName = "")) }
+        composeRule.setContent {
+            MyTokenTheme {
+                CredentialDetailScreen(
+                    card = grsaiCard,
+                    onBack = {},
+                    onRefresh = {},
+                    onEdit = {},
+                    onDelete = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("账户余额 · 积分", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("3800.00 积分", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("充值", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("赠金", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        assertTrue(
+            "没有构成明细时不应渲染伪造的构成条",
+            composeRule.onAllNodesWithTag("usage_composition_meter", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isEmpty(),
+        )
+        composeRule.onNodeWithText("用量明细", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("本 Key 剩余积分", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("1200.00 积分", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
     fun detailWindowsUseSegmentedMeter() {
         val metric = progress("five-hour").copy(
             label = "5 小时用量",

@@ -20,6 +20,23 @@ object ProviderCatalog {
         ProviderId.StepFun -> "阶跃星辰"
         ProviderId.MiniMax -> "MiniMax"
         ProviderId.OpenDesign -> "OpenDesign"
+        ProviderId.Grsai -> "Grsai"
+    }
+
+    /** 各供应商官网/控制台地址，与 macOS `ProviderID.defaultConsoleURL` 对齐。 */
+    fun consoleUrl(providerId: ProviderId): String? = when (providerId) {
+        ProviderId.Routin -> "https://routin.ai/dashboard"
+        ProviderId.DeepSeek -> "https://platform.deepseek.com"
+        ProviderId.Glm -> "https://open.bigmodel.cn"
+        ProviderId.Volcengine -> "https://console.volcengine.com/ark"
+        ProviderId.NewAPI -> null
+        ProviderId.CommandCode -> "https://commandcode.ai"
+        ProviderId.Xiaomi -> "https://platform.xiaomimimo.com"
+        ProviderId.OpenCode -> "https://opencode.ai/console"
+        ProviderId.StepFun -> "https://platform.stepfun.com"
+        ProviderId.MiniMax -> "https://platform.minimax.cn"
+        ProviderId.OpenDesign -> "https://open-design.ai"
+        ProviderId.Grsai -> "https://grsai.com"
     }
 
     @DrawableRes
@@ -35,5 +52,6 @@ object ProviderCatalog {
         ProviderId.StepFun -> R.drawable.share_provider_stepfun_logo
         ProviderId.MiniMax -> R.drawable.share_provider_minimax_logo
         ProviderId.OpenDesign -> R.drawable.share_provider_opendesign_logo
+        ProviderId.Grsai -> R.drawable.share_provider_grsai_logo
     }
 }

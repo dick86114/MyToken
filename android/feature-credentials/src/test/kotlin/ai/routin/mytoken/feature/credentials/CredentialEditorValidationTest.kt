@@ -416,6 +416,44 @@ class CredentialEditorValidationTest {
         assertEquals("5", auto.metadata[CredentialMetadataKey.BalanceWarningThreshold])
     }
 
+    @Test
+    fun grsaiAcceptsAnyApiKeyWithoutPrefixAndKeepsBalanceThreshold() {
+        assertEquals("请输入 API Key", failure(ProviderId.Grsai, name = "Grsai"))
+        val input = validate(
+            ProviderId.Grsai,
+            name = "  Grsai 主力 ",
+            apiKey = "  not-sk-key  ",
+            balanceWarningThreshold = "100",
+            websiteURL = "https://grsai.com",
+        )
+        assertEquals("Grsai 主力", input.name)
+        assertEquals(CredentialKind.ApiKey, input.credentialKind)
+        assertEquals("not-sk-key", (input.secret as CredentialSecret.ApiKey).key)
+        assertEquals("100", input.metadata[CredentialMetadataKey.BalanceWarningThreshold])
+        assertEquals("https://grsai.com", input.metadata[CredentialMetadataKey.WebsiteURL])
+        // 无 usageKind、无 workspaceId 等额外 metadata。
+        assertEquals(
+            setOf(
+                CredentialMetadataKey.BalanceWarningThreshold,
+                CredentialMetadataKey.WebsiteURL,
+            ),
+            input.metadata.keys,
+        )
+
+        // sk- 常见但非强制前缀；余额预警 0 视为不提醒。
+        val skInput = validate(
+            ProviderId.Grsai,
+            name = "Grsai",
+            apiKey = "sk-grsai-fake",
+            balanceWarningThreshold = "0",
+        )
+        assertEquals("sk-grsai-fake", (skInput.secret as CredentialSecret.ApiKey).key)
+        assertFalse(skInput.metadata.containsKey(CredentialMetadataKey.BalanceWarningThreshold))
+        assertEquals(CredentialKind.ApiKey, defaultKind(ProviderId.Grsai))
+        assertFalse(CredentialEditorValidation.supportsPercentAlertThreshold(ProviderId.Grsai, "api"))
+        assertTrue(CredentialEditorValidation.supportsBalanceWarningThreshold(ProviderId.Grsai, "api"))
+    }
+
     // ---- per-credential alert thresholds ---------------------------------------
 
     @Test

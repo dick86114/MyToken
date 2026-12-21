@@ -244,6 +244,10 @@ private fun BalanceHero(card: CredentialCardUi, balance: UsageMetric) {
     val colors = MyTokenThemeTokens.colors
     val toppedUp = findBalanceMetric(card, balance, "toppedUpBalance")
     val granted = findBalanceMetric(card, balance, "grantedBalance")
+    // Grsai 积分余额没有充值/赠金构成明细，不伪造构成条；其余供应商保持原行为。
+    val hasComposition = card.credential.providerId != ProviderId.Grsai ||
+        toppedUp != null ||
+        granted != null
     val primaryValue = toppedUp?.value ?: BigDecimal.ZERO
     val secondaryValue = granted?.value ?: BigDecimal.ZERO
     val total = primaryValue + secondaryValue
@@ -262,13 +266,15 @@ private fun BalanceHero(card: CredentialCardUi, balance: UsageMetric) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        UsageCompositionMeter(
-            primaryWeight = primaryWeight.takeIf { total.signum() > 0 },
-            height = 9.dp,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            BalanceLegend("充值", toppedUp?.value, balance.currencyCode, colors.actionFill)
-            BalanceLegend("赠金", granted?.value, balance.currencyCode, themeGaugeTickColor())
+        if (hasComposition) {
+            UsageCompositionMeter(
+                primaryWeight = primaryWeight.takeIf { total.signum() > 0 },
+                height = 9.dp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                BalanceLegend("充值", toppedUp?.value, balance.currencyCode, colors.actionFill)
+                BalanceLegend("赠金", granted?.value, balance.currencyCode, themeGaugeTickColor())
+            }
         }
     }
 }
@@ -547,6 +553,7 @@ internal fun DetailFactsSection(card: CredentialCardUi) {
                     ProviderId.MiniMax ->
                         if (snapshot.usageKind == "api") "按量余额" else "M Plan 套餐"
                     ProviderId.OpenDesign -> "Coding Plan"
+                    ProviderId.Grsai -> "余额查询"
                     else -> usageType(snapshot.usageKind)
                 },
                 "状态" to (snapshot.statusText ?: subscriptionStatus(card, snapshot.status)),

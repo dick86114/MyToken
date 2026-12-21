@@ -299,6 +299,21 @@ fun CredentialEditorScreen(
                             style = MyTokenType.caption,
                             color = colors.muted,
                         )
+                    } else if (state.providerId == ProviderId.Grsai) {
+                        SecretField(
+                            label = "API Key",
+                            value = state.apiKey,
+                            onValueChange = onApiKeyChange,
+                            isVisible = state.isSecretVisible,
+                            onToggleVisible = onToggleSecretVisible,
+                            testTag = "editor_api_key",
+                        )
+                        Text(
+                            text = "在 grsai.com 控制台的 API Keys 页面创建或复制 API Key" +
+                                "（常见 sk- 开头，不做前缀限制）。账户积分按原值显示，不换算为人民币。",
+                            style = MyTokenType.caption,
+                            color = colors.muted,
+                        )
                     } else {
                         when (state.credentialKind) {
                             CredentialKind.BearerApiKey -> SecretField(

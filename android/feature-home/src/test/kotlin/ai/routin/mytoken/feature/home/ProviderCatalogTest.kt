@@ -23,10 +23,29 @@ class ProviderCatalogTest {
             ProviderId.StepFun to R.drawable.share_provider_stepfun_logo,
             ProviderId.MiniMax to R.drawable.share_provider_minimax_logo,
             ProviderId.OpenDesign to R.drawable.share_provider_opendesign_logo,
+            ProviderId.Grsai to R.drawable.share_provider_grsai_logo,
         )
 
         assertEquals(expected, ProviderId.entries.associateWith(ProviderCatalog::logoRes))
         assertEquals(expected.size, expected.values.toSet().size)
+    }
+
+    @Test
+    fun grsaiCatalogDeclaresOfficialNameWebsiteAndLogo() {
+        assertEquals("Grsai", ProviderCatalog.displayName(ProviderId.Grsai))
+        assertEquals("https://grsai.com", ProviderCatalog.consoleUrl(ProviderId.Grsai))
+        assertEquals(R.drawable.share_provider_grsai_logo, ProviderCatalog.logoRes(ProviderId.Grsai))
+        assertEquals("grsai", ProviderId.Grsai.rawValue)
+
+        // 两处分享图必须与官网图标一致。
+        val credentials = repoFile(
+            "android/feature-credentials/src/main/res/drawable-nodpi/share_provider_grsai_logo.png",
+        ).readBytes()
+        val home = repoFile(
+            "android/feature-home/src/main/res/drawable-nodpi/share_provider_grsai_logo.png",
+        ).readBytes()
+        assertArrayEquals(credentials, home)
+        assertTrue(credentials.isNotEmpty())
     }
 
     @Test

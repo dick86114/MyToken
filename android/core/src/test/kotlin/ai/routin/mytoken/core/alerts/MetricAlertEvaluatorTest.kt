@@ -75,6 +75,11 @@ class MetricAlertEvaluatorTest {
 
     private val emptyState = AlertNotificationState()
 
+    @Test
+    fun providerDisplayNamesIncludeGrsai() {
+        assertEquals("Grsai", providerDisplayName(ProviderId.Grsai))
+    }
+
     // ---- used-percent thresholds --------------------------------------------
 
     @Test
