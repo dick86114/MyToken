@@ -141,7 +141,7 @@ class OpenDesignUsageProvider(
         val tier = codingPlan?.stringOrNull("tier")?.trim().orEmpty()
             .ifEmpty { summary.stringOrNull("membershipTier")?.trim().orEmpty() }
 
-        val metrics = buildList {
+        val windowMetrics = buildList {
             if (eligible) {
                 val seenIds = mutableSetOf<String>()
                 codingPlan?.arrayOrNull("windows")?.forEach { element ->
@@ -150,7 +150,13 @@ class OpenDesignUsageProvider(
                     if (seenIds.add(metric.id)) add(metric)
                 }
             }
-            preflight.decimalOrNull("balanceUsd")?.let { balance ->
+        }
+        val balance = preflight.decimalOrNull("balanceUsd")
+        val metrics = buildList {
+            addAll(windowMetrics)
+            // 存在有效窗口时额度由 Coding Plan 窗口承接，钱包余额为 0 属正常，不再加入余额指标；
+            // 余额为正或没有任何有效窗口（未开通/窗口缺失）时保持原有余额指标与健康度规则。
+            if (balance != null && (windowMetrics.isEmpty() || balance.signum() > 0)) {
                 val warningThreshold = credential
                     .metadata[CredentialMetadataKey.BalanceWarningThreshold]
                     ?.trim()
