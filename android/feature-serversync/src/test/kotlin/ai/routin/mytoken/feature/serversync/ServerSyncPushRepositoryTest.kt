@@ -105,10 +105,11 @@ class ServerSyncPushRepositoryTest {
             secret = CredentialSecret.ApiKey("sk-local"),
         )
         val progress = mutableListOf<ServerSyncProgress>()
-        val preparation = repository.preparePush(address, "pw", listOf(local)) { progress.add(it) }
+        val preparation = repository.preparePush(address, "pw", listOf(local), "alice") { progress.add(it) }
             .getOrThrow()
         assertEquals("http://example.com", backend.prepareCalls.single().address.canonicalString)
         assertEquals("pw", backend.prepareCalls.single().password)
+        assertEquals("alice", backend.prepareCalls.single().username)
         assertEquals(listOf(local.credential.id), backend.prepareCalls.single().credentialIds)
         assertEquals(listOf(ServerSyncProgress.PreparingPush), progress)
         assertEquals(preparation, backend.lastPreparation)
@@ -128,6 +129,7 @@ class ServerSyncPushRepositoryTest {
                 override suspend fun fetchBackup(
                     address: ServerSyncAddress,
                     password: String,
+                    username: String,
                     onProgress: (ServerSyncProgress) -> Unit,
                 ): Result<ServerSyncBackup> = Result.failure(ServerSyncFailure.Unreachable)
             },
@@ -146,6 +148,7 @@ class ServerSyncPushRepositoryTest {
                 override suspend fun fetchBackup(
                     address: ServerSyncAddress,
                     password: String,
+                    username: String,
                     onProgress: (ServerSyncProgress) -> Unit,
                 ): Result<ServerSyncBackup> = Result.failure(ServerSyncFailure.Unreachable)
             },
@@ -163,6 +166,7 @@ class ServerSyncPushRepositoryTest {
         override suspend fun fetchBackup(
             address: ServerSyncAddress,
             password: String,
+            username: String,
             onProgress: (ServerSyncProgress) -> Unit,
         ): Result<ServerSyncBackup> = Result.success(ServerSyncBackup(1, emptyList()))
 
@@ -170,10 +174,11 @@ class ServerSyncPushRepositoryTest {
             address: ServerSyncAddress,
             password: String,
             localCredentials: List<ServerSyncLocalCredential>,
+            username: String,
             onProgress: (ServerSyncProgress) -> Unit,
         ): Result<ServerSyncPushPreparation> {
             prepareCalls.add(
-                PrepareCall(address, password, localCredentials.map { it.credential.id })
+                PrepareCall(address, password, localCredentials.map { it.credential.id }, username)
             )
             onProgress(ServerSyncProgress.PreparingPush)
             val preparation = ServerSyncPushPreparation(
@@ -207,6 +212,7 @@ class ServerSyncPushRepositoryTest {
             address: ServerSyncAddress,
             password: String,
             localCredentials: List<ServerSyncLocalCredential>,
+            username: String,
             onProgress: (ServerSyncProgress) -> Unit,
         ): Result<ServerSyncPushPreparation> {
             prepareCalls += 1
@@ -236,5 +242,6 @@ class ServerSyncPushRepositoryTest {
         val address: ServerSyncAddress,
         val password: String,
         val credentialIds: List<UUID>,
+        val username: String = "",
     )
 }

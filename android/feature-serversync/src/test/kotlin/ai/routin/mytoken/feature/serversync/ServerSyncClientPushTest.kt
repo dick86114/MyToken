@@ -20,6 +20,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -237,6 +238,41 @@ class ServerSyncClientPushTest {
         ),
         warnings = listOf("credential ignored metadata keys: internalUnsafe"),
     )
+
+    @Test
+    fun `preparePush login sends username only when non blank`() = runTest {
+        fun transport() = pushTransport(mainExport()) {
+            ServerSyncHttpResponse(
+                statusCode = 200,
+                headers = mapOf("Content-Type" to listOf("application/json")),
+                body = mainPreview(),
+            )
+        }
+        val usernameTransport = transport()
+        client(usernameTransport).preparePush(
+            ServerSyncAddress.parse(ServerSyncFixtures.ADDRESS),
+            password,
+            mainLocalCredentials(),
+            "  alice  ",
+        ).getOrThrow()
+        val loginWithUsername = json.parseToJsonElement(
+            String(usernameTransport.requests[1].body!!, Charsets.UTF_8)
+        ).jsonObject
+        assertEquals("alice", loginWithUsername["username"]!!.jsonPrimitive.content)
+        assertEquals(password, loginWithUsername["password"]!!.jsonPrimitive.content)
+
+        val blankTransport = transport()
+        client(blankTransport).preparePush(
+            ServerSyncAddress.parse(ServerSyncFixtures.ADDRESS),
+            password,
+            mainLocalCredentials(),
+        ).getOrThrow()
+        val loginBlank = json.parseToJsonElement(
+            String(blankTransport.requests[1].body!!, Charsets.UTF_8)
+        ).jsonObject
+        assertNull(loginBlank["username"])
+        assertEquals(password, loginBlank["password"]!!.jsonPrimitive.content)
+    }
 
     @Test
     fun `preparePush runs health login export dryRun and uploads raw settings with ordered credentials`() = runTest {

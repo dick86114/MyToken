@@ -14,6 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -276,6 +277,116 @@ class ServerSyncClientTest {
         )
         assertEquals(ServerSyncFailure.Locked(null), lockedNoTime)
         assertTrue(lockedNoTime.userMessage.contains("稍后重试"))
+    }
+
+    @Test
+    fun `login sends username only when non blank`() = runTest {
+        val usernameTransport = ServerSyncFixtures.successTransport(backupBytes())
+        client(usernameTransport)
+            .fetchBackup(ServerSyncFixtures.ADDRESS, ServerSyncFixtures.PASSWORD, "  alice  ")
+            .getOrThrow()
+        val loginWithUsername = usernameTransport.requests[1]
+        val usernameJson = Json.parseToJsonElement(
+            String(loginWithUsername.body!!, Charsets.UTF_8)
+        ).jsonObject
+        assertEquals("alice", usernameJson["username"]!!.jsonPrimitive.content)
+        assertEquals(
+            ServerSyncFixtures.PASSWORD,
+            usernameJson["password"]!!.jsonPrimitive.content,
+        )
+        assertFalse(loginWithUsername.toString().contains(ServerSyncFixtures.PASSWORD))
+
+        val blankTransport = ServerSyncFixtures.successTransport(backupBytes())
+        client(blankTransport)
+            .fetchBackup(ServerSyncFixtures.ADDRESS, ServerSyncFixtures.PASSWORD, "   ")
+            .getOrThrow()
+        val blankJson = Json.parseToJsonElement(
+            String(blankTransport.requests[1].body!!, Charsets.UTF_8)
+        ).jsonObject
+        assertNull(blankJson["username"])
+        assertEquals(
+            ServerSyncFixtures.PASSWORD,
+            blankJson["password"]!!.jsonPrimitive.content,
+        )
+    }
+
+    @Test
+    fun `login 400 username required maps to username required without leaking input`() = runTest {
+        val transport = FakeServerSyncTransport { request ->
+            if (request.url.endsWith("/healthz")) {
+                ServerSyncHttpResponse(200)
+            } else {
+                ServerSyncHttpResponse(
+                    statusCode = 400,
+                    body = """{"error":{"code":"username_required","message":"需要 ${ServerSyncFixtures.PASSWORD}"}}"""
+                        .toByteArray(),
+                )
+            }
+        }
+        val failure = expectFailure(
+            client(transport).fetchBackup(
+                ServerSyncFixtures.ADDRESS,
+                ServerSyncFixtures.PASSWORD,
+                "alice",
+            )
+        )
+        assertEquals(ServerSyncFailure.UsernameRequired, failure)
+        assertEquals("服务端已启用多账号，请填写用户名", failure.userMessage)
+        val text = "${failure.userMessage} $failure"
+        assertFalse(text.contains(ServerSyncFixtures.PASSWORD))
+        assertFalse(text.contains("alice"))
+        assertEquals(2, transport.requests.size)
+
+        val otherTransport = FakeServerSyncTransport { request ->
+            if (request.url.endsWith("/healthz")) {
+                ServerSyncHttpResponse(200)
+            } else {
+                ServerSyncHttpResponse(
+                    statusCode = 400,
+                    body = """{"error":{"code":"invalid_request","message":"x"}}""".toByteArray(),
+                )
+            }
+        }
+        assertEquals(
+            ServerSyncFailure.ServerError(400),
+            expectFailure(
+                client(otherTransport).fetchBackup(ServerSyncFixtures.ADDRESS, "pw")
+            ),
+        )
+    }
+
+    @Test
+    fun `login 403 account disabled maps to account disabled and other 403 to server error`() = runTest {
+        fun transport(code: String) = FakeServerSyncTransport { request ->
+            if (request.url.endsWith("/healthz")) {
+                ServerSyncHttpResponse(200)
+            } else {
+                ServerSyncHttpResponse(
+                    statusCode = 403,
+                    body = """{"error":{"code":"$code","message":"blocked ${ServerSyncFixtures.PASSWORD}"}}"""
+                        .toByteArray(),
+                )
+            }
+        }
+        val disabledTransport = transport("account_disabled")
+        val disabled = expectFailure(
+            client(disabledTransport).fetchBackup(
+                ServerSyncFixtures.ADDRESS,
+                ServerSyncFixtures.PASSWORD,
+                "alice",
+            )
+        )
+        assertEquals(ServerSyncFailure.AccountDisabled, disabled)
+        assertTrue(disabled.userMessage.contains("禁用"))
+        val text = "${disabled.userMessage} $disabled"
+        assertFalse(text.contains(ServerSyncFixtures.PASSWORD))
+        assertFalse(text.contains("alice"))
+        assertEquals(2, disabledTransport.requests.size)
+
+        val other = expectFailure(
+            client(transport("forbidden")).fetchBackup(ServerSyncFixtures.ADDRESS, "pw")
+        )
+        assertEquals(ServerSyncFailure.ServerError(403), other)
     }
 
     @Test

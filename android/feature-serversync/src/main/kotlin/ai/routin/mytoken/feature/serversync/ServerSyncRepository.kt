@@ -14,6 +14,7 @@ interface ServerSyncRepository {
     suspend fun fetchBackup(
         address: ServerSyncAddress,
         password: String,
+        username: String = "",
         onProgress: (ServerSyncProgress) -> Unit = {},
     ): Result<ServerSyncBackup>
 
@@ -37,6 +38,7 @@ interface ServerSyncRepository {
         address: ServerSyncAddress,
         password: String,
         localCredentials: List<ServerSyncLocalCredential>,
+        username: String = "",
         onProgress: (ServerSyncProgress) -> Unit = {},
     ): Result<ServerSyncPushPreparation>
 
@@ -67,8 +69,9 @@ class ServerSyncRepositoryImpl(
     override suspend fun fetchBackup(
         address: ServerSyncAddress,
         password: String,
+        username: String,
         onProgress: (ServerSyncProgress) -> Unit,
-    ): Result<ServerSyncBackup> = fetcher.fetchBackup(address, password, onProgress)
+    ): Result<ServerSyncBackup> = fetcher.fetchBackup(address, password, username, onProgress)
 
     override suspend fun loadLocalCredentialsForPush(): Result<List<ServerSyncLocalCredential>> = try {
         val local = credentialRepository.observeCredentials().first()
@@ -95,11 +98,12 @@ class ServerSyncRepositoryImpl(
         address: ServerSyncAddress,
         password: String,
         localCredentials: List<ServerSyncLocalCredential>,
+        username: String,
         onProgress: (ServerSyncProgress) -> Unit,
     ): Result<ServerSyncPushPreparation> {
         val target = pusherOrNull()
             ?: return Result.failure(AppError.Storage("server push is not configured"))
-        return target.preparePush(address, password, localCredentials, onProgress)
+        return target.preparePush(address, password, localCredentials, username, onProgress)
     }
 
     override suspend fun applyPush(

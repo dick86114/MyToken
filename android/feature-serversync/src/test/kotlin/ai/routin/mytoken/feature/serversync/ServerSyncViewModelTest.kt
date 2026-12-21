@@ -3,6 +3,7 @@ package ai.routin.mytoken.feature.serversync
 import ai.routin.mytoken.domain.model.AppError
 import ai.routin.mytoken.domain.model.Credential
 import ai.routin.mytoken.domain.model.CredentialSecret
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -587,9 +588,233 @@ class ServerSyncViewModelTest {
         vm.togglePasswordVisibility()
         assertFalse(vm.state.value.passwordVisible)
     }
+
+    @Test
+    fun `username is trimmed passed to fetch and saved with address after success`() = runTest(dispatcher) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.onAddressChange(addressA.canonicalString)
+        vm.onUsernameChange("  Alice  ")
+        vm.onPasswordChange("typed-password")
+        vm.onRememberPasswordChange(true)
+        vm.startConnect()
+        advanceUntilIdle()
+
+        assertEquals(ServerSyncPhase.PREVIEW, vm.state.value.phase)
+        val call = repository.fetchCalls.single()
+        assertEquals(addressA.canonicalString, call.address)
+        assertEquals("typed-password", call.password)
+        assertEquals("Alice", call.username)
+        assertEquals(addressA, store.lastAddress)
+        assertEquals("Alice", store.lastUsernames[addressA.canonicalString])
+        assertEquals(
+            "typed-password",
+            store.passwords[accountStorageKey(addressA, "Alice")],
+        )
+    }
+
+    @Test
+    fun `restores last username and password for that account and auto connects with username`() = runTest(dispatcher) {
+        store.lastAddress = addressA
+        store.lastUsernames[addressA.canonicalString] = "bob"
+        store.passwords[accountStorageKey(addressA, "bob")] = "bob-password"
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals("bob", vm.state.value.username)
+        assertEquals("bob-password", vm.state.value.password)
+        assertTrue(vm.state.value.rememberPassword)
+
+        vm.onAppear()
+        advanceUntilIdle()
+        assertEquals(ServerSyncPhase.PREVIEW, vm.state.value.phase)
+        val call = repository.fetchCalls.single()
+        assertEquals("bob", call.username)
+        assertEquals("bob-password", call.password)
+    }
+
+    @Test
+    fun `changing username loads saved password for the same address account without touching siblings`() = runTest(dispatcher) {
+        store.lastAddress = addressA
+        store.lastUsernames[addressA.canonicalString] = "alice"
+        store.passwords[accountStorageKey(addressA, "alice")] = "alice-password"
+        store.passwords[accountStorageKey(addressA, "bob")] = "bob-password"
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals("alice", vm.state.value.username)
+        assertEquals("alice-password", vm.state.value.password)
+
+        vm.onUsernameChange("bob")
+        advanceUntilIdle()
+        assertEquals("bob", vm.state.value.username)
+        assertEquals("bob-password", vm.state.value.password)
+        assertTrue(vm.state.value.rememberPassword)
+        assertTrue(repository.fetchCalls.isEmpty())
+
+        vm.onUsernameChange("carol")
+        advanceUntilIdle()
+        assertEquals("carol", vm.state.value.username)
+        assertEquals("", vm.state.value.password)
+        assertFalse(vm.state.value.rememberPassword)
+
+        // Switching back to an existing account is case-insensitive and keeps both saved passwords.
+        vm.onUsernameChange(" ALICE ")
+        advanceUntilIdle()
+        assertEquals("alice-password", vm.state.value.password)
+        assertTrue(vm.state.value.rememberPassword)
+        assertEquals("alice-password", store.passwords[accountStorageKey(addressA, "alice")])
+        assertEquals("bob-password", store.passwords[accountStorageKey(addressA, "bob")])
+    }
+
+    @Test
+    fun `changing address restores last username saved for that address`() = runTest(dispatcher) {
+        store.lastAddress = addressA
+        store.lastUsernames[addressA.canonicalString] = "alice"
+        store.passwords[accountStorageKey(addressA, "alice")] = "alice-password"
+        store.lastUsernames[addressB.canonicalString] = "bob"
+        store.passwords[accountStorageKey(addressB, "bob")] = "bob-password"
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals("alice", vm.state.value.username)
+        assertEquals("alice-password", vm.state.value.password)
+
+        vm.onAddressChange(addressB.canonicalString)
+        advanceUntilIdle()
+        assertEquals("bob", vm.state.value.username)
+        assertEquals("bob-password", vm.state.value.password)
+        assertTrue(vm.state.value.rememberPassword)
+
+        val addressC = "http://192.168.1.10:8082"
+        vm.onAddressChange(addressC)
+        advanceUntilIdle()
+        assertEquals("", vm.state.value.username)
+        assertEquals("", vm.state.value.password)
+        assertFalse(vm.state.value.rememberPassword)
+        assertTrue(repository.fetchCalls.isEmpty())
+    }
+
+    @Test
+    fun `remember off removes only the current account password on next success`() = runTest(dispatcher) {
+        store.lastAddress = addressA
+        store.lastUsernames[addressA.canonicalString] = "alice"
+        store.passwords[accountStorageKey(addressA, "alice")] = "old-alice"
+        store.passwords[accountStorageKey(addressA, "bob")] = "keep-bob"
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals("old-alice", vm.state.value.password)
+
+        vm.onRememberPasswordChange(false)
+        advanceUntilIdle()
+        assertNull(store.passwords[accountStorageKey(addressA, "alice")])
+        assertEquals("keep-bob", store.passwords[accountStorageKey(addressA, "bob")])
+
+        vm.onPasswordChange("new-alice")
+        vm.startConnect()
+        advanceUntilIdle()
+        assertEquals(ServerSyncPhase.PREVIEW, vm.state.value.phase)
+        assertNull(store.passwords[accountStorageKey(addressA, "alice")])
+        assertEquals("keep-bob", store.passwords[accountStorageKey(addressA, "bob")])
+        assertEquals("alice", store.lastUsernames[addressA.canonicalString])
+        assertEquals("new-alice", repository.fetchCalls.single().password)
+        assertEquals("alice", repository.fetchCalls.single().username)
+    }
+
+    @Test
+    fun `clearing address clears username and current account password`() = runTest(dispatcher) {
+        store.lastAddress = addressA
+        store.lastUsernames[addressA.canonicalString] = "alice"
+        store.passwords[accountStorageKey(addressA, "alice")] = "alice-password"
+        store.passwords[accountStorageKey(addressA, "bob")] = "bob-password"
+        val vm = viewModel()
+        advanceUntilIdle()
+        assertEquals("alice", vm.state.value.username)
+
+        vm.onAddressChange("")
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertEquals("", state.address)
+        assertEquals("", state.username)
+        assertEquals("", state.password)
+        assertFalse(state.rememberPassword)
+        assertNull(store.lastAddress)
+        assertNull(store.lastUsernames[addressA.canonicalString])
+        assertNull(store.passwords[accountStorageKey(addressA, "alice")])
+        assertEquals("bob-password", store.passwords[accountStorageKey(addressA, "bob")])
+    }
+
+    @Test
+    fun `auto connect 401 clears only the current account saved password`() = runTest(dispatcher) {
+        store.lastAddress = addressA
+        store.lastUsernames[addressA.canonicalString] = "alice"
+        store.passwords[accountStorageKey(addressA, "alice")] = "stale-password"
+        store.passwords[accountStorageKey(addressA, "bob")] = "bob-password"
+        repository.fetchHandler = { _, _, _ -> Result.failure(ServerSyncFailure.InvalidPassword) }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.onAppear()
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertEquals(ServerSyncPhase.FORM, state.phase)
+        assertEquals(addressA.canonicalString, state.address)
+        assertEquals("alice", state.username)
+        assertEquals("", state.password)
+        assertFalse(state.rememberPassword)
+        assertEquals(ServerSyncFailure.InvalidPassword.userMessage, state.errorMessage)
+        assertNull(store.passwords[accountStorageKey(addressA, "alice")])
+        assertEquals("bob-password", store.passwords[accountStorageKey(addressA, "bob")])
+        assertEquals(addressA, store.lastAddress)
+        assertEquals("alice", store.lastUsernames[addressA.canonicalString])
+        assertEquals(1, repository.fetchCalls.size)
+        assertEquals("alice", repository.fetchCalls.single().username)
+    }
+
+    @Test
+    fun `username required failure shows multi account prompt and keeps password`() = runTest(dispatcher) {
+        store.lastAddress = addressA
+        store.passwords[accountStorageKey(addressA, "")] = "saved-password"
+        repository.fetchHandler = { _, _, _ -> Result.failure(ServerSyncFailure.UsernameRequired) }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.onAppear()
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertEquals(ServerSyncPhase.FORM, state.phase)
+        assertEquals("服务端已启用多账号，请填写用户名", state.errorMessage)
+        assertEquals("saved-password", state.password)
+        assertTrue(state.rememberPassword)
+        assertEquals("saved-password", store.passwords[accountStorageKey(addressA, "")])
+        assertEquals(1, repository.fetchCalls.size)
+
+        // Entering a username clears the inline prompt and loads that account's saved password.
+        vm.onUsernameChange("alice")
+        advanceUntilIdle()
+        assertNull(vm.state.value.errorMessage)
+        assertEquals("", vm.state.value.password)
+        assertFalse(vm.state.value.rememberPassword)
+    }
+
+    @Test
+    fun `account disabled failure shows disabled prompt inline`() = runTest(dispatcher) {
+        repository.fetchHandler = { _, _, _ -> Result.failure(ServerSyncFailure.AccountDisabled) }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.onAddressChange(addressA.canonicalString)
+        vm.onUsernameChange("alice")
+        vm.onPasswordChange("pw")
+        vm.startConnect()
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertEquals(ServerSyncPhase.FORM, state.phase)
+        assertEquals(ServerSyncFailure.AccountDisabled.userMessage, state.errorMessage)
+        assertTrue(state.errorMessage!!.contains("禁用"))
+        assertEquals("alice", state.username)
+    }
 }
 
-private data class FetchCall(val address: String, val password: String)
+private data class FetchCall(val address: String, val password: String, val username: String = "")
 
 private class FakeServerSyncRepository : ServerSyncRepository {
     var localCredentials: List<Credential> = emptyList()
@@ -619,9 +844,10 @@ private class FakeServerSyncRepository : ServerSyncRepository {
     override suspend fun fetchBackup(
         address: ServerSyncAddress,
         password: String,
+        username: String,
         onProgress: (ServerSyncProgress) -> Unit,
     ): Result<ServerSyncBackup> {
-        fetchCalls.add(FetchCall(address.canonicalString, password))
+        fetchCalls.add(FetchCall(address.canonicalString, password, username))
         for (step in progressSteps) {
             onProgress(step)
             if (progressDelayMs > 0) delay(progressDelayMs)
@@ -713,10 +939,16 @@ private class FakeServerSyncRepository : ServerSyncRepository {
         address: ServerSyncAddress,
         password: String,
         localCredentials: List<ServerSyncLocalCredential>,
+        username: String,
         onProgress: (ServerSyncProgress) -> Unit,
     ): Result<ServerSyncPushPreparation> {
         preparePushCalls.add(
-            PreparePushCall(address.canonicalString, password, localCredentials.map { it.credential.id })
+            PreparePushCall(
+                address.canonicalString,
+                password,
+                username,
+                localCredentials.map { it.credential.id },
+            )
         )
         for (step in preparePushProgressSteps) {
             onProgress(step)
@@ -739,11 +971,18 @@ private class FakeServerSyncRepository : ServerSyncRepository {
 private data class PreparePushCall(
     val address: String,
     val password: String,
+    val username: String = "",
     val credentialIds: List<UUID>,
 )
 
+private fun accountStorageKey(address: ServerSyncAddress, username: String = ""): String {
+    val normalized = username.trim().lowercase(Locale.ROOT)
+    return if (normalized.isEmpty()) address.canonicalString else "${address.canonicalString}|$normalized"
+}
+
 private class FakeServerSyncSettingsStore : ServerSyncSettingsStore {
     var lastAddress: ServerSyncAddress? = null
+    val lastUsernames = LinkedHashMap<String, String>()
     val passwords = LinkedHashMap<String, String>()
 
     override suspend fun readLastAddress(): ServerSyncAddress? = lastAddress
@@ -756,18 +995,35 @@ private class FakeServerSyncSettingsStore : ServerSyncSettingsStore {
         lastAddress = null
     }
 
-    override suspend fun readPassword(address: ServerSyncAddress): String? =
-        passwords[address.canonicalString]
+    override suspend fun readLastUsername(address: ServerSyncAddress): String? =
+        lastUsernames[address.canonicalString]?.takeIf { it.isNotBlank() }
 
-    override suspend fun savePassword(address: ServerSyncAddress, password: String) {
-        if (password.isEmpty()) {
-            passwords.remove(address.canonicalString)
+    override suspend fun saveLastUsername(address: ServerSyncAddress, username: String) {
+        val trimmed = username.trim()
+        if (trimmed.isEmpty()) {
+            lastUsernames.remove(address.canonicalString)
         } else {
-            passwords[address.canonicalString] = password
+            lastUsernames[address.canonicalString] = trimmed
         }
     }
 
-    override suspend fun removePassword(address: ServerSyncAddress) {
-        passwords.remove(address.canonicalString)
+    override suspend fun removeLastUsername(address: ServerSyncAddress) {
+        lastUsernames.remove(address.canonicalString)
+    }
+
+    override suspend fun readPassword(address: ServerSyncAddress, username: String): String? =
+        passwords[accountStorageKey(address, username)]
+
+    override suspend fun savePassword(address: ServerSyncAddress, username: String, password: String) {
+        val key = accountStorageKey(address, username)
+        if (password.isEmpty()) {
+            passwords.remove(key)
+        } else {
+            passwords[key] = password
+        }
+    }
+
+    override suspend fun removePassword(address: ServerSyncAddress, username: String) {
+        passwords.remove(accountStorageKey(address, username))
     }
 }

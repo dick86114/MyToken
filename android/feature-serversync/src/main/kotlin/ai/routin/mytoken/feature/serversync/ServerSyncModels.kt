@@ -200,6 +200,14 @@ sealed class ServerSyncFailure(val userMessage: String) : Exception(userMessage)
         "管理员密码错误，请重新输入"
     )
 
+    data object UsernameRequired : ServerSyncFailure(
+        "服务端已启用多账号，请填写用户名"
+    )
+
+    data object AccountDisabled : ServerSyncFailure(
+        "该账号已被禁用，请联系实例管理员"
+    )
+
     data class Locked(val retryAfterSeconds: Int?) : ServerSyncFailure(
         lockedMessage(retryAfterSeconds)
     )

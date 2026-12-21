@@ -63,10 +63,13 @@ class ServerSyncSettingsStoreTest {
     }
 
     @Test
-    fun `last address and encrypted password storage lifecycle`() = runTest {
+    fun `last address last username and encrypted password storage lifecycle`() = runTest {
         // Defaults: nothing stored.
+        val defaultAddress = ServerSyncAddress.parse(ServerSyncFixtures.ADDRESS)
         assertNull(store.readLastAddress())
-        assertNull(store.readPassword(ServerSyncAddress.parse(ServerSyncFixtures.ADDRESS)))
+        assertNull(store.readLastUsername(defaultAddress))
+        assertNull(store.readPassword(defaultAddress, ""))
+        assertNull(store.readPassword(defaultAddress, "alice"))
 
         // Last address is stored canonically in an independent DataStore key.
         val parsed = ServerSyncAddress.parse("  HTTP://Example.COM:80/mytoken/  ")
@@ -75,50 +78,95 @@ class ServerSyncSettingsStoreTest {
         assertTrue(addressRawText.contains("http://example.com/mytoken"))
         assertEquals(parsed, store.readLastAddress())
 
-        // Passwords are stored only through SecretStore, keyed by canonical address.
+        // Last username is remembered per address; blank clears the record.
+        store.saveLastUsername(parsed, "  Alice  ")
+        assertEquals("Alice", store.readLastUsername(parsed))
+        val otherAddress = ServerSyncAddress.parse("http://other.example.com")
+        assertNull(store.readLastUsername(otherAddress))
+        store.saveLastUsername(parsed, "   ")
+        assertNull(store.readLastUsername(parsed))
+        store.saveLastUsername(parsed, "admin")
+        assertEquals("admin", store.readLastUsername(parsed))
+        store.removeLastUsername(parsed)
+        assertNull(store.readLastUsername(parsed))
+
+        // Passwords are stored only through SecretStore, keyed by canonical address + username.
         val addressA = ServerSyncAddress.parse("http://192.168.1.10:8080/")
         val addressAAlias = ServerSyncAddress.parse("HTTP://192.168.1.10:8080")
         val addressB = ServerSyncAddress.parse("http://192.168.1.10:8081")
         val addressSubpath = ServerSyncAddress.parse("http://192.168.1.10:8080/mytoken")
         val addressHttps = ServerSyncAddress.parse("https://192.168.1.10:8080")
 
-        store.savePassword(addressA, "password-a")
-        store.savePassword(addressB, "password-b")
-        store.savePassword(addressSubpath, "password-subpath")
-        store.savePassword(addressHttps, "password-https")
+        store.savePassword(addressA, "", "password-a")
+        store.savePassword(addressA, "Alice", "password-alice")
+        store.savePassword(addressB, "", "password-b")
+        store.savePassword(addressSubpath, "", "password-subpath")
+        store.savePassword(addressHttps, "", "password-https")
 
-        assertEquals("password-a", store.readPassword(addressA))
-        assertEquals("password-a", store.readPassword(addressAAlias))
-        assertEquals("password-b", store.readPassword(addressB))
-        assertEquals("password-subpath", store.readPassword(addressSubpath))
-        assertEquals("password-https", store.readPassword(addressHttps))
+        assertEquals("password-a", store.readPassword(addressA, ""))
+        assertEquals("password-a", store.readPassword(addressAAlias, ""))
+        // Same address with different accounts must not overwrite each other.
+        assertEquals("password-alice", store.readPassword(addressA, "alice"))
+        assertEquals("password-alice", store.readPassword(addressAAlias, "  ALICE "))
+        assertNull(store.readPassword(addressA, "bob"))
+        assertNull(store.readPassword(addressB, "alice"))
+        assertEquals("password-b", store.readPassword(addressB, ""))
+        assertEquals("password-subpath", store.readPassword(addressSubpath, ""))
+        assertEquals("password-https", store.readPassword(addressHttps, ""))
 
-        assertTrue(secretStore.savedIds.contains(DataStoreServerSyncSettingsStore.passwordSecretId(addressA)))
+        assertTrue(secretStore.savedIds.contains(DataStoreServerSyncSettingsStore.passwordSecretId(addressA, "Alice")))
         val rawDataStore = dataStoreFileText()
-        for (plaintext in listOf("password-a", "password-b", "password-subpath", "password-https")) {
+        for (plaintext in listOf(
+            "password-a",
+            "password-alice",
+            "password-b",
+            "password-subpath",
+            "password-https",
+        )) {
             assertFalse("密码明文不应出现在 DataStore 文件中", rawDataStore.contains(plaintext))
         }
 
-        // Removing one address's password does not affect others.
-        store.removePassword(addressA)
-        assertNull(store.readPassword(addressA))
-        assertNull(store.readPassword(addressAAlias))
-        assertEquals("password-b", store.readPassword(addressB))
-        assertEquals("password-subpath", store.readPassword(addressSubpath))
-        assertEquals("password-https", store.readPassword(addressHttps))
-        assertTrue(secretStore.deletedIds.contains(DataStoreServerSyncSettingsStore.passwordSecretId(addressA)))
+        // Legacy v1 (address-only) password still loads for blank username only.
+        val legacyAddress = ServerSyncAddress.parse("http://legacy.example.com")
+        secretStore.save(
+            DataStoreServerSyncSettingsStore.legacyPasswordSecretId(legacyAddress),
+            "password-legacy".toByteArray(Charsets.UTF_8),
+        )
+        assertEquals("password-legacy", store.readPassword(legacyAddress, ""))
+        assertNull(store.readPassword(legacyAddress, "alice"))
+        // Saving a v2 blank-username password takes precedence over the legacy entry.
+        store.savePassword(legacyAddress, "", "password-new")
+        assertEquals("password-new", store.readPassword(legacyAddress, ""))
+        // Removing blank-username credentials clears both v2 and legacy records.
+        store.removePassword(legacyAddress, "")
+        assertNull(store.readPassword(legacyAddress, ""))
+        assertTrue(
+            secretStore.deletedIds.contains(
+                DataStoreServerSyncSettingsStore.legacyPasswordSecretId(legacyAddress)
+            )
+        )
+
+        // Removing one account's password does not affect siblings on the same address.
+        store.removePassword(addressA, "Alice")
+        assertNull(store.readPassword(addressA, "alice"))
+        assertNull(store.readPassword(addressAAlias, "ALICE"))
+        assertEquals("password-a", store.readPassword(addressA, ""))
+        assertEquals("password-b", store.readPassword(addressB, ""))
+        assertEquals("password-subpath", store.readPassword(addressSubpath, ""))
+        assertEquals("password-https", store.readPassword(addressHttps, ""))
+        assertTrue(secretStore.deletedIds.contains(DataStoreServerSyncSettingsStore.passwordSecretId(addressA, "Alice")))
 
         // Saving an empty password removes the existing record.
-        store.savePassword(addressB, "")
-        assertNull(store.readPassword(addressB))
+        store.savePassword(addressB, "", "")
+        assertNull(store.readPassword(addressB, ""))
 
         // Removing the last address clears only the address record; password removal is
         // orchestrated by the ViewModel when clearing the address field.
-        store.savePassword(addressHttps, "password-https")
+        store.savePassword(addressHttps, "", "password-https")
         store.removeLastAddress()
         assertNull(store.readLastAddress())
         assertFalse(dataStoreFileText().contains("http://example.com/mytoken"))
-        store.removePassword(addressHttps)
-        assertNull(store.readPassword(addressHttps))
+        store.removePassword(addressHttps, "")
+        assertNull(store.readPassword(addressHttps, ""))
     }
 }

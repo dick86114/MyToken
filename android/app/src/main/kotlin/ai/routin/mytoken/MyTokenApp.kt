@@ -510,6 +510,7 @@ fun MyTokenApp(
                 state = serverSyncState,
                 layoutMode = layoutMode,
                 onAddressChange = serverSyncViewModel::onAddressChange,
+                onUsernameChange = serverSyncViewModel::onUsernameChange,
                 onPasswordChange = serverSyncViewModel::onPasswordChange,
                 onTogglePasswordVisibility = serverSyncViewModel::togglePasswordVisibility,
                 onRememberPasswordChange = serverSyncViewModel::onRememberPasswordChange,
