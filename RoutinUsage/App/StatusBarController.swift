@@ -689,6 +689,9 @@ private struct StatusPopoverContent: View {
             installAvailableUpdate: environment.installAvailableUpdate,
             refreshCredential: environment.refreshCredential(_:),
             retryCredential: environment.retryCredential(_:),
+            moveCredential: { id, targetIndex in
+                environment.movePopoverCredential(id: id, toIndex: targetIndex)
+            },
             openSettings: openSettings,
             showVersionDetails: showVersionDetails
         )
