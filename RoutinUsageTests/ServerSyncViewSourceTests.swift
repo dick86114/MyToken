@@ -33,6 +33,13 @@ final class ServerSyncViewSourceTests: XCTestCase {
         XCTAssertTrue(source.contains("记住密码"))
         XCTAssertTrue(source.contains("setRememberPassword"))
         XCTAssertTrue(source.contains("removePassword(for:"))
+        XCTAssertTrue(source.contains("var username = \"\""))
+        XCTAssertTrue(source.contains("账号（用户名）"))
+        XCTAssertTrue(source.contains("留空以兼容单管理员实例"))
+        XCTAssertTrue(source.contains("上次使用的账号会按服务端地址自动记住"))
+        XCTAssertTrue(source.contains("username: $model.username"))
+        XCTAssertTrue(source.contains("model.usernameDidChange(newValue)"))
+        XCTAssertTrue(source.contains("按服务端地址和账号区分"))
 
         // http:// 明文警告。
         XCTAssertTrue(source.contains("usesPlainHTTP"))
@@ -83,6 +90,43 @@ final class ServerSyncViewSourceTests: XCTestCase {
         XCTAssertTrue(source.contains("冲突跳过"))
         XCTAssertTrue(source.contains("重复跳过"))
         XCTAssertTrue(source.contains("不会覆盖"))
+    }
+
+
+    func test多账号登录字段与错误码映射文案完整() throws {
+        let viewSource = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "ServerSyncView.swift"
+        ])
+        let clientSource = try TestSourceReader.read([
+            "RoutinUsage", "Sync", "ServerSyncClient.swift"
+        ])
+        let pushSource = try TestSourceReader.read([
+            "RoutinUsage", "Sync", "ServerSyncPush.swift"
+        ])
+
+        XCTAssertTrue(viewSource.contains("model.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty"))
+        XCTAssertTrue(viewSource.contains("|| model.password.isEmpty"))
+        XCTAssertTrue(viewSource.contains("func usernameDidChange"))
+        XCTAssertTrue(viewSource.contains("passwordStore.readPassword(for: newAddress, username: username)"))
+        XCTAssertTrue(viewSource.contains("savePassword(password, for: address, username: username)"))
+        XCTAssertTrue(viewSource.contains("removePassword(for: address, username: username)"))
+
+        XCTAssertTrue(clientSource.contains("\"username_required\""))
+        XCTAssertTrue(clientSource.contains("case usernameRequired"))
+        XCTAssertTrue(clientSource.contains("服务端已启用多账号，请填写用户名"))
+        XCTAssertTrue(clientSource.contains("\"account_disabled\""))
+        XCTAssertTrue(clientSource.contains("case accountDisabled"))
+        XCTAssertTrue(clientSource.contains("禁用"))
+        XCTAssertTrue(clientSource.contains("case 429:"))
+        XCTAssertTrue(clientSource.contains("LoginPayload"))
+        XCTAssertTrue(clientSource.contains("username: normalizedUsername"))
+        XCTAssertTrue(clientSource.contains("if !username.isEmpty"))
+        XCTAssertTrue(clientSource.contains("readPassword(for address: ServerSyncAddress, username: String)"))
+        XCTAssertTrue(clientSource.contains("savePassword("))
+        XCTAssertTrue(clientSource.contains("serverSync.lastUsername.v1"))
+
+        XCTAssertTrue(pushSource.contains("username: String,"))
+        XCTAssertTrue(pushSource.contains("username: username"))
     }
 
     func test同步相关源码不写日志且不套用服务端设置() throws {
@@ -240,7 +284,7 @@ final class ServerSyncViewSourceTests: XCTestCase {
 
         // 自动连接 401 清理失效密码并关闭记住密码；其他失败保留表单输入。
         XCTAssertTrue(viewSource.contains("isAutomatic, error == .invalidPassword"))
-        XCTAssertTrue(viewSource.contains("passwordStore.removePassword(for: address)"))
+        XCTAssertTrue(viewSource.contains("passwordStore.removePassword(for: address, username: username)"))
         XCTAssertTrue(viewSource.contains("rememberPassword = false"))
         XCTAssertTrue(viewSource.contains("password = \"\""))
 
@@ -259,6 +303,12 @@ final class ServerSyncViewSourceTests: XCTestCase {
         XCTAssertTrue(clientSource.contains("readLastAddress()"))
         XCTAssertTrue(clientSource.contains("saveLastAddress("))
         XCTAssertTrue(clientSource.contains("removeLastAddress()"))
+        XCTAssertTrue(clientSource.contains("serverSync.lastUsername.v1"))
+        XCTAssertTrue(clientSource.contains("readLastUsername"))
+        XCTAssertTrue(clientSource.contains("saveLastUsername"))
+        XCTAssertTrue(clientSource.contains("removeLastUsername"))
+        XCTAssertTrue(viewSource.contains("saveLastUsername(username, for: address)"))
+        XCTAssertTrue(viewSource.contains("readLastUsername(for: lastAddress)"))
         XCTAssertTrue(clientSource.contains("address.canonicalString"))
         XCTAssertFalse(clientSource.contains("SecItem"))
         XCTAssertFalse(clientSource.contains("kSecClass"))

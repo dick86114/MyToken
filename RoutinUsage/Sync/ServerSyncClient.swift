@@ -7,6 +7,8 @@ enum ServerSyncError: LocalizedError, Equatable, Sendable {
     case unreachable
     case timeout
     case invalidPassword
+    case usernameRequired
+    case accountDisabled
     case locked(retryAfterSeconds: Int?)
     case setupRequired
     case sessionExpired
@@ -54,7 +56,11 @@ enum ServerSyncError: LocalizedError, Equatable, Sendable {
         case .connectionRefused:
             return "服务端拒绝连接，请检查端口是否正确、服务是否已启动"
         case .invalidPassword:
-            return "管理员密码错误，请重新输入"
+            return "账号或管理员密码错误，请重新输入"
+        case .usernameRequired:
+            return "服务端已启用多账号，请填写用户名"
+        case .accountDisabled:
+            return "该账号已被禁用，请联系实例管理员"
         case let .locked(retryAfterSeconds):
             if let retryAfterSeconds, retryAfterSeconds > 0 {
                 return "登录尝试过多，已暂时锁定，请在\(Self.durationText(retryAfterSeconds))后重试"
@@ -287,12 +293,13 @@ final class ServerSyncHTTPTransport: NSObject, URLSessionDataDelegate, @unchecke
 protocol ServerSyncBackupFetching: Sendable {
     func fetchBackup(
         from address: ServerSyncAddress,
+        username: String,
         password: String,
         progress: (@Sendable (ServerSyncProgress) async -> Void)?
     ) async throws -> ConfigurationBackupV1
 }
 
-/// MyToken Docker 服务端凭证同步客户端：healthz 探活 → 管理员密码登录 →
+/// MyToken Docker 服务端凭证同步客户端：healthz 探活 → 账号（可留空）+ 密码登录 →
 /// 携带内存中的 mytoken_session 拉取 `backup/export?mode=full` 并解码校验。
 /// 不接触 KeyRepository，也不把密码、Cookie 或导出包写入磁盘或日志。
 final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
@@ -338,22 +345,33 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
 
     func fetchBackup(
         from rawAddress: String,
+        username: String = "",
         password: String,
         progress: (@Sendable (ServerSyncProgress) async -> Void)? = nil
     ) async throws -> ConfigurationBackupV1 {
         let address = try ServerSyncAddress.parse(rawAddress)
-        return try await fetchBackup(from: address, password: password, progress: progress)
+        return try await fetchBackup(
+            from: address,
+            username: username,
+            password: password,
+            progress: progress
+        )
     }
 
     func fetchBackup(
         from address: ServerSyncAddress,
+        username: String = "",
         password: String,
         progress: (@Sendable (ServerSyncProgress) async -> Void)? = nil
     ) async throws -> ConfigurationBackupV1 {
         await progress?(.checkingServer)
         try await checkHealth(address: address)
         await progress?(.signingIn)
-        let sessionCookie = try await signIn(address: address, password: password)
+        let sessionCookie = try await signIn(
+            address: address,
+            username: username,
+            password: password
+        )
         await progress?(.downloadingCredentials)
         return try await downloadBackup(address: address, sessionCookie: sessionCookie)
     }
@@ -378,20 +396,41 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
         }
     }
 
-    func signIn(address: ServerSyncAddress, password: String) async throws -> String {
+    func signIn(
+        address: ServerSyncAddress,
+        username: String = "",
+        password: String
+    ) async throws -> String {
         guard let url = endpointURL(baseURL: address.url, path: "api/auth/login") else {
             throw ServerSyncError.invalidAddress
         }
         struct LoginPayload: Encodable {
+            let username: String
             let password: String
+            private enum CodingKeys: String, CodingKey {
+                case username
+                case password
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                if !username.isEmpty {
+                    try container.encode(username, forKey: .username)
+                }
+                try container.encode(password, forKey: .password)
+            }
         }
 
+        let normalizedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(LoginPayload(password: password))
+        request.httpBody = try? JSONEncoder().encode(LoginPayload(
+            username: normalizedUsername,
+            password: password
+        ))
 
         let response: ServerSyncHTTPResponse
         do {
@@ -406,8 +445,18 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
                 throw ServerSyncError.invalidResponse
             }
             return cookie
+        case 400:
+            if errorCode(in: response) == "username_required" {
+                throw ServerSyncError.usernameRequired
+            }
+            throw ServerSyncError.serverError(statusCode: 400)
         case 401:
             throw ServerSyncError.invalidPassword
+        case 403:
+            if errorCode(in: response) == "account_disabled" {
+                throw ServerSyncError.accountDisabled
+            }
+            throw ServerSyncError.serverError(statusCode: 403)
         case 409:
             if errorCode(in: response) == "setup_required" {
                 throw ServerSyncError.setupRequired
@@ -581,12 +630,34 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
 }
 
 /// 「记住密码」存储：默认不保存，仅在用户勾选时写入本机应用偏好存储，
-/// 按规范化服务端地址区分。这里刻意不依赖系统钥匙串（理由同 GitHub 令牌：
-/// ad-hoc 签名更新容易触发授权弹窗）。
+/// 按「规范化服务端地址 + 用户名」区分，同一地址的多个账号互不覆盖。
+/// 用户名留空时沿用仅地址键，兼容升级前保存的单管理员密码。
+/// 这里刻意不依赖系统钥匙串（理由同 GitHub 令牌：ad-hoc 签名更新容易触发授权弹窗）。
 protocol ServerSyncPasswordStoring: Sendable {
     func readPassword(for address: ServerSyncAddress) -> String?
     func savePassword(_ password: String, for address: ServerSyncAddress) throws
     func removePassword(for address: ServerSyncAddress)
+    func readPassword(for address: ServerSyncAddress, username: String) -> String?
+    func savePassword(
+        _ password: String,
+        for address: ServerSyncAddress,
+        username: String
+    ) throws
+    func removePassword(for address: ServerSyncAddress, username: String)
+}
+
+extension ServerSyncPasswordStoring {
+    func readPassword(for address: ServerSyncAddress) -> String? {
+        readPassword(for: address, username: "")
+    }
+
+    func savePassword(_ password: String, for address: ServerSyncAddress) throws {
+        try savePassword(password, for: address, username: "")
+    }
+
+    func removePassword(for address: ServerSyncAddress) {
+        removePassword(for: address, username: "")
+    }
 }
 
 final class AppLocalServerSyncPasswordStore: ServerSyncPasswordStoring, @unchecked Sendable {
@@ -604,34 +675,65 @@ final class AppLocalServerSyncPasswordStore: ServerSyncPasswordStoring, @uncheck
         self.storageKey = storageKey
     }
 
+    private static let usernameSeparator = "\u{1F}"
+
     func readPassword(for address: ServerSyncAddress) -> String? {
-        lock.withLock {
-            passwords()[address.canonicalString]
-        }
+        readPassword(for: address, username: "")
     }
 
     func savePassword(_ password: String, for address: ServerSyncAddress) throws {
+        try savePassword(password, for: address, username: "")
+    }
+
+    func removePassword(for address: ServerSyncAddress) {
+        removePassword(for: address, username: "")
+    }
+
+    func readPassword(for address: ServerSyncAddress, username: String) -> String? {
+        lock.withLock {
+            passwords()[entryKey(for: address, username: username)]
+        }
+    }
+
+    func savePassword(
+        _ password: String,
+        for address: ServerSyncAddress,
+        username: String
+    ) throws {
         lock.withLock {
             var entries = passwords()
+            let key = entryKey(for: address, username: username)
             if password.isEmpty {
-                guard entries.removeValue(forKey: address.canonicalString) != nil else {
+                guard entries.removeValue(forKey: key) != nil else {
                     return
                 }
             } else {
-                entries[address.canonicalString] = password
+                entries[key] = password
             }
             persist(entries)
         }
     }
 
-    func removePassword(for address: ServerSyncAddress) {
+    func removePassword(for address: ServerSyncAddress, username: String) {
         lock.withLock {
             var entries = passwords()
-            guard entries.removeValue(forKey: address.canonicalString) != nil else {
+            guard entries.removeValue(forKey: entryKey(for: address, username: username)) != nil else {
                 return
             }
             persist(entries)
         }
+    }
+
+    /// 空用户名沿用旧版「仅地址」键，升级前保存的单管理员密码因此仍可读取；
+    /// 用户名按服务端大小写不敏感规则归一化，避免 Admin 与 admin 重复保存。
+    private func entryKey(for address: ServerSyncAddress, username: String) -> String {
+        let normalized = username
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !normalized.isEmpty else {
+            return address.canonicalString
+        }
+        return address.canonicalString + Self.usernameSeparator + normalized
     }
 
     private func passwords() -> [String: String] {
@@ -656,27 +758,35 @@ final class AppLocalServerSyncPasswordStore: ServerSyncPasswordStoring, @uncheck
     }
 }
 
-/// 最近一次成功连接的服务端地址（普通偏好，非密钥）：独立 defaults key，
-/// 只保存规范化后的 canonicalString，按注入的 UserDefaults 隔离。
+/// 最近一次成功连接的服务端地址与按地址记住的上次用户名（普通偏好，非密钥）：
+/// 各自使用独立 defaults key，只保存规范化后的 canonicalString / 用户名，
+/// 按注入的 UserDefaults 隔离。
 protocol ServerSyncAddressStoring: Sendable {
     func readLastAddress() -> ServerSyncAddress?
     func saveLastAddress(_ address: ServerSyncAddress)
     func removeLastAddress()
+    func readLastUsername(for address: ServerSyncAddress) -> String?
+    func saveLastUsername(_ username: String, for address: ServerSyncAddress)
+    func removeLastUsername(for address: ServerSyncAddress)
 }
 
 final class AppLocalServerSyncAddressStore: ServerSyncAddressStoring, @unchecked Sendable {
     static let defaultStorageKey = "serverSync.lastAddress.v1"
+    static let defaultLastUsernameStorageKey = "serverSync.lastUsername.v1"
 
     private let defaults: UserDefaults
     private let storageKey: String
+    private let usernameStorageKey: String
     private let lock = NSLock()
 
     init(
         defaults: UserDefaults = .standard,
-        storageKey: String = AppLocalServerSyncAddressStore.defaultStorageKey
+        storageKey: String = AppLocalServerSyncAddressStore.defaultStorageKey,
+        usernameStorageKey: String = AppLocalServerSyncAddressStore.defaultLastUsernameStorageKey
     ) {
         self.defaults = defaults
         self.storageKey = storageKey
+        self.usernameStorageKey = usernameStorageKey
     }
 
     func readLastAddress() -> ServerSyncAddress? {
@@ -698,5 +808,57 @@ final class AppLocalServerSyncAddressStore: ServerSyncAddressStoring, @unchecked
         lock.withLock {
             defaults.removeObject(forKey: storageKey)
         }
+    }
+
+    func readLastUsername(for address: ServerSyncAddress) -> String? {
+        lock.withLock {
+            usernames()[address.canonicalString]
+        }
+    }
+
+    func saveLastUsername(_ username: String, for address: ServerSyncAddress) {
+        lock.withLock {
+            let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            var entries = usernames()
+            if trimmed.isEmpty {
+                guard entries.removeValue(forKey: address.canonicalString) != nil else {
+                    return
+                }
+            } else {
+                entries[address.canonicalString] = trimmed
+            }
+            persistUsernames(entries)
+        }
+    }
+
+    func removeLastUsername(for address: ServerSyncAddress) {
+        lock.withLock {
+            var entries = usernames()
+            guard entries.removeValue(forKey: address.canonicalString) != nil else {
+                return
+            }
+            persistUsernames(entries)
+        }
+    }
+
+    private func usernames() -> [String: String] {
+        guard
+            let data = defaults.data(forKey: usernameStorageKey),
+            let entries = try? JSONDecoder().decode([String: String].self, from: data)
+        else {
+            return [:]
+        }
+        return entries
+    }
+
+    private func persistUsernames(_ entries: [String: String]) {
+        if entries.isEmpty {
+            defaults.removeObject(forKey: usernameStorageKey)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(entries) else {
+            return
+        }
+        defaults.set(data, forKey: usernameStorageKey)
     }
 }

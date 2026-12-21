@@ -82,6 +82,50 @@ final class ServerSyncAddressStoreTests: XCTestCase {
         XCTAssertEqual(storeB.readLastAddress()?.canonicalString, "https://mytoken.example.com")
     }
 
+
+    func test按规范化地址记住上次用户名并独立于地址与密码键() throws {
+        let (defaults, suiteName) = Self.cleanDefaults()
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        let store = AppLocalServerSyncAddressStore(defaults: defaults)
+        let address = try ServerSyncAddress.parse("HTTP://Example.COM:80/")
+
+        XCTAssertNil(store.readLastUsername(for: address))
+        XCTAssertNil(defaults.data(forKey: AppLocalServerSyncAddressStore.defaultLastUsernameStorageKey))
+        XCTAssertEqual(
+            AppLocalServerSyncAddressStore.defaultLastUsernameStorageKey,
+            "serverSync.lastUsername.v1"
+        )
+
+        store.saveLastUsername("  Alice  ", for: address)
+
+        XCTAssertEqual(store.readLastUsername(for: address), "Alice")
+        XCTAssertEqual(
+            store.readLastUsername(for: try ServerSyncAddress.parse("http://example.com")),
+            "Alice"
+        )
+        XCTAssertNil(store.readLastUsername(for: try ServerSyncAddress.parse("http://example.com:8081")))
+        XCTAssertNil(store.readLastAddress())
+        XCTAssertNil(defaults.object(forKey: AppLocalServerSyncAddressStore.defaultStorageKey))
+        XCTAssertNil(defaults.data(forKey: AppLocalServerSyncPasswordStore.defaultStorageKey))
+
+        store.saveLastUsername("", for: address)
+        XCTAssertNil(store.readLastUsername(for: address))
+        XCTAssertNil(defaults.data(forKey: AppLocalServerSyncAddressStore.defaultLastUsernameStorageKey))
+
+        store.saveLastUsername("bob", for: address)
+        store.saveLastAddress(address)
+        store.removeLastUsername(for: address)
+        XCTAssertNil(store.readLastUsername(for: address))
+        XCTAssertEqual(store.readLastAddress()?.canonicalString, "http://example.com")
+
+        store.saveLastUsername("carol", for: address)
+        store.removeLastAddress()
+        XCTAssertNil(store.readLastAddress())
+        XCTAssertEqual(store.readLastUsername(for: address), "carol")
+    }
+
     private static func cleanDefaults() -> (UserDefaults, String) {
         let suiteName = "ServerSyncAddressStoreTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

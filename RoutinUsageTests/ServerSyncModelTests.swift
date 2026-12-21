@@ -87,7 +87,11 @@ final class ServerSyncModelTests: XCTestCase {
         let calls = await client.callsSnapshot()
         XCTAssertEqual(
             calls,
-            [ServerSyncModelClientStub.Call(address: "http://example.com", password: "saved-password")]
+            [ServerSyncModelClientStub.Call(
+                address: "http://example.com",
+                username: "",
+                password: "saved-password"
+            )]
         )
         XCTAssertEqual(context.addressStore.readLastAddress()?.canonicalString, "http://example.com")
         XCTAssertEqual(context.passwordStore.readPassword(for: address), "saved-password")
@@ -270,7 +274,11 @@ final class ServerSyncModelTests: XCTestCase {
         let calls = await client.callsSnapshot()
         XCTAssertEqual(
             calls.last,
-            ServerSyncModelClientStub.Call(address: "http://new.example.com", password: "new-password")
+            ServerSyncModelClientStub.Call(
+                address: "http://new.example.com",
+                username: "",
+                password: "new-password"
+            )
         )
         XCTAssertEqual(model.plan?.items.count, 1)
     }
@@ -335,6 +343,208 @@ final class ServerSyncModelTests: XCTestCase {
         XCTAssertNil(model.plan)
         XCTAssertTrue(model.serverCredentials.isEmpty)
         XCTAssertNil(context.addressStore.readLastAddress())
+    }
+
+
+    func test填写账号时连接透传账号并按地址与账号保存上次账号和密码() async throws {
+        let context = ServerSyncModelTestContext()
+        defer { context.cleanUp() }
+        let client = ServerSyncModelClientStub(backup: makeBackup(context: context))
+        let model = ServerSyncModel(environment: context.environment, client: client)
+        model.address = "HTTP://Example.COM:80/"
+        model.addressDidChange(model.address)
+        model.username = "  Alice  "
+        model.usernameDidChange(model.username)
+        model.password = "alice-secret"
+        model.setRememberPassword(true)
+        model.startConnect()
+        XCTAssertEqual(model.phase, .connecting)
+        await 等待条件 { model.phase == .preview }
+
+        let canonical = try ServerSyncAddress.parse("http://example.com")
+        XCTAssertEqual(context.addressStore.readLastAddress(), canonical)
+        XCTAssertEqual(context.addressStore.readLastUsername(for: canonical), "Alice")
+        XCTAssertEqual(context.passwordStore.readPassword(for: canonical, username: "Alice"), "alice-secret")
+        XCTAssertEqual(context.passwordStore.readPassword(for: canonical, username: "alice"), "alice-secret")
+        XCTAssertNil(context.passwordStore.readPassword(for: canonical, username: "bob"))
+        XCTAssertNil(context.passwordStore.readPassword(for: canonical, username: ""))
+        let calls = await client.callsSnapshot()
+        XCTAssertEqual(calls.last, ServerSyncModelClientStub.Call(
+            address: "http://example.com",
+            username: "Alice",
+            password: "alice-secret"
+        ))
+    }
+
+    func test再次打开自动回填上次账号并仅用该账号密码自动连接() async throws {
+        let context = ServerSyncModelTestContext()
+        defer { context.cleanUp() }
+        let address = try ServerSyncAddress.parse("http://192.168.1.10:8080")
+        context.addressStore.saveLastAddress(address)
+        context.addressStore.saveLastUsername("Alice", for: address)
+        try context.passwordStore.savePassword("alice-secret", for: address, username: "Alice")
+        try context.passwordStore.savePassword("bob-secret", for: address, username: "bob")
+        let client = ServerSyncModelClientStub(backup: makeBackup(context: context))
+        let model = ServerSyncModel(environment: context.environment, client: client)
+
+        XCTAssertEqual(model.address, "http://192.168.1.10:8080")
+        XCTAssertEqual(model.username, "Alice")
+        XCTAssertEqual(model.password, "alice-secret")
+        XCTAssertTrue(model.rememberPassword)
+
+        model.onAppear()
+        XCTAssertEqual(model.phase, .connecting)
+        await 等待条件 { model.phase == .preview }
+
+        let calls = await client.callsSnapshot()
+        XCTAssertEqual(calls, [ServerSyncModelClientStub.Call(
+            address: "http://192.168.1.10:8080",
+            username: "Alice",
+            password: "alice-secret"
+        )])
+        XCTAssertEqual(context.passwordStore.readPassword(for: address, username: "Alice"), "alice-secret")
+        XCTAssertEqual(context.passwordStore.readPassword(for: address, username: "bob"), "bob-secret")
+        XCTAssertEqual(context.addressStore.readLastUsername(for: address), "Alice")
+    }
+
+    func test同一地址切换账号时加载对应已存密码且不混用() async throws {
+        let context = ServerSyncModelTestContext()
+        defer { context.cleanUp() }
+        let address = try ServerSyncAddress.parse("http://192.168.1.10:8080")
+        try context.passwordStore.savePassword("alice-secret", for: address, username: "Alice")
+        try context.passwordStore.savePassword("bob-secret", for: address, username: "bob")
+        let client = ServerSyncModelClientStub(backup: makeBackup(context: context))
+        let model = ServerSyncModel(environment: context.environment, client: client)
+        model.address = "http://192.168.1.10:8080"
+        model.addressDidChange(model.address)
+
+        model.username = "alice"
+        model.usernameDidChange("alice")
+        XCTAssertEqual(model.password, "alice-secret")
+        XCTAssertTrue(model.rememberPassword)
+
+        model.username = "BOB"
+        model.usernameDidChange("BOB")
+        XCTAssertEqual(model.password, "bob-secret")
+        XCTAssertTrue(model.rememberPassword)
+
+        model.username = "carol"
+        model.usernameDidChange("carol")
+        XCTAssertEqual(model.password, "")
+        XCTAssertFalse(model.rememberPassword)
+
+        XCTAssertEqual(context.passwordStore.readPassword(for: address, username: "Alice"), "alice-secret")
+        XCTAssertEqual(context.passwordStore.readPassword(for: address, username: "bob"), "bob-secret")
+    }
+
+    func test切换地址回填该地址记住的账号与密码() async throws {
+        let context = ServerSyncModelTestContext()
+        defer { context.cleanUp() }
+        let oldAddress = try ServerSyncAddress.parse("http://old.example.com")
+        let newAddress = try ServerSyncAddress.parse("http://new.example.com")
+        context.addressStore.saveLastAddress(oldAddress)
+        context.addressStore.saveLastUsername("alice", for: oldAddress)
+        try context.passwordStore.savePassword("old-secret", for: oldAddress, username: "alice")
+        context.addressStore.saveLastUsername("bob", for: newAddress)
+        try context.passwordStore.savePassword("new-bob-secret", for: newAddress, username: "bob")
+        let client = ServerSyncModelClientStub(backup: makeBackup(context: context))
+        let model = ServerSyncModel(environment: context.environment, client: client)
+        XCTAssertEqual(model.username, "alice")
+        XCTAssertEqual(model.password, "old-secret")
+
+        model.address = "http://new.example.com"
+        model.addressDidChange(model.address)
+
+        XCTAssertEqual(model.username, "bob")
+        XCTAssertEqual(model.password, "new-bob-secret")
+        XCTAssertTrue(model.rememberPassword)
+        XCTAssertEqual(model.associatedAddress, newAddress)
+
+        model.address = "http://fresh.example.com"
+        model.addressDidChange(model.address)
+
+        XCTAssertEqual(model.username, "")
+        XCTAssertEqual(model.password, "")
+        XCTAssertFalse(model.rememberPassword)
+    }
+
+    func test自动连接401只清理当前账号密码并保留账号与其他账号记录() async throws {
+        let context = ServerSyncModelTestContext()
+        defer { context.cleanUp() }
+        let address = try ServerSyncAddress.parse("http://192.168.1.10:8080")
+        context.addressStore.saveLastAddress(address)
+        context.addressStore.saveLastUsername("Alice", for: address)
+        try context.passwordStore.savePassword("stale-alice", for: address, username: "Alice")
+        try context.passwordStore.savePassword("bob-secret", for: address, username: "bob")
+        let client = ServerSyncModelClientStub(error: .invalidPassword)
+        let model = ServerSyncModel(environment: context.environment, client: client)
+
+        model.onAppear()
+        await 等待条件 { model.phase == .form && model.errorMessage != nil }
+
+        XCTAssertEqual(model.username, "Alice")
+        XCTAssertEqual(model.password, "")
+        XCTAssertFalse(model.rememberPassword)
+        XCTAssertNil(context.passwordStore.readPassword(for: address, username: "Alice"))
+        XCTAssertEqual(context.passwordStore.readPassword(for: address, username: "bob"), "bob-secret")
+        XCTAssertEqual(context.addressStore.readLastUsername(for: address), "Alice")
+        XCTAssertEqual(context.addressStore.readLastAddress(), address)
+    }
+
+    func test账号必填与账号禁用错误显示并保留表单输入() async throws {
+        for error in [ServerSyncError.usernameRequired, .accountDisabled] {
+            let context = ServerSyncModelTestContext()
+            defer { context.cleanUp() }
+            let client = ServerSyncModelClientStub(error: error)
+            let model = ServerSyncModel(environment: context.environment, client: client)
+            model.address = "http://192.168.1.10:8080"
+            model.addressDidChange(model.address)
+            model.username = "Alice"
+            model.usernameDidChange("Alice")
+            model.password = "typed-password"
+            model.startConnect()
+            await 等待条件 { model.phase == .form && model.errorMessage != nil }
+
+            XCTAssertEqual(model.errorMessage, error.errorDescription)
+            XCTAssertEqual(model.address, "http://192.168.1.10:8080")
+            XCTAssertEqual(model.username, "Alice")
+            XCTAssertEqual(model.password, "typed-password")
+            XCTAssertFalse(model.rememberPassword)
+            let calls = await client.callsSnapshot()
+            XCTAssertEqual(calls.count, 1)
+            XCTAssertEqual(calls.first?.username, "Alice")
+        }
+        XCTAssertEqual(
+            ServerSyncError.usernameRequired.errorDescription,
+            "服务端已启用多账号，请填写用户名"
+        )
+    }
+
+    func test清空地址删除当前账号密码和上次账号但保留同地址其他账号() async throws {
+        let context = ServerSyncModelTestContext()
+        defer { context.cleanUp() }
+        let address = try ServerSyncAddress.parse("http://192.168.1.10:8080")
+        context.addressStore.saveLastAddress(address)
+        context.addressStore.saveLastUsername("Alice", for: address)
+        try context.passwordStore.savePassword("alice-secret", for: address, username: "Alice")
+        try context.passwordStore.savePassword("bob-secret", for: address, username: "bob")
+        let client = ServerSyncModelClientStub(backup: makeBackup(context: context))
+        let model = ServerSyncModel(environment: context.environment, client: client)
+        XCTAssertEqual(model.username, "Alice")
+        XCTAssertEqual(model.password, "alice-secret")
+
+        model.address = ""
+        model.addressDidChange("")
+
+        XCTAssertEqual(model.username, "")
+        XCTAssertEqual(model.password, "")
+        XCTAssertFalse(model.rememberPassword)
+        XCTAssertNil(model.associatedAddress)
+        XCTAssertNil(context.addressStore.readLastAddress())
+        XCTAssertNil(context.addressStore.readLastUsername(for: address))
+        XCTAssertNil(context.passwordStore.readPassword(for: address, username: "Alice"))
+        XCTAssertEqual(context.passwordStore.readPassword(for: address, username: "bob"), "bob-secret")
+        XCTAssertNil(context.defaults.data(forKey: AppLocalServerSyncAddressStore.defaultLastUsernameStorageKey))
     }
 
     private func makeBackup(
@@ -438,6 +648,7 @@ private struct ServerSyncModelTestContext {
 private actor ServerSyncModelClientStub: ServerSyncBackupFetching {
     struct Call: Equatable, Sendable {
         let address: String
+        let username: String
         let password: String
     }
 
@@ -452,10 +663,15 @@ private actor ServerSyncModelClientStub: ServerSyncBackupFetching {
 
     func fetchBackup(
         from address: ServerSyncAddress,
+        username: String,
         password: String,
         progress: (@Sendable (ServerSyncProgress) async -> Void)?
     ) async throws -> ConfigurationBackupV1 {
-        calls.append(Call(address: address.canonicalString, password: password))
+        calls.append(Call(
+            address: address.canonicalString,
+            username: username,
+            password: password
+        ))
         if let progress {
             await progress(.checkingServer)
         }
