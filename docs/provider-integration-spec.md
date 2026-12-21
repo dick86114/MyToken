@@ -120,6 +120,7 @@ reviewed: 2026-12-16 对照 master 代码
 | 阶跃星辰 | usageKind：api/plan | balance/toppedUp/granted；plan-total/bonus-*（token 绝对值） | plan→[plan-total, bonus-bonus]；api→[balance] | 按 kind | **绝对额度+加油包桶模板** |
 | MiniMax | usageKind：plan（订阅 Key）/api（Admin Key），**两把 Key 两条凭证** | five-hour/weekly（纯百分比）；balance/cash/voucher/overdraft/owed（CNY/USD，币种取接口，缺省 CNY） | plan→[five-hour, weekly]；api→[balance]+构成 | 按 kind | **双 Key 双凭证+纯百分比模板** |
 | OpenDesign | 单 Control Key（vela_ctrl_）聚合+可选 workspaceId | five-hour/weekly（USD 绝对）+balance | [five-hour, weekly]（未开通回退余额） | progress（余额次级 tile） | **单凭证聚合+新 metadata 键模板** |
+| Grsai | apiKey 纯余额（积分） | balance/key-remaining（value，限额 Key） | [balance] | 显式 balance | **纯余额模板** |
 
 **选模板速查**：纯余额→DeepSeek；纯百分比窗口→GLM；数值格→New API；同 Key 双计费→小米/阶跃；双 Key→MiniMax；单 Key 聚合窗口+余额→OpenDesign；带加油包/多桶→阶跃。
 

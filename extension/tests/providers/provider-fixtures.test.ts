@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Credential, ProviderID } from '../../src/domain/types'
 import { fetchCredentialSnapshot } from '../../src/providers/registry'
+import { ProviderRequestError } from '../../src/providers/http'
 
 const fixtureDir = resolve(process.cwd(), '../docker/backend/testdata/provider-responses')
 interface FixtureResponse {
@@ -24,7 +25,7 @@ interface FixtureCase {
     metadata: Record<string, string>
   }
   responses: FixtureResponse[]
-  expected: {
+  expected?: {
     kind: string
     planName: string
     statusText: string
@@ -33,6 +34,10 @@ interface FixtureCase {
     allowedModels: string[]
     healthStatus: string
     metrics: Array<Record<string, unknown>>
+  }
+  expectedError?: {
+    kind: string
+    messageContains?: string
   }
 }
 
@@ -54,6 +59,7 @@ const FIXTURES = [
   'stepfun',
   'minimax',
   'opendesign',
+  'grsai',
 ] as const
 
 function loadFixture(dir: string, name: string): Fixture {
@@ -116,25 +122,64 @@ async function expectFixtureCase(fixture: Fixture, testCase: FixtureCase): Promi
   for (const [key, value] of Object.entries(credential.metadata)) {
     if (value === '${BASE_URL}') credential.metadata[key] = 'https://newapi.example.com'
   }
+  if (testCase.expectedError) {
+    let error: unknown = null
+    try {
+      await fetchCredentialSnapshot(credential, testCase.credential.secret, {
+        now: new Date('2026-12-01T08:09:10Z'),
+      })
+    } catch (caught) {
+      error = caught
+    }
+    expect(error).toBeInstanceOf(Error)
+    const caughtError = error as Error
+    const requestError = error instanceof ProviderRequestError ? error : null
+    switch (testCase.expectedError.kind) {
+      case 'unauthorized':
+        expect(requestError?.kind).toBe('unauthorized')
+        break
+      case 'rate_limited':
+        expect(requestError?.kind).toBe('rate_limited')
+        break
+      case 'provider_unavailable':
+        expect(requestError?.kind).toBe('unavailable')
+        break
+      case 'invalid_response':
+        expect(requestError?.kind).toBe('invalid')
+        break
+      case 'provider_message':
+        expect(error).not.toBeInstanceOf(ProviderRequestError)
+        break
+      default:
+        throw new Error(`unknown expectedError kind: ${testCase.expectedError.kind}`)
+    }
+    if (testCase.expectedError.messageContains) {
+      expect(caughtError.message).toContain(testCase.expectedError.messageContains)
+    }
+    expect(caughtError.message).not.toContain(testCase.credential.secret)
+    return
+  }
   const snapshot = await fetchCredentialSnapshot(credential, testCase.credential.secret, {
     now: new Date('2026-12-01T08:09:10Z'),
   })
+  const expectedSnapshot = testCase.expected
+  if (!expectedSnapshot) throw new Error(`fixture case ${testCase.name} has neither expected nor expectedError`)
 
   expect(snapshot.providerId).toBe(fixture.providerId)
-  expect(snapshot.kind).toBe(testCase.expected.kind)
-  expect(snapshot.planName).toBe(testCase.expected.planName)
-  expect(snapshot.statusText).toBe(testCase.expected.statusText)
-  expect(snapshot.billingMode).toBe(testCase.expected.billingMode)
-  expect(snapshot.healthStatus).toBe(testCase.expected.healthStatus)
-  expect(snapshot.allowedModels).toEqual(testCase.expected.allowedModels)
-  if (testCase.expected.subscriptionEndAt !== undefined) {
-    expect(snapshot.subscriptionEndAt).toBe(testCase.expected.subscriptionEndAt)
+  expect(snapshot.kind).toBe(expectedSnapshot.kind)
+  expect(snapshot.planName).toBe(expectedSnapshot.planName)
+  expect(snapshot.statusText).toBe(expectedSnapshot.statusText)
+  expect(snapshot.billingMode).toBe(expectedSnapshot.billingMode)
+  expect(snapshot.healthStatus).toBe(expectedSnapshot.healthStatus)
+  expect(snapshot.allowedModels).toEqual(expectedSnapshot.allowedModels)
+  if (expectedSnapshot.subscriptionEndAt !== undefined) {
+    expect(snapshot.subscriptionEndAt).toBe(expectedSnapshot.subscriptionEndAt)
   }
   expect(snapshot.metrics.map((metric) => metric.id)).toEqual(
-    testCase.expected.metrics.map((metric) => metric.id),
+    expectedSnapshot.metrics.map((metric) => metric.id),
   )
 
-  for (const [index, expected] of testCase.expected.metrics.entries()) {
+  for (const [index, expected] of expectedSnapshot.metrics.entries()) {
     const actual = snapshot.metrics[index]
     expect(actual.label).toBe(expected.label)
     expect(actual.semantic).toBe(expected.semantic)

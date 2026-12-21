@@ -11,6 +11,7 @@ import { fetchOpenCode } from './opencode'
 import { fetchStepFun } from './stepfun'
 import { fetchMiniMax } from './minimax'
 import { fetchOpenDesign } from './opendesign'
+import { fetchGrsai } from './grsai'
 
 const ADAPTERS: Record<ProviderID, Adapter['fetch']> = {
   routin: fetchRoutin,
@@ -24,6 +25,7 @@ const ADAPTERS: Record<ProviderID, Adapter['fetch']> = {
   stepfun: fetchStepFun,
   minimax: fetchMiniMax,
   opendesign: fetchOpenDesign,
+  grsai: fetchGrsai,
 }
 
 export function getAdapter(providerId: ProviderID): Adapter['fetch'] {

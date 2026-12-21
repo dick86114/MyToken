@@ -97,6 +97,11 @@ enum WidgetMetricRanker {
                 metrics,
                 priority: ["five-hour", "weekly", "balance"]
             )
+        case "grsai":
+            return orderedByPriority(
+                metrics,
+                priority: ["balance", "key-remaining"]
+            )
         default:
             return metrics
         }

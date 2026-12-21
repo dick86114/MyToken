@@ -35,6 +35,7 @@ var providerDisplayNames = map[string]string{
 	"stepfun":     "阶跃星辰",
 	"minimax":     "MiniMax",
 	"opendesign":  "OpenDesign",
+	"grsai":       "Grsai",
 }
 
 // handleBadge renders a shields-style SVG from the local cache. The credential

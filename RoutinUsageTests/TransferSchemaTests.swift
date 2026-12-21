@@ -151,17 +151,17 @@ final class TransferSchemaTests: XCTestCase {
         }
     }
 
-    func testschema和能力清单资源可解析且包含十一个provider及Volcengine两个variant() throws {
+    func testschema和能力清单资源可解析且包含十二个provider及Volcengine两个variant() throws {
         let schemaURL = try XCTUnwrap(fixtureBundle.url(forResource: "transfer-schema-v1", withExtension: "json"))
         let capabilityURL = try XCTUnwrap(fixtureBundle.url(forResource: "provider-capabilities", withExtension: "json"))
         let schema = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: schemaURL)) as? [String: Any])
         let capabilities = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capabilityURL)) as? [String: Any])
         XCTAssertEqual(schema["$id"] as? String, "https://mytoken.routin.ai/schema/transfer/v1")
         let providers = try XCTUnwrap(capabilities["providers"] as? [[String: Any]])
-        XCTAssertEqual(providers.count, 11)
+        XCTAssertEqual(providers.count, 12)
         XCTAssertEqual(
             providers.map { $0["providerId"] as? String },
-            ["routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun", "minimax", "opendesign"]
+            ["routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun", "minimax", "opendesign", "grsai"]
         )
         let volcengine = try XCTUnwrap(providers.first { $0["providerId"] as? String == "volcengine" })
         XCTAssertEqual((volcengine["variants"] as? [[String: Any]])?.count, 2)
@@ -179,6 +179,15 @@ final class TransferSchemaTests: XCTestCase {
         XCTAssertEqual(opendesignCapabilities["balance"], true)
         XCTAssertEqual(opendesignCapabilities["remainingQuota"], true)
         XCTAssertEqual(opendesignCapabilities["resetTime"], true)
+        let grsai = try XCTUnwrap(providers.first { $0["providerId"] as? String == "grsai" })
+        XCTAssertNil(grsai["variants"])
+        XCTAssertEqual(grsai["credentialKinds"] as? [String], ["apiKey"])
+        let grsaiCapabilities = try XCTUnwrap(grsai["capabilities"] as? [String: Bool])
+        XCTAssertEqual(grsaiCapabilities["fiveHour"], false)
+        XCTAssertEqual(grsaiCapabilities["weekly"], false)
+        XCTAssertEqual(grsaiCapabilities["balance"], true)
+        XCTAssertEqual(grsaiCapabilities["remainingQuota"], false)
+        XCTAssertEqual(grsaiCapabilities["resetTime"], false)
         let credential = try XCTUnwrap(schema["$defs"] as? [String: Any])["credential"]
         let credentialProperties = try XCTUnwrap((credential as? [String: Any])?["properties"] as? [String: Any])
         let providerID = try XCTUnwrap(credentialProperties["providerId"] as? [String: Any])
@@ -186,6 +195,7 @@ final class TransferSchemaTests: XCTestCase {
         XCTAssertTrue((providerID["enum"] as? [String])?.contains("stepfun") == true)
         XCTAssertTrue((providerID["enum"] as? [String])?.contains("minimax") == true)
         XCTAssertTrue((providerID["enum"] as? [String])?.contains("opendesign") == true)
+        XCTAssertTrue((providerID["enum"] as? [String])?.contains("grsai") == true)
         let metadata = try XCTUnwrap(credentialProperties["metadata"] as? [String: Any])
         let metadataProperties = try XCTUnwrap(metadata["properties"] as? [String: Any])
         XCTAssertNotNil(metadataProperties["workspaceId"])

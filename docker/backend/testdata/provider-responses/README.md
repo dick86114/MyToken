@@ -63,3 +63,4 @@ one or more cases:
 | stepfun | `stepfun.json` | API prepaid/postpaid, Step Plan monthly, bonus bucket |
 | minimax | `minimax.json` | M Plan dual window (no five-hour tier), Admin balance CNY/USD owed |
 | opendesign | `opendesign.json` | Coding Plan dual windows (USD), 7d-only tier, period fallback, ineligible |
+| grsai | `grsai.json` | type 0/1 keys, zero/exhausted/warning health, invalid key, business/HTTP/parse errors |

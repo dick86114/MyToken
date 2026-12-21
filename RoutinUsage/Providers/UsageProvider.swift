@@ -197,6 +197,16 @@ struct ProviderRegistry: Sendable {
             credentialSchemas: [
                 .apiKey: [CredentialField(id: "secret", label: "Control Key", isSecret: true)]
             ]
+        ),
+        ProviderDescriptor(
+            id: .grsai,
+            displayName: "Grsai",
+            shortCode: "GRS",
+            iconName: "sparkles",
+            capabilities: [.balance],
+            credentialSchemas: [
+                .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
+            ]
         )
     ]
 }

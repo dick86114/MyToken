@@ -76,6 +76,7 @@ func TestCapabilityMatrixMatchesSharedContract(t *testing.T) {
 		"stepfun":     {"apiKey"},
 		"minimax":     {"apiKey"},
 		"opendesign":  {"apiKey"},
+		"grsai":       {"apiKey"},
 	}
 	wantFlags := map[string]capabilityFlags{
 		"routin":      {FiveHour: true, Weekly: true, Balance: false, RemainingQuota: true, ResetTime: true},
@@ -89,6 +90,7 @@ func TestCapabilityMatrixMatchesSharedContract(t *testing.T) {
 		"stepfun":     {FiveHour: false, Weekly: false, Balance: true, RemainingQuota: true, ResetTime: true},
 		"minimax":     {FiveHour: true, Weekly: true, Balance: true, RemainingQuota: true, ResetTime: true},
 		"opendesign":  {FiveHour: true, Weekly: true, Balance: true, RemainingQuota: true, ResetTime: true},
+		"grsai":       {FiveHour: false, Weekly: false, Balance: true, RemainingQuota: false, ResetTime: false},
 	}
 	wantVariants := map[string][]string{
 		"volcengine": {"agentPlan", "codingPlan"},

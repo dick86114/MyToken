@@ -112,6 +112,63 @@ describe('extension OpenDesign AccountCard (docker snapshot shape)', () => {
   })
 })
 
+describe('extension Grsai balance AccountCard', () => {
+  it('renders the raw credit balance strip without inventing a focus ring', () => {
+    const grsaiCredential: Credential = {
+      id: 'cred-grsai',
+      name: 'Grsai 主力',
+      providerId: 'grsai',
+      credentialKind: 'apiKey',
+      isEnabled: true,
+      sortOrder: 0,
+      metadata: {},
+      keySuffix: 'test',
+    }
+    const html = renderToStaticMarkup(
+      <AccountCard
+        credential={grsaiCredential}
+        snapshot={snapshot(
+          [
+            {
+              id: 'balance',
+              label: '剩余积分',
+              semantic: 'balance',
+              usedPercent: null,
+              balanceValue: 3800,
+              value: null,
+              currency: '积分',
+              resetAt: null,
+            },
+            {
+              id: 'key-remaining',
+              label: '本 Key 剩余积分',
+              semantic: 'value',
+              usedPercent: null,
+              balanceValue: null,
+              value: 1200,
+              currency: '积分',
+              resetAt: null,
+            },
+          ],
+          {
+            credentialId: grsaiCredential.id,
+            providerId: 'grsai',
+            planName: 'Grsai',
+            kind: 'balance',
+          },
+        )}
+        thresholds={thresholds}
+        mode="docker"
+        now={now}
+      />,
+    )
+    expect(html).toContain('mt-balance-amount')
+    expect(html).toContain('积分 3800')
+    expect(html).toContain('Grsai')
+    expect(html).not.toContain('mt-ring-pair')
+  })
+})
+
 describe('extension MiniMax / StepFun dual-mode AccountCard', () => {
   function dualCredential(providerId: string, usageKind?: string): Credential {
     return {

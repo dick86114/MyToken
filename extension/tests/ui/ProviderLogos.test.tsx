@@ -40,6 +40,16 @@ describe('ProviderLogoSvg', () => {
     for (const reference of references) expect(ids).toContain(reference)
   })
 
+  it('embeds the Grsai PNG logo instead of the fallback mark', () => {
+    const html = renderToStaticMarkup(<ProviderLogoSvg providerId="grsai" />)
+    expect(html).toContain('data-provider-logo="grsai"')
+    expect(html).toContain('data:image/png;base64,')
+    expect(html).not.toContain('<rect x="6"')
+    expect(renderToStaticMarkup(<ProviderLogoSvg providerId="Grsai" />)).toContain(
+      'data-provider-logo="grsai"',
+    )
+  })
+
   it('embeds the official OpenDesign PNG byte-identical to the archived source', () => {
     // 官方 PNG 留档于 docs/brand/opendesign.png，内嵌 data URI 必须与之逐字节一致。
     // 源为位图，选 base64 内嵌而非描摹 SVG：描摹会引入像素偏差、无法逐字节对账。

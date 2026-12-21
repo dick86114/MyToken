@@ -1,0 +1,392 @@
+{
+  "schemaVersion": 1,
+  "providerId": "grsai",
+  "cases": [
+    {
+      "name": "type0ActiveKey",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 200,
+          "expectHeaders": { "Accept": "application/json" },
+          "body": { "code": 0, "data": { "credits": 3800 }, "msg": "success" }
+        },
+        {
+          "method": "POST",
+          "path": "/client/openapi/getAPIKeyCredits",
+          "status": 200,
+          "expectHeaders": {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "code": 0,
+            "data": { "createTime": 1797860256, "credits": 0, "expireTime": 0, "type": 0 },
+            "msg": "success"
+          }
+        }
+      ],
+      "expected": {
+        "kind": "balance",
+        "planName": "Grsai",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "balance",
+            "label": "剩余积分",
+            "semantic": "balance",
+            "balanceValue": 3800,
+            "currency": "积分"
+          }
+        ]
+      }
+    },
+    {
+      "name": "type1LimitedKey",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 200,
+          "expectHeaders": { "Accept": "application/json" },
+          "body": { "code": 0, "data": { "credits": 50000 }, "msg": "success" }
+        },
+        {
+          "method": "POST",
+          "path": "/client/openapi/getAPIKeyCredits",
+          "status": 200,
+          "expectHeaders": {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "code": 0,
+            "data": { "createTime": 1797860256, "credits": 1200, "expireTime": 1799999999, "type": 1 },
+            "msg": "success"
+          }
+        }
+      ],
+      "expected": {
+        "kind": "balance",
+        "planName": "Grsai",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "balance",
+            "label": "剩余积分",
+            "semantic": "balance",
+            "balanceValue": 50000,
+            "currency": "积分"
+          },
+          {
+            "id": "key-remaining",
+            "label": "本 Key 剩余积分",
+            "semantic": "value",
+            "value": 1200,
+            "currency": "积分"
+          }
+        ]
+      }
+    },
+    {
+      "name": "zeroAccountBalanceCritical",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 200,
+          "expectHeaders": { "Accept": "application/json" },
+          "body": { "code": 0, "data": { "credits": 0 }, "msg": "success" }
+        },
+        {
+          "method": "POST",
+          "path": "/client/openapi/getAPIKeyCredits",
+          "status": 200,
+          "expectHeaders": {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "code": 0,
+            "data": { "createTime": 1797860256, "credits": 0, "expireTime": 0, "type": 0 },
+            "msg": "success"
+          }
+        }
+      ],
+      "expected": {
+        "kind": "balance",
+        "planName": "Grsai",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "critical",
+        "metrics": [
+          {
+            "id": "balance",
+            "label": "剩余积分",
+            "semantic": "balance",
+            "balanceValue": 0,
+            "currency": "积分"
+          }
+        ]
+      }
+    },
+    {
+      "name": "type1KeyExhaustedCritical",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 200,
+          "expectHeaders": { "Accept": "application/json" },
+          "body": { "code": 0, "data": { "credits": 50000 }, "msg": "success" }
+        },
+        {
+          "method": "POST",
+          "path": "/client/openapi/getAPIKeyCredits",
+          "status": 200,
+          "expectHeaders": {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "code": 0,
+            "data": { "createTime": 1797860256, "credits": 0, "expireTime": 1799999999, "type": 1 },
+            "msg": "success"
+          }
+        }
+      ],
+      "expected": {
+        "kind": "balance",
+        "planName": "Grsai",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "critical",
+        "metrics": [
+          {
+            "id": "balance",
+            "label": "剩余积分",
+            "semantic": "balance",
+            "balanceValue": 50000,
+            "currency": "积分"
+          },
+          {
+            "id": "key-remaining",
+            "label": "本 Key 剩余积分",
+            "semantic": "value",
+            "value": 0,
+            "currency": "积分"
+          }
+        ]
+      }
+    },
+    {
+      "name": "warningThreshold",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": { "balanceWarningThreshold": "5000" }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 200,
+          "expectHeaders": { "Accept": "application/json" },
+          "body": { "code": 0, "data": { "credits": 3800 }, "msg": "success" }
+        },
+        {
+          "method": "POST",
+          "path": "/client/openapi/getAPIKeyCredits",
+          "status": 200,
+          "expectHeaders": {
+            "Accept": "application/json",
+            "Content-Type": "application/json"
+          },
+          "body": {
+            "code": 0,
+            "data": { "createTime": 1797860256, "credits": 0, "expireTime": 0, "type": 0 },
+            "msg": "success"
+          }
+        }
+      ],
+      "expected": {
+        "kind": "balance",
+        "planName": "Grsai",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "warning",
+        "metrics": [
+          {
+            "id": "balance",
+            "label": "剩余积分",
+            "semantic": "balance",
+            "balanceValue": 3800,
+            "currency": "积分"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalidKey",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 200,
+          "expectHeaders": { "Accept": "application/json" },
+          "body": { "code": -1, "data": null, "msg": "apikey not found" }
+        }
+      ],
+      "expectedError": {
+        "kind": "unauthorized",
+        "messageContains": "API Key"
+      }
+    },
+    {
+      "name": "businessError",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 200,
+          "expectHeaders": { "Accept": "application/json" },
+          "body": { "code": 5001, "data": null, "msg": "quota service busy" }
+        }
+      ],
+      "expectedError": {
+        "kind": "provider_message",
+        "messageContains": "quota service busy"
+      }
+    },
+    {
+      "name": "rateLimited",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 429,
+          "headers": { "Retry-After": "7" },
+          "expectHeaders": { "Accept": "application/json" }
+        }
+      ],
+      "expectedError": {
+        "kind": "rate_limited"
+      }
+    },
+    {
+      "name": "serverError",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 500,
+          "expectHeaders": { "Accept": "application/json" }
+        }
+      ],
+      "expectedError": {
+        "kind": "provider_unavailable"
+      }
+    },
+    {
+      "name": "nonJsonBody",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 200,
+          "expectHeaders": { "Accept": "application/json" },
+          "body": "not-json"
+        }
+      ],
+      "expectedError": {
+        "kind": "invalid_response"
+      }
+    },
+    {
+      "name": "missingCredits",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "sk-test-grsai-0001",
+        "metadata": {}
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/client/common/getCredits",
+          "matchQuery": { "apikey": "sk-test-grsai-0001" },
+          "status": 200,
+          "expectHeaders": { "Accept": "application/json" },
+          "body": { "code": 0, "data": {}, "msg": "success" }
+        }
+      ],
+      "expectedError": {
+        "kind": "invalid_response"
+      }
+    }
+  ]
+}

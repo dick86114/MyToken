@@ -190,7 +190,7 @@ final class ProviderModelsTests: XCTestCase {
 
         XCTAssertEqual(
             descriptors.map(\.id),
-            [.routin, .deepseek, .glm, .volcengine, .newAPI, .commandCode, .xiaomi, .opencode, .stepfun, .minimax, .opendesign]
+            [.routin, .deepseek, .glm, .volcengine, .newAPI, .commandCode, .xiaomi, .opencode, .stepfun, .minimax, .opendesign, .grsai]
         )
         XCTAssertEqual(descriptors.first(where: { $0.id == .deepseek })?.shortCode, "DS")
         XCTAssertEqual(descriptors.first(where: { $0.id == .glm })?.shortCode, "GLM")
@@ -214,6 +214,10 @@ final class ProviderModelsTests: XCTestCase {
         XCTAssertTrue(descriptors.first(where: { $0.id == .opendesign })?.capabilities.contains(.balance) == true)
         XCTAssertTrue(descriptors.first(where: { $0.id == .opendesign })?.capabilities.contains(.quotaWindow) == true)
         XCTAssertTrue(descriptors.first(where: { $0.id == .opendesign })?.capabilities.contains(.resetTime) == true)
+        XCTAssertEqual(descriptors.first(where: { $0.id == .grsai })?.shortCode, "GRS")
+        XCTAssertEqual(descriptors.first(where: { $0.id == .grsai })?.displayName, "Grsai")
+        XCTAssertTrue(descriptors.first(where: { $0.id == .grsai })?.capabilities.contains(.balance) == true)
+        XCTAssertFalse(descriptors.first(where: { $0.id == .grsai })?.capabilities.contains(.quotaWindow) == true)
     }
 
     func test旧KeyConfiguration默认映射为Routin凭证() throws {

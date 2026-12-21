@@ -109,7 +109,10 @@ afterEach(() => {
 
 describe('OpenDesign capability definition', () => {
   it('registers opendesign last with a single apiKey credential and no variants', () => {
-    expect(PROVIDER_ORDER[PROVIDER_ORDER.length - 1]).toBe('opendesign')
+    expect(PROVIDER_ORDER.indexOf('opendesign')).toBeGreaterThan(
+        PROVIDER_ORDER.indexOf('minimax'),
+      )
+      expect(PROVIDER_ORDER[PROVIDER_ORDER.length - 1]).toBe('grsai')
     const definition = PROVIDERS.opendesign
     expect(definition.credentialKinds).toEqual(['apiKey'])
     expect(definition.defaultBaseURL).toBe('https://amr-api.open-design.ai')

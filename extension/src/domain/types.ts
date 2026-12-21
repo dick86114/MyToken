@@ -16,6 +16,7 @@ export const PROVIDER_IDS = [
   'stepfun',
   'minimax',
   'opendesign',
+  'grsai',
 ] as const
 
 export type ProviderID = (typeof PROVIDER_IDS)[number]

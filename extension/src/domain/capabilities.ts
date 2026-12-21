@@ -439,6 +439,28 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
       { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（USD · 可选）' },
     ],
   },
+  grsai: {
+    providerId: 'grsai',
+    displayName: 'Grsai',
+    shortName: 'Grsai',
+    credentialKinds: ['apiKey'],
+    capabilities: { fiveHour: false, weekly: false, balance: true, remainingQuota: false, resetTime: false },
+    defaultBaseURL: 'https://api.grsai.com',
+    siteHosts: ['grsai.com'],
+    hasBalanceWarning: true,
+    fields: [
+      ...BASE_FIELDS,
+      {
+        key: 'secret',
+        label: 'API Key',
+        type: 'password',
+        required: true,
+        placeholder: 'sk-...',
+        hint: '在 Grsai 控制台 API Keys 页面（https://grsai.com/dashboard/api-keys）创建并复制 API Key；账户剩余积分与限额 Key 的本 Key 剩余积分都将显示。密钥仅保存在浏览器本地加密存储中。',
+      },
+      { ...BALANCE_THRESHOLD_FIELD, label: '低余额预警阈值（积分 · 可选）' },
+    ],
+  },
 }
 
 export const PROVIDER_ORDER: ProviderID[] = [
@@ -453,6 +475,7 @@ export const PROVIDER_ORDER: ProviderID[] = [
   'stepfun',
   'minimax',
   'opendesign',
+  'grsai',
 ]
 
 export function capabilitiesFor(

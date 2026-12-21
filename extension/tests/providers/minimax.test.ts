@@ -59,7 +59,8 @@ describe('MiniMax capability definition', () => {
     expect(PROVIDER_ORDER.indexOf('minimax')).toBeGreaterThan(
       PROVIDER_ORDER.indexOf('stepfun'),
     )
-    expect(PROVIDER_ORDER[PROVIDER_ORDER.length - 1]).toBe('opendesign')
+    expect(PROVIDER_ORDER[PROVIDER_ORDER.length - 2]).toBe('opendesign')
+    expect(PROVIDER_ORDER[PROVIDER_ORDER.length - 1]).toBe('grsai')
     const definition = PROVIDERS.minimax
     expect(definition.credentialKinds).toEqual(['apiKey'])
     expect(definition.defaultBaseURL).toBe('https://api.minimax.cn')
