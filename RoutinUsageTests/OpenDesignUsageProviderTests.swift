@@ -253,8 +253,79 @@ final class OpenDesignUsageProviderTests: XCTestCase {
         XCTAssertEqual(fiveHour.limit, Decimal(string: "5"))
         XCTAssertEqual(fiveHour.displayedPercent ?? 0, 120, accuracy: 0.001)
         XCTAssertEqual(fiveHour.healthState, .critical)
-        let balance = try XCTUnwrap(snapshot.metrics.first { $0.id == "balance" })
-        XCTAssertEqual(balance.healthState, .critical)
+        // 窗口指标已存在，零余额不追加 balance 指标；健康度仍由超额窗口决定。
+        XCTAssertEqual(snapshot.metrics.map(\.id), ["five-hour"])
+        XCTAssertNil(snapshot.metrics.first { $0.id == "balance" })
+    }
+
+    func test窗口存在时零余额不加入余额指标且窗口健康度不变() async throws {
+        for balanceUsd in ["0", "-2.5"] {
+            let preflight = #"""
+            {"balanceUsd":"\#(balanceUsd)","codingPlan":{"eligible":true,"tier":"go","windows":[
+              {"durationSeconds":18000,"usedCredits":"27000","limitCredits":"50000","remainingCredits":"23000","resetsAt":"2026-12-16T05:00:00.000Z"},
+              {"durationSeconds":604800,"usedCredits":"1740000","limitCredits":"2000000","remainingCredits":"260000","resetsAt":"2026-12-22T00:00:00.000Z"}
+            ]}}
+            """#
+            let stub = makeStub(preflight: (200, preflight))
+            let fetched = try await stub.provider.fetchUsage(credential(), now: .now)
+            let snapshot = try XCTUnwrap(fetched)
+
+            XCTAssertEqual(snapshot.status, 1)
+            XCTAssertNil(snapshot.statusText)
+            XCTAssertEqual(snapshot.metrics.map(\.id), ["five-hour", "weekly"])
+            XCTAssertNil(snapshot.metrics.first { $0.id == "balance" })
+
+            let fiveHour = try XCTUnwrap(snapshot.metrics.first { $0.id == "five-hour" })
+            XCTAssertEqual(fiveHour.used, Decimal(string: "2.7"))
+            XCTAssertEqual(fiveHour.healthState, .normal)
+            let weekly = try XCTUnwrap(snapshot.metrics.first { $0.id == "weekly" })
+            XCTAssertEqual(weekly.used, Decimal(string: "174"))
+            XCTAssertEqual(weekly.healthState, .warning)
+        }
+    }
+
+    func test零余额且无有效窗口时仍保留余额指标并标记Critical() async throws {
+        let cases: [(preflight: String, expectedStatus: Int, expectedStatusText: String?)] = [
+            (
+                #"""
+                {"balanceUsd":"0","codingPlan":{"eligible":true,"tier":"go","windows":[]}}
+                """#,
+                1,
+                nil
+            ),
+            (
+                #"""
+                {"balanceUsd":"0","codingPlan":{"eligible":false,"tier":"go","windows":[
+                  {"durationSeconds":18000,"usedCredits":"0","limitCredits":"50000","remainingCredits":"50000"}
+                ]}}
+                """#,
+                0,
+                "Coding Plan 未开通或不可用"
+            ),
+            (
+                // eligible 但窗口均无法解析出有效指标（限额为 0）
+                #"""
+                {"balanceUsd":"0","codingPlan":{"eligible":true,"tier":"go","windows":[
+                  {"durationSeconds":18000,"usedCredits":"0","limitCredits":"0","remainingCredits":"0"}
+                ]}}
+                """#,
+                1,
+                nil
+            )
+        ]
+
+        for item in cases {
+            let stub = makeStub(preflight: (200, item.preflight))
+            let fetched = try await stub.provider.fetchUsage(credential(), now: .now)
+            let snapshot = try XCTUnwrap(fetched)
+
+            XCTAssertEqual(snapshot.status, item.expectedStatus)
+            XCTAssertEqual(snapshot.statusText, item.expectedStatusText)
+            XCTAssertEqual(snapshot.metrics.map(\.id), ["balance"])
+            let balance = try XCTUnwrap(snapshot.metrics.first { $0.id == "balance" })
+            XCTAssertEqual(balance.value, 0)
+            XCTAssertEqual(balance.healthState, .critical)
+        }
     }
 
     func testeligible为false时给出明确状态而非零进度() async throws {
