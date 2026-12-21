@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -86,6 +87,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -96,6 +98,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -666,12 +670,195 @@ fun HomeScreen(
             }
         }
 
+        val contentPadding = PaddingValues(top = headerHeightDp + 2.dp, bottom = 12.dp)
+        val spacing = if (pageDensity.isCompact()) 8.dp else 12.dp
+
+        // 两个瀑布流模式共用：长按拖拽排序只在可见卡片间生效，复用 FullList 的
+        // 长按触发、震动、点击抑制与 mapDragMoveToFullOrder 落位语义。
+        @Composable
+        fun gridPage(
+            dragState: HomeGridDragState,
+            gridState: LazyStaggeredGridState,
+            pageDensity: UsageCardDensity,
+            pageColumns: Int,
+            pageTag: String,
+            onReorderCredentials: (fromIndex: Int, toIndex: Int) -> Unit,
+        ) {
+            val haptic = LocalHapticFeedback.current
+            val cardShape = remember { RoundedCornerShape(MyTokenRadius.card) }
+            val dragElevationPx = with(density) { 12.dp.toPx() }
+            val visibleCardIds = remember(visibleCards) {
+                visibleCards.map { it.credential.id.toString() }
+            }
+            val allCardIds = remember(state.cards) {
+                state.cards.map { it.credential.id.toString() }
+            }
+            val visibleIndexById = remember(visibleCardIds) {
+                visibleCardIds.withIndex().associate { it.value to it.index }
+            }
+            // 布局回调在根坐标系里记录卡片原槽位边界；拖拽开始时快照成 GridCardBounds，
+            // 拖动期间被拖卡只做图层位移，网格布局不重排，探针始终以原中心为准。
+            val boundsById = remember { mutableMapOf<String, Rect>() }
+            val latestVisibleCardIds by rememberUpdatedState(visibleCardIds)
+            val latestAllCardIds by rememberUpdatedState(allCardIds)
+            val latestOnReorder by rememberUpdatedState(onReorderCredentials)
+            // 拖拽过程中卡片集合变化（筛选、删除、同步导入）时放弃本次拖拽，不落库。
+            LaunchedEffect(visibleCardIds) {
+                if (dragState.isDragging) dragState.cancel()
+            }
+            fun snapshotGridBounds(): List<GridCardBounds> =
+                latestVisibleCardIds.mapIndexedNotNull { cardIndex, cardIdString ->
+                    boundsById[cardIdString]?.let { rect ->
+                        GridCardBounds(
+                            id = cardIdString,
+                            index = cardIndex,
+                            left = rect.left,
+                            top = rect.top,
+                            right = rect.right,
+                            bottom = rect.bottom,
+                        )
+                    }
+                }
+
+            LazyVerticalStaggeredGrid(
+                state = gridState,
+                columns = StaggeredGridCells.Fixed(pageColumns),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag(pageTag),
+                contentPadding = contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(spacing),
+                verticalItemSpacing = spacing,
+                // v1 不做边缘自动滚动：拖拽期间暂停网格滚动，只允许在可见卡片间排序。
+                userScrollEnabled = !dragState.isDragging,
+            ) {
+                staggeredItems(
+                    items = visibleCards,
+                    key = { it.credential.id },
+                    contentType = { "credential-usage-card" },
+                ) { card ->
+                    val cardId = card.credential.id
+                    val cardIdString = cardId.toString()
+                    val index = visibleIndexById[cardIdString] ?: 0
+                    val isDragging = dragState.draggingId == cardIdString
+                    val isDropTarget = dragState.isDragging &&
+                        !isDragging &&
+                        dragState.targetIndex == index &&
+                        dragState.targetIndex != dragState.fromIndex
+                    val canDrag = isHomeCardDraggable(card, visibleCards.size)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .zIndex(if (isDragging) 1f else 0f)
+                            // onGloballyPositioned 在 graphicsLayer 外层：记录的是网格原槽位边界，
+                            // 不会随被拖卡的图层位移漂移。
+                            .onGloballyPositioned { coordinates ->
+                                boundsById[cardIdString] = coordinates.boundsInRoot()
+                            }
+                            .then(
+                                if (isDropTarget) {
+                                    Modifier.border(2.dp, colors.actionFill, cardShape)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .then(
+                                if (canDrag) {
+                                    Modifier.pointerInput(cardIdString, index) {
+                                        var dragBounds: List<GridCardBounds> = emptyList()
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = {
+                                                val startIndex =
+                                                    latestVisibleCardIds.indexOf(cardIdString)
+                                                if (startIndex >= 0 && latestVisibleCardIds.size >= 2) {
+                                                    dragBounds = snapshotGridBounds()
+                                                    dragState.start(
+                                                        id = cardIdString,
+                                                        index = startIndex,
+                                                    )
+                                                    dragState.suppressClick(cardIdString)
+                                                    haptic.performHapticFeedback(
+                                                        HapticFeedbackType.LongPress,
+                                                    )
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                val move = dragState.finish()
+                                                if (move != null && move.first != move.second) {
+                                                    mapDragMoveToFullOrder(
+                                                        visibleIds = latestVisibleCardIds,
+                                                        allIds = latestAllCardIds,
+                                                        fromVisibleIndex = move.first,
+                                                        toVisibleIndex = move.second,
+                                                    )?.let { (fromGlobal, toGlobal) ->
+                                                        latestOnReorder(fromGlobal, toGlobal)
+                                                    }
+                                                }
+                                                // 长按后原地松手仍可能触发卡片 clickable，
+                                                // 等抬手事件分发完再解除点击抑制，避免误进详情。
+                                                scope.launch {
+                                                    withFrameNanos { }
+                                                    dragState.clearSuppressedClick(cardIdString)
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                dragState.cancel()
+                                                dragState.clearSuppressedClick(cardIdString)
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragState.drag(
+                                                    deltaX = dragAmount.x,
+                                                    deltaY = dragAmount.y,
+                                                    cards = dragBounds,
+                                                )
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            // pointerInput 在 graphicsLayer 外层：卡片 2D 位移不改变手势坐标系。
+                            .graphicsLayer {
+                                translationX = if (isDragging) dragState.offsetX else 0f
+                                translationY = if (isDragging) dragState.offsetY else 0f
+                                val scale = if (isDragging) 1.02f else 1f
+                                scaleX = scale
+                                scaleY = scale
+                                // 抬起态沿用卡片圆角与阴影色，松手后显式复位。
+                                shape = if (isDragging) cardShape else RectangleShape
+                                shadowElevation = if (isDragging) dragElevationPx else 0f
+                            },
+                    ) {
+                        DisposableEffect(cardIdString) {
+                            onDispose { boundsById.remove(cardIdString) }
+                        }
+                        cardItem(
+                            card = card,
+                            density = pageDensity,
+                            onOpen = {
+                                if (!dragState.consumeSuppressedClick(cardIdString)) {
+                                    onOpenCredential(cardId)
+                                }
+                            },
+                        )
+                    }
+                }
+                item(
+                    key = "credential_end",
+                    contentType = "credential-end",
+                    span = StaggeredGridItemSpan.FullLine,
+                ) {
+                    CredentialEndActions(onManage = onManageCredentials)
+                }
+            }
+        }
+
         Box(modifier = Modifier.fillMaxSize()) {
-            val contentPadding = PaddingValues(top = headerHeightDp + 2.dp, bottom = 12.dp)
-            val spacing = if (pageDensity.isCompact()) 8.dp else 12.dp
             when (pageMode) {
-                    // 长按拖拽排序只在手机完整模式（单列列表）启用；宽屏双列与
-                    // 简洁瀑布流是多列/高度自适应布局，v1 不接入拖拽。
+                    // 手机完整模式是单列列表，按行槽位上下拖拽排序；两个瀑布流模式
+                    // 共用 gridPage 的 2D 探针拖拽排序。
                     HomeScrollMode.FullList -> {
                         val dragState = remember { HomeDragState() }
                         val haptic = LocalHapticFeedback.current
@@ -816,53 +1003,29 @@ fun HomeScreen(
                         }
                     }
 
-                    HomeScrollMode.FullWideGrid -> LazyVerticalStaggeredGrid(
-                        state = homeScrollStates.fullWide,
-                        columns = StaggeredGridCells.Fixed(pageColumns),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag(pageTag),
-                        contentPadding = contentPadding,
-                        horizontalArrangement = Arrangement.spacedBy(spacing),
-                        verticalItemSpacing = spacing,
-                    ) {
-                        staggeredItems(
-                            items = visibleCards,
-                            key = { it.credential.id },
-                            contentType = { "credential-usage-card" },
-                        ) { card -> cardItem(card, pageDensity) }
-                        item(
-                            key = "credential_end",
-                            contentType = "credential-end",
-                            span = StaggeredGridItemSpan.FullLine,
-                        ) {
-                            CredentialEndActions(onManage = onManageCredentials)
-                        }
+                    HomeScrollMode.FullWideGrid -> {
+                        val dragState = remember { HomeGridDragState() }
+                        gridPage(
+                            dragState = dragState,
+                            gridState = homeScrollStates.fullWide,
+                            pageDensity = pageDensity,
+                            pageColumns = pageColumns,
+                            pageTag = pageTag,
+                            onReorderCredentials = onReorderCredentials,
+                        )
                     }
 
                     // 简洁卡高度随内容自适应，用瀑布流避免相邻列因行数不同而对不齐。
-                    HomeScrollMode.CompactGrid -> LazyVerticalStaggeredGrid(
-                        columns = StaggeredGridCells.Fixed(pageColumns),
-                        state = homeScrollStates.compact,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag(pageTag),
-                        contentPadding = contentPadding,
-                        verticalItemSpacing = spacing,
-                        horizontalArrangement = Arrangement.spacedBy(spacing),
-                    ) {
-                        staggeredItems(
-                            items = visibleCards,
-                            key = { it.credential.id },
-                            contentType = { "credential-usage-card" },
-                        ) { card -> cardItem(card, pageDensity) }
-                        item(
-                            key = "credential_end",
-                            contentType = "credential-end",
-                            span = StaggeredGridItemSpan.FullLine,
-                        ) {
-                            CredentialEndActions(onManage = onManageCredentials)
-                        }
+                    HomeScrollMode.CompactGrid -> {
+                        val dragState = remember { HomeGridDragState() }
+                        gridPage(
+                            dragState = dragState,
+                            gridState = homeScrollStates.compact,
+                            pageDensity = pageDensity,
+                            pageColumns = pageColumns,
+                            pageTag = pageTag,
+                            onReorderCredentials = onReorderCredentials,
+                        )
                     }
                 }
 
