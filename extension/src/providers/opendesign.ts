@@ -237,11 +237,18 @@ export async function fetchOpenDesign(
     }
   }
 
+  const windowMetricCount = metrics.length
   let balanceHealth: AccountSnapshot['healthStatus'] = 'normal'
   const balance = numberField(root, 'balanceUsd')
   if (balance !== null) {
-    metrics.push(balanceMetric('balance', '可用余额', balance, 'USD'))
-    balanceHealth = healthForBalance(balance, metadata.balanceWarningThreshold, true)
+    // Coding Plan users with active windows are funded through those windows;
+    // a zero wallet balance is expected and must not add a Critical balance
+    // metric or affect card health. Without any window metric the wallet is
+    // the only usage signal, so keep the existing balance rules.
+    if (windowMetricCount === 0 || balance > 0) {
+      metrics.push(balanceMetric('balance', '可用余额', balance, 'USD'))
+      balanceHealth = healthForBalance(balance, metadata.balanceWarningThreshold, true)
+    }
   }
 
   const health = worseHealth(healthFromMetrics(metrics), balanceHealth)

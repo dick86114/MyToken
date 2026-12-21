@@ -213,10 +213,18 @@ func (p *OpenDesignProvider) buildSnapshot(
 		}
 	}
 
+	windowMetricCount := len(metrics)
+
 	balanceHealth := model.HealthNormal
 	if balance, ok := numberField(preflight, "balanceUsd"); ok {
-		metrics = append(metrics, balanceMetric("balance", "可用余额", balance, "USD"))
-		balanceHealth = healthForBalance(balance, metadata.BalanceWarningThreshold, true)
+		// Coding Plan users with active windows are funded through those windows;
+		// a zero wallet balance is expected and must not add a Critical balance
+		// metric or affect card health. Without any window metric the wallet is
+		// the only usage signal, so keep the existing balance rules.
+		if windowMetricCount == 0 || balance > 0 {
+			metrics = append(metrics, balanceMetric("balance", "可用余额", balance, "USD"))
+			balanceHealth = healthForBalance(balance, metadata.BalanceWarningThreshold, true)
+		}
 	}
 
 	planHealth := healthFromMetrics(metrics)

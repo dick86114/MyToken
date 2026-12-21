@@ -287,6 +287,92 @@ func TestOpenDesignOverQuotaCritical(t *testing.T) {
 	}
 	fiveHour := metricByID(t, snapshot, "five-hour")
 	assertOpenDesignFloat(t, "five-hour usedPercent", fiveHour.UsedPercent, 120)
+	if len(snapshot.Metrics) != 1 || snapshot.Metrics[0].ID != "five-hour" {
+		t.Fatalf("metrics = %+v, want five-hour only (no zero-balance metric with active windows)", snapshot.Metrics)
+	}
+	if snapshot.HealthStatus != model.HealthCritical {
+		t.Errorf("health = %q, want critical", snapshot.HealthStatus)
+	}
+}
+
+func TestOpenDesignZeroWalletBalanceWithActiveWindowsIsNormal(t *testing.T) {
+	preflight := `{"balanceUsd":"0","codingPlan":{"eligible":true,"tier":"go","windows":[
+      {"durationSeconds":18000,"usedCredits":"25000","limitCredits":"50000","remainingCredits":"25000","resetsAt":"2026-12-16T05:00:00.000Z"},
+      {"durationSeconds":604800,"usedCredits":"300000","limitCredits":"1000000","remainingCredits":"700000","resetsAt":"2026-12-22T00:00:00.000Z"}
+    ]}}`
+	server, _ := openDesignTestServer(t, map[string]openDesignStubResponse{
+		"/api/v1/workspaces/ws-zero/billing/preflight": {body: preflight},
+		"/api/v1/billing/summary":                       {body: openDesignSummaryOK},
+	})
+	snapshot, err := openDesignProvider(t, server.URL).Fetch(
+		context.Background(),
+		openDesignCredential(map[string]string{"workspaceId": "ws-zero"}),
+		"vela_ctrl_test-key",
+	)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(snapshot.Metrics) != 2 || snapshot.Metrics[0].ID != "five-hour" || snapshot.Metrics[1].ID != "weekly" {
+		t.Fatalf("metrics = %+v, want five-hour and weekly only", snapshot.Metrics)
+	}
+	assertOpenDesignFloat(t, "five-hour usedPercent", snapshot.Metrics[0].UsedPercent, 50)
+	assertOpenDesignFloat(t, "weekly usedPercent", snapshot.Metrics[1].UsedPercent, 30)
+	if snapshot.StatusText != "" {
+		t.Errorf("statusText = %q, want empty", snapshot.StatusText)
+	}
+	if snapshot.HealthStatus != model.HealthNormal {
+		t.Errorf("health = %q, want normal", snapshot.HealthStatus)
+	}
+}
+
+func TestOpenDesignZeroWalletBalanceOverQuotaWindowStillCritical(t *testing.T) {
+	preflight := `{"balanceUsd":"0","codingPlan":{"eligible":true,"tier":"go","windows":[
+      {"durationSeconds":18000,"usedCredits":"60000","limitCredits":"50000","remainingCredits":"0","resetsAt":"2026-12-16T05:00:00.000Z"}
+    ]}}`
+	server, _ := openDesignTestServer(t, map[string]openDesignStubResponse{
+		"/api/v1/workspaces/ws-zero-over/billing/preflight": {body: preflight},
+		"/api/v1/billing/summary":                           {body: openDesignSummaryOK},
+	})
+	snapshot, err := openDesignProvider(t, server.URL).Fetch(
+		context.Background(),
+		openDesignCredential(map[string]string{"workspaceId": "ws-zero-over"}),
+		"vela_ctrl_test-key",
+	)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(snapshot.Metrics) != 1 || snapshot.Metrics[0].ID != "five-hour" {
+		t.Fatalf("metrics = %+v, want five-hour only", snapshot.Metrics)
+	}
+	assertOpenDesignFloat(t, "five-hour usedPercent", snapshot.Metrics[0].UsedPercent, 120)
+	if snapshot.HealthStatus != model.HealthCritical {
+		t.Errorf("health = %q, want critical", snapshot.HealthStatus)
+	}
+}
+
+func TestOpenDesignZeroWalletBalanceIneligibleStillCriticalWithBalance(t *testing.T) {
+	preflight := `{"balanceUsd":"0","codingPlan":{"eligible":false,"tier":"go","windows":[
+      {"durationSeconds":18000,"usedCredits":"0","limitCredits":"50000","remainingCredits":"50000"}
+    ]}}`
+	server, _ := openDesignTestServer(t, map[string]openDesignStubResponse{
+		"/api/v1/workspaces/ws-zero-ineligible/billing/preflight": {body: preflight},
+		"/api/v1/billing/summary":                                 {body: openDesignSummaryOK},
+	})
+	snapshot, err := openDesignProvider(t, server.URL).Fetch(
+		context.Background(),
+		openDesignCredential(map[string]string{"workspaceId": "ws-zero-ineligible"}),
+		"vela_ctrl_test-key",
+	)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if snapshot.StatusText != "Coding Plan 未开通或不可用" {
+		t.Errorf("statusText = %q", snapshot.StatusText)
+	}
+	if len(snapshot.Metrics) != 1 || snapshot.Metrics[0].ID != "balance" {
+		t.Fatalf("metrics = %+v, want balance only", snapshot.Metrics)
+	}
+	assertOpenDesignFloat(t, "balance value", snapshot.Metrics[0].BalanceValue, 0)
 	if snapshot.HealthStatus != model.HealthCritical {
 		t.Errorf("health = %q, want critical", snapshot.HealthStatus)
 	}
