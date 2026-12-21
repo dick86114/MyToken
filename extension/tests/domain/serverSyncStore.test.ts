@@ -5,14 +5,18 @@ import {
   clearMemoryStorage,
   getValue,
   loadConfig,
+  setValue,
 } from '../../src/storage/localStore'
 import {
   clearServerSyncConnection,
   loadLastServerSyncAddress,
+  loadLastServerSyncConnection,
+  loadLastServerSyncUsername,
   loadRememberedServerSyncPassword,
   removeLastServerSyncAddress,
   removeRememberedServerSyncPassword,
   saveLastServerSyncAddress,
+  saveLastServerSyncConnection,
   saveRememberedServerSyncPassword,
   type ServerSyncPasswordVault,
 } from '../../src/storage/serverSyncStore'
@@ -46,7 +50,9 @@ beforeEach(() => {
 describe('server sync address and remembered password storage', () => {
   it('stores nothing by default and never writes on read', async () => {
     const vault = stubVault()
+    expect(await loadLastServerSyncConnection()).toBeNull()
     expect(await loadLastServerSyncAddress()).toBeNull()
+    expect(await loadLastServerSyncUsername()).toBeNull()
     expect(await loadRememberedServerSyncPassword('https://mytoken.home', vault)).toBeNull()
     expect(await getValue(STORAGE_KEYS.serverSyncAddress, undefined)).toBeUndefined()
     expect(await getValue(STORAGE_KEYS.serverSyncPasswords, undefined)).toBeUndefined()
@@ -54,17 +60,43 @@ describe('server sync address and remembered password storage', () => {
     expect(vault.decrypt).not.toHaveBeenCalled()
   })
 
-  it('saves the normalized address under its own key and removes it on clear', async () => {
+  it('saves the normalized last connection with its username and removes it on clear', async () => {
     await saveLastServerSyncAddress('HTTPS://MyToken.Home:443/')
-    expect(await getValue(STORAGE_KEYS.serverSyncAddress, null)).toBe('https://mytoken.home')
+    expect(await getValue(STORAGE_KEYS.serverSyncAddress, null)).toEqual({
+      address: 'https://mytoken.home',
+      username: '',
+    })
+    expect(await loadLastServerSyncConnection()).toEqual({
+      address: 'https://mytoken.home',
+      username: '',
+    })
     expect(await loadLastServerSyncAddress()).toBe('https://mytoken.home')
+    expect(await loadLastServerSyncUsername()).toBe('')
+
+    await saveLastServerSyncConnection('HTTPS://MyToken.Home:443/', '  Alice  ')
+    expect(await loadLastServerSyncConnection()).toEqual({
+      address: 'https://mytoken.home',
+      username: 'Alice',
+    })
+    expect(await loadLastServerSyncAddress()).toBe('https://mytoken.home')
+    expect(await loadLastServerSyncUsername()).toBe('Alice')
 
     await removeLastServerSyncAddress()
-    expect(await loadLastServerSyncAddress()).toBeNull()
+    expect(await loadLastServerSyncConnection()).toBeNull()
     expect(await getValue(STORAGE_KEYS.serverSyncAddress, undefined)).toBeUndefined()
   })
 
-  it('encrypts remembered passwords into an independent key, never config.secrets', async () => {
+  it('reads legacy plain-string last addresses as an empty username', async () => {
+    await setValue(STORAGE_KEYS.serverSyncAddress, 'HTTPS://MyToken.Home:443/')
+    expect(await loadLastServerSyncConnection()).toEqual({
+      address: 'https://mytoken.home',
+      username: '',
+    })
+    expect(await loadLastServerSyncAddress()).toBe('https://mytoken.home')
+    expect(await loadLastServerSyncUsername()).toBe('')
+  })
+
+  it('encrypts remembered passwords under address + username, never config.secrets', async () => {
     const vault = stubVault()
     await saveRememberedServerSyncPassword('https://mytoken.home/', 'admin-password', vault)
     expect(vault.encrypt).toHaveBeenCalledWith('admin-password')
@@ -73,8 +105,8 @@ describe('server sync address and remembered password storage', () => {
       STORAGE_KEYS.serverSyncPasswords,
       {},
     )
-    expect(Object.keys(stored)).toEqual(['https://mytoken.home'])
-    expect(stored['https://mytoken.home']).toEqual({
+    expect(Object.keys(stored)).toEqual(['https://mytoken.home\n'])
+    expect(stored['https://mytoken.home\n']).toEqual({
       v: 1,
       algorithm: 'AES-256-GCM',
       iv: 'stub-iv',
@@ -90,8 +122,77 @@ describe('server sync address and remembered password storage', () => {
       await loadRememberedServerSyncPassword('HTTPS://MYTOKEN.HOME:443', vault),
     ).toBe('admin-password')
     expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault, 'alice'),
+    ).toBeNull()
+    expect(
       await loadRememberedServerSyncPassword('https://other.home', vault),
     ).toBeNull()
+  })
+
+  it('keeps passwords isolated per address + username without overwriting sibling accounts', async () => {
+    const vault = stubVault()
+    await saveRememberedServerSyncPassword('https://mytoken.home', 'alice-password', vault, 'Alice')
+    await saveRememberedServerSyncPassword('https://mytoken.home', 'bob-password', vault, 'bob')
+    await saveRememberedServerSyncPassword('https://mytoken.home', 'blank-password', vault)
+    await saveRememberedServerSyncPassword('https://other.home', 'other-password', vault, 'alice')
+
+    expect(
+      await loadRememberedServerSyncPassword('HTTPS://MyToken.Home:443/', vault, 'alice'),
+    ).toBe('alice-password')
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault, 'ALICE'),
+    ).toBe('alice-password')
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault, 'bob'),
+    ).toBe('bob-password')
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault),
+    ).toBe('blank-password')
+    expect(
+      await loadRememberedServerSyncPassword('https://other.home', vault, 'alice'),
+    ).toBe('other-password')
+
+    await removeRememberedServerSyncPassword('https://mytoken.home/', 'ALICE')
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault, 'alice'),
+    ).toBeNull()
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault, 'bob'),
+    ).toBe('bob-password')
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault),
+    ).toBe('blank-password')
+    expect(
+      await loadRememberedServerSyncPassword('https://other.home', vault, 'alice'),
+    ).toBe('other-password')
+  })
+
+  it('keeps the legacy address-only envelope readable for the blank account and migrates on save', async () => {
+    const vault = stubVault()
+    const legacyEnvelope = await vault.encrypt('legacy-password')
+    await setValue(STORAGE_KEYS.serverSyncPasswords, {
+      'https://mytoken.home': legacyEnvelope,
+    })
+
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault),
+    ).toBe('legacy-password')
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault, 'alice'),
+    ).toBeNull()
+
+    await saveRememberedServerSyncPassword('https://mytoken.home', 'new-password', vault)
+    const migrated = await getValue<Record<string, SecretEnvelope>>(
+      STORAGE_KEYS.serverSyncPasswords,
+      {},
+    )
+    expect(Object.keys(migrated)).toEqual(['https://mytoken.home\n'])
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault),
+    ).toBe('new-password')
+
+    await removeRememberedServerSyncPassword('https://mytoken.home')
+    expect(await getValue(STORAGE_KEYS.serverSyncPasswords, undefined)).toBeUndefined()
   })
 
   it('removes the password when remembering is turned off or cleared', async () => {
@@ -106,61 +207,73 @@ describe('server sync address and remembered password storage', () => {
     expect(await loadRememberedServerSyncPassword('https://mytoken.home', vault)).toBeNull()
   })
 
-  it('keeps passwords isolated per canonical address', async () => {
+  it('clears only the bound account when clearing a connection', async () => {
     const vault = stubVault()
-    await saveRememberedServerSyncPassword('https://one.home', 'password-one', vault)
-    await saveRememberedServerSyncPassword('https://two.home', 'password-two', vault)
-    expect(await loadRememberedServerSyncPassword('https://one.home', vault)).toBe('password-one')
-    expect(await loadRememberedServerSyncPassword('https://two.home', vault)).toBe('password-two')
+    await saveLastServerSyncConnection('https://mytoken.home', 'bob')
+    await saveRememberedServerSyncPassword('https://mytoken.home', 'alice-password', vault, 'alice')
+    await saveRememberedServerSyncPassword('https://mytoken.home', 'bob-password', vault, 'bob')
 
-    await removeRememberedServerSyncPassword('https://one.home')
-    expect(await loadRememberedServerSyncPassword('https://one.home', vault)).toBeNull()
-    expect(await loadRememberedServerSyncPassword('https://two.home', vault)).toBe('password-two')
+    await clearServerSyncConnection('https://mytoken.home/', 'bob')
+    expect(await loadLastServerSyncConnection()).toBeNull()
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault, 'bob'),
+    ).toBeNull()
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault, 'alice'),
+    ).toBe('alice-password')
   })
 
-  it('clears both last address and its password when the address is cleared', async () => {
+  it('clears a legacy address-only password when clearing the blank connection', async () => {
     const vault = stubVault()
-    await saveLastServerSyncAddress('https://mytoken.home')
-    await saveRememberedServerSyncPassword('https://mytoken.home', 'admin-password', vault)
+    const legacyEnvelope = await vault.encrypt('legacy-password')
+    await setValue(STORAGE_KEYS.serverSyncAddress, 'https://mytoken.home')
+    await setValue(STORAGE_KEYS.serverSyncPasswords, {
+      'https://mytoken.home': legacyEnvelope,
+    })
 
     await clearServerSyncConnection('https://mytoken.home/')
-    expect(await loadLastServerSyncAddress()).toBeNull()
-    expect(await loadRememberedServerSyncPassword('https://mytoken.home', vault)).toBeNull()
-    expect(await getValue(STORAGE_KEYS.serverSyncAddress, undefined)).toBeUndefined()
+    expect(await loadLastServerSyncConnection()).toBeNull()
     expect(await getValue(STORAGE_KEYS.serverSyncPasswords, undefined)).toBeUndefined()
   })
 
   it('returns null when a saved envelope cannot be decrypted', async () => {
     const vault = stubVault({ failDecrypt: true })
-    await saveRememberedServerSyncPassword('https://mytoken.home', 'admin-password', vault)
-    expect(await loadRememberedServerSyncPassword('https://mytoken.home', vault)).toBeNull()
+    await saveRememberedServerSyncPassword('https://mytoken.home', 'admin-password', vault, 'alice')
+    expect(
+      await loadRememberedServerSyncPassword('https://mytoken.home', vault, 'alice'),
+    ).toBeNull()
   })
 
   it('rejects invalid addresses on save', async () => {
     const vault = stubVault()
+    await expect(saveLastServerSyncConnection('ftp://mytoken.home', 'alice')).rejects.toThrow()
     await expect(saveLastServerSyncAddress('ftp://mytoken.home')).rejects.toThrow()
     await expect(
-      saveRememberedServerSyncPassword('not a url', 'password', vault),
+      saveRememberedServerSyncPassword('not a url', 'password', vault, 'alice'),
     ).rejects.toThrow()
   })
 
   it('round-trips through the real SecretVault without persisting plaintext', async () => {
     const vault = new SecretVault()
     const address = 'https://mytoken.home'
-    await saveLastServerSyncAddress(address)
-    await saveRememberedServerSyncPassword(address, 'real-vault-password', vault)
+    await saveLastServerSyncConnection(address, 'alice')
+    await saveRememberedServerSyncPassword(address, 'real-vault-password', vault, 'alice')
 
     const stored = await getValue<Record<string, SecretEnvelope>>(
       STORAGE_KEYS.serverSyncPasswords,
       {},
     )
-    const envelope = stored[address]
+    const envelope = stored[`${address}\nalice`]
     expect(envelope.algorithm).toBe('AES-256-GCM')
     expect(envelope.ct).not.toContain('real-vault-password')
     expect(JSON.stringify(stored)).not.toContain('real-vault-password')
-    expect(await loadRememberedServerSyncPassword(address, vault)).toBe('real-vault-password')
+    expect(
+      await loadRememberedServerSyncPassword(address, vault, 'alice'),
+    ).toBe('real-vault-password')
 
-    await clearServerSyncConnection(address)
-    expect(await loadRememberedServerSyncPassword(address, vault)).toBeNull()
+    await clearServerSyncConnection(address, 'alice')
+    expect(
+      await loadRememberedServerSyncPassword(address, vault, 'alice'),
+    ).toBeNull()
   })
 })

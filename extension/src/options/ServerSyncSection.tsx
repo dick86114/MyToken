@@ -6,6 +6,7 @@ import { sendBackgroundMessage } from '../domain/messages'
 import { originPatternFor } from '../domain/metadata'
 import {
   SERVER_SYNC_MESSAGES,
+  normalizeServerSyncUsername,
   parseServerSyncAddress,
   serverSyncProviderDisplayName,
   type ServerSyncApplyResult,
@@ -21,10 +22,10 @@ import {
 import type { ProviderID } from '../domain/types'
 import {
   clearServerSyncConnection,
-  loadLastServerSyncAddress,
+  loadLastServerSyncConnection,
   loadRememberedServerSyncPassword,
   removeRememberedServerSyncPassword,
-  saveLastServerSyncAddress,
+  saveLastServerSyncConnection,
   saveRememberedServerSyncPassword,
 } from '../storage/serverSyncStore'
 import { secretVault } from '../storage/secretVault'
@@ -244,6 +245,23 @@ function pushNoPushableMessage(plan: ServerSyncPushPlan): string {
     return '本机凭证均已在服务端存在同密钥凭证，没有需要推送的凭证。'
   }
   return '本机没有可推送的凭证，请先添加凭证后再试。'
+}
+
+function serverSyncResponseMessage(
+  response: { error?: string; code?: string },
+  fallback: string,
+): string {
+  if (response.error) return response.error
+  switch (response.code) {
+    case 'invalid_password':
+      return SERVER_SYNC_MESSAGES.invalidPassword
+    case 'username_required':
+      return SERVER_SYNC_MESSAGES.usernameRequired
+    case 'account_disabled':
+      return SERVER_SYNC_MESSAGES.accountDisabled
+    default:
+      return fallback
+  }
 }
 
 export function ServerPushPreviewPanel({
@@ -555,9 +573,11 @@ export function ServerSyncSection({
   const { reload } = hook
   const [direction, setDirection] = useState<ServerSyncDirection>(initialDirection)
   const [address, setAddress] = useState('')
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [rememberPassword, setRememberPassword] = useState(false)
   const [associatedAddress, setAssociatedAddress] = useState<string | null>(null)
+  const [associatedUsername, setAssociatedUsername] = useState<string | null>(null)
   const [phase, setPhase] = useState<Phase>('form')
   const [mode, setMode] = useState<ServerSyncMode>('merge')
   const [preview, setPreview] = useState<ServerSyncPreviewResult | null>(null)
@@ -572,15 +592,25 @@ export function ServerSyncSection({
   const requestSeq = useRef(0)
   const passwordLookupSeq = useRef(0)
   const autoConnectStarted = useRef(false)
+  const usernameInputRef = useRef<HTMLInputElement>(null)
+
+  function focusUsernameInput(): void {
+    if (typeof setTimeout === 'function') {
+      setTimeout(() => usernameInputRef.current?.focus(), 0)
+    }
+  }
 
   async function startConnect(
     nextDirection: ServerSyncDirection,
     canonicalAddress: string,
+    accountInput: string,
     secret: string,
     options: { automatic: boolean; remember: boolean },
   ): Promise<void> {
     const seq = requestSeq.current + 1
     requestSeq.current = seq
+    const account = normalizeServerSyncUsername(accountInput)
+    const usernameField = account ? { username: account } : {}
     setPhase('connecting')
     setError('')
     setPreview(null)
@@ -595,22 +625,26 @@ export function ServerSyncSection({
             type: 'serverSyncPreview',
             baseUrl: canonicalAddress,
             password: secret,
+            ...usernameField,
           })
         : await sendBackgroundMessage<ServerSyncPushPreviewResult>({
             type: 'serverSyncPushPreview',
             baseUrl: canonicalAddress,
             password: secret,
+            ...usernameField,
           })
     if (!mountedRef.current || seq !== requestSeq.current) return
 
     if (!response.ok) {
-      if (options.automatic && response.code === 'invalid_password') {
-        await removeRememberedServerSyncPassword(canonicalAddress)
+      const code = response.code
+      if (options.automatic && code === 'invalid_password') {
+        await removeRememberedServerSyncPassword(canonicalAddress, account)
         if (!mountedRef.current || seq !== requestSeq.current) return
         setPassword('')
         setRememberPassword(false)
       }
-      setError(response.error || '连接服务端失败，请稍后重试')
+      if (code === 'username_required') focusUsernameInput()
+      setError(serverSyncResponseMessage(response, '连接服务端失败，请稍后重试'))
       setPhase('form')
       return
     }
@@ -618,17 +652,18 @@ export function ServerSyncSection({
     const data = response.data
     const canonical = data.address || canonicalAddress
     try {
-      await saveLastServerSyncAddress(canonical)
+      await saveLastServerSyncConnection(canonical, account)
       if (options.remember) {
-        await saveRememberedServerSyncPassword(canonical, secret, secretVault)
+        await saveRememberedServerSyncPassword(canonical, secret, secretVault, account)
       } else {
-        await removeRememberedServerSyncPassword(canonical)
+        await removeRememberedServerSyncPassword(canonical, account)
       }
     } catch {
       // Remembering the connection is best-effort and never fails the preview.
     }
     if (!mountedRef.current || seq !== requestSeq.current) return
     setAssociatedAddress(canonical)
+    setAssociatedUsername(account.toLowerCase())
     setMode('merge')
     if (nextDirection === 'pull') {
       setPreview(data as ServerSyncPreviewResult)
@@ -645,18 +680,23 @@ export function ServerSyncSection({
     mountedRef.current = true
     let cancelled = false
     const restore = async () => {
-      const last = await loadLastServerSyncAddress()
+      const last = await loadLastServerSyncConnection()
       if (cancelled || !mountedRef.current) return
       if (autoConnectStarted.current) return
       autoConnectStarted.current = true
       if (!last) return
-      setAddress(last)
-      setAssociatedAddress(last)
-      const saved = await loadRememberedServerSyncPassword(last, secretVault)
+      setAddress(last.address)
+      setUsername(last.username)
+      setAssociatedAddress(last.address)
+      setAssociatedUsername(normalizeServerSyncUsername(last.username).toLowerCase())
+      const saved = await loadRememberedServerSyncPassword(last.address, secretVault, last.username)
       if (cancelled || !mountedRef.current || !saved) return
       setPassword(saved)
       setRememberPassword(true)
-      await startConnect('pull', last, saved, { automatic: true, remember: true })
+      await startConnect('pull', last.address, last.username, saved, {
+        automatic: true,
+        remember: true,
+      })
     }
     void restore()
     return () => {
@@ -679,9 +719,10 @@ export function ServerSyncSection({
     }
     const secret = password
     if (!secret) {
-      setError('请输入管理员密码')
+      setError('请输入密码')
       return
     }
+    const account = normalizeServerSyncUsername(username)
     const pattern = originPatternFor(canonical)
     if (pattern && typeof chrome !== 'undefined' && chrome.permissions?.request) {
       let granted = false
@@ -697,9 +738,28 @@ export function ServerSyncSection({
     }
     if (!mountedRef.current) return
     setAssociatedAddress(canonical)
-    await startConnect(direction, canonical, secret, {
+    setAssociatedUsername(account.toLowerCase())
+    await startConnect(direction, canonical, account, secret, {
       automatic: false,
       remember: rememberPassword,
+    })
+  }
+
+  function lookupPasswordFor(canonical: string, accountInput: string): void {
+    const account = normalizeServerSyncUsername(accountInput)
+    setAssociatedAddress(canonical)
+    setAssociatedUsername(account.toLowerCase())
+    const seq = passwordLookupSeq.current + 1
+    passwordLookupSeq.current = seq
+    void loadRememberedServerSyncPassword(canonical, secretVault, account).then((saved) => {
+      if (!mountedRef.current || seq !== passwordLookupSeq.current) return
+      if (saved) {
+        setPassword(saved)
+        setRememberPassword(true)
+      } else {
+        setPassword('')
+        setRememberPassword(false)
+      }
     })
   }
 
@@ -710,10 +770,12 @@ export function ServerSyncSection({
     if (!trimmed) {
       passwordLookupSeq.current += 1
       const previous = associatedAddress
+      const previousUsername = associatedUsername ?? ''
       setAssociatedAddress(null)
+      setAssociatedUsername(null)
       setPassword('')
       setRememberPassword(false)
-      void clearServerSyncConnection(previous)
+      void clearServerSyncConnection(previous, previousUsername)
       return
     }
     let canonical: string
@@ -723,20 +785,18 @@ export function ServerSyncSection({
       // Incomplete/invalid input: keep what the user typed and stored records.
       return
     }
-    if (canonical === associatedAddress) return
-    setAssociatedAddress(canonical)
-    const seq = passwordLookupSeq.current + 1
-    passwordLookupSeq.current = seq
-    void loadRememberedServerSyncPassword(canonical, secretVault).then((saved) => {
-      if (!mountedRef.current || seq !== passwordLookupSeq.current) return
-      if (saved) {
-        setPassword(saved)
-        setRememberPassword(true)
-      } else {
-        setPassword('')
-        setRememberPassword(false)
-      }
-    })
+    const account = normalizeServerSyncUsername(username).toLowerCase()
+    if (canonical === associatedAddress && account === (associatedUsername ?? '')) return
+    lookupPasswordFor(canonical, username)
+  }
+
+  function handleUsernameInput(next: string): void {
+    setUsername(next)
+    setError('')
+    const account = normalizeServerSyncUsername(next).toLowerCase()
+    if (!associatedAddress) return
+    if (account === (associatedUsername ?? '')) return
+    lookupPasswordFor(associatedAddress, next)
   }
 
   function handleRememberToggle(enabled: boolean): void {
@@ -750,7 +810,10 @@ export function ServerSyncSection({
         target = null
       }
     }
-    if (target) void removeRememberedServerSyncPassword(target)
+    if (target) {
+      const account = associatedAddress ? (associatedUsername ?? '') : username
+      void removeRememberedServerSyncPassword(target, account)
+    }
   }
 
   function handleDirectionChange(nextDirection: ServerSyncDirection): void {
@@ -766,7 +829,7 @@ export function ServerSyncSection({
     setConfirmOverwrite(false)
     setApplying(false)
     if (autoConnectStarted.current && rememberPassword && password && associatedAddress) {
-      void startConnect(nextDirection, associatedAddress, password, {
+      void startConnect(nextDirection, associatedAddress, username, password, {
         automatic: true,
         remember: true,
       })
@@ -788,6 +851,8 @@ export function ServerSyncSection({
   async function handlePushApply(): Promise<void> {
     if (!pushPreview || applying) return
     const seq = requestSeq.current
+    const account = normalizeServerSyncUsername(username)
+    const usernameField = account ? { username: account } : {}
     setConfirmOverwrite(false)
     setApplying(true)
     setError('')
@@ -796,20 +861,29 @@ export function ServerSyncSection({
       type: 'serverSyncPushApply',
       baseUrl: activePreview.address,
       password,
+      ...usernameField,
       mode,
     })
     if (!mountedRef.current || seq !== requestSeq.current) return
     setApplying(false)
     if (!response.ok) {
       if (response.code === 'invalid_password') {
-        await removeRememberedServerSyncPassword(activePreview.address)
+        await removeRememberedServerSyncPassword(activePreview.address, account)
         if (!mountedRef.current || seq !== requestSeq.current) return
         setRememberPassword(false)
         setPassword('')
-        setPushPreview(null)
-        setPhase('form')
       }
-      setError(response.error || '推送到服务器失败，请稍后重试')
+      if (
+        response.code === 'invalid_password' ||
+        response.code === 'username_required' ||
+        response.code === 'account_disabled'
+      ) {
+        setPushPreview(null)
+        setConfirmOverwrite(false)
+        setPhase('form')
+        if (response.code === 'username_required') focusUsernameInput()
+      }
+      setError(serverSyncResponseMessage(response, '推送到服务器失败，请稍后重试'))
       return
     }
     const applied = response.data
@@ -819,7 +893,7 @@ export function ServerSyncSection({
     setPassword('')
     setPhase('completed')
     try {
-      await saveLastServerSyncAddress(applied.address || activePreview.address)
+      await saveLastServerSyncConnection(applied.address || activePreview.address, account)
     } catch {
       // Address memory is best-effort; the push already applied.
     }
@@ -832,6 +906,8 @@ export function ServerSyncSection({
       return
     }
     if (!preview || applying) return
+    const account = normalizeServerSyncUsername(username)
+    const usernameField = account ? { username: account } : {}
     setConfirmOverwrite(false)
     setApplying(true)
     setError('')
@@ -840,20 +916,29 @@ export function ServerSyncSection({
       type: 'serverSyncApply',
       baseUrl: activePreview.address,
       password,
+      ...usernameField,
       mode,
     })
     if (!mountedRef.current) return
     setApplying(false)
     if (!response.ok) {
       if (response.code === 'invalid_password') {
-        await removeRememberedServerSyncPassword(activePreview.address)
+        await removeRememberedServerSyncPassword(activePreview.address, account)
         if (!mountedRef.current) return
         setRememberPassword(false)
         setPassword('')
-        setPreview(null)
-        setPhase('form')
       }
-      setError(response.error || '应用同步失败，请稍后重试')
+      if (
+        response.code === 'invalid_password' ||
+        response.code === 'username_required' ||
+        response.code === 'account_disabled'
+      ) {
+        setPreview(null)
+        setConfirmOverwrite(false)
+        setPhase('form')
+        if (response.code === 'username_required') focusUsernameInput()
+      }
+      setError(serverSyncResponseMessage(response, '应用同步失败，请稍后重试'))
       return
     }
     const applied = response.data
@@ -863,7 +948,7 @@ export function ServerSyncSection({
     setPassword('')
     setPhase('completed')
     try {
-      await saveLastServerSyncAddress(applied.address || activePreview.address)
+      await saveLastServerSyncConnection(applied.address || activePreview.address, account)
     } catch {
       // Address memory is best-effort; the sync already applied.
     }
@@ -1226,7 +1311,7 @@ export function ServerSyncSection({
     >
       {directionControl}
       <div className="mt-form-2col">
-        <label className="mt-field-group">
+        <label className="mt-field-group" style={{ gridColumn: '1 / -1' }}>
           <span className="mt-field-label">服务端地址</span>
           <input
             className="mt-input"
@@ -1237,11 +1322,24 @@ export function ServerSyncSection({
           />
         </label>
         <label className="mt-field-group">
-          <span className="mt-field-label">管理员密码</span>
+          <span className="mt-field-label">账号（用户名）</span>
+          <input
+            ref={usernameInputRef}
+            className="mt-input"
+            type="text"
+            autoComplete="username"
+            placeholder="可留空，留空兼容单管理员实例"
+            value={username}
+            onChange={(event) => handleUsernameInput(event.target.value)}
+          />
+        </label>
+        <label className="mt-field-group">
+          <span className="mt-field-label">密码</span>
           <input
             className="mt-input"
             type="password"
-            placeholder="输入服务端管理员密码"
+            autoComplete="current-password"
+            placeholder="输入服务端账号密码"
             value={password}
             onChange={(event) => {
               setPassword(event.target.value)
@@ -1251,7 +1349,7 @@ export function ServerSyncSection({
         </label>
       </div>
       <span className="mt-field-hint">
-        填写 MyToken Docker 服务端的访问地址，仅支持 http:// 或 https://；上次使用的地址会自动记住。
+        填写 MyToken Docker 服务端的访问地址，仅支持 http:// 或 https://；上次使用的地址和账号会自动记住。账号可留空，留空兼容单管理员实例。
       </span>
 
       {direction === 'push' && (
@@ -1265,7 +1363,7 @@ export function ServerSyncSection({
         <div style={WARNING_BOX} role="note">
           <strong style={{ color: 'var(--mt-warn)' }}>连接未加密</strong>
           <span>
-            http:// 会以明文传输管理员密码和凭证密钥。建议改用 HTTPS，或仅在可信局域网中使用。
+            http:// 会以明文传输账号密码和凭证密钥。建议改用 HTTPS，或仅在可信局域网中使用。
           </span>
         </div>
       )}
@@ -1277,7 +1375,7 @@ export function ServerSyncSection({
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--mt-ink)' }}>记住密码</div>
           <span className="mt-field-hint">
-            默认关闭。勾选后密码加密保存在本机扩展存储中（按服务端地址区分）；取消勾选或清空地址会删除记录。
+            默认关闭。勾选后密码加密保存在本机扩展存储中（按服务端地址和账号区分）；取消勾选或清空地址会删除记录。
           </span>
         </div>
         <ToggleSwitch
@@ -1288,7 +1386,7 @@ export function ServerSyncSection({
       </div>
 
       <span className="mt-field-hint">
-        使用服务端网页端的管理员密码登录；密码不会写入日志。
+        使用服务端网页端的账号或管理员密码登录；单管理员实例账号留空即可。密码不会写入日志。
       </span>
 
       {error && <ErrorBox message={error} />}

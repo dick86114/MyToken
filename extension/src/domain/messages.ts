@@ -20,10 +20,22 @@ export type BackgroundRequest =
   | { type: 'disconnectDocker' }
   | { type: 'importBackup'; json: string; mode: ImportMode; dryRun: boolean }
   | { type: 'exportBackup'; masked: boolean }
-  | { type: 'serverSyncPreview'; baseUrl: string; password: string }
-  | { type: 'serverSyncApply'; baseUrl: string; password: string; mode: ServerSyncMode }
-  | { type: 'serverSyncPushPreview'; baseUrl: string; password: string }
-  | { type: 'serverSyncPushApply'; baseUrl: string; password: string; mode: ServerSyncMode }
+  | { type: 'serverSyncPreview'; baseUrl: string; password: string; username?: string }
+  | {
+      type: 'serverSyncApply'
+      baseUrl: string
+      password: string
+      username?: string
+      mode: ServerSyncMode
+    }
+  | { type: 'serverSyncPushPreview'; baseUrl: string; password: string; username?: string }
+  | {
+      type: 'serverSyncPushApply'
+      baseUrl: string
+      password: string
+      username?: string
+      mode: ServerSyncMode
+    }
   | { type: 'openOptions'; section?: string }
   /** Offscreen theme observer → service worker. */
   | SystemThemeChangedMessage

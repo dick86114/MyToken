@@ -168,6 +168,22 @@ describe('server sync network client', () => {
     expect(result.parsed.settings.appearance).toBe('dark')
   })
 
+  it('sends username only when provided and trims it in the login body', async () => {
+    const { fetchImpl, calls } = mockFetch(happyHandler())
+    await run(fetchImpl, { username: '  alice  ' })
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({
+      username: 'alice',
+      password: 'admin-password-marker',
+    })
+
+    const blank = mockFetch(happyHandler())
+    await run(blank.fetchImpl, { username: '   ' })
+    expect(JSON.parse(String(blank.calls[1].init.body))).toEqual({
+      password: 'admin-password-marker',
+    })
+    expect('username' in JSON.parse(String(blank.calls[1].init.body))).toBe(false)
+  })
+
   it('normalizes the base address and checks the host permission pattern first', async () => {
     const patterns: string[] = []
     const prefixBase = 'https://mytoken.home/prefix'
@@ -246,7 +262,7 @@ describe('server sync network client', () => {
     expect(tooLargeError.code).toBe('unreachable')
   })
 
-  it('maps login failures: 401, 409 setup, 409 other, 429 lockout, 404 and 5xx', async () => {
+  it('maps login failures: 401, username_required, account_disabled, 409 setup, 409 other, 429 lockout, 404 and 5xx', async () => {
     const cases: Array<{
       handler: Handler
       code: ServerSyncErrorCode
@@ -257,6 +273,21 @@ describe('server sync network client', () => {
         handler: () => jsonResponse(401, { error: { code: 'invalid_credentials', message: 'marker' } }),
         code: 'invalid_password',
         message: SERVER_SYNC_MESSAGES.invalidPassword,
+      },
+      {
+        handler: () => jsonResponse(400, { error: { code: 'username_required', message: 'marker' } }),
+        code: 'username_required',
+        message: SERVER_SYNC_MESSAGES.usernameRequired,
+      },
+      {
+        handler: () => jsonResponse(403, { error: { code: 'account_disabled', message: 'marker' } }),
+        code: 'account_disabled',
+        message: SERVER_SYNC_MESSAGES.accountDisabled,
+      },
+      {
+        handler: () => jsonResponse(403, { error: { code: 'forbidden', message: 'marker' } }),
+        code: 'server_error',
+        message: '服务端返回错误（HTTP 403），请稍后重试',
       },
       {
         handler: () => jsonResponse(409, { error: { code: 'setup_required', message: 'marker' } }),
@@ -500,12 +531,15 @@ describe('server sync network client', () => {
     expect(exportFails.calls).toHaveLength(4)
   })
 
-  it('never includes passwords, secrets or response bodies in error messages', async () => {
+  it('never includes passwords, usernames, secrets or response bodies in error messages', async () => {
     const secretMarker = 'sk-secret-marker'
     const bodyMarker = 'response-body-marker'
     const passwordMarker = 'admin-password-marker'
+    const usernameMarker = 'alice-username-marker'
     const loginHandlers: Handler[] = [
       () => jsonResponse(401, { error: { code: 'invalid_credentials', message: bodyMarker } }),
+      () => jsonResponse(400, { error: { code: 'username_required', message: bodyMarker } }),
+      () => jsonResponse(403, { error: { code: 'account_disabled', message: bodyMarker } }),
       () => jsonResponse(429, { error: { message: bodyMarker } }, { 'Retry-After': '60' }),
       () => jsonResponse(500, { error: { message: bodyMarker } }),
       () => jsonResponse(409, { error: { code: 'other', message: bodyMarker } }),
@@ -513,8 +547,13 @@ describe('server sync network client', () => {
     ]
     for (const handler of loginHandlers) {
       const mock = mockFetch(happyHandler({ login: handler }))
-      const error = await captureError(run(mock.fetchImpl))
+      const error = await captureError(run(mock.fetchImpl, { username: usernameMarker }))
+      expect(JSON.parse(String(mock.calls[1].init.body))).toEqual({
+        username: usernameMarker,
+        password: passwordMarker,
+      })
       expect(error.message).not.toContain(passwordMarker)
+      expect(error.message).not.toContain(usernameMarker)
       expect(error.message).not.toContain(secretMarker)
       expect(error.message).not.toContain(bodyMarker)
       expect(error.message).not.toContain('not json')
