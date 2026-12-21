@@ -13,7 +13,12 @@ import {
   type ServerSyncPreviewAction,
   type ServerSyncPreviewPlan,
   type ServerSyncPreviewResult,
+  type ServerSyncPushAction,
+  type ServerSyncPushApplyResult,
+  type ServerSyncPushPlan,
+  type ServerSyncPushPreviewResult,
 } from '../domain/serverSync'
+import type { ProviderID } from '../domain/types'
 import {
   clearServerSyncConnection,
   loadLastServerSyncAddress,
@@ -26,6 +31,13 @@ import { secretVault } from '../storage/secretVault'
 
 type Phase = 'form' | 'connecting' | 'preview' | 'completed'
 
+export type ServerSyncDirection = 'pull' | 'push'
+
+const DIRECTION_OPTIONS: Array<{ value: ServerSyncDirection; label: string }> = [
+  { value: 'pull', label: '从服务器拉取' },
+  { value: 'push', label: '推送到服务器' },
+]
+
 const MODE_TITLES: Record<ServerSyncMode, string> = {
   merge: '增量合并',
   overwrite: '覆盖本地',
@@ -36,11 +48,29 @@ const MODE_SUBTITLES: Record<ServerSyncMode, string> = {
   overwrite: '以服务端凭证集合整体替换本地，删除本地独有凭证',
 }
 
+const PUSH_MODE_TITLES: Record<ServerSyncMode, string> = {
+  merge: '增量合并',
+  overwrite: '覆盖服务端',
+}
+
+const PUSH_MODE_SUBTITLES: Record<ServerSyncMode, string> = {
+  merge: '按凭证 ID 新增或更新服务端凭证，保留服务端独有凭证',
+  overwrite: '以本机凭证集合整体替换服务端，删除服务端独有凭证',
+}
+
 const ACTION_TITLES: Record<ServerSyncPreviewAction, string> = {
   add: '新增',
   update: '更新',
   skipConflict: '冲突跳过',
   skipDuplicate: '重复跳过',
+}
+
+const PUSH_ACTION_TITLES: Record<ServerSyncPushAction, string> = {
+  add: '新增',
+  update: '更新',
+  skipConflict: '冲突跳过',
+  skipDuplicate: '重复跳过',
+  skipUnavailable: '无法读取跳过',
 }
 
 type Tone = 'ok' | 'info' | 'warn' | 'neutral' | 'crit'
@@ -59,6 +89,19 @@ const WARNING_BOX: CSSProperties = {
   gap: 3,
   border: '1px solid var(--mt-warn)',
   background: 'var(--mt-warn-soft)',
+  color: 'var(--mt-ink)',
+  borderRadius: 8,
+  padding: '8px 10px',
+  fontSize: 12,
+  lineHeight: 1.45,
+}
+
+const INFO_BOX: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 3,
+  border: '1px solid var(--mt-accent)',
+  background: 'var(--mt-accent-soft)',
   color: 'var(--mt-ink)',
   borderRadius: 8,
   padding: '8px 10px',
@@ -116,10 +159,40 @@ export function overwriteConfirmationMessage(plan: ServerSyncPreviewPlan): strin
   return `将删除本地独有的 ${localOnly} 条凭证，并导入服务端 ${items} 条凭证。此操作无法撤销。`
 }
 
+export function pushOverwriteWarningMessage(plan: ServerSyncPushPlan): string {
+  const uploadTotal = plan.counts.uploadTotal
+  if (uploadTotal === 0) {
+    return '本机没有可推送的凭证，无法覆盖服务端。'
+  }
+  if (plan.serverOnly.length === 0) {
+    return `将用本机的 ${uploadTotal} 条凭证整体替换服务端凭证，服务端没有独有的凭证会被删除。此操作无法撤销。`
+  }
+  return `将删除服务端独有的 ${plan.serverOnly.length} 条凭证，并以本机的 ${uploadTotal} 条凭证整体替换服务端。此操作无法撤销。`
+}
+
+export function pushOverwriteConfirmationMessage(plan: ServerSyncPushPlan): string {
+  const uploadTotal = plan.counts.uploadTotal
+  if (plan.serverOnly.length === 0) {
+    return `将用本机的 ${uploadTotal} 条凭证整体替换服务端凭证。此操作无法撤销。`
+  }
+  return `将删除服务端独有的 ${plan.serverOnly.length} 条凭证，并推送本机 ${uploadTotal} 条凭证。此操作无法撤销。`
+}
+
 function actionTone(action: ServerSyncPreviewAction): Tone {
   if (action === 'add') return 'ok'
   if (action === 'update') return 'info'
   return 'warn'
+}
+
+function pushActionTone(action: ServerSyncPushAction): Tone {
+  if (action === 'add') return 'ok'
+  if (action === 'update') return 'info'
+  return 'warn'
+}
+
+function pushCredentialSubtitle(providerId: ProviderID, suffix: string): string {
+  const provider = serverSyncProviderDisplayName(providerId)
+  return suffix ? `${provider} · 尾号 ${suffix}` : provider
 }
 
 function StatPill({ label, tone }: { label: string; tone: Tone }) {
@@ -160,14 +233,327 @@ function ErrorBox({ message }: { message: string }) {
   )
 }
 
+function pushNoPushableMessage(plan: ServerSyncPushPlan): string {
+  const counts = plan.counts
+  if (counts.skippedUnavailable > 0) {
+    return counts.skippedDuplicate > 0
+      ? '本机凭证均已在服务端存在同密钥凭证或无法读取密钥，没有需要推送的凭证。'
+      : '本机凭证密钥无法读取，没有需要推送的凭证，请重新保存凭证后再试。'
+  }
+  if (counts.skippedDuplicate > 0) {
+    return '本机凭证均已在服务端存在同密钥凭证，没有需要推送的凭证。'
+  }
+  return '本机没有可推送的凭证，请先添加凭证后再试。'
+}
+
+export function ServerPushPreviewPanel({
+  preview,
+  plan,
+  mode,
+  error,
+  applying,
+  confirmOverwrite,
+  onModeChange,
+  onReturnToForm,
+  onApplyClick,
+  onApply,
+  onCancelConfirm,
+}: {
+  preview: ServerSyncPushPreviewResult
+  plan: ServerSyncPushPlan
+  mode: ServerSyncMode
+  error: string
+  applying: boolean
+  confirmOverwrite: boolean
+  onModeChange: (mode: ServerSyncMode) => void
+  onReturnToForm: () => void
+  onApplyClick: () => void
+  onApply: () => void
+  onCancelConfirm: () => void
+}) {
+  const counts = plan.counts
+  return (
+    <>
+      <div style={INFO_BOX} role="note">
+        <strong style={{ color: 'var(--mt-accent)' }}>仅推送凭证</strong>
+        <span>推送只写服务端凭证，不改服务端偏好设置；上传文档的偏好设置会原样使用服务端当前值。</span>
+      </div>
+
+      <div
+        className="mt-inline"
+        style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%' }}
+      >
+        <div>
+          <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--mt-ink)' }}>推送方式</div>
+          <span className="mt-field-hint">增量合并只新增或更新服务端凭证，覆盖服务端会删除服务端独有凭证。</span>
+        </div>
+        <Segmented
+          ariaLabel="推送模式"
+          value={mode}
+          options={[
+            { value: 'merge', label: PUSH_MODE_TITLES.merge },
+            { value: 'overwrite', label: PUSH_MODE_TITLES.overwrite },
+          ]}
+          onChange={onModeChange}
+        />
+      </div>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+        <span className="mt-field-hint" style={{ marginRight: 4 }}>
+          服务端：{preview.address}，将上传 {counts.uploadTotal} 条凭证，推送后服务端共{' '}
+          {counts.resultingServerTotal} 条
+        </span>
+        <StatPill label={`新增 ${counts.added}`} tone="ok" />
+        <StatPill label={`更新 ${counts.updated}`} tone="info" />
+        <StatPill label={`冲突跳过 ${counts.skippedConflict}`} tone="warn" />
+        <StatPill label={`重复跳过 ${counts.skippedDuplicate}`} tone="warn" />
+        {counts.skippedUnavailable > 0 && (
+          <StatPill label={`无法读取跳过 ${counts.skippedUnavailable}`} tone="warn" />
+        )}
+        {plan.mode === 'overwrite' ? (
+          <StatPill label={`服务端将删除 ${counts.removed}`} tone="crit" />
+        ) : (
+          <StatPill label={`服务端独有保留 ${counts.serverOnly}`} tone="neutral" />
+        )}
+      </div>
+
+      <div>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--mt-ink)' }}>推送明细</div>
+        <span className="mt-field-hint">按服务端预览列出；跳过项不会写入服务端。</span>
+        {plan.items.length === 0 ? (
+          <div className="mt-field-hint" style={{ marginTop: 6 }}>
+            没有可推送的凭证。
+          </div>
+        ) : (
+          <div
+            style={{
+              marginTop: 6,
+              border: '1px solid var(--mt-border)',
+              borderRadius: 10,
+              padding: '2px 10px',
+              display: 'flex',
+              flexDirection: 'column',
+            }}
+          >
+            {plan.items.map((item, index) => (
+              <div
+                key={`${item.id}-${item.action}`}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  padding: '7px 0',
+                  borderTop: index > 0 ? '1px solid var(--mt-border)' : undefined,
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                  <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--mt-ink)' }}>
+                    {item.name}
+                  </span>
+                  <span className="mt-field-hint">
+                    {pushCredentialSubtitle(item.providerId, item.keySuffix)}
+                  </span>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'flex-end',
+                    gap: 2,
+                    maxWidth: 300,
+                    textAlign: 'right',
+                  }}
+                >
+                  <StatPill label={PUSH_ACTION_TITLES[item.action]} tone={pushActionTone(item.action)} />
+                  {item.reason && <span className="mt-field-hint">{item.reason}</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {!plan.canApply && (
+        <div style={INFO_BOX} role="note">
+          <strong style={{ color: 'var(--mt-accent)' }}>无需推送</strong>
+          <span>{pushNoPushableMessage(plan)}</span>
+        </div>
+      )}
+
+      {plan.mode === 'overwrite' && (
+        <div style={WARNING_BOX} role="note">
+          <strong style={{ color: 'var(--mt-warn)' }}>覆盖服务端为破坏性操作</strong>
+          <span>{pushOverwriteWarningMessage(plan)}</span>
+        </div>
+      )}
+
+      {(plan.mode === 'overwrite' || plan.serverOnly.length > 0) && (
+        <div>
+          <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--mt-ink)', marginBottom: 4 }}>
+            {plan.mode === 'overwrite'
+              ? `服务端将删除的凭证（${plan.serverOnly.length}）`
+              : `服务端独有保留的凭证（${plan.serverOnly.length}）`}
+          </div>
+          {plan.serverOnly.length === 0 ? (
+            <span className="mt-field-hint">服务端没有独有凭证。</span>
+          ) : (
+            <div
+              style={{
+                border: '1px solid var(--mt-border)',
+                borderRadius: 10,
+                padding: '2px 10px',
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+            >
+              {plan.serverOnly.map((item, index) => (
+                <div
+                  key={item.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '7px 0',
+                    borderTop: index > 0 ? '1px solid var(--mt-border)' : undefined,
+                  }}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--mt-ink)' }}>
+                    {item.name}
+                  </span>
+                  <span className="mt-field-hint">
+                    {pushCredentialSubtitle(item.providerId, item.keySuffix)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {preview.warnings.length > 0 && (
+        <span className="mt-field-hint">{preview.warnings.join('；')}</span>
+      )}
+
+      {error && <ErrorBox message={error} />}
+
+      <div
+        className="mt-drawer-actions"
+        style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}
+      >
+        <span className="mt-field-hint">{PUSH_MODE_SUBTITLES[mode]}</span>
+        <div className="mt-inline">
+          <button
+            type="button"
+            className="mt-btn mt-btn-sm"
+            onClick={onReturnToForm}
+            disabled={applying}
+          >
+            更换服务器
+          </button>
+          <button
+            type="button"
+            className="mt-btn mt-btn-primary mt-btn-sm"
+            aria-label="应用服务器推送"
+            onClick={onApplyClick}
+            disabled={applying || !plan.canApply}
+          >
+            {applying ? '正在推送到服务端…' : '应用'}
+          </button>
+        </div>
+      </div>
+
+      {confirmOverwrite && plan.mode === 'overwrite' && (
+        <div role="alertdialog" aria-modal="true" aria-label="确定覆盖服务端凭证？" style={OVERLAY_STYLE}>
+          <div style={DIALOG_STYLE}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--mt-ink)' }}>
+              确定覆盖服务端凭证？
+            </div>
+            <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--mt-sub)' }}>
+              {pushOverwriteConfirmationMessage(plan)}
+            </p>
+            <div className="mt-drawer-actions">
+              <button
+                type="button"
+                className="mt-btn mt-btn-sm"
+                onClick={onCancelConfirm}
+                disabled={applying}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="mt-btn mt-btn-sm"
+                style={{
+                  background: 'var(--mt-crit)',
+                  borderColor: 'var(--mt-crit)',
+                  color: '#fff',
+                }}
+                onClick={onApply}
+                disabled={applying || !plan.canApply}
+              >
+                覆盖服务端并推送 {counts.uploadTotal} 条
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+export function ServerPushCompletedPanel({
+  result,
+  onClose,
+}: {
+  result: ServerSyncPushApplyResult | null
+  onClose: () => void
+}) {
+  return (
+    <>
+      <div className="mt-test-ok" role="status">
+        {result?.summary || '推送到服务器完成。'}
+      </div>
+      {result && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+          <StatPill label={`新增 ${result.added}`} tone="ok" />
+          <StatPill label={`更新 ${result.updated}`} tone="info" />
+          <StatPill label={`冲突跳过 ${result.skippedConflict}`} tone="warn" />
+          <StatPill label={`重复跳过 ${result.skippedDuplicate}`} tone="warn" />
+          {result.skippedUnavailable > 0 && (
+            <StatPill label={`无法读取跳过 ${result.skippedUnavailable}`} tone="warn" />
+          )}
+          {result.mode === 'overwrite' && (
+            <StatPill label={`服务端删除 ${result.removed}`} tone="crit" />
+          )}
+        </div>
+      )}
+      {result && result.warnings.length > 0 && (
+        <span className="mt-field-hint">{result.warnings.join('；')}</span>
+      )}
+      <span className="mt-field-hint">推送只写服务端凭证，未改动服务端偏好设置。</span>
+      <div className="mt-drawer-actions">
+        <button type="button" className="mt-btn mt-btn-primary mt-btn-sm" onClick={onClose}>
+          完成
+        </button>
+      </div>
+    </>
+  )
+}
+
 export function ServerSyncSection({
   hook,
   onClose,
+  initialDirection = 'pull',
 }: {
   hook: RuntimeStateHook
   onClose: () => void
+  /** Test/static-render hook; production always opens on pull. */
+  initialDirection?: ServerSyncDirection
 }) {
   const { reload } = hook
+  const [direction, setDirection] = useState<ServerSyncDirection>(initialDirection)
   const [address, setAddress] = useState('')
   const [password, setPassword] = useState('')
   const [rememberPassword, setRememberPassword] = useState(false)
@@ -175,10 +561,12 @@ export function ServerSyncSection({
   const [phase, setPhase] = useState<Phase>('form')
   const [mode, setMode] = useState<ServerSyncMode>('merge')
   const [preview, setPreview] = useState<ServerSyncPreviewResult | null>(null)
+  const [pushPreview, setPushPreview] = useState<ServerSyncPushPreviewResult | null>(null)
   const [error, setError] = useState('')
   const [applying, setApplying] = useState(false)
   const [confirmOverwrite, setConfirmOverwrite] = useState(false)
   const [result, setResult] = useState<ServerSyncApplyResult | null>(null)
+  const [pushResult, setPushResult] = useState<ServerSyncPushApplyResult | null>(null)
 
   const mountedRef = useRef(true)
   const requestSeq = useRef(0)
@@ -186,6 +574,7 @@ export function ServerSyncSection({
   const autoConnectStarted = useRef(false)
 
   async function startConnect(
+    nextDirection: ServerSyncDirection,
     canonicalAddress: string,
     secret: string,
     options: { automatic: boolean; remember: boolean },
@@ -196,13 +585,22 @@ export function ServerSyncSection({
     setError('')
     setPreview(null)
     setResult(null)
+    setPushPreview(null)
+    setPushResult(null)
     setConfirmOverwrite(false)
 
-    const response = await sendBackgroundMessage<ServerSyncPreviewResult>({
-      type: 'serverSyncPreview',
-      baseUrl: canonicalAddress,
-      password: secret,
-    })
+    const response =
+      nextDirection === 'pull'
+        ? await sendBackgroundMessage<ServerSyncPreviewResult>({
+            type: 'serverSyncPreview',
+            baseUrl: canonicalAddress,
+            password: secret,
+          })
+        : await sendBackgroundMessage<ServerSyncPushPreviewResult>({
+            type: 'serverSyncPushPreview',
+            baseUrl: canonicalAddress,
+            password: secret,
+          })
     if (!mountedRef.current || seq !== requestSeq.current) return
 
     if (!response.ok) {
@@ -232,7 +630,13 @@ export function ServerSyncSection({
     if (!mountedRef.current || seq !== requestSeq.current) return
     setAssociatedAddress(canonical)
     setMode('merge')
-    setPreview(data)
+    if (nextDirection === 'pull') {
+      setPreview(data as ServerSyncPreviewResult)
+      setPushPreview(null)
+    } else {
+      setPushPreview(data as ServerSyncPushPreviewResult)
+      setPreview(null)
+    }
     setError('')
     setPhase('preview')
   }
@@ -242,16 +646,17 @@ export function ServerSyncSection({
     let cancelled = false
     const restore = async () => {
       const last = await loadLastServerSyncAddress()
-      if (cancelled || !mountedRef.current || !last) return
-      setAddress(last)
-      setAssociatedAddress(last)
+      if (cancelled || !mountedRef.current) return
       if (autoConnectStarted.current) return
       autoConnectStarted.current = true
+      if (!last) return
+      setAddress(last)
+      setAssociatedAddress(last)
       const saved = await loadRememberedServerSyncPassword(last, secretVault)
       if (cancelled || !mountedRef.current || !saved) return
       setPassword(saved)
       setRememberPassword(true)
-      await startConnect(last, saved, { automatic: true, remember: true })
+      await startConnect('pull', last, saved, { automatic: true, remember: true })
     }
     void restore()
     return () => {
@@ -292,7 +697,10 @@ export function ServerSyncSection({
     }
     if (!mountedRef.current) return
     setAssociatedAddress(canonical)
-    await startConnect(canonical, secret, { automatic: false, remember: rememberPassword })
+    await startConnect(direction, canonical, secret, {
+      automatic: false,
+      remember: rememberPassword,
+    })
   }
 
   function handleAddressInput(next: string): void {
@@ -345,17 +753,84 @@ export function ServerSyncSection({
     if (target) void removeRememberedServerSyncPassword(target)
   }
 
+  function handleDirectionChange(nextDirection: ServerSyncDirection): void {
+    if (nextDirection === direction) return
+    requestSeq.current += 1
+    setDirection(nextDirection)
+    setPhase('form')
+    setError('')
+    setPreview(null)
+    setResult(null)
+    setPushPreview(null)
+    setPushResult(null)
+    setConfirmOverwrite(false)
+    setApplying(false)
+    if (autoConnectStarted.current && rememberPassword && password && associatedAddress) {
+      void startConnect(nextDirection, associatedAddress, password, {
+        automatic: true,
+        remember: true,
+      })
+    }
+  }
+
   function handleReturnToForm(): void {
     requestSeq.current += 1
     setPhase('form')
     setError('')
     setPreview(null)
     setResult(null)
+    setPushPreview(null)
+    setPushResult(null)
     setConfirmOverwrite(false)
     setApplying(false)
   }
 
+  async function handlePushApply(): Promise<void> {
+    if (!pushPreview || applying) return
+    const seq = requestSeq.current
+    setConfirmOverwrite(false)
+    setApplying(true)
+    setError('')
+    const activePreview = pushPreview
+    const response = await sendBackgroundMessage<ServerSyncPushApplyResult>({
+      type: 'serverSyncPushApply',
+      baseUrl: activePreview.address,
+      password,
+      mode,
+    })
+    if (!mountedRef.current || seq !== requestSeq.current) return
+    setApplying(false)
+    if (!response.ok) {
+      if (response.code === 'invalid_password') {
+        await removeRememberedServerSyncPassword(activePreview.address)
+        if (!mountedRef.current || seq !== requestSeq.current) return
+        setRememberPassword(false)
+        setPassword('')
+        setPushPreview(null)
+        setPhase('form')
+      }
+      setError(response.error || '推送到服务器失败，请稍后重试')
+      return
+    }
+    const applied = response.data
+    setPushResult(applied)
+    setPushPreview(null)
+    setConfirmOverwrite(false)
+    setPassword('')
+    setPhase('completed')
+    try {
+      await saveLastServerSyncAddress(applied.address || activePreview.address)
+    } catch {
+      // Address memory is best-effort; the push already applied.
+    }
+    await reload()
+  }
+
   async function handleApply(): Promise<void> {
+    if (direction === 'push') {
+      await handlePushApply()
+      return
+    }
     if (!preview || applying) return
     setConfirmOverwrite(false)
     setApplying(true)
@@ -396,7 +871,17 @@ export function ServerSyncSection({
   }
 
   function handleApplyClick(): void {
-    if (!preview || applying) return
+    if (applying) return
+    if (direction === 'push') {
+      if (!pushPreview) return
+      if (mode === 'overwrite') {
+        setConfirmOverwrite(true)
+        return
+      }
+      void handleApply()
+      return
+    }
+    if (!preview) return
     if (mode === 'overwrite') {
       setConfirmOverwrite(true)
       return
@@ -405,6 +890,7 @@ export function ServerSyncSection({
   }
 
   const plan: ServerSyncPreviewPlan | null = preview ? preview[mode] : null
+  const pushPlan: ServerSyncPushPlan | null = pushPreview ? pushPreview[mode] : null
   const usesPlainHTTP = (() => {
     const trimmed = address.trim()
     if (!trimmed) return false
@@ -415,11 +901,34 @@ export function ServerSyncSection({
     }
   })()
 
+  const directionControl = (
+    <div
+      className="mt-inline"
+      style={{ justifyContent: 'space-between', alignItems: 'center', gap: 12, width: '100%' }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--mt-ink)' }}>同步方向</div>
+        <span className="mt-field-hint">
+          {direction === 'push'
+            ? '将本机凭证推送到 MyToken Docker 服务端；只写服务端凭证，不改服务端偏好设置'
+            : '从 MyToken Docker 服务端拉取已配置凭证；只同步凭证，不套用服务端偏好设置'}
+        </span>
+      </div>
+      <Segmented
+        ariaLabel="同步方向"
+        value={direction}
+        options={DIRECTION_OPTIONS}
+        onChange={handleDirectionChange}
+      />
+    </div>
+  )
+
   if (phase === 'connecting') {
     return (
       <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {directionControl}
         <span className="mt-field-hint" role="status">
-          正在连接服务端并拉取凭证…
+          {direction === 'push' ? '正在连接服务端并准备推送…' : '正在连接服务端并拉取凭证…'}
         </span>
         <div className="mt-drawer-actions">
           <button type="button" className="mt-btn mt-btn-sm" onClick={handleReturnToForm}>
@@ -431,8 +940,17 @@ export function ServerSyncSection({
   }
 
   if (phase === 'completed') {
+    if (direction === 'push') {
+      return (
+        <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {directionControl}
+          <ServerPushCompletedPanel result={pushResult} onClose={onClose} />
+        </div>
+      )
+    }
     return (
       <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {directionControl}
         <div className="mt-test-ok" role="status">
           {result?.summary || '服务器同步完成。'}
         </div>
@@ -448,9 +966,35 @@ export function ServerSyncSection({
     )
   }
 
-  if (phase === 'preview' && preview && plan) {
+  if (phase === 'preview' && direction === 'push' && pushPreview && pushPlan) {
     return (
       <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {directionControl}
+        <ServerPushPreviewPanel
+          preview={pushPreview}
+          plan={pushPlan}
+          mode={mode}
+          error={error}
+          applying={applying}
+          confirmOverwrite={confirmOverwrite}
+          onModeChange={(value) => {
+            setMode(value)
+            setConfirmOverwrite(false)
+            setError('')
+          }}
+          onReturnToForm={handleReturnToForm}
+          onApplyClick={handleApplyClick}
+          onApply={() => void handleApply()}
+          onCancelConfirm={() => setConfirmOverwrite(false)}
+        />
+      </div>
+    )
+  }
+
+  if (phase === 'preview' && direction === 'pull' && preview && plan) {
+    return (
+      <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {directionControl}
         <div
           className="mt-inline"
           style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%' }}
@@ -680,6 +1224,7 @@ export function ServerSyncSection({
         void handleManualConnect()
       }}
     >
+      {directionControl}
       <div className="mt-form-2col">
         <label className="mt-field-group">
           <span className="mt-field-label">服务端地址</span>
@@ -708,6 +1253,13 @@ export function ServerSyncSection({
       <span className="mt-field-hint">
         填写 MyToken Docker 服务端的访问地址，仅支持 http:// 或 https://；上次使用的地址会自动记住。
       </span>
+
+      {direction === 'push' && (
+        <div style={INFO_BOX} role="note">
+          <strong style={{ color: 'var(--mt-accent)' }}>仅推送凭证</strong>
+          <span>推送只写服务端凭证，不改服务端偏好设置；服务端现有偏好会原样保留。</span>
+        </div>
+      )}
 
       {usesPlainHTTP && (
         <div style={WARNING_BOX} role="note">

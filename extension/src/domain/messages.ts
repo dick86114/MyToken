@@ -22,6 +22,8 @@ export type BackgroundRequest =
   | { type: 'exportBackup'; masked: boolean }
   | { type: 'serverSyncPreview'; baseUrl: string; password: string }
   | { type: 'serverSyncApply'; baseUrl: string; password: string; mode: ServerSyncMode }
+  | { type: 'serverSyncPushPreview'; baseUrl: string; password: string }
+  | { type: 'serverSyncPushApply'; baseUrl: string; password: string; mode: ServerSyncMode }
   | { type: 'openOptions'; section?: string }
   /** Offscreen theme observer → service worker. */
   | SystemThemeChangedMessage
