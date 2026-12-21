@@ -701,6 +701,23 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
       return success(result)
     }
 
+    case 'serverSyncPushPreview': {
+      const result = await serverSyncService.pushPreview({
+        baseUrl: message.baseUrl,
+        password: message.password,
+      })
+      return success(result)
+    }
+
+    case 'serverSyncPushApply': {
+      const result = await serverSyncService.pushApply({
+        baseUrl: message.baseUrl,
+        password: message.password,
+        mode: message.mode,
+      })
+      return success(result)
+    }
+
     case 'exportBackup': {
       const config = await loadConfig()
       const secrets: Record<string, string> = {}

@@ -1,25 +1,45 @@
-import { BackupError, parseBackup, type ParsedBackup } from '../domain/backup'
+import {
+  BackupError,
+  internalUUID,
+  isUUID,
+  parseBackup,
+  type ParsedBackup,
+} from '../domain/backup'
 import { originPatternFor } from '../domain/metadata'
 import {
   SERVER_SYNC_MESSAGES,
   ServerSyncError,
+  buildServerSyncPushDocument,
+  buildServerSyncPushPreviewResult,
   lockedServerSyncMessage,
   makeServerSyncPlan,
+  makeServerSyncPushPlan,
   materializeServerSyncPlan,
   parseServerSyncAddress,
   serverSyncApplySummary,
+  serverSyncPushApplySummary,
   serverSyncServerErrorMessage,
   toServerSyncPreviewPlan,
+  type LocalSecretReader,
+  type ServerImportConflictPreview,
+  type ServerImportCredentialPreview,
+  type ServerImportPreviewResponse,
   type ServerSyncAddress,
   type ServerSyncApplyResult,
   type ServerSyncMode,
   type ServerSyncPreviewResult,
+  type ServerSyncPushApplyResult,
+  type ServerSyncPushDocumentResult,
+  type ServerSyncPushPreviewResult,
 } from '../domain/serverSync'
-import type {
-  AccountSnapshot,
-  ExtensionSettings,
-  SecretEnvelope,
-  StoredConfig,
+import {
+  isCredentialKind,
+  isProviderID,
+  type AccountSnapshot,
+  type Credential,
+  type ExtensionSettings,
+  type SecretEnvelope,
+  type StoredConfig,
 } from '../domain/types'
 import {
   DOCKER_SECRET_ID,
@@ -43,10 +63,12 @@ export interface ServerSyncTimeouts {
   healthMs: number
   loginMs: number
   exportMs: number
+  importMs: number
   logoutMs: number
 }
 
 export const DEFAULT_EXPORT_MAX_BYTES = 10 * 1024 * 1024
+export const DEFAULT_IMPORT_MAX_BYTES = 10 * 1024 * 1024
 const HEALTH_MAX_BYTES = 64 * 1024
 const LOGIN_MAX_BYTES = 128 * 1024
 const LOGOUT_MAX_BYTES = 64 * 1024
@@ -54,6 +76,7 @@ const DEFAULT_TIMEOUTS: ServerSyncTimeouts = {
   healthMs: 10_000,
   loginMs: 15_000,
   exportMs: 30_000,
+  importMs: 60_000,
   logoutMs: 5_000,
 }
 
@@ -386,6 +409,344 @@ export async function fetchServerSyncBackup(
 }
 
 // ---------------------------------------------------------------------------
+// Push client: healthz → login → export → import(dryRun/apply) → logout
+// ---------------------------------------------------------------------------
+
+export interface ServerSyncPushOptions {
+  baseUrl: string
+  password: string
+  /** Local credentials snapshot; secrets are read through readLocalSecret. */
+  local: Credential[]
+  displayOrder?: string[]
+  readLocalSecret: LocalSecretReader
+  /** Injected for tests; defaults to global fetch. */
+  fetchImpl?: typeof fetch
+  /** Injected for tests; defaults to chrome.permissions.contains. */
+  hasHostPermission?: (originPattern: string) => Promise<boolean>
+  exportMaxBytes?: number
+  importMaxBytes?: number
+  timeouts?: Partial<ServerSyncTimeouts>
+  now?: Date
+}
+
+export interface ServerSyncPushApplyOptions extends ServerSyncPushOptions {
+  mode: ServerSyncMode
+}
+
+interface ServerSyncPushContext {
+  address: ServerSyncAddress
+  fetchImpl: typeof fetch
+  timeouts: ServerSyncTimeouts
+  importMaxBytes: number
+  responseMaxBytes: number
+  prepared: ServerSyncPushDocumentResult
+}
+
+function invalidSyncResponse(): never {
+  throw new ServerSyncError('invalid_response', SERVER_SYNC_MESSAGES.invalidResponse)
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function rawSettingsFromExport(parsed: ParsedBackup): Record<string, unknown> {
+  const raw = (parsed.backup as { settings?: unknown } | undefined)?.settings
+  if (!isPlainRecord(raw)) invalidSyncResponse()
+  return raw
+}
+
+function errorPayloadFromBody(body: string): { code: string | null; message: string | null } {
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: { code?: unknown; message?: unknown }
+    }
+    return {
+      code: typeof parsed?.error?.code === 'string' ? parsed.error.code : null,
+      message: typeof parsed?.error?.message === 'string' ? parsed.error.message : null,
+    }
+  } catch {
+    return { code: null, message: null }
+  }
+}
+
+function mapImportBadRequest(body: string): ServerSyncError {
+  const { code, message } = errorPayloadFromBody(body)
+  const lowered = (message ?? '').toLowerCase()
+  if (code === 'unsupported_schema' || code === 'invalid_settings') {
+    return new ServerSyncError('unsupported_server', SERVER_SYNC_MESSAGES.unsupportedServer)
+  }
+  if (code === 'backup_too_large') {
+    return new ServerSyncError('backup_too_large', SERVER_SYNC_MESSAGES.backupTooLarge)
+  }
+  if (
+    code === 'invalid_credential' &&
+    (lowered.includes('unsupported providerid') ||
+      lowered.includes('unsupported credentialkind'))
+  ) {
+    return new ServerSyncError('unsupported_server', SERVER_SYNC_MESSAGES.unsupportedServer)
+  }
+  return new ServerSyncError('push_rejected', SERVER_SYNC_MESSAGES.pushRejected)
+}
+
+function parseImportPreviewRow(raw: unknown): ServerImportCredentialPreview {
+  if (!isPlainRecord(raw)) return invalidSyncResponse()
+  const rawId = typeof raw.id === 'string' ? raw.id.trim() : ''
+  if (!isUUID(rawId)) return invalidSyncResponse()
+  if (typeof raw.name !== 'string') return invalidSyncResponse()
+  const providerId = typeof raw.providerId === 'string' ? raw.providerId : ''
+  if (!isProviderID(providerId)) return invalidSyncResponse()
+  const credentialKind = typeof raw.credentialKind === 'string' ? raw.credentialKind : ''
+  if (!isCredentialKind(credentialKind)) return invalidSyncResponse()
+  if (typeof raw.keySuffix !== 'string') return invalidSyncResponse()
+  const sortOrder =
+    typeof raw.sortOrder === 'number' && Number.isFinite(raw.sortOrder) ? raw.sortOrder : 0
+  return {
+    id: internalUUID(rawId),
+    name: raw.name,
+    providerId,
+    credentialKind,
+    keySuffix: raw.keySuffix,
+    sortOrder,
+    enabled: Boolean(raw.enabled),
+  }
+}
+
+function parseImportConflictRow(raw: unknown): ServerImportConflictPreview {
+  const row = parseImportPreviewRow(raw)
+  const record = raw as Record<string, unknown>
+  if (typeof record.reason !== 'string') return invalidSyncResponse()
+  return { ...row, reason: record.reason }
+}
+
+function parseImportRows<T>(raw: unknown, parse: (entry: unknown) => T): T[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) return invalidSyncResponse()
+  return raw.map(parse)
+}
+
+function parseImportWarnings(raw: unknown): string[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== 'string')) {
+    return invalidSyncResponse()
+  }
+  return raw as string[]
+}
+
+function parseImportPreviewResponse(body: string): ServerImportPreviewResponse {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return invalidSyncResponse()
+  }
+  if (!isPlainRecord(parsed)) return invalidSyncResponse()
+  if (typeof parsed.dryRun !== 'boolean') return invalidSyncResponse()
+  if (typeof parsed.mode !== 'string') return invalidSyncResponse()
+  return {
+    dryRun: parsed.dryRun,
+    mode: parsed.mode,
+    added: parseImportRows(parsed.added, parseImportPreviewRow),
+    updated: parseImportRows(parsed.updated, parseImportPreviewRow),
+    conflicts: parseImportRows(parsed.conflicts, parseImportConflictRow),
+    warnings: parseImportWarnings(parsed.warnings),
+  }
+}
+
+function emptyImportPreviewResponse(mode: ServerSyncMode): ServerImportPreviewResponse {
+  return { dryRun: true, mode, added: [], updated: [], conflicts: [], warnings: [] }
+}
+
+function stringifyPushDocument(
+  document: ServerSyncPushDocumentResult['document'],
+  maxBytes: number,
+): string {
+  const body = JSON.stringify(document)
+  if (new TextEncoder().encode(body).byteLength > maxBytes) {
+    throw new ServerSyncError('backup_too_large', SERVER_SYNC_MESSAGES.backupTooLarge)
+  }
+  return body
+}
+
+async function postImport(
+  address: ServerSyncAddress,
+  body: string,
+  dryRun: boolean,
+  mode: ServerSyncMode,
+  fetchImpl: typeof fetch,
+  timeouts: ServerSyncTimeouts,
+  maxResponseBytes: number,
+): Promise<ServerImportPreviewResponse> {
+  const response = await performRequest(
+    `${address.canonicalString}/api/v1/backup/import?dryRun=${dryRun ? 'true' : 'false'}&mode=${mode}`,
+    {
+      method: 'POST',
+      headers: jsonHeaders({ 'Content-Type': 'application/json' }),
+      body,
+      credentials: 'include',
+      cache: 'no-store',
+      redirect: 'error',
+    },
+    { fetchImpl, timeoutMs: timeouts.importMs, maxBytes: maxResponseBytes },
+  )
+
+  if (response.status === 401 || response.status === 403) {
+    throw new ServerSyncError('session_expired', SERVER_SYNC_MESSAGES.sessionExpired)
+  }
+  if (response.status === 404) {
+    throw new ServerSyncError('unsupported_server', SERVER_SYNC_MESSAGES.unsupportedServer)
+  }
+  if (response.status === 413) {
+    throw new ServerSyncError('backup_too_large', SERVER_SYNC_MESSAGES.backupTooLarge)
+  }
+  if (response.status === 400) {
+    throw mapImportBadRequest(response.body)
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new ServerSyncError('server_error', serverSyncServerErrorMessage(response.status))
+  }
+
+  const preview = parseImportPreviewResponse(response.body)
+  if (preview.dryRun !== dryRun || preview.mode !== mode) invalidSyncResponse()
+  return preview
+}
+
+async function withServerSyncPushSession<T>(
+  options: ServerSyncPushOptions,
+  run: (context: ServerSyncPushContext) => Promise<T>,
+): Promise<T> {
+  const address = parseServerSyncAddress(options.baseUrl)
+  const pattern = originPatternFor(address.canonicalString)
+  if (!pattern) {
+    throw new ServerSyncError('invalid_address', SERVER_SYNC_MESSAGES.invalidAddress)
+  }
+  const checkPermission = options.hasHostPermission ?? chromeHasHostPermission
+  if (!(await checkPermission(pattern))) {
+    throw new ServerSyncError('host_permission', SERVER_SYNC_MESSAGES.hostPermission)
+  }
+
+  const fetchImpl: typeof fetch =
+    options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
+  const timeouts: ServerSyncTimeouts = { ...DEFAULT_TIMEOUTS, ...(options.timeouts ?? {}) }
+  const exportMaxBytes = options.exportMaxBytes ?? DEFAULT_EXPORT_MAX_BYTES
+  const importMaxBytes = options.importMaxBytes ?? DEFAULT_IMPORT_MAX_BYTES
+
+  await checkHealth(address, fetchImpl, timeouts)
+  await signIn(address, options.password, fetchImpl, timeouts)
+  try {
+    const exported = await downloadBackup(address, fetchImpl, timeouts, exportMaxBytes)
+    const prepared = await buildServerSyncPushDocument({
+      local: options.local,
+      displayOrder: options.displayOrder,
+      serverSettings: rawSettingsFromExport(exported),
+      serverCredentials: exported.credentials,
+      readLocalSecret: options.readLocalSecret,
+      now: options.now,
+    })
+    return await run({
+      address,
+      fetchImpl,
+      timeouts,
+      importMaxBytes,
+      responseMaxBytes: exportMaxBytes,
+      prepared,
+    })
+  } finally {
+    await signOut(address, fetchImpl, timeouts)
+  }
+}
+
+/**
+ * Pushes local credentials to the server: login → export (raw settings +
+ * duplicate precheck) → dryRun import → preview → logout. When every local
+ * credential is skipped (duplicate or unreadable), the import endpoint is not
+ * called because the server rejects empty credential documents.
+ */
+export async function previewServerSyncPush(
+  options: ServerSyncPushOptions,
+): Promise<ServerSyncPushPreviewResult> {
+  return withServerSyncPushSession(options, async (context) => {
+    const { address, prepared } = context
+    let serverPreview: ServerImportPreviewResponse
+    if (prepared.uploadCredentialIds.length > 0) {
+      const body = stringifyPushDocument(prepared.document, context.importMaxBytes)
+      serverPreview = await postImport(
+        address,
+        body,
+        true,
+        'merge',
+        context.fetchImpl,
+        context.timeouts,
+        context.responseMaxBytes,
+      )
+    } else {
+      serverPreview = emptyImportPreviewResponse('merge')
+    }
+    return buildServerSyncPushPreviewResult({
+      address: address.canonicalString,
+      serverCredentials: prepared.serverCredentials,
+      uploadCredentialIds: prepared.uploadCredentialIds,
+      serverPreview,
+      duplicates: prepared.duplicates,
+      unavailable: prepared.unavailable,
+      warnings: serverPreview.warnings,
+    })
+  })
+}
+
+/**
+ * Applies a push with the same document rebuilt against a fresh export:
+ * login → export → import(dryRun=false, mode) → result → logout.
+ */
+export async function applyServerSyncPush(
+  options: ServerSyncPushApplyOptions,
+): Promise<ServerSyncPushApplyResult> {
+  const { mode } = options
+  if (mode !== 'merge' && mode !== 'overwrite') {
+    throw new ServerSyncError('invalid_mode', SERVER_SYNC_MESSAGES.invalidMode)
+  }
+  return withServerSyncPushSession(options, async (context) => {
+    const { address, prepared } = context
+    if (prepared.uploadCredentialIds.length === 0) {
+      throw new ServerSyncError('push_rejected', SERVER_SYNC_MESSAGES.noPushableCredentials)
+    }
+    const body = stringifyPushDocument(prepared.document, context.importMaxBytes)
+    const applied = await postImport(
+      address,
+      body,
+      false,
+      mode,
+      context.fetchImpl,
+      context.timeouts,
+      context.responseMaxBytes,
+    )
+    const plan = makeServerSyncPushPlan({
+      mode,
+      serverCredentials: prepared.serverCredentials,
+      uploadCredentialIds: prepared.uploadCredentialIds,
+      serverPreview: applied,
+      duplicates: prepared.duplicates,
+      unavailable: prepared.unavailable,
+    })
+    const counts = plan.counts
+    const resultBase = {
+      mode,
+      added: counts.added,
+      updated: counts.updated,
+      skipped: counts.skippedConflict + counts.skippedDuplicate + counts.skippedUnavailable,
+      skippedConflict: counts.skippedConflict,
+      skippedDuplicate: counts.skippedDuplicate,
+      skippedUnavailable: counts.skippedUnavailable,
+      removed: counts.removed,
+      resultingServerTotal: counts.resultingServerTotal,
+      warnings: applied.warnings,
+      address: address.canonicalString,
+    }
+    return { ...resultBase, summary: serverSyncPushApplySummary(resultBase) }
+  })
+}
+
+// ---------------------------------------------------------------------------
 // Background service: preview & apply against the local config store
 // ---------------------------------------------------------------------------
 
@@ -399,6 +760,8 @@ export interface ServerSyncServiceDeps {
   loadSnapshots?: () => Promise<Record<string, AccountSnapshot>>
   saveSnapshots?: (snapshots: Record<string, AccountSnapshot>) => Promise<void>
   afterApply?: (config: StoredConfig) => Promise<void> | void
+  pushPreview?: (options: ServerSyncPushOptions) => Promise<ServerSyncPushPreviewResult>
+  pushApply?: (options: ServerSyncPushApplyOptions) => Promise<ServerSyncPushApplyResult>
 }
 
 export interface ServerSyncService {
@@ -408,6 +771,15 @@ export interface ServerSyncService {
     password: string
     mode: ServerSyncMode
   }): Promise<ServerSyncApplyResult>
+  pushPreview(input: {
+    baseUrl: string
+    password: string
+  }): Promise<ServerSyncPushPreviewResult>
+  pushApply(input: {
+    baseUrl: string
+    password: string
+    mode: ServerSyncMode
+  }): Promise<ServerSyncPushApplyResult>
 }
 
 function localSecretReaderFor(config: StoredConfig, vault: ServerSyncVault) {
@@ -430,6 +802,8 @@ export function createServerSyncService(deps: ServerSyncServiceDeps = {}): Serve
   const vault = deps.vault ?? secretVault
   const readSnapshots = deps.loadSnapshots ?? loadSnapshots
   const writeSnapshots = deps.saveSnapshots ?? saveSnapshots
+  const pushPreviewTransport = deps.pushPreview ?? previewServerSyncPush
+  const pushApplyTransport = deps.pushApply ?? applyServerSyncPush
 
   return {
     async preview({ baseUrl, password }) {
@@ -550,6 +924,32 @@ export function createServerSyncService(deps: ServerSyncServiceDeps = {}): Serve
       }
       if (!holder.result) throw new Error('服务器同步结果缺失')
       return holder.result
+    },
+
+    async pushPreview({ baseUrl, password }) {
+      const config = await readConfig()
+      return pushPreviewTransport({
+        baseUrl,
+        password,
+        local: config.credentials,
+        displayOrder: config.displayOrder,
+        readLocalSecret: localSecretReaderFor(config, vault),
+      })
+    },
+
+    async pushApply({ baseUrl, password, mode }) {
+      if (mode !== 'merge' && mode !== 'overwrite') {
+        throw new ServerSyncError('invalid_mode', SERVER_SYNC_MESSAGES.invalidMode)
+      }
+      const config = await readConfig()
+      return pushApplyTransport({
+        baseUrl,
+        password,
+        mode,
+        local: config.credentials,
+        displayOrder: config.displayOrder,
+        readLocalSecret: localSecretReaderFor(config, vault),
+      })
     },
   }
 }
