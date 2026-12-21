@@ -90,6 +90,7 @@ final class AppEnvironment {
     @ObservationIgnored let gitHubTokenStore: any GitHubTokenStoring
     @ObservationIgnored let serverSyncPasswordStore: any ServerSyncPasswordStoring
     @ObservationIgnored let serverSyncAddressStore: any ServerSyncAddressStoring
+    @ObservationIgnored private var popoverOrderingController: CredentialOrderingController?
     @ObservationIgnored private let applicationNotificationCenter: NotificationCenter
     @ObservationIgnored private var terminationObservation: ApplicationTerminationObservation?
     @ObservationIgnored private var isStarted = false
@@ -832,6 +833,38 @@ final class AppEnvironment {
 
     func retryCredential(_ keyID: UUID) async {
         await store.refresh(keyID: keyID)
+    }
+
+    /// 弹窗首页拖拽排序：沿用 CredentialOrderingController 写回，只重排 popoverCredentialIDs。
+    func movePopoverCredential(id: UUID, toIndex: Int) {
+        let controller = popoverOrderingController ?? makePopoverOrderingController()
+        controller.moving(.popover, id: id, toIndex: toIndex)
+    }
+
+    private func makePopoverOrderingController() -> CredentialOrderingController {
+        let controller = CredentialOrderingController(
+            settings: settings,
+            addCredential: { [weak self] input in
+                guard let self else { throw CancellationError() }
+                let previousIDs = Set(self.store.orderedKeyIDs)
+                let saveResult = try await self.addValidatedCredential(input)
+                let addedID = self.store.orderedKeyIDs.first { !previousIDs.contains($0) }
+                return CredentialAddOutcome(
+                    saveResult: saveResult,
+                    addedCredentialID: addedID
+                )
+            },
+            setKeyEnabled: { [weak self] id, enabled in
+                guard let self else { return }
+                try self.setKeyEnabled(id, enabled: enabled)
+            },
+            delete: { [weak self] id in
+                guard let self else { return }
+                try self.deleteKey(id)
+            }
+        )
+        popoverOrderingController = controller
+        return controller
     }
 
     func deleteKey(_ keyID: UUID) throws {

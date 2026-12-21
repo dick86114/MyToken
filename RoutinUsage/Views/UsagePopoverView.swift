@@ -16,6 +16,8 @@ struct UsagePopoverView: View {
     let installAvailableUpdate: InstallAvailableUpdate
     let refreshCredential: @MainActor (UUID) async -> Void
     let retryCredential: @MainActor (UUID) async -> Void
+    /// 弹窗首页拖拽落位：传入要移动的凭证与 `popoverCredentialIDs` 中的目标索引。
+    let moveCredential: @MainActor (UUID, Int) -> Void
     let openSettings: @MainActor () -> Void
     let showVersionDetails: ShowVersionDetails
 
@@ -24,6 +26,7 @@ struct UsagePopoverView: View {
     @State private var showRefreshSuccess = false
     @State private var isUpdateChipHovered = false
     @State private var isBrandLogoHovered = false
+    @State private var dragCoordinator = UsageCardDragCoordinator()
 
     init(
         store: UsageStore,
@@ -33,6 +36,7 @@ struct UsagePopoverView: View {
         installAvailableUpdate: @escaping InstallAvailableUpdate = {},
         refreshCredential: @escaping @MainActor (UUID) async -> Void = { _ in },
         retryCredential: @escaping @MainActor (UUID) async -> Void = { _ in },
+        moveCredential: @escaping @MainActor (UUID, Int) -> Void = { _, _ in },
         openSettings: @escaping @MainActor () -> Void = {},
         showVersionDetails: @escaping ShowVersionDetails = {}
     ) {
@@ -43,6 +47,7 @@ struct UsagePopoverView: View {
         self.installAvailableUpdate = installAvailableUpdate
         self.refreshCredential = refreshCredential
         self.retryCredential = retryCredential
+        self.moveCredential = moveCredential
         self.openSettings = openSettings
         self.showVersionDetails = showVersionDetails
     }
@@ -73,6 +78,7 @@ struct UsagePopoverView: View {
                     }
                 )
             }
+            .scrollDisabled(dragCoordinator.isDragging)
             .coordinateSpace(name: "popoverScroll")
             .overlay(alignment: .trailing) {
                 PopoverScrollIndicatorHost()
@@ -81,6 +87,16 @@ struct UsagePopoverView: View {
             }
 
             bottomBar
+        }
+        .onChange(of: filteredPopoverKeyIDs) { _, _ in
+            // 拖拽中列表成员被外部改变（同步/增删/停用）时回弹，避免索引错位。
+            dragCoordinator.cancelDrag()
+        }
+        .onChange(of: providerFilter) { _, _ in
+            dragCoordinator.cancelDrag()
+        }
+        .onChange(of: settings.usageCardDensity) { _, _ in
+            dragCoordinator.cancelDrag()
         }
         .frame(width: 440)
         .environment(\.menuBarColorRules, settings.menuBarColorRules)
@@ -334,11 +350,26 @@ private extension UsagePopoverView {
     @ViewBuilder
     private var densityListContent: some View {
         let usesLiquidGlass = settings.headerDecoration == .liquidGlass && !reduceTransparency
-        if usesLiquidGlass {
-            densityGrid(spacing: 9)
-        } else {
-            LazyVGrid(columns: [GridItem(.flexible())], spacing: 7) {
-                densityCards
+        Group {
+            if usesLiquidGlass {
+                densityGrid(spacing: 9)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible())], spacing: 7) {
+                    densityCards
+                }
+            }
+        }
+        .coordinateSpace(name: UsageCardDragMetrics.coordinateSpaceName)
+        .overlay {
+            // 拖拽期间拦截卡片悬停：悬停刷新等按钮不随指针经过显隐。
+            UsageCardDragHoverShield()
+                .allowsHitTesting(dragCoordinator.isDragging)
+        }
+        .transaction { transaction in
+            // 列表自身禁用密度切换动画；拖拽让位与落位期间恢复弹簧动画。
+            if dragCoordinator.isReflowing,
+               let animation = dragCoordinator.reflowAnimation {
+                transaction.animation = animation
             }
         }
     }
@@ -370,7 +401,7 @@ private extension UsagePopoverView {
 
     @ViewBuilder
     private var fullCardViews: some View {
-        ForEach(Array(filteredPopoverKeyIDs.enumerated()), id: \.element) { index, id in
+        ForEach(filteredPopoverKeyIDs, id: \.self) { id in
             usageRow(for: id, density: .full)
         }
     }
@@ -380,6 +411,18 @@ private extension UsagePopoverView {
         ForEach(filteredPopoverKeyIDs, id: \.self) { id in
             usageRow(for: id, density: .minimal)
         }
+    }
+
+    private var cardSpacing: CGFloat {
+        let usesLiquidGlass = settings.headerDecoration == .liquidGlass && !reduceTransparency
+        return usesLiquidGlass ? 9 : 7
+    }
+
+    private var isDragReorderEnabled: Bool {
+        isPopoverDragReorderEnabled(
+            providerFilter: providerFilter,
+            visibleCardCount: filteredPopoverKeyIDs.count
+        )
     }
 
     @ViewBuilder
@@ -404,7 +447,29 @@ private extension UsagePopoverView {
                     }
                 }
             )
+            .usageCardDragReorder(
+                id: id,
+                index: filteredPopoverKeyIDs.firstIndex(of: id) ?? 0,
+                ids: filteredPopoverKeyIDs,
+                spacing: cardSpacing,
+                isEnabled: isDragReorderEnabled,
+                coordinator: dragCoordinator,
+                onMove: { movedID, targetIndex in
+                    movePopoverCredential(movedID, toVisibleIndex: targetIndex)
+                }
+            )
         }
+    }
+
+    /// 把可见列表中的拖拽落位换算为持久化顺序里的索引后写回。
+    private func movePopoverCredential(_ id: UUID, toVisibleIndex target: Int) {
+        let targetIndex = UsageCardDragGeometry.fullOrderTargetIndex(
+            visibleIDs: popoverKeyIDs,
+            fullIDs: settings.displayOrder.popoverCredentialIDs,
+            moving: id,
+            toVisibleIndex: target
+        )
+        moveCredential(id, targetIndex)
     }
 
     var popoverKeyIDs: [UUID] {
