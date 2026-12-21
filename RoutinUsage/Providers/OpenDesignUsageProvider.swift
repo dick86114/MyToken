@@ -200,7 +200,12 @@ struct OpenDesignUsageProvider: UsageProvider {
             }
         }
 
-        if let balanceUSD = payload.balanceUsd?.value {
+        // Coding Plan 已解析出有效窗口指标时，额度走窗口；钱包余额为 0（或负数）属正常，
+        // 不加入余额指标，避免 0 余额被误判为 Critical 拉低整卡健康度。
+        // 没有任何有效窗口指标（未开通/窗口缺失）时保持原规则：余额照常加入，<= 0 → Critical。
+        let hasWindowMetrics = !metrics.isEmpty
+        if let balanceUSD = payload.balanceUsd?.value,
+           !(hasWindowMetrics && balanceUSD <= 0) {
             let warningThreshold = credential.metadata["balanceWarningThreshold"]
                 .flatMap { Decimal(string: $0) }
             metrics.append(
