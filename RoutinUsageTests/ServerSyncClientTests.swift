@@ -453,7 +453,7 @@ final class ServerSyncClientTests: XCTestCase {
         }
     }
 
-    func test超时与不可达映射为对应错误() async {
+    func test超时与连接拒绝映射为对应错误() async {
         let timeoutClient = makeClient { _ in
             throw URLError(.timedOut)
         }
@@ -468,8 +468,23 @@ final class ServerSyncClientTests: XCTestCase {
             XCTFail("意外错误：\(error)")
         }
 
-        let unreachableClient = makeClient { _ in
+        let refusedClient = makeClient { _ in
             throw URLError(.cannotConnectToHost)
+        }
+        defer { withExtendedLifetime(refusedClient.registration) {} }
+        do {
+            _ = try await refusedClient.client.fetchBackup(from: Self.baseAddress, password: Self.password)
+            XCTFail("连接被拒绝应抛错")
+        } catch let error as ServerSyncError {
+            XCTAssertEqual(error, .connectionRefused)
+            XCTAssertTrue(error.localizedDescription.contains("拒绝连接"))
+            XCTAssertTrue(error.localizedDescription.contains("端口"))
+        } catch {
+            XCTFail("意外错误：\(error)")
+        }
+
+        let unreachableClient = makeClient { _ in
+            throw URLError(.networkConnectionLost)
         }
         defer { withExtendedLifetime(unreachableClient.registration) {} }
         do {
@@ -478,6 +493,64 @@ final class ServerSyncClientTests: XCTestCase {
         } catch let error as ServerSyncError {
             XCTAssertEqual(error, .unreachable)
             XCTAssertTrue(error.localizedDescription.contains("无法连接"))
+        } catch {
+            XCTFail("意外错误：\(error)")
+        }
+    }
+
+    func test网络错误映射细化且其余保持无法连接() {
+        let expectations: [(URLError.Code, ServerSyncError, String)] = [
+            (.timedOut, .timeout, "超时"),
+            (.appTransportSecurityRequiresSecureConnection, .blockedBySystemPolicy, "系统安全策略拦截"),
+            (.cannotFindHost, .dnsFailed, "无法解析服务端域名"),
+            (.cannotConnectToHost, .connectionRefused, "服务端拒绝连接"),
+            (.networkConnectionLost, .unreachable, "无法连接"),
+            (.notConnectedToInternet, .unreachable, "无法连接"),
+            (.dnsLookupFailed, .unreachable, "无法连接"),
+            (.unknown, .unreachable, "无法连接")
+        ]
+
+        for (code, expected, keyword) in expectations {
+            let mapped = ServerSyncError.map(URLError(code))
+            XCTAssertEqual(mapped, expected, "URLError.\(code) 应映射到 \(expected)")
+            let text = mapped.errorDescription ?? ""
+            XCTAssertTrue(text.contains(keyword), "\(expected) 文案应包含「\(keyword)」")
+            XCTAssertFalse(text.contains(Self.password))
+            XCTAssertFalse(text.contains(Self.secretMarker))
+            XCTAssertFalse(text.contains(Self.baseAddress))
+        }
+
+        let blockedText = ServerSyncError.blockedBySystemPolicy.errorDescription ?? ""
+        XCTAssertTrue(blockedText.contains("http://"))
+        XCTAssertTrue(blockedText.contains("更新应用到最新版"))
+
+        let dnsText = ServerSyncError.dnsFailed.errorDescription ?? ""
+        XCTAssertTrue(dnsText.contains("DNS"))
+
+        let refusedText = ServerSyncError.connectionRefused.errorDescription ?? ""
+        XCTAssertTrue(refusedText.contains("端口"))
+        XCTAssertTrue(refusedText.contains("服务是否已启动"))
+    }
+
+    func test底层传输错误映射在健康检查失败时抛出() async {
+        let a = makeClient { _ in throw URLError(.appTransportSecurityRequiresSecureConnection) }
+        defer { withExtendedLifetime(a.registration) {} }
+        do {
+            _ = try await a.client.fetchBackup(from: Self.baseAddress, password: Self.password)
+            XCTFail("ATS 拦截应抛错")
+        } catch let error as ServerSyncError {
+            XCTAssertEqual(error, .blockedBySystemPolicy)
+        } catch {
+            XCTFail("意外错误：\(error)")
+        }
+
+        let b = makeClient { _ in throw URLError(.cannotFindHost) }
+        defer { withExtendedLifetime(b.registration) {} }
+        do {
+            _ = try await b.client.fetchBackup(from: Self.baseAddress, password: Self.password)
+            XCTFail("域名解析失败应抛错")
+        } catch let error as ServerSyncError {
+            XCTAssertEqual(error, .dnsFailed)
         } catch {
             XCTFail("意外错误：\(error)")
         }
