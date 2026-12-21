@@ -70,17 +70,34 @@ class HomeDragReorderScreenTest {
     }
 
     private fun longPressDrag(card: CredentialCardUi, deltaY: Float) {
+        longPressDragBy(card, Offset(0f, deltaY))
+    }
+
+    private fun longPressDragBy(card: CredentialCardUi, delta: Offset) {
         val node = activeCard(card.credential.id)
         node.performTouchInput { down(center) }
         composeRule.mainClock.advanceTimeBy(600)
         node.performTouchInput {
-            moveBy(Offset(0f, deltaY / 2f))
+            moveBy(Offset(delta.x / 2f, delta.y / 2f))
             advanceEventTime(16)
-            moveBy(Offset(0f, deltaY / 2f))
+            moveBy(Offset(delta.x / 2f, delta.y / 2f))
         }
         composeRule.mainClock.advanceTimeBy(100)
         node.performTouchInput { up() }
         composeRule.waitForIdle()
+    }
+
+    private fun centerDeltaPx(from: CredentialCardUi, to: CredentialCardUi): Offset {
+        val fromBounds = activeCard(from.credential.id).getUnclippedBoundsInRoot()
+        val toBounds = activeCard(to.credential.id).getUnclippedBoundsInRoot()
+        return with(composeRule.density) {
+            Offset(
+                x = (toBounds.left + toBounds.right).toPx() / 2f -
+                    (fromBounds.left + fromBounds.right).toPx() / 2f,
+                y = (toBounds.top + toBounds.bottom).toPx() / 2f -
+                    (fromBounds.top + fromBounds.bottom).toPx() / 2f,
+            )
+        }
     }
 
     @Test
@@ -165,29 +182,106 @@ class HomeDragReorderScreenTest {
     }
 
     @Test
-    fun `compact grid does not start drag reorder`() {
+    fun `long press drag across columns reorders card in compact grid`() {
         val a = sampleCard("A", ProviderId.Routin)
         val b = sampleCard("B", ProviderId.Routin)
+        val c = sampleCard("C", ProviderId.Routin)
+        val reorders = mutableListOf<Pair<Int, Int>>()
+        var opened: UUID? = null
+        setFullListContent(
+            cards = listOf(a, b, c),
+            density = UsageCardDensity.COMPACT,
+            onReorder = { from, to -> reorders += from to to },
+            onOpen = { opened = it },
+        )
+
+        longPressDragBy(a, centerDeltaPx(a, b))
+
+        assertEquals(listOf(0 to 1), reorders)
+        assertNull(opened)
+    }
+
+    @Test
+    fun `long press drag onto second row reorders card in compact grid`() {
+        val a = sampleCard("A", ProviderId.Routin)
+        val b = sampleCard("B", ProviderId.Routin)
+        val c = sampleCard("C", ProviderId.Routin)
         val reorders = mutableListOf<Pair<Int, Int>>()
         setFullListContent(
-            cards = listOf(a, b),
+            cards = listOf(a, b, c),
             density = UsageCardDensity.COMPACT,
             onReorder = { from, to -> reorders += from to to },
         )
 
+        longPressDragBy(a, centerDeltaPx(a, c))
+
+        assertEquals(listOf(0 to 2), reorders)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w800dp-h1100dp")
+    fun `long press drag across columns reorders card in full wide grid`() {
+        val a = sampleCard("A", ProviderId.Routin)
+        val b = sampleCard("B", ProviderId.Routin)
+        val c = sampleCard("C", ProviderId.Routin)
+        val reorders = mutableListOf<Pair<Int, Int>>()
+        var opened: UUID? = null
+        setFullListContent(
+            cards = listOf(a, b, c),
+            density = UsageCardDensity.FULL,
+            onReorder = { from, to -> reorders += from to to },
+            onOpen = { opened = it },
+        )
+
+        longPressDragBy(a, centerDeltaPx(a, b))
+
+        assertEquals(listOf(0 to 1), reorders)
+        assertNull(opened)
+    }
+
+    @Test
+    fun `compact grid long press release without moving neither reorders nor opens detail`() {
+        val a = sampleCard("A", ProviderId.Routin)
+        val b = sampleCard("B", ProviderId.Routin)
+        val reorders = mutableListOf<Pair<Int, Int>>()
+        var opened: UUID? = null
+        setFullListContent(
+            cards = listOf(a, b),
+            density = UsageCardDensity.COMPACT,
+            onReorder = { from, to -> reorders += from to to },
+            onOpen = { opened = it },
+        )
+
         val node = activeCard(a.credential.id)
-        val bounds = node.getUnclippedBoundsInRoot()
-        val delta = with(composeRule.density) { (bounds.bottom - bounds.top).toPx() }
         node.performTouchInput { down(center) }
         composeRule.mainClock.advanceTimeBy(600)
-        node.performTouchInput {
-            moveBy(Offset(0f, delta / 2f))
-            advanceEventTime(16)
-            moveBy(Offset(0f, delta / 2f))
-        }
-        composeRule.mainClock.advanceTimeBy(100)
         node.performTouchInput { up() }
         composeRule.waitForIdle()
+
+        assertTrue(reorders.isEmpty())
+        assertNull(opened)
+
+        // 后续正常点击仍能进入详情（点击抑制不会残留）。
+        activeCard(b.credential.id).performClick()
+        composeRule.waitForIdle()
+        assertEquals(b.credential.id, opened)
+    }
+
+    @Test
+    fun `compact grid skeleton card does not start drag reorder`() {
+        val skeleton = sampleCard("Loading", ProviderId.Routin).copy(
+            status = ai.routin.mytoken.domain.usage.RefreshStatus.Loading,
+            snapshot = null,
+        )
+        val b = sampleCard("B", ProviderId.Routin)
+        val reorders = mutableListOf<Pair<Int, Int>>()
+        setFullListContent(
+            cards = listOf(skeleton, b),
+            density = UsageCardDensity.COMPACT,
+            onReorder = { from, to -> reorders += from to to },
+        )
+
+        longPressDragBy(skeleton, Offset(0f, 200f))
 
         assertTrue(reorders.isEmpty())
     }
@@ -285,23 +379,74 @@ class HomeDragReorderScreenTest {
     @Test
     fun `home screen wires long press drag haptics and pauses list scroll`() {
         val home = sourceText("HomeScreen.kt")
+        val wideGridStart = home.lastIndexOf("HomeScrollMode.FullWideGrid -> {")
+        val compactGridStart = home.lastIndexOf("HomeScrollMode.CompactGrid -> {")
         val fullListBranch = home
             .substring(home.lastIndexOf("HomeScrollMode.FullList -> {"))
-            .substringBefore("HomeScrollMode.FullWideGrid -> LazyVerticalStaggeredGrid")
+            .substringBefore("HomeScrollMode.FullWideGrid -> {")
         assertTrue("使用长按拖拽手势", fullListBranch.contains("detectDragGesturesAfterLongPress"))
         assertTrue("长按触发震动反馈", fullListBranch.contains("HapticFeedbackType.LongPress"))
         assertTrue("拖拽期间暂停列表滚动", fullListBranch.contains("userScrollEnabled = !dragState.isDragging"))
         assertTrue("其余条目让位使用动画", fullListBranch.contains("animateFloatAsState"))
         assertTrue("拖拽时卡片抬起缩放", fullListBranch.contains("scaleX = scale"))
 
-        val wideGridBranch = home
-            .substringAfter("HomeScrollMode.FullWideGrid -> LazyVerticalStaggeredGrid")
-            .substringBefore("HomeScrollMode.CompactGrid ->")
-        assertTrue("宽屏网格不接入拖拽", !wideGridBranch.contains("detectDragGesturesAfterLongPress"))
+        // 两个瀑布流分支各自持有网格拖拽状态并接入落位回调，共用 gridPage 的拖拽实现。
+        assertTrue("宽屏网格分支在简洁网格分支之前", wideGridStart in 0 until compactGridStart)
+        val wideGridBranch = home.substring(wideGridStart, compactGridStart)
+        assertTrue("宽屏完整模式接入网格拖拽状态", wideGridBranch.contains("HomeGridDragState()"))
+        assertTrue("宽屏完整模式复用拖拽网格", wideGridBranch.contains("gridPage("))
+        assertTrue("宽屏完整模式使用双列瀑布流状态", wideGridBranch.contains("homeScrollStates.fullWide"))
+        assertTrue(
+            "宽屏完整模式接入落位回调",
+            wideGridBranch.contains("onReorderCredentials = onReorderCredentials"),
+        )
         val compactBranch = home
-            .substringAfter("HomeScrollMode.CompactGrid -> LazyVerticalStaggeredGrid")
+            .substring(compactGridStart)
             .substringBefore("if (isScrolled)")
-        assertTrue("简洁瀑布流不接入拖拽", !compactBranch.contains("detectDragGesturesAfterLongPress"))
+        assertTrue("简洁瀑布流接入网格拖拽状态", compactBranch.contains("HomeGridDragState()"))
+        assertTrue("简洁瀑布流复用拖拽网格", compactBranch.contains("gridPage("))
+        assertTrue("简洁瀑布流使用简洁瀑布流状态", compactBranch.contains("homeScrollStates.compact"))
+        assertTrue(
+            "简洁瀑布流接入落位回调",
+            compactBranch.contains("onReorderCredentials = onReorderCredentials"),
+        )
+
+        val gridPage = home
+            .substringAfter("fun gridPage(")
+            .substringBefore("Box(modifier = Modifier.fillMaxSize())")
+        assertTrue("网格使用长按拖拽手势", gridPage.contains("detectDragGesturesAfterLongPress"))
+        assertTrue("网格长按触发震动反馈", gridPage.contains("HapticFeedbackType.LongPress"))
+        assertTrue("网格拖拽期间暂停滚动", gridPage.contains("userScrollEnabled = !dragState.isDragging"))
+        assertTrue(
+            "网格记录卡片原槽位边界",
+            gridPage.contains("onGloballyPositioned") && gridPage.contains("boundsInRoot()"),
+        )
+        assertTrue(
+            "网格卡片跟随手指 2D 位移",
+            gridPage.contains("translationX = if (isDragging) dragState.offsetX else 0f") &&
+                gridPage.contains("translationY = if (isDragging) dragState.offsetY else 0f"),
+        )
+        assertTrue("拖拽时卡片抬起缩放", gridPage.contains("scaleX = scale"))
+        assertTrue(
+            "拖拽时卡片抬起阴影",
+            gridPage.contains("shadowElevation = if (isDragging) dragElevationPx else 0f"),
+        )
+        assertTrue("目标卡显示高亮描边", gridPage.contains("Modifier.border(2.dp, colors.actionFill, cardShape)"))
+        assertTrue(
+            "网格拖拽经 mapDragMoveToFullOrder 落位",
+            gridPage.contains("mapDragMoveToFullOrder") &&
+                gridPage.contains("latestOnReorder(fromGlobal, toGlobal)"),
+        )
+        assertTrue("网格拖拽不重排布局", !gridPage.contains("dragShiftSlot"))
+        assertTrue(
+            "拖拽中卡片集合变化取消本次拖拽",
+            gridPage.contains("LaunchedEffect(visibleCardIds)") &&
+                gridPage.contains("dragState.cancel()"),
+        )
+        assertTrue(
+            "长按松手抑制误触点击",
+            gridPage.contains("suppressClick") && gridPage.contains("consumeSuppressedClick"),
+        )
     }
 
     @Test
