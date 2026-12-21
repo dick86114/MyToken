@@ -67,7 +67,7 @@ Workspace roles are ordered `viewer < member < admin < owner`:
 | Role | Grants |
 | --- | --- |
 | `viewer` | Read-only GETs of workspace data, settings, tokens, shares, members and alerts |
-| `member` | `viewer` + business writes: credential CRUD/test/reorder, refresh, settings/embed policy, tokens/shares/alerts configuration, backup/import/export, transfer pull, password change |
+| `member` | `viewer` + business writes: credential CRUD/test/reorder, refresh, workspace settings/embed policy, tokens/shares/alerts configuration, backup/import/export, transfer pull, password change |
 | `admin` | `member` + workspace rename and member add/update/remove |
 | `owner` | Everything in the workspace (at least one owner is always required) |
 
@@ -82,9 +82,13 @@ Workspace roles are ordered `viewer < member < admin < owner`:
 - Session-only tiers: all remaining `/api/v1/**` routes accept **only** the
   session cookie (bearer tokens are rejected). Session-only GETs require
   `viewer+`; business writes require `member+`; member management and workspace
-  rename require `admin+`; `/api/v1/admin/users*` requires an instance
-  administrator. Insufficient workspace role returns `403 forbidden`; missing
-  or invalid credential returns `401 unauthorized`.
+  rename require `admin+`; `/api/v1/admin/users*` and the instance-level LLM
+  configuration writes (`PUT /api/v1/settings/llm`, `POST
+  /api/v1/settings/llm/test`, `POST /api/v1/settings/llm/models`) require an
+  instance administrator (`isInstanceAdmin=true`), regardless of workspace
+  role. Insufficient workspace role or a non-instance-admin session on those
+  routes returns `403 forbidden`; missing or invalid credential returns `401
+  unauthorized`.
 - A request without a token (or with an unknown, revoked or expired token) is
   `401`; a valid token missing the required scope is `403 insufficient_scope`.
 - A session that belongs to one workspace sees only that workspace's data,
@@ -1251,6 +1255,17 @@ settings). `GET` requires `viewer` or higher.
 
 ### `GET /api/v1/settings/llm`
 
+The `/api/v1/settings/llm*` configuration is **instance-level**, persisted in
+`system_settings` (`llm.config`, `llm.api_key`) rather than
+`workspace_settings`. `GET` is a masked, read-only view available to any
+signed-in workspace role (`viewer+`). Writing or probing the instance-wide
+configuration (`PUT /api/v1/settings/llm`, `POST /api/v1/settings/llm/test`,
+`POST /api/v1/settings/llm/models`) requires a session cookie whose account is
+an **instance administrator** (`isInstanceAdmin=true`); every other session —
+including workspace `owner`, `admin` or `member` accounts and owners of another
+workspace — receives `403 forbidden`. These endpoints do not grant access to
+any other workspace's data.
+
 Returns the effective AI analysis configuration. The API key is never returned
 in plaintext, only as a mask:
 
@@ -1313,7 +1328,8 @@ the in-memory insights cache.
   `system_settings`; only its mask is ever returned.
 - Successful saves return the same shape as `GET`. Validation failures return
   `400 invalid_llm_settings`; storage failures return `500 internal_error`.
-- Requires the session cookie (workspace `member+` for writes).
+- Requires a session cookie whose account is an instance administrator
+  (`403 forbidden` for all other sessions, including workspace owners).
 
 ### `POST /api/v1/settings/llm/test`
 
@@ -1352,8 +1368,9 @@ A provider/transport failure returns `200` with `ok:false`, a machine-readable
 | `llm_unavailable` | Any other non-2xx response; `message` carries the truncated, scrubbed upstream text. |
 
 Invalid provider/base-URL/model values return `400 invalid_llm_settings`
-(validation happens before any upstream call). Requires the session cookie
-with workspace role `member` or higher.
+(validation happens before any upstream call). Requires a session cookie whose
+account is an instance administrator (`403 forbidden` for all other sessions,
+including workspace owners).
 
 ### `POST /api/v1/settings/llm/models`
 
@@ -1394,7 +1411,9 @@ actual list.)
   `code` values as the test endpoint, and a readable, scrubbed `message`
   (401/403, 429, network, invalid response). Validation errors (unknown
   provider, bad base URL, `custom` without a base URL, undecodable body) return
-  `400 invalid_llm_settings`. Requires the session cookie (workspace `member+` for writes).
+  `400 invalid_llm_settings`. Requires a session cookie whose account is an
+  instance administrator (`403 forbidden` for all other sessions, including
+  workspace owners).
 
 ```json
 {"ok": false, "models": [], "code": "llm_unauthorized", "message": "API Key 无效或无权限"}

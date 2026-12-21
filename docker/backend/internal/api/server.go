@@ -308,9 +308,6 @@ func (s *Server) Router() http.Handler {
 			router.Delete("/credentials/{id}", s.handleDeleteCredential)
 			router.Post("/credentials/{id}/test", s.handleTestCredential)
 			router.Put("/settings", s.handleUpdateSettings)
-			router.Put("/settings/llm", s.handlePutLLMSettings)
-			router.Post("/settings/llm/test", s.handleTestLLMSettings)
-			router.Post("/settings/llm/models", s.handleListLLMModels)
 			router.Put("/embed/policy", s.handlePutEmbedPolicy)
 			router.Get("/diagnostics/export", s.handleDiagnosticsExport)
 			router.Post("/backup/import", s.handleBackupImport)
@@ -340,13 +337,17 @@ func (s *Server) Router() http.Handler {
 			router.Patch("/workspace/members/{userId}", s.handleUpdateWorkspaceMember)
 			router.Delete("/workspace/members/{userId}", s.handleRemoveWorkspaceMember)
 		})
-		// Instance admin tier: account management only; no implicit workspace access.
+		// Instance admin tier: account management and instance-level LLM
+		// configuration; no implicit access to other workspaces' data.
 		router.Group(func(router chi.Router) {
 			router.Use(s.requireInstanceAdmin)
 			router.Get("/admin/users", s.handleListAdminUsers)
 			router.Post("/admin/users", s.handleCreateAdminUser)
 			router.Patch("/admin/users/{id}", s.handleUpdateAdminUser)
 			router.Post("/admin/users/{id}/reset-password", s.handleResetAdminUserPassword)
+			router.Put("/settings/llm", s.handlePutLLMSettings)
+			router.Post("/settings/llm/test", s.handleTestLLMSettings)
+			router.Post("/settings/llm/models", s.handleListLLMModels)
 		})
 	})
 
