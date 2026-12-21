@@ -424,13 +424,94 @@
             "usedPercent": 120,
             "currency": "USD",
             "resetAt": 1797397200
+          }
+        ]
+      }
+    },
+    {
+      "name": "planZeroWalletBalanceActiveWindows",
+      "credential": {
+        "credentialKind": "apiKey",
+        "secret": "vela_ctrl_fixture-key-0006",
+        "metadata": {
+          "workspaceId": "ws-zero-wallet"
+        }
+      },
+      "responses": [
+        {
+          "method": "GET",
+          "path": "/api/v1/workspaces/ws-zero-wallet/billing/preflight",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "Bearer vela_ctrl_fixture-key-0006"
+          },
+          "expectHeaderPrefixes": {
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "application/json"
+          },
+          "body": {
+            "balanceUsd": "0",
+            "codingPlan": {
+              "eligible": true,
+              "tier": "go",
+              "windows": [
+                {
+                  "durationSeconds": 18000,
+                  "usedCredits": "25000",
+                  "limitCredits": "50000",
+                  "remainingCredits": "25000",
+                  "resetsAt": "2026-12-16T05:00:00.000Z"
+                },
+                {
+                  "durationSeconds": 604800,
+                  "usedCredits": "300000",
+                  "limitCredits": "1000000",
+                  "remainingCredits": "700000",
+                  "resetsAt": "2026-12-22T00:00:00.000Z"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/billing/summary",
+          "status": 200,
+          "expectHeaders": {
+            "Authorization": "Bearer vela_ctrl_fixture-key-0006"
+          },
+          "expectHeaderPrefixes": {
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "application/json"
+          },
+          "body": {
+            "creditsPerUsd": 10000
+          }
+        }
+      ],
+      "expected": {
+        "kind": "periodic",
+        "planName": "OpenDesign Go",
+        "statusText": "",
+        "billingMode": "",
+        "allowedModels": [],
+        "healthStatus": "normal",
+        "metrics": [
+          {
+            "id": "five-hour",
+            "label": "5 小时用量",
+            "semantic": "usedQuota",
+            "usedPercent": 50,
+            "currency": "USD",
+            "resetAt": 1797397200
           },
           {
-            "id": "balance",
-            "label": "可用余额",
-            "semantic": "balance",
-            "balanceValue": 0,
-            "currency": "USD"
+            "id": "weekly",
+            "label": "每周用量",
+            "semantic": "usedQuota",
+            "usedPercent": 30,
+            "currency": "USD",
+            "resetAt": 1797897600
           }
         ]
       }

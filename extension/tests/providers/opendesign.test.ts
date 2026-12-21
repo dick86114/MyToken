@@ -302,6 +302,70 @@ describe('OpenDesign adapter', () => {
     const snapshot = await fetchCredentialSnapshot(credential(), 'vela_ctrl_test-key', { now: NOW })
     const fiveHour = snapshot.metrics.find((metric) => metric.id === 'five-hour')
     expect(fiveHour?.usedPercent).toBeCloseTo(120, 9)
+    expect(snapshot.metrics.map((metric) => metric.id)).toEqual(['five-hour'])
+    expect(snapshot.healthStatus).toBe('critical')
+  })
+
+  it('keeps zero wallet balance out of metrics and health when Coding Plan windows are active', async () => {
+    mockResponses({
+      '/api/v1/workspaces/current': { status: 200, body: { activeWorkspaceId: 'ws-zero' } },
+      '/api/v1/workspaces/ws-zero/billing/preflight': {
+        status: 200,
+        body: {
+          balanceUsd: '0',
+          codingPlan: {
+            eligible: true,
+            tier: 'go',
+            windows: [
+              {
+                durationSeconds: 18000,
+                usedCredits: '25000',
+                limitCredits: '50000',
+                remainingCredits: '25000',
+                resetsAt: '2026-12-16T05:00:00.000Z',
+              },
+              {
+                durationSeconds: 604800,
+                usedCredits: '300000',
+                limitCredits: '1000000',
+                remainingCredits: '700000',
+                resetsAt: '2026-12-22T00:00:00.000Z',
+              },
+            ],
+          },
+        },
+      },
+      '/api/v1/billing/summary': { status: 200, body: { creditsPerUsd: 10000 } },
+    })
+    const snapshot = await fetchCredentialSnapshot(credential({ workspaceId: 'ws-zero' }), 'vela_ctrl_test-key', { now: NOW })
+    expect(snapshot.metrics.map((metric) => metric.id)).toEqual(['five-hour', 'weekly'])
+    expect(snapshot.metrics[0].usedPercent).toBeCloseTo(50, 9)
+    expect(snapshot.metrics[1].usedPercent).toBeCloseTo(30, 9)
+    expect(snapshot.statusText).toBe('')
+    expect(snapshot.healthStatus).toBe('normal')
+  })
+
+  it('keeps critical health for zero wallet balance when no Coding Plan windows are active', async () => {
+    mockResponses({
+      '/api/v1/workspaces/ws-zero-ineligible/billing/preflight': {
+        status: 200,
+        body: {
+          balanceUsd: '0',
+          codingPlan: {
+            eligible: false,
+            tier: 'go',
+            windows: [
+              { durationSeconds: 18000, usedCredits: '0', limitCredits: '50000', remainingCredits: '50000' },
+            ],
+          },
+        },
+      },
+      '/api/v1/billing/summary': { status: 200, body: { creditsPerUsd: 10000 } },
+    })
+    const snapshot = await fetchCredentialSnapshot(credential({ workspaceId: 'ws-zero-ineligible' }), 'vela_ctrl_test-key', { now: NOW })
+    expect(snapshot.statusText).toBe('Coding Plan 未开通或不可用')
+    expect(snapshot.metrics.map((metric) => metric.id)).toEqual(['balance'])
+    expect(snapshot.metrics[0].balanceValue).toBeCloseTo(0, 9)
     expect(snapshot.healthStatus).toBe('critical')
   })
 
