@@ -493,7 +493,7 @@ func (s *Service) Import(ctx context.Context, parsed *ParsedBackup, options Impo
 			}
 			appliedIDs[credential.ID] = true
 		}
-		return s.applySettings(ctx, tx, parsed, appliedIDs)
+		return s.applySettings(ctx, tx, parsed, appliedIDs, mode)
 	})
 	if err != nil {
 		return nil, err
@@ -508,7 +508,7 @@ func refreshMinutes(parsed *ParsedBackup) int {
 	return 5
 }
 
-func (s *Service) applySettings(ctx context.Context, tx *storage.Tx, parsed *ParsedBackup, appliedIDs map[string]bool) error {
+func (s *Service) applySettings(ctx context.Context, tx *storage.Tx, parsed *ParsedBackup, appliedIDs map[string]bool, mode string) error {
 	raw, err := json.Marshal(parsed.SettingsRaw)
 	if err != nil {
 		return fmt.Errorf("encode backup settings: %w", err)
@@ -528,22 +528,41 @@ func (s *Service) applySettings(ctx context.Context, tx *storage.Tx, parsed *Par
 	if err := tx.SetJSON(ctx, SettingAlertThresholds, parsed.EffectiveThresholds()); err != nil {
 		return err
 	}
-	if err := tx.SetJSON(ctx, SettingDisplayOrder, effectiveDisplayOrder(parsed, appliedIDs)); err != nil {
+
+	// A merge import must leave credentials it does not touch alone, including
+	// their stored display order and per-credential usage preferences. The
+	// macOS push sync uploads the server's own raw settings verbatim, and web
+	// file imports commonly carry only a subset of credentials; filtering the
+	// stored settings down to the applied IDs would drop Docker-only
+	// credentials from the display order and discard their preferences. Read
+	// the current values inside the transaction so the merge is atomic, and
+	// keep overwrite mode replacing both settings with the document's applied
+	// entries.
+	order := effectiveDisplayOrder(parsed, appliedIDs)
+	preferences := filterPreferences(parsed.Settings.CredentialUsagePreferences, appliedIDs)
+	if mode == "merge" {
+		var currentOrder DisplayOrder
+		if _, err := tx.GetJSON(ctx, SettingDisplayOrder, &currentOrder); err != nil {
+			return err
+		}
+		var currentPreferences map[string]json.RawMessage
+		if _, err := tx.GetJSON(ctx, SettingCredentialUsagePreferences, &currentPreferences); err != nil {
+			return err
+		}
+		order = mergedDisplayOrder(parsed, appliedIDs, currentOrder)
+		preferences = mergedPreferences(parsed.Settings.CredentialUsagePreferences, currentPreferences, appliedIDs)
+	}
+	if err := tx.SetJSON(ctx, SettingDisplayOrder, order); err != nil {
 		return err
 	}
-	if err := tx.SetJSON(ctx, SettingCredentialUsagePreferences, filterPreferences(parsed.Settings.CredentialUsagePreferences, appliedIDs)); err != nil {
+	if err := tx.SetJSON(ctx, SettingCredentialUsagePreferences, preferences); err != nil {
 		return err
 	}
 	return nil
 }
 
 func effectiveDisplayOrder(parsed *ParsedBackup, ids map[string]bool) DisplayOrder {
-	all := make([]string, 0, len(parsed.Credentials))
-	for _, credential := range parsed.Credentials {
-		if ids[credential.ID] {
-			all = append(all, credential.ID)
-		}
-	}
+	all := appliedCredentialIDs(parsed, ids)
 	if parsed.Settings.DisplayOrder == nil {
 		return DisplayOrder{MenuBarCredentialIDs: []string{}, PopoverCredentialIDs: all}
 	}
@@ -556,6 +575,102 @@ func effectiveDisplayOrder(parsed *ParsedBackup, ids map[string]bool) DisplayOrd
 		popover = all
 	}
 	return DisplayOrder{MenuBarCredentialIDs: menuBar, PopoverCredentialIDs: popover}
+}
+
+func appliedCredentialIDs(parsed *ParsedBackup, ids map[string]bool) []string {
+	all := make([]string, 0, len(parsed.Credentials))
+	for _, credential := range parsed.Credentials {
+		if ids[credential.ID] {
+			all = append(all, credential.ID)
+		}
+	}
+	return all
+}
+
+// mergedDisplayOrder computes the display order stored by a merge import. The
+// document's order governs credentials this import writes; the server's
+// existing order is kept for credentials the import does not touch. A push
+// sync uploads the server's own settings verbatim, so its document order also
+// lists untouched server credentials: keeping those IDs where the document
+// places them lets an unchanged push round-trip the stored order exactly. Any
+// untouched server IDs missing from the document are appended after the
+// imported ones in their existing relative order.
+func mergedDisplayOrder(parsed *ParsedBackup, appliedIDs map[string]bool, current DisplayOrder) DisplayOrder {
+	var documentMenuBar, documentPopover []string
+	if parsed.Settings.DisplayOrder != nil {
+		documentMenuBar = parsed.Settings.DisplayOrder.MenuBarCredentialIDs
+		documentPopover = parsed.Settings.DisplayOrder.PopoverCredentialIDs
+	}
+	menuBar := mergeDisplayIDs(documentMenuBar, appliedIDs, current.MenuBarCredentialIDs)
+	if len(menuBar) > 5 {
+		menuBar = menuBar[:5]
+	}
+	if len(filterIDs(documentPopover, appliedIDs)) == 0 {
+		// An omitted or empty document popover order keeps the historical
+		// fallback: every imported credential in document order, followed by
+		// the retained server IDs.
+		documentPopover = appliedCredentialIDs(parsed, appliedIDs)
+	}
+	popover := mergeDisplayIDs(documentPopover, appliedIDs, current.PopoverCredentialIDs)
+	return DisplayOrder{MenuBarCredentialIDs: menuBar, PopoverCredentialIDs: popover}
+}
+
+// mergeDisplayIDs keeps the document's order for imported credentials (and for
+// untouched server credentials the document still lists), then appends any
+// remaining untouched server IDs in their existing relative order.
+func mergeDisplayIDs(documentIDs []string, appliedIDs map[string]bool, currentIDs []string) []string {
+	currentSet := make(map[string]bool, len(currentIDs))
+	for _, raw := range currentIDs {
+		if id := canonicalID(raw); id != "" {
+			currentSet[id] = true
+		}
+	}
+	result := make([]string, 0, len(currentIDs)+len(documentIDs))
+	seen := make(map[string]bool, len(currentIDs)+len(documentIDs))
+	add := func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		result = append(result, id)
+	}
+	for _, raw := range documentIDs {
+		id := canonicalID(raw)
+		if id != "" && (appliedIDs[id] || currentSet[id]) {
+			add(id)
+		}
+	}
+	for _, raw := range currentIDs {
+		id := canonicalID(raw)
+		if id != "" && !appliedIDs[id] {
+			add(id)
+		}
+	}
+	return result
+}
+
+// mergedPreferences keeps the server's stored per-credential preferences as
+// the base and overlays the document's entries for credentials imported by
+// this run (the document wins for the same ID). Entries for untouched
+// credentials stay as stored, so merge pushes and subset file imports do not
+// discard them.
+func mergedPreferences(document, current map[string]json.RawMessage, appliedIDs map[string]bool) map[string]json.RawMessage {
+	result := make(map[string]json.RawMessage, len(current)+len(document))
+	for id, raw := range current {
+		if canonical := canonicalID(id); canonical != "" {
+			result[canonical] = raw
+		}
+	}
+	for id, raw := range document {
+		if appliedIDs[id] {
+			result[id] = raw
+		}
+	}
+	return result
+}
+
+func canonicalID(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
 }
 
 func filterIDs(ids []string, allowed map[string]bool) []string {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,16 @@ import (
 )
 
 const fixturePath = "testdata/configuration-backup-v1.fixture.json"
+
+const (
+	fixtureGLMID    = "a1b2c3d4-1111-4000-8000-000000000001"
+	fixtureRoutinID = "a1b2c3d4-2222-4000-8000-000000000002"
+	serverOnly1     = "b1b2c3d4-3333-4000-8000-000000000003"
+	serverOnly2     = "b1b2c3d4-4444-4000-8000-000000000004"
+	serverOnly3     = "b1b2c3d4-5555-4000-8000-000000000005"
+	serverOnly4     = "b1b2c3d4-6666-4000-8000-000000000006"
+	serverOnly5     = "b1b2c3d4-7777-4000-8000-000000000007"
+)
 
 func fixtureBytes(t *testing.T) []byte {
 	t.Helper()
@@ -452,6 +463,350 @@ func TestMergeConflictAndOverwrite(t *testing.T) {
 	secret, _ = service.cipher.DecryptString(replaced.EncryptedSecret)
 	if secret != "sk-fakeCONFLICT00000ffff" {
 		t.Fatalf("overwrite secret = %q", secret)
+	}
+}
+
+func seedCredential(t *testing.T, store *storage.Store, id, providerID string) {
+	t.Helper()
+	credential := model.Credential{
+		ID:                 id,
+		Name:               "Server Only " + id[len(id)-4:],
+		ProviderID:         providerID,
+		CredentialKind:     "apiKey",
+		EncryptedSecret:    []byte("encrypted-placeholder"),
+		SecretMasked:       "sk-****0000",
+		Metadata:           map[string]string{},
+		Enabled:            true,
+		RefreshIntervalSec: 300,
+		CreatedAt:          1_700_000_000,
+		UpdatedAt:          1_700_000_000,
+	}
+	if err := store.CreateCredential(context.Background(), &credential); err != nil {
+		t.Fatalf("seed credential %s: %v", id, err)
+	}
+}
+
+func preferenceMap(metricID string) map[string]any {
+	return map[string]any{
+		"menuBarMetricID":                 metricID,
+		"menuBarStyle":                    "progressBar",
+		"menuBarStyleAutoSwitchCompleted": false,
+		"notificationsEnabled":            true,
+		"alertRules":                      []any{},
+	}
+}
+
+func rawPreference(t *testing.T, metricID string) json.RawMessage {
+	t.Helper()
+	encoded, err := json.Marshal(preferenceMap(metricID))
+	if err != nil {
+		t.Fatalf("encode preference: %v", err)
+	}
+	return encoded
+}
+
+func storedDisplayOrder(t *testing.T, store *storage.Store) DisplayOrder {
+	t.Helper()
+	var order DisplayOrder
+	if exists, err := store.GetJSON(context.Background(), SettingDisplayOrder, &order); err != nil || !exists {
+		t.Fatalf("display order: exists=%v err=%v", exists, err)
+	}
+	return order
+}
+
+func storedPreferences(t *testing.T, store *storage.Store) map[string]json.RawMessage {
+	t.Helper()
+	var preferences map[string]json.RawMessage
+	if exists, err := store.GetJSON(context.Background(), SettingCredentialUsagePreferences, &preferences); err != nil || !exists {
+		t.Fatalf("preferences: exists=%v err=%v", exists, err)
+	}
+	return preferences
+}
+
+func preferenceMetric(t *testing.T, preferences map[string]json.RawMessage, id string) string {
+	t.Helper()
+	raw, exists := preferences[id]
+	if !exists {
+		t.Fatalf("preference for %s missing", id)
+	}
+	var value struct {
+		MenuBarMetricID string `json:"menuBarMetricID"`
+	}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		t.Fatalf("decode preference %s: %v", id, err)
+	}
+	return value.MenuBarMetricID
+}
+
+func TestMergeImportPreservesUntouchedCredentialsSettings(t *testing.T) {
+	service, store := newTestService(t)
+	ctx := context.Background()
+
+	seedCredential(t, store, fixtureGLMID, "glm")
+	for _, id := range []string{serverOnly1, serverOnly2, serverOnly3, serverOnly4, serverOnly5} {
+		seedCredential(t, store, id, "deepseek")
+	}
+	currentOrder := DisplayOrder{
+		MenuBarCredentialIDs: []string{serverOnly1, fixtureGLMID, serverOnly2, serverOnly3, serverOnly4},
+		PopoverCredentialIDs: []string{serverOnly2, fixtureGLMID, serverOnly1, serverOnly3},
+	}
+	if err := store.SetJSON(ctx, SettingDisplayOrder, currentOrder); err != nil {
+		t.Fatalf("seed display order: %v", err)
+	}
+	currentPreferences := map[string]json.RawMessage{
+		serverOnly1:  rawPreference(t, "s1-metric"),
+		serverOnly2:  rawPreference(t, "s2-metric"),
+		serverOnly3:  rawPreference(t, "s3-metric"),
+		fixtureGLMID: rawPreference(t, "stale-glm"),
+	}
+	if err := store.SetJSON(ctx, SettingCredentialUsagePreferences, currentPreferences); err != nil {
+		t.Fatalf("seed preferences: %v", err)
+	}
+
+	data := mutateFixture(t, func(d map[string]any) {
+		settings := fixtureSettings(d)
+		settings["displayOrder"] = map[string]any{
+			"menuBarCredentialIDs": []any{strings.ToUpper(fixtureGLMID), strings.ToUpper(fixtureRoutinID)},
+			"popoverCredentialIDs": []any{strings.ToUpper(fixtureGLMID), strings.ToUpper(fixtureRoutinID)},
+		}
+		preferences := settings["credentialUsagePreferences"].(map[string]any)
+		preferences[strings.ToUpper(fixtureGLMID)] = preferenceMap("weekly")
+		preferences[strings.ToUpper(fixtureRoutinID)] = preferenceMap("fiveHour")
+	})
+	parsed, err := service.Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "merge"}); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+
+	order := storedDisplayOrder(t, store)
+	wantMenuBar := []string{fixtureGLMID, fixtureRoutinID, serverOnly1, serverOnly2, serverOnly3}
+	if !slices.Equal(order.MenuBarCredentialIDs, wantMenuBar) {
+		t.Fatalf("menuBar = %v, want %v", order.MenuBarCredentialIDs, wantMenuBar)
+	}
+	wantPopover := []string{fixtureGLMID, fixtureRoutinID, serverOnly2, serverOnly1, serverOnly3}
+	if !slices.Equal(order.PopoverCredentialIDs, wantPopover) {
+		t.Fatalf("popover = %v, want %v", order.PopoverCredentialIDs, wantPopover)
+	}
+
+	preferences := storedPreferences(t, store)
+	if len(preferences) != 5 {
+		t.Fatalf("preferences = %v", preferences)
+	}
+	wantMetrics := map[string]string{
+		fixtureGLMID:    "weekly",
+		fixtureRoutinID: "fiveHour",
+		serverOnly1:     "s1-metric",
+		serverOnly2:     "s2-metric",
+		serverOnly3:     "s3-metric",
+	}
+	for id, want := range wantMetrics {
+		if got := preferenceMetric(t, preferences, id); got != want {
+			t.Fatalf("preference[%s] metric = %q, want %q", id, got, want)
+		}
+	}
+
+	credentials, err := store.ListCredentials(ctx)
+	if err != nil || len(credentials) != 7 {
+		t.Fatalf("credentials = %d, %v", len(credentials), err)
+	}
+	for _, id := range []string{serverOnly1, serverOnly2, serverOnly3, serverOnly4, serverOnly5} {
+		findCredential(t, credentials, id)
+	}
+}
+
+func TestOverwriteImportReplacesDisplayOrderAndPreferences(t *testing.T) {
+	service, store := newTestService(t)
+	ctx := context.Background()
+
+	seedCredential(t, store, fixtureGLMID, "glm")
+	seedCredential(t, store, serverOnly1, "deepseek")
+	seedCredential(t, store, serverOnly2, "deepseek")
+	if err := store.SetJSON(ctx, SettingDisplayOrder, DisplayOrder{
+		MenuBarCredentialIDs: []string{serverOnly1, fixtureGLMID, serverOnly2},
+		PopoverCredentialIDs: []string{serverOnly2, fixtureGLMID, serverOnly1},
+	}); err != nil {
+		t.Fatalf("seed display order: %v", err)
+	}
+	if err := store.SetJSON(ctx, SettingCredentialUsagePreferences, map[string]json.RawMessage{
+		serverOnly1:  rawPreference(t, "s1-metric"),
+		serverOnly2:  rawPreference(t, "s2-metric"),
+		fixtureGLMID: rawPreference(t, "stale-glm"),
+	}); err != nil {
+		t.Fatalf("seed preferences: %v", err)
+	}
+
+	data := mutateFixture(t, func(d map[string]any) {
+		settings := fixtureSettings(d)
+		settings["displayOrder"] = map[string]any{
+			"menuBarCredentialIDs": []any{strings.ToUpper(fixtureGLMID), strings.ToUpper(fixtureRoutinID)},
+			"popoverCredentialIDs": []any{strings.ToUpper(fixtureGLMID), strings.ToUpper(fixtureRoutinID)},
+		}
+		preferences := settings["credentialUsagePreferences"].(map[string]any)
+		preferences[strings.ToUpper(fixtureGLMID)] = preferenceMap("weekly")
+		preferences[strings.ToUpper(fixtureRoutinID)] = preferenceMap("fiveHour")
+	})
+	parsed, err := service.Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "overwrite"}); err != nil {
+		t.Fatalf("Import overwrite: %v", err)
+	}
+
+	order := storedDisplayOrder(t, store)
+	wantOrder := []string{fixtureGLMID, fixtureRoutinID}
+	if !slices.Equal(order.MenuBarCredentialIDs, wantOrder) || !slices.Equal(order.PopoverCredentialIDs, wantOrder) {
+		t.Fatalf("overwrite display order = %+v", order)
+	}
+	preferences := storedPreferences(t, store)
+	if len(preferences) != 2 {
+		t.Fatalf("overwrite preferences = %v", preferences)
+	}
+	if got := preferenceMetric(t, preferences, fixtureGLMID); got != "weekly" {
+		t.Fatalf("overwrite glm metric = %q", got)
+	}
+	if got := preferenceMetric(t, preferences, fixtureRoutinID); got != "fiveHour" {
+		t.Fatalf("overwrite routin metric = %q", got)
+	}
+	for _, id := range []string{serverOnly1, serverOnly2} {
+		if _, exists := preferences[id]; exists {
+			t.Fatalf("overwrite kept server-only preference %s", id)
+		}
+	}
+	credentials, err := store.ListCredentials(ctx)
+	if err != nil || len(credentials) != 2 {
+		t.Fatalf("overwrite credentials = %d, %v", len(credentials), err)
+	}
+}
+
+func TestMergeImportEmptyDisplayOrderFallsBackAndRetainsServerOrder(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"omitted", func(d map[string]any) {
+			delete(fixtureSettings(d), "displayOrder")
+		}},
+		{"empty lists", func(d map[string]any) {
+			fixtureSettings(d)["displayOrder"] = map[string]any{
+				"menuBarCredentialIDs": []any{},
+				"popoverCredentialIDs": []any{},
+			}
+		}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			service, store := newTestService(t)
+			ctx := context.Background()
+			seedCredential(t, store, serverOnly1, "deepseek")
+			seedCredential(t, store, serverOnly2, "deepseek")
+			if err := store.SetJSON(ctx, SettingDisplayOrder, DisplayOrder{
+				MenuBarCredentialIDs: []string{serverOnly2, serverOnly1},
+				PopoverCredentialIDs: []string{serverOnly2, serverOnly1},
+			}); err != nil {
+				t.Fatalf("seed display order: %v", err)
+			}
+
+			parsed, err := service.Parse(mutateFixture(t, testCase.mutate))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "merge"}); err != nil {
+				t.Fatalf("Import: %v", err)
+			}
+
+			order := storedDisplayOrder(t, store)
+			wantPopover := []string{fixtureGLMID, fixtureRoutinID, serverOnly2, serverOnly1}
+			if !slices.Equal(order.PopoverCredentialIDs, wantPopover) {
+				t.Fatalf("popover = %v, want %v", order.PopoverCredentialIDs, wantPopover)
+			}
+			wantMenuBar := []string{serverOnly2, serverOnly1}
+			if !slices.Equal(order.MenuBarCredentialIDs, wantMenuBar) {
+				t.Fatalf("menuBar = %v, want %v", order.MenuBarCredentialIDs, wantMenuBar)
+			}
+			preferences := storedPreferences(t, store)
+			if len(preferences) != 1 || preferenceMetric(t, preferences, fixtureGLMID) != "fiveHour" {
+				t.Fatalf("preferences = %v", preferences)
+			}
+		})
+	}
+}
+
+func TestMergeImportKeepsServerOrderWhenDocumentMatchesServer(t *testing.T) {
+	service, store := newTestService(t)
+	ctx := context.Background()
+
+	seedCredential(t, store, fixtureGLMID, "glm")
+	seedCredential(t, store, serverOnly1, "deepseek")
+	seedCredential(t, store, serverOnly2, "deepseek")
+	currentOrder := DisplayOrder{
+		MenuBarCredentialIDs: []string{serverOnly1, fixtureGLMID, serverOnly2},
+		PopoverCredentialIDs: []string{serverOnly2, fixtureGLMID, serverOnly1},
+	}
+	if err := store.SetJSON(ctx, SettingDisplayOrder, currentOrder); err != nil {
+		t.Fatalf("seed display order: %v", err)
+	}
+	if err := store.SetJSON(ctx, SettingCredentialUsagePreferences, map[string]json.RawMessage{
+		fixtureGLMID: rawPreference(t, "fiveHour"),
+		serverOnly1:  rawPreference(t, "s1-metric"),
+		serverOnly2:  rawPreference(t, "s2-metric"),
+	}); err != nil {
+		t.Fatalf("seed preferences: %v", err)
+	}
+
+	// A push sync uploads only local credentials together with the server's
+	// exported settings verbatim, so the document order still lists untouched
+	// server credentials in the server's current order.
+	data := mutateFixture(t, func(d map[string]any) {
+		d["credentials"] = d["credentials"].([]any)[:1]
+		settings := fixtureSettings(d)
+		settings["displayOrder"] = map[string]any{
+			"menuBarCredentialIDs": []any{strings.ToUpper(serverOnly1), strings.ToUpper(fixtureGLMID), strings.ToUpper(serverOnly2)},
+			"popoverCredentialIDs": []any{strings.ToUpper(serverOnly2), strings.ToUpper(fixtureGLMID), strings.ToUpper(serverOnly1)},
+		}
+		settings["credentialUsagePreferences"] = map[string]any{
+			strings.ToUpper(fixtureGLMID): preferenceMap("fiveHour"),
+			strings.ToUpper(serverOnly1):  preferenceMap("s1-metric"),
+			strings.ToUpper(serverOnly2):  preferenceMap("s2-metric"),
+		}
+	})
+	parsed, err := service.Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(parsed.Credentials) != 1 {
+		t.Fatalf("parsed credentials = %d", len(parsed.Credentials))
+	}
+	if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "merge"}); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+
+	order := storedDisplayOrder(t, store)
+	if !slices.Equal(order.MenuBarCredentialIDs, currentOrder.MenuBarCredentialIDs) {
+		t.Fatalf("menuBar = %v, want %v", order.MenuBarCredentialIDs, currentOrder.MenuBarCredentialIDs)
+	}
+	if !slices.Equal(order.PopoverCredentialIDs, currentOrder.PopoverCredentialIDs) {
+		t.Fatalf("popover = %v, want %v", order.PopoverCredentialIDs, currentOrder.PopoverCredentialIDs)
+	}
+	preferences := storedPreferences(t, store)
+	if len(preferences) != 3 {
+		t.Fatalf("preferences = %v", preferences)
+	}
+	for id, want := range map[string]string{
+		fixtureGLMID: "fiveHour",
+		serverOnly1:  "s1-metric",
+		serverOnly2:  "s2-metric",
+	} {
+		if got := preferenceMetric(t, preferences, id); got != want {
+			t.Fatalf("preference[%s] metric = %q, want %q", id, got, want)
+		}
+	}
+	credentials, err := store.ListCredentials(ctx)
+	if err != nil || len(credentials) != 3 {
+		t.Fatalf("credentials = %d, %v", len(credentials), err)
 	}
 }
 

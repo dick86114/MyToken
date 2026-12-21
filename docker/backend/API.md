@@ -1440,8 +1440,12 @@ Dry run returns the preview without writing anything:
 With `dryRun=false` (default) the same preview is returned after applying:
 
 - `merge`: insert new IDs, update existing same-provider IDs, keep Docker-only
-  credentials, skip conflicts (existing UUID with a different provider).
-- `overwrite`: delete all existing credentials first, then insert the file.
+  credentials, skip conflicts (existing UUID with a different provider). Stored
+  display order and per-credential usage preferences keep existing entries for
+  credentials the import does not touch; imported IDs follow the file.
+- `overwrite`: delete all existing credentials first, then insert the file;
+  display order and per-credential usage preferences are replaced by the
+  file's applied entries.
 - Secrets are encrypted with AES-256-GCM; settings are mapped to the web UI
   (`ui.theme`, `ui.appearance`, `ui.density`), thresholds, display order and
   per-credential usage preferences. Legacy `refreshMinutes` sets imported

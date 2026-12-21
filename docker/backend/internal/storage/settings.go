@@ -14,6 +14,11 @@ func (s *Store) GetSetting(ctx context.Context, key string) (string, bool, error
 	return getSetting(ctx, s.db, key)
 }
 
+// GetSetting is the transaction-scoped variant.
+func (t *Tx) GetSetting(ctx context.Context, key string) (string, bool, error) {
+	return getSetting(ctx, t.tx, key)
+}
+
 func getSetting(ctx context.Context, q dbtx, key string) (string, bool, error) {
 	var value string
 	err := q.QueryRowContext(ctx, `SELECT value_json FROM system_settings WHERE key = ?`, key).Scan(&value)
@@ -49,7 +54,16 @@ func setSetting(ctx context.Context, q dbtx, key, valueJSON string) error {
 
 // GetJSON decodes a setting into dest. The boolean reports existence.
 func (s *Store) GetJSON(ctx context.Context, key string, dest any) (bool, error) {
-	raw, exists, err := s.GetSetting(ctx, key)
+	return getJSON(ctx, s.db, key, dest)
+}
+
+// GetJSON is the transaction-scoped variant.
+func (t *Tx) GetJSON(ctx context.Context, key string, dest any) (bool, error) {
+	return getJSON(ctx, t.tx, key, dest)
+}
+
+func getJSON(ctx context.Context, q dbtx, key string, dest any) (bool, error) {
+	raw, exists, err := getSetting(ctx, q, key)
 	if err != nil || !exists {
 		return exists, err
 	}
