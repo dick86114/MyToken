@@ -24,6 +24,8 @@ import type {
   LLMSettingsInput,
   LLMTestResult,
   RefreshResponse,
+  SelectionAdviceRequest,
+  SelectionAdviceResponse,
   SessionInfo,
   ShareLink,
   SummaryResponse,
@@ -2329,6 +2331,55 @@ export function mockInsights(query: InsightsQuery): InsightsResponse {
       model: 'deepseek-chat',
       cached: false,
       generatedAt: to,
+    },
+  }
+}
+
+/** Demo-mode AI selection advice. Derived only from the submitted facts. */
+export function mockSelectionAdvice(request: SelectionAdviceRequest): SelectionAdviceResponse {
+  if (!mockLLMSettingsState.enabled) {
+    return {
+      enabled: false,
+      reason: 'not_configured',
+      provider: '',
+      model: '',
+      generatedAt: null,
+      cached: false,
+      sections: { summary: '', reasons: [], caveats: [] },
+    }
+  }
+  const modelProblem = mockModelError(mockLLMSettingsState.provider, mockLLMSettingsState.model)
+  if (modelProblem) {
+    throw new ApiError(502, modelProblem.message, { code: modelProblem.code })
+  }
+  const tierLabels: Record<SelectionAdviceRequest['tier'], string> = {
+    economy: '经济',
+    balanced: '均衡',
+    quality: '效果',
+  }
+  const tierText = tierLabels[request.tier] ?? request.tier
+  const taskLabel = request.task
+  const modelNames = request.modelFacts.map((item) => item.name).filter(Boolean)
+  const platformNames = request.platformFacts.map((item) => item.name).filter(Boolean)
+  const generatedAt = Math.floor(now() / 1000)
+  return {
+    enabled: true,
+    reason: null,
+    provider: mockLLMSettingsState.provider,
+    model: mockLLMSettingsState.model,
+    generatedAt,
+    cached: false,
+    sections: {
+      summary: `按「${taskLabel}」任务与「${tierText}」预算档，演示建议优先试用 ${
+        modelNames.slice(0, 2).join('、') || '当前推荐候选'
+      }；已对接平台：${platformNames.slice(0, 3).join('、') || '暂无'}。（演示数据）`,
+      reasons: request.modelFacts.slice(0, 3).map((item, index) => {
+        return `${index + 1}. ${item.name}（${item.vendor}）：${item.priceText}；${item.speedText}；${item.qualityText}（${item.sourceText}）。`
+      }),
+      caveats: [
+        '演示模式生成的示例解读，不代表真实模型评测结果。',
+        '价格与基准为公开数据快照，请以平台实际账单与模型列表为准。',
+      ],
     },
   }
 }

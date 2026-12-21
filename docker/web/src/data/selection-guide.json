@@ -1,0 +1,1711 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-21",
+  "sources": [
+    {
+      "id": "editorial",
+      "name": "MyToken 编辑整理",
+      "url": null,
+      "accessedAt": "2026-12-21"
+    },
+    {
+      "id": "openrouter-models",
+      "name": "OpenRouter Models API（价格与 Artificial Analysis 指数快照）",
+      "url": "https://openrouter.ai/api/v1/models",
+      "accessedAt": "2026-12-21"
+    },
+    {
+      "id": "artificial-analysis",
+      "name": "Artificial Analysis（模型输出速度）",
+      "url": "https://artificialanalysis.ai/models",
+      "accessedAt": "2026-12-21"
+    },
+    {
+      "id": "openrouter-rankings",
+      "name": "OpenRouter Rankings（热门模型榜单，供人工更新参考）",
+      "url": "https://openrouter.ai/rankings",
+      "accessedAt": "2026-12-21"
+    }
+  ],
+  "platforms": [
+    {
+      "id": "deepseek",
+      "providerIds": [
+        "deepseek"
+      ],
+      "name": "DeepSeek",
+      "category": "official",
+      "tagline": "DeepSeek 官方 API，按量计费并以账户余额展示额度。",
+      "billing": "按量计费：预充值余额（人民币计价），按模型输入/输出每百万 tokens 扣费。",
+      "pros": [
+        "官方直连，按量计费，不受 5 小时/每周套餐窗口限制",
+        "开源权重模型价格低，接口兼容 OpenAI 协议",
+        "用量与余额可在官方平台对账"
+      ],
+      "cons": [
+        "只显示账户余额，不提供 5 小时/每周额度窗口",
+        "高峰期可能出现限流或响应变慢"
+      ],
+      "bestFor": [
+        "成本敏感的长文本与批处理任务",
+        "需要 OpenAI 兼容接口的自建应用"
+      ],
+      "taskFocus": [
+        "chat",
+        "coding",
+        "writing",
+        "reasoning"
+      ],
+      "website": "https://platform.deepseek.com",
+      "pricingUrl": "https://api-docs.deepseek.com/quick_start/pricing",
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "glm",
+      "providerIds": [
+        "glm"
+      ],
+      "name": "智谱 GLM",
+      "category": "official",
+      "tagline": "智谱开放平台 API，按 Key 查询 5 小时与每周配额窗口。",
+      "billing": "按量计费与编码/资源套餐并存，模型按输入/输出 tokens 计费。",
+      "pros": [
+        "官方直连，提供 5 小时/每周窗口与剩余额度",
+        "GLM 编码套餐面向编程工具，中文场景适配较好",
+        "窗口指标直接对应套餐限流周期"
+      ],
+      "cons": [
+        "套餐窗口与按量余额分开，需按凭证类型区分",
+        "不同套餐可调用模型范围不同"
+      ],
+      "bestFor": [
+        "中文写作与代码辅助",
+        "使用 GLM Coding 套餐的编程代理"
+      ],
+      "taskFocus": [
+        "coding",
+        "chat",
+        "writing",
+        "reasoning"
+      ],
+      "website": "https://open.bigmodel.cn",
+      "pricingUrl": "https://open.bigmodel.cn/pricing",
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "volcengine",
+      "providerIds": [
+        "volcengine"
+      ],
+      "name": "火山方舟",
+      "category": "official",
+      "tagline": "火山引擎方舟平台，AK/SK 凭证查询 Agent Plan 与 Coding Plan 窗口。",
+      "billing": "按量计费与 Agent/Coding 订阅套餐；通过 AccessKey/SecretKey 查询套餐窗口。",
+      "pros": [
+        "同时覆盖 Personal Agent Plan 与 Coding Plan 两类订阅",
+        "官方平台模型丰富，可使用豆包及第三方模型",
+        "按 5 小时、每周与月度窗口展示额度"
+      ],
+      "cons": [
+        "需要配置 AccessKey/SecretKey 对，权限设置较复杂",
+        "多窗口规则较多，需按套餐类型解读"
+      ],
+      "bestFor": [
+        "火山方舟订阅套餐用户",
+        "需要统一管理豆包及多模型的团队"
+      ],
+      "taskFocus": [
+        "chat",
+        "coding",
+        "reasoning"
+      ],
+      "website": "https://www.volcengine.com/product/ark",
+      "pricingUrl": "https://www.volcengine.com/docs/82379/1099320",
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "xiaomi",
+      "providerIds": [
+        "xiaomi"
+      ],
+      "name": "小米 MiMo",
+      "category": "official",
+      "tagline": "小米 MiMo 官方平台，同一供应商支持按量 API 与 Token Plan 套餐两种凭证。",
+      "billing": "按量余额（api）或 Token Plan 套餐（plan）：分别以账户余额与套餐总额度展示。",
+      "pros": [
+        "同一平台覆盖按量与 Token Plan，凭证类型自动识别",
+        "官方直连，提供 MiMo 系列模型",
+        "余额模式包含现金余额与赠送余额明细"
+      ],
+      "cons": [
+        "api 与 plan 凭证展示的指标不同，需按实际购买类型选择",
+        "Token Plan 只显示周期总额度，不拆分 5 小时窗口"
+      ],
+      "bestFor": [
+        "MiMo API 按量调用",
+        "使用小米 Token Plan 的团队"
+      ],
+      "taskFocus": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "website": "https://platform.xiaomimimo.com",
+      "pricingUrl": "https://platform.xiaomimimo.com/#/docs/pricing",
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "stepfun",
+      "providerIds": [
+        "stepfun"
+      ],
+      "name": "阶跃星辰",
+      "category": "official",
+      "tagline": "阶跃星辰开放平台，支持按量余额与 Step Plan 套餐两类凭证。",
+      "billing": "按量余额（api）或 Step Plan 套餐（plan，周期 token 总额度，可叠加加油包）。",
+      "pros": [
+        "区分按量 API 与 Step Plan 套餐，指标含义明确",
+        "Step Plan 支持额外加油包额度桶",
+        "官方直连，接口兼容 OpenAI 协议"
+      ],
+      "cons": [
+        "按量余额与套餐额度是两套记账方式",
+        "套餐窗口形态取决于实际购买的套餐"
+      ],
+      "bestFor": [
+        "Step 系列模型 API 调用",
+        "Step Plan 套餐用户"
+      ],
+      "taskFocus": [
+        "reasoning",
+        "coding",
+        "chat",
+        "writing"
+      ],
+      "website": "https://platform.stepfun.com",
+      "pricingUrl": null,
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "minimax",
+      "providerIds": [
+        "minimax"
+      ],
+      "name": "MiniMax",
+      "category": "official",
+      "tagline": "MiniMax 官方平台，订阅套餐与按量余额分别使用两条独立凭证。",
+      "billing": "订阅套餐（plan）按 5 小时/每周窗口；按量（api）按余额与现金/代金券构成展示。",
+      "pros": [
+        "套餐窗口与按量余额分开管理，避免混用额度",
+        "按量余额提供现金、代金券等构成明细",
+        "官方直连，支持 MiniMax 系列模型"
+      ],
+      "cons": [
+        "plan 与 api 需分别配置两条 Key，容易混淆",
+        "订阅 Key 不显示余额，按量余额需使用 Admin Key"
+      ],
+      "bestFor": [
+        "MiniMax 订阅套餐用户",
+        "需要查看按量余额构成的团队"
+      ],
+      "taskFocus": [
+        "chat",
+        "coding",
+        "reasoning"
+      ],
+      "website": "https://platform.minimaxi.com",
+      "pricingUrl": "https://platform.minimaxi.com/document/price",
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "opendesign",
+      "providerIds": [
+        "opendesign"
+      ],
+      "name": "OpenDesign",
+      "category": "official",
+      "tagline": "OpenDesign 官方平台，用单个 Control Key 聚合查询套餐窗口与钱包余额。",
+      "billing": "Coding Plan 订阅窗口（美元绝对额度）+ 钱包余额，单一 Control Key 聚合查询。",
+      "pros": [
+        "一个 Control Key 即可聚合查询套餐窗口与钱包余额",
+        "可选 workspaceId 按工作区维度查询",
+        "窗口额度以美元绝对值展示，而非仅百分比"
+      ],
+      "cons": [
+        "Control Key 必须以 vela_ctrl_ 开头，与网页 API Key 不同",
+        "多工作区场景需确认 Key 与 workspaceId 归属一致"
+      ],
+      "bestFor": [
+        "OpenDesign Coding Plan 订阅用户",
+        "需要同时监控窗口额度与钱包余额的用户"
+      ],
+      "taskFocus": [
+        "coding"
+      ],
+      "website": "https://open-design.ai",
+      "pricingUrl": "https://open-design.ai/pricing",
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "opencode",
+      "providerIds": [
+        "opencode"
+      ],
+      "name": "OpenCode",
+      "category": "plan",
+      "tagline": "OpenCode 编程代理平台的订阅套餐，查询 5 小时/每周/月度窗口。",
+      "billing": "订阅套餐按 5 小时、每周与月度窗口计算额度。",
+      "pros": [
+        "三档窗口额度适合长时间运行的编程代理",
+        "与 OpenCode Console 工具体系直接集成",
+        "窗口余量与重置时间一目了然"
+      ],
+      "cons": [
+        "仅支持 OpenCode Console 套餐 Key",
+        "不展示按量余额，超出窗口需等待重置或升级"
+      ],
+      "bestFor": [
+        "OpenCode 订阅用户",
+        "需要多窗口配额监控的编程工作流"
+      ],
+      "taskFocus": [
+        "coding"
+      ],
+      "website": "https://opencode.ai",
+      "pricingUrl": "https://opencode.ai/docs/zen/",
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "commandCode",
+      "providerIds": [
+        "commandCode"
+      ],
+      "name": "CommandCode",
+      "category": "plan",
+      "tagline": "面向编程代理的订阅服务，按 Bearer 凭证查询窗口与额度进度。",
+      "billing": "订阅套餐（Go/Pro/GOAT 等）按月发放额度，按 5 小时/每周窗口与额度进度展示。",
+      "pros": [
+        "同时展示 5 小时、每周窗口与额度进度，适合编程订阅",
+        "可查看当前套餐与订阅状态"
+      ],
+      "cons": [
+        "仅覆盖 CommandCode 平台自身模型，不能调用其他上游",
+        "套餐按月配额，超出需升级或等待重置"
+      ],
+      "bestFor": [
+        "CommandCode 编程订阅用户",
+        "需要按 5 小时窗口控制编程代理用量"
+      ],
+      "taskFocus": [
+        "coding"
+      ],
+      "website": "https://commandcode.ai",
+      "pricingUrl": "https://commandcode.ai/pricing",
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "routin",
+      "providerIds": [
+        "routin"
+      ],
+      "name": "Routin",
+      "category": "plan",
+      "tagline": "面向编程工具的订阅套餐平台，支持周期套餐与 Token 包两种 Key。",
+      "billing": "套餐 Key 与 Token 包 Key 分开；按 5 小时/每周窗口与 Token 包剩余额度计。",
+      "pros": [
+        "同一平台可查询周期套餐（5 小时/每周窗口）与 Token 包额度",
+        "套餐与 Token 包分别计量，便于区分短期与长期余量"
+      ],
+      "cons": [
+        "只提供额度/窗口信息，不展示具体模型价格",
+        "自定义 Base URL 因部署而异，以控制台说明为准"
+      ],
+      "bestFor": [
+        "使用 Routin 套餐跑编程代理",
+        "需要追踪 5 小时窗口与 Token 包余量"
+      ],
+      "taskFocus": [
+        "coding"
+      ],
+      "website": "https://routin.ai",
+      "pricingUrl": null,
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "newAPI",
+      "providerIds": [
+        "newAPI"
+      ],
+      "name": "New API",
+      "category": "relay",
+      "tagline": "开源自建/第三方 New API 中转，自填 Base URL 与用户 ID 查询令牌用量。",
+      "billing": "由部署方自定（按量/倍率/分组）；以今日与 1/7/30 天 Token 用量数值展示。",
+      "pros": [
+        "兼容 OpenAI 接口的多模型中转，可自建也可使用第三方站点",
+        "可按用户查看今日至 30 天的 Token 消耗"
+      ],
+      "cons": [
+        "价格与稳定性取决于具体部署站点，没有统一公开价目",
+        "需要填写 Base URL 与用户 ID，配置项多于官方平台"
+      ],
+      "bestFor": [
+        "使用 New API 兼容中转的用户",
+        "需要汇总多个上游模型用量的场景"
+      ],
+      "taskFocus": [
+        "chat",
+        "coding"
+      ],
+      "website": "https://www.newapi.pro",
+      "pricingUrl": null,
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    },
+    {
+      "id": "grsai",
+      "providerIds": [
+        "grsai"
+      ],
+      "name": "Grsai",
+      "category": "relay",
+      "tagline": "AI 大模型 API 聚合平台，单把 API Key 即可查询账户剩余积分。",
+      "billing": "积分制计费：账户剩余积分直接扣费，限额 Key 可另查本 Key 剩余积分。",
+      "pros": [
+        "单把 API Key 即可查询账户剩余积分与 Key 类型",
+        "聚合多家模型，统一使用积分结算",
+        "限额 Key 可单独查看本 Key 剩余积分"
+      ],
+      "cons": [
+        "只提供积分余额，不提供 5 小时/每周窗口或模型级用量明细",
+        "积分与人民币/美元不直接换算，以平台充值规则为准"
+      ],
+      "bestFor": [
+        "Grsai 聚合 API 用户",
+        "需要统一追踪积分余额的团队"
+      ],
+      "taskFocus": [],
+      "website": "https://grsai.com",
+      "pricingUrl": "https://grsai.com/pricing",
+      "sourceRefs": [
+        "editorial"
+      ],
+      "updatedAt": "2026-12-21"
+    }
+  ],
+  "models": [
+    {
+      "id": "anthropic/claude-sonnet-5.5",
+      "name": "Claude Sonnet 5.5",
+      "vendor": "Anthropic",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "coding",
+        "chat",
+        "writing",
+        "reasoning"
+      ],
+      "contextK": 1000,
+      "price": {
+        "inputPerM": 2.0,
+        "outputPerM": 10.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 153.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 52.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "综合能力均衡的 Claude 模型，适合日常编码与长文本任务。输入 文本/图像/文件，输出 文本；支持推理档位；上下文 1000K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "anthropic/claude-opus-5.5",
+      "name": "Claude Opus 5.5",
+      "vendor": "Anthropic",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "coding",
+        "reasoning",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1000,
+      "price": {
+        "inputPerM": 4.0,
+        "outputPerM": 20.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 119.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 55.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "旗舰级 Claude 模型，面向复杂推理与高难度代码任务。输入 文本/图像/文件，输出 文本；支持推理档位；上下文 1000K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "anthropic/claude-haiku-5.5",
+      "name": "Claude Haiku 5.5",
+      "vendor": "Anthropic",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1000,
+      "price": {
+        "inputPerM": 0.1,
+        "outputPerM": 0.5,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 259.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 34.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "轻量快速 Claude 模型，适合高并发、低延迟场景。输入 文本/图像/文件，输出 文本；支持推理档位；上下文 1000K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "anthropic/claude-fable-5.2",
+      "name": "Claude Fable 5.2",
+      "vendor": "Anthropic",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1000,
+      "price": {
+        "inputPerM": 8.0,
+        "outputPerM": 40.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 110.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 62.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "Anthropic 面向高难度任务的高端模型，价格较高。输入 文本/图像/文件，输出 文本；支持推理档位；上下文 1000K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "openai/gpt-6.1-terra",
+      "name": "GPT-6.1 Terra",
+      "vendor": "OpenAI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing",
+        "reasoning"
+      ],
+      "contextK": 1050,
+      "price": {
+        "inputPerM": 1.0,
+        "outputPerM": 5.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 61.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 47.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "GPT-6 系列均衡档模型，支持图像与文件输入。输入 文件/图像/文本，输出 文本；支持推理档位；上下文 1050K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "openai/gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "vendor": "OpenAI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "coding",
+        "reasoning",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1050,
+      "price": {
+        "inputPerM": 2.0,
+        "outputPerM": 10.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 68.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 54.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "GPT-6 系列中高端模型，适合复杂编码与推理。输入 文件/图像/文本，输出 文本；支持推理档位；上下文 1050K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "openai/gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "vendor": "OpenAI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1050,
+      "price": {
+        "inputPerM": 8.0,
+        "outputPerM": 40.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 55.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 61.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "GPT-6 系列旗舰模型，输出价较高。输入 文件/图像/文本/音频，输出 文本；支持推理档位；上下文 1050K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "openai/gpt-6-luna",
+      "name": "GPT-6 Luna",
+      "vendor": "OpenAI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1050,
+      "price": {
+        "inputPerM": 0.1,
+        "outputPerM": 0.5,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 143.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 24.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "GPT-6 系列轻量档，面向低成本高频调用。输入 文件/图像/文本，输出 文本；支持推理档位；上下文 1050K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "openai/gpt-5.2-codex",
+      "name": "GPT-5.2-Codex",
+      "vendor": "OpenAI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "coding",
+        "reasoning"
+      ],
+      "contextK": 400,
+      "price": {
+        "inputPerM": 1.75,
+        "outputPerM": 14.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 91.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "Codex 系列代码模型，偏重编程与代理任务。输入 文本/图像，输出 文本；支持推理档位；上下文 400K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "openai/gpt-5.4-mini",
+      "name": "GPT-5.4 mini",
+      "vendor": "OpenAI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 400,
+      "price": {
+        "inputPerM": 0.75,
+        "outputPerM": 4.5,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 192.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "GPT-5.4 轻量档，适合成本敏感的常规任务。输入 文件/图像/文本，输出 文本；支持推理档位；上下文 400K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "openai/gpt-oss-120b",
+      "name": "gpt-oss-120b",
+      "vendor": "OpenAI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "reasoning"
+      ],
+      "contextK": 131,
+      "price": {
+        "inputPerM": 0.037,
+        "outputPerM": 0.17,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 244.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "开源权重模型，参数规模 120B，价格极低。输入 文本，输出 文本；支持推理档位；上下文 131K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "google/gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen",
+      "vendor": "Google",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing",
+        "reasoning"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 1.5,
+        "outputPerM": 7.5,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 212.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 50.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "Gemini 4 系列均衡档，支持文本/图像/音频/视频输入。输入 音频/文件/图像/文本/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "google/gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "vendor": "Google",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 3.0,
+        "outputPerM": 15.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 131.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 59.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "Gemini 4 系列高端档，多模态输入与长上下文。输入 音频/文件/图像/文本/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "google/gemini-4-carbon",
+      "name": "Gemini 4 Carbon",
+      "vendor": "Google",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 4.0,
+        "outputPerM": 20.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 94.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 55.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "Gemini 4 系列另一高端档位，与 Neon 定价相近。输入 音频/文件/图像/文本/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "google/gemini-3.8-flash",
+      "name": "Gemini 3.8 Flash",
+      "vendor": "Google",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.825,
+        "outputPerM": 4.125,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 134.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "Flash 系列中端性价比模型，支持多模态输入。输入 文本/图像/视频/文件/音频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "google/gemini-3.1-flash-lite",
+      "name": "Gemini 3.1 Flash-Lite",
+      "vendor": "Google",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "writing",
+        "coding"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.25,
+        "outputPerM": 1.5,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 323.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "Flash-Lite 极低成本档，适合简单问答与批处理。输入 文本/图像/视频/文件/音频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash",
+      "vendor": "DeepSeek",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.13,
+        "outputPerM": 0.59,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 239.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "DeepSeek Flash 系列，价格低，支持图像输入。输入 文本/图像，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "deepseek/deepseek-v4-pro",
+      "name": "DeepSeek V4 Pro",
+      "vendor": "DeepSeek",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.8882,
+        "outputPerM": 1.5082,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 97.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "DeepSeek Pro 系列，面向复杂任务与推理。输入 文本，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "deepseek/deepseek-v4-flash",
+      "name": "DeepSeek V4 Flash",
+      "vendor": "DeepSeek",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.09,
+        "outputPerM": 0.18,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 138.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "DeepSeek 低成本 Flash 档，适合大批量调用。输入 文本，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "z-ai/glm-5.3",
+      "name": "GLM-5.3",
+      "vendor": "Z.ai（智谱）",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "coding",
+        "reasoning",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.0774,
+        "outputPerM": 1.554,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 96.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "GLM-5 系列思考模型，输入价低、输出价较高。输入 文本，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "z-ai/glm-5.3-flash",
+      "name": "GLM-5.3-Flash",
+      "vendor": "Z.ai（智谱）",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.042,
+        "outputPerM": 0.184,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 64.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 26.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "GLM-5 系列轻量档，支持多模态输入。输入 文本/图像/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "z-ai/glm-5.4",
+      "name": "GLM-5.4",
+      "vendor": "Z.ai（智谱）",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 1.4,
+        "outputPerM": 4.4,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 101.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 37.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "GLM-5 系列新一代思考模型，支持图文视频输入。输入 文本/图像/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "qwen/qwen3.8-flash",
+      "name": "Qwen3.8 Flash",
+      "vendor": "阿里云 Qwen",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1000,
+      "price": {
+        "inputPerM": 0.15,
+        "outputPerM": 0.47,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "Qwen3.8 轻量档，支持多模态输入；公开速度基准暂缺。输入 文本/图像/视频，输出 文本；支持推理档位；上下文 1000K。",
+      "sourceRefs": [
+        "openrouter-models"
+      ]
+    },
+    {
+      "id": "qwen/qwen4-max",
+      "name": "Qwen4 Max",
+      "vendor": "阿里云 Qwen",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1000,
+      "price": {
+        "inputPerM": 1.425,
+        "outputPerM": 4.275,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 88.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 39.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "Qwen4 旗舰档，面向复杂任务与推理。输入 文本/图像/视频，输出 文本；支持推理档位；上下文 1000K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "qwen/qwen4-35b-a3b",
+      "name": "Qwen4 35B A3B",
+      "vendor": "阿里云 Qwen",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.02,
+        "outputPerM": 0.15,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 101.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 24.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "MoE 轻量模型（35B 总参 / A3B 激活），价格极低。输入 文本/图像/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "moonshotai/kimi-k3.1-pro",
+      "name": "Kimi K3.1 Pro",
+      "vendor": "Moonshot AI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.2298,
+        "outputPerM": 8.991,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 37.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 43.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "长上下文模型，支持图像/视频输入，输出价较高。输入 文本/图像/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "moonshotai/kimi-k2.7-code",
+      "name": "Kimi K2.7 Code",
+      "vendor": "Moonshot AI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "coding",
+        "reasoning"
+      ],
+      "contextK": 262,
+      "price": {
+        "inputPerM": 0.63,
+        "outputPerM": 3.5,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 86.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "面向编程的 Kimi 代码模型，262K 上下文。输入 文本/图像，输出 文本；支持推理档位；上下文 262K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "minimax/minimax-m3.1-flash",
+      "name": "MiniMax M3.1 Flash",
+      "vendor": "MiniMax",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.15,
+        "outputPerM": 0.6,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 151.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "notes": "MiniMax 轻量档，支持多模态输入，定价低。输入 文本/图像/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "minimax/minimax-m4",
+      "name": "MiniMax M4",
+      "vendor": "MiniMax",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "writing",
+        "chat"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.8,
+        "outputPerM": 3.1,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 84.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 43.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "MiniMax 高端档，面向复杂任务。输入 文本/图像/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "x-ai/grok-4.7",
+      "name": "Grok 4.7",
+      "vendor": "xAI",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "chat",
+        "coding"
+      ],
+      "contextK": 500,
+      "price": {
+        "inputPerM": 2.0,
+        "outputPerM": 6.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 78.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 34.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "xAI 思考模型，500K 上下文，支持图像与文件输入。输入 文本/图像/文件，输出 文本；支持推理档位；上下文 500K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "xiaomi/mimo-v2.6-pro",
+      "name": "MiMo-V2.6-Pro",
+      "vendor": "小米",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "chat",
+        "coding",
+        "writing"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 0.435,
+        "outputPerM": 0.87,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 51.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 27.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "小米 MiMo 模型，支持文本/图像/音频/视频输入。输入 文本/图像/视频/音频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "stepfun/step-5",
+      "name": "Step 5",
+      "vendor": "阶跃星辰",
+      "modalities": [
+        "text"
+      ],
+      "tasks": [
+        "reasoning",
+        "coding",
+        "chat",
+        "writing"
+      ],
+      "contextK": 1049,
+      "price": {
+        "inputPerM": 1.0,
+        "outputPerM": 2.7,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "speed": {
+        "tokensPerSecond": 160.0,
+        "sourceRef": "artificial-analysis",
+        "asOf": "2026-12-21"
+      },
+      "quality": {
+        "score": 36.0,
+        "scale": "Artificial Analysis Intelligence Index（0–100，经 OpenRouter Models API 快照）",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "阶跃星辰 Step 5，支持图文视频输入与多档推理强度。输入 文本/图像/视频，输出 文本；支持推理档位；上下文 1049K。",
+      "sourceRefs": [
+        "openrouter-models",
+        "artificial-analysis"
+      ]
+    },
+    {
+      "id": "google/gemini-3-pro-image",
+      "name": "Nano Banana Pro (Gemini 3 Pro Image)",
+      "vendor": "Google",
+      "modalities": [
+        "image"
+      ],
+      "tasks": [
+        "image"
+      ],
+      "contextK": 131,
+      "price": {
+        "inputPerM": 2.0,
+        "outputPerM": 12.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "高端图像生成与编辑模型；按张另计图像输出费（OpenRouter image_output $0.12/张）。输入 图像/文本，输出 图像/文本；支持推理档位；上下文 131K。",
+      "sourceRefs": [
+        "openrouter-models"
+      ]
+    },
+    {
+      "id": "google/gemini-3.1-flash-image",
+      "name": "Nano Banana 2 (Gemini 3.1 Flash Image)",
+      "vendor": "Google",
+      "modalities": [
+        "image"
+      ],
+      "tasks": [
+        "image"
+      ],
+      "contextK": 131,
+      "price": {
+        "inputPerM": 0.5,
+        "outputPerM": 3.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "快速图像生成模型；按张另计图像输出费（OpenRouter image_output $0.06/张）。输入 图像/文本，输出 图像/文本；支持推理档位；上下文 131K。",
+      "sourceRefs": [
+        "openrouter-models"
+      ]
+    },
+    {
+      "id": "google/gemini-2.5-flash-image",
+      "name": "Nano Banana (Gemini 2.5 Flash Image)",
+      "vendor": "Google",
+      "modalities": [
+        "image"
+      ],
+      "tasks": [
+        "image"
+      ],
+      "contextK": 33,
+      "price": {
+        "inputPerM": 0.3,
+        "outputPerM": 2.5,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "上一代轻量图像模型；按张另计图像输出费（OpenRouter image_output $0.03/张）。输入 图像/文本，输出 图像/文本；上下文 33K。",
+      "sourceRefs": [
+        "openrouter-models"
+      ]
+    },
+    {
+      "id": "openai/gpt-5.4-image-2",
+      "name": "GPT-5.4 Image 2",
+      "vendor": "OpenAI",
+      "modalities": [
+        "image"
+      ],
+      "tasks": [
+        "image"
+      ],
+      "contextK": 272,
+      "price": {
+        "inputPerM": 8.0,
+        "outputPerM": 15.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "OpenAI 图像生成模型；按张另计图像输出费（OpenRouter image_output $0.03/张）。输入 图像/文本/文件，输出 图像/文本；支持推理档位；上下文 272K。",
+      "sourceRefs": [
+        "openrouter-models"
+      ]
+    },
+    {
+      "id": "google/gemini-omni-1.2-flash",
+      "name": "Gemini Omni 1.2 Flash",
+      "vendor": "Google",
+      "modalities": [
+        "text",
+        "video"
+      ],
+      "tasks": [
+        "video"
+      ],
+      "contextK": 131,
+      "price": {
+        "inputPerM": 1.5,
+        "outputPerM": 9.0,
+        "currency": "USD",
+        "sourceRef": "openrouter-models",
+        "asOf": "2026-12-21"
+      },
+      "notes": "支持文本/图像/视频输入并输出文本或视频的多模态模型。输入 文本/图像/视频，输出 文本/视频；支持推理档位；上下文 131K。",
+      "sourceRefs": [
+        "openrouter-models"
+      ]
+    }
+  ],
+  "taskProfiles": [
+    {
+      "id": "coding",
+      "label": "写代码",
+      "description": "代码生成、重构、调试与编程代理任务，重视质量与输出价格。"
+    },
+    {
+      "id": "chat",
+      "label": "日常对话",
+      "description": "问答、摘要与通用助手，重视响应速度与单次成本。"
+    },
+    {
+      "id": "writing",
+      "label": "写作文档",
+      "description": "长文写作、润色与结构化文档，重视质量与输入价格。"
+    },
+    {
+      "id": "reasoning",
+      "label": "推理分析",
+      "description": "复杂推理、数学与方案分析，重视模型质量。"
+    },
+    {
+      "id": "image",
+      "label": "图像生成",
+      "description": "文生图与图像编辑，按图像模型的价格与说明选择。"
+    },
+    {
+      "id": "video",
+      "label": "视频生成",
+      "description": "文生视频与多模态视频输出，按视频模型的价格与说明选择。"
+    }
+  ],
+  "tiers": {
+    "economy": {
+      "label": "经济",
+      "description": "价格权重最高，优先控制 token 成本。"
+    },
+    "balanced": {
+      "label": "均衡",
+      "description": "价格、速度、质量均衡考虑。"
+    },
+    "quality": {
+      "label": "效果",
+      "description": "质量权重最高，优先能力与效果。"
+    }
+  }
+}

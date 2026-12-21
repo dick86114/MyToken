@@ -32,6 +32,15 @@ export function describeApiError(error: unknown): string {
     if (code === 'embed_disabled') return '公开嵌入未启用'
     if (code === 'invalid_embed_policy') return error.message || '嵌入安全策略参数无效'
     if (code === 'invalid_reorder') return '凭证排序列表不完整或已过期，请刷新后重试'
+    // Selection advice request validation keeps a readable backend message when
+    // present, otherwise falls back to a client-side explanation.
+    if (code === 'request_too_large' || code === 'invalid_request' || code === 'invalid_json') {
+      const hasReadable = !/^HTTP \d+$/.test(error.message)
+      if (hasReadable && error.message) return error.message
+      if (code === 'request_too_large') return '请求内容过大，请缩小范围后重试'
+      if (code === 'invalid_request') return '请求参数无效，请检查后重试'
+      return '请求格式无效'
+    }
     // AI analysis failures carry a specific, already-sanitized reason from the
     // backend (invalid model, bad key, rate limit, unreachable, bad response,
     // or generic upstream failure). Never replace it with the 5xx fallback.

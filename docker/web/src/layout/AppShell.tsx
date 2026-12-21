@@ -14,6 +14,7 @@ import { AlertsPage } from '../pages/alerts/AlertsPage'
 import { CredentialsPage } from '../pages/credentials/CredentialsPage'
 import { DashboardPage } from '../pages/DashboardPage'
 import { EmbedPage } from '../pages/embed/EmbedPage'
+import { GuidePage } from '../pages/GuidePage'
 import { McpPage } from '../pages/mcp/McpPage'
 import { MigrationPage } from '../pages/MigrationPage'
 import { SettingsPage } from '../pages/SettingsPage'
@@ -127,6 +128,8 @@ export function AppShell({ route }: { route: Route }) {
               <CredentialsPage />
             ) : route === 'trends' ? (
               <TrendsPage />
+            ) : route === 'guide' ? (
+              <GuidePage />
             ) : route === 'mcp' ? (
               <McpPage />
             ) : route === 'alerts' ? (

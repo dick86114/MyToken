@@ -686,3 +686,50 @@ export interface AlertHistoryEntry {
   status: AlertDeliveryStatus
   firedAt: number
 }
+
+export type SelectionAdviceTier = 'economy' | 'balanced' | 'quality'
+
+export interface SelectionAdvicePlatformFact {
+  name: string
+  pros: string[]
+  cons: string[]
+  billing: string
+}
+
+export interface SelectionAdviceModelFact {
+  name: string
+  vendor: string
+  priceText: string
+  speedText: string
+  qualityText: string
+  sourceText: string
+}
+
+/** POST /api/v1/selection/advice request body (bounded to ~32 KB). */
+export interface SelectionAdviceRequest {
+  task: string
+  tier: SelectionAdviceTier
+  modelIds: string[]
+  platformFacts: SelectionAdvicePlatformFact[]
+  modelFacts: SelectionAdviceModelFact[]
+}
+
+export interface SelectionAdviceSections {
+  summary: string
+  reasons: string[]
+  caveats: string[]
+}
+
+/**
+ * POST /api/v1/selection/advice. `enabled: false` means the backend has no
+ * usable LLM configuration; 502 errors reuse the insights `llm_*` shape.
+ */
+export interface SelectionAdviceResponse {
+  enabled: boolean
+  reason: string | null
+  provider: string
+  model: string
+  generatedAt: number | null
+  cached: boolean
+  sections: SelectionAdviceSections
+}

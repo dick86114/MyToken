@@ -4,6 +4,7 @@ export const ROUTES = [
   'dashboard',
   'credentials',
   'trends',
+  'guide',
   'mcp',
   'alerts',
   'embed',
@@ -16,6 +17,7 @@ export function routeFromHash(hash: string): Route {
   const cleaned = hash.replace(/^#\/?/, '').split('?')[0]
   if (cleaned === 'credentials') return 'credentials'
   if (cleaned === 'trends') return 'trends'
+  if (cleaned === 'guide') return 'guide'
   if (cleaned === 'mcp') return 'mcp'
   if (cleaned === 'alerts') return 'alerts'
   if (cleaned === 'embed') return 'embed'

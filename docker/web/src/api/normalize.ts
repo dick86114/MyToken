@@ -25,6 +25,7 @@ import type {
   LLMTestResult,
   MetricTone,
   RefreshResponse,
+  SelectionAdviceResponse,
   SessionInfo,
   SummaryBalance,
   SummaryKpis,
@@ -1136,5 +1137,37 @@ export function normalizeLLMModelsResult(raw: unknown): LLMModelsResult {
     models,
     code: pickString(payload, ['code']) ?? undefined,
     message: pickString(payload, ['message']) ?? '',
+  }
+}
+
+function normalizeSelectionAdviceList(raw: unknown, maxLength: number): string[] {
+  if (!Array.isArray(raw)) return []
+  const list: string[] = []
+  for (const item of raw) {
+    const text = insightText(item, maxLength)
+    if (!text) continue
+    list.push(text)
+    if (list.length === 5) break
+  }
+  return list
+}
+
+/** Defensively normalizes POST /api/v1/selection/advice, clamping model text. */
+export function normalizeSelectionAdvice(raw: unknown): SelectionAdviceResponse {
+  const root = isRecord(raw) ? raw : {}
+  const payload = unwrapData(root)
+  const sections = isRecord(payload.sections) ? payload.sections : {}
+  const summary = insightText(sections.summary, 1000)
+  const reasons = normalizeSelectionAdviceList(sections.reasons, 500)
+  const caveats = normalizeSelectionAdviceList(sections.caveats, 300)
+  const enabledValue = pickBoolean(payload, ['enabled'])
+  return {
+    enabled: enabledValue ?? summary !== '',
+    reason: pickString(payload, ['reason']),
+    provider: pickString(payload, ['provider']) ?? '',
+    model: pickString(payload, ['model']) ?? '',
+    generatedAt: pickNumber(payload, ['generatedAt', 'generated_at']),
+    cached: pickBoolean(payload, ['cached']) ?? false,
+    sections: { summary, reasons, caveats },
   }
 }

@@ -28,6 +28,13 @@ const PRIMARY_TABS: MobileTabItem[] = [
 
 const MORE_ITEMS: MobileTabItem[] = [
   {
+    label: '选型指南',
+    shortLabel: '选型',
+    icon: 'compass',
+    route: 'guide',
+    description: '平台优缺点与模型选型建议',
+  },
+  {
     label: 'MCP & API',
     shortLabel: 'MCP',
     icon: 'mcp',

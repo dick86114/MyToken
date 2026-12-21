@@ -3,7 +3,7 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThemeProvider } from '../theme/ThemeProvider'
-import { Sidebar } from './Sidebar'
+import { ALL_NAV_ITEMS, NAV_GROUPS, Sidebar, navItemForRoute } from './Sidebar'
 
 vi.mock('../auth/AuthProvider', () => ({
   useAuth: () => ({ mock: false, version: '0.0.5' }),
@@ -79,5 +79,31 @@ describe('Sidebar right-edge collapse toggle', () => {
     expect(toggle?.getAttribute('aria-label')).toBe('展开侧边栏')
     expect(toggle?.getAttribute('aria-expanded')).toBe('false')
     expect(aside?.querySelector('[data-testid="app-version-badge"]')?.textContent).toBe('v0.0.5')
+  })
+})
+
+describe('Sidebar navigation groups', () => {
+  it('adds 选型指南 to the monitor group with the guide route', () => {
+    const monitor = NAV_GROUPS.find((group) => group.id === 'monitor')
+    expect(monitor?.label).toBe('监控与洞察')
+    const guide = monitor?.items.find((item) => item.route === 'guide')
+    expect(guide).toMatchObject({
+      label: '选型指南',
+      shortLabel: '选型',
+      icon: 'compass',
+      route: 'guide',
+      description: '平台优缺点与模型选型建议',
+    })
+    expect(ALL_NAV_ITEMS.some((item) => item.route === 'guide')).toBe(true)
+    expect(navItemForRoute('guide').label).toBe('选型指南')
+  })
+
+  it('renders the 选型指南 entry', async () => {
+    await act(async () => {
+      root.render(<SidebarHarness />)
+    })
+    const aside = container.querySelector('aside[aria-label="桌面侧边栏"]')
+    expect(aside?.textContent).toContain('选型指南')
+    expect(aside?.textContent).toContain('监控与洞察')
   })
 })
