@@ -1,6 +1,7 @@
 import type { AccountSummary } from '../api/types'
 import type { ViewportProfile } from '../hooks/useViewportProfile'
 import type { CardDensity } from '../theme/palettes'
+import { compactVisibleMetrics } from './metricVisibility'
 
 /**
  * Estimates structural vertical height (px) for an AccountSummary card so the
@@ -10,10 +11,11 @@ import type { CardDensity } from '../theme/palettes'
 export function estimateAccountCardHeight(account: AccountSummary, density: CardDensity): number {
   const compact = density === 'compact'
   const disabled = account.enabled === false || account.healthStatus === 'disabled'
-  const percentCount = account.metrics.filter(
+  const visibleMetrics = compact ? compactVisibleMetrics(account) : account.metrics
+  const percentCount = visibleMetrics.filter(
     (m) => m.percent !== null && m.percent !== undefined,
   ).length
-  const secondaryCount = account.metrics.filter(
+  const secondaryCount = visibleMetrics.filter(
     (m) => m.percent === null || m.percent === undefined,
   ).length
 

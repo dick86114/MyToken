@@ -208,6 +208,29 @@ describe('public embed board', () => {
     expect(markup).not.toContain('设置')
   })
 
+  it('renders read-only boards without drag wiring and follows the density shape', () => {
+    const compact = render(
+      <ThemeProvider forcedTheme="fjord" forcedMode="dark">
+        <PublicBoard options={{ ...options, density: 'compact', ids: [] }} summary={summary} error={null} />
+      </ThemeProvider>,
+    )
+    expect(compact).toContain('data-focus-ring')
+    expect(compact).not.toContain('data-metric-progress-bar')
+    expect(compact).not.toContain('draggable="true"')
+    expect(compact).not.toContain('is-draggable')
+
+    const full = render(
+      <ThemeProvider forcedTheme="fjord" forcedMode="dark">
+        <PublicBoard options={{ ...options, density: 'full', ids: [] }} summary={summary} error={null} />
+      </ThemeProvider>,
+    )
+    expect(full).toContain('data-metric-progress-bar')
+    expect(full).toContain('role="progressbar"')
+    expect(full).not.toContain('data-focus-ring')
+    expect(full).not.toContain('draggable="true"')
+    expect(full).not.toContain('is-draggable')
+  })
+
   it('renders EmbedPolicyCard states, plain preset mapping, Homepage/Scriptable snippets and badge options', () => {
     const lockedPolicy: EmbedPolicy = {
       enabled: false,

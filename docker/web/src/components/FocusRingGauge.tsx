@@ -98,6 +98,22 @@ export function toneForPercent(percent: number | null | undefined): GaugeTone {
   return 'normal'
 }
 
+/**
+ * Health accent shared by the focus ring and the full-density progress bar:
+ * warning/critical keep their fixed status colours, normal follows the theme
+ * accent. An explicit metric tone wins over the percent-derived threshold.
+ */
+export function gaugeToneColor(
+  percent: number | null | undefined,
+  tone: GaugeTone | undefined,
+  palette: ThemePalette,
+): string {
+  const resolvedTone = tone ?? toneForPercent(percent)
+  if (resolvedTone === 'warning') return GAUGE_WARNING_COLOR
+  if (resolvedTone === 'critical') return GAUGE_CRITICAL_COLOR
+  return palette.accent
+}
+
 export function arcPath(
   cx: number,
   cy: number,
@@ -119,7 +135,10 @@ export interface FocusRingGaugeViewProps {
   percent: number | null | undefined
   palette: ThemePalette
   tone?: GaugeTone
-  /** Rendered size in px; cards must be >= 52. */
+  /**
+   * Rendered size in px. Standard cards use 52; compact vertical CommandCode
+   * cells use 36 so three rings still fit one row without growing the card.
+   */
   size?: number
 }
 
@@ -131,14 +150,9 @@ export function FocusRingGaugeView({
 }: FocusRingGaugeViewProps) {
   const clamped = clampPercent(percent)
   const fill = ringFill(percent)
-  const resolvedTone = tone ?? toneForPercent(percent)
-  const litColor =
-    resolvedTone === 'warning'
-      ? GAUGE_WARNING_COLOR
-      : resolvedTone === 'critical'
-        ? GAUGE_CRITICAL_COLOR
-        : palette.accent
+  const litColor = gaugeToneColor(percent, tone, palette)
   const tickColor = blendHex(palette.sub, palette.card, 0.28)
+  const hubTextClass = size < 44 ? 'text-[9px]' : 'text-xs'
   const g = FOCUS_RING_GEOMETRY
   const hubShadowRadius = g.hubRadius - g.hairline * 0.6
   const rounded = Math.round(clamped)
@@ -299,7 +313,7 @@ export function FocusRingGaugeView({
       </svg>
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-xs font-bold tabular-nums"
+        className={`pointer-events-none absolute inset-0 flex items-center justify-center font-mono font-bold tabular-nums ${hubTextClass}`}
         style={{ color: palette.ink }}
       >
         {rounded}%

@@ -113,7 +113,11 @@ function buildAccounts(): AccountSummary[] {
       planName: 'Coding Plan',
       keyMasked: 'sk-****9f2a',
       metadata: { planType: 'coding' },
-      metrics: [metric('fiveHour', '5 小时', 32, 3 * 3600 + 24 * 60), metric('weekly', '周额度', 61, 4 * 86400 + 5 * 3600)],
+      metrics: [
+        metric('fiveHour', '5 小时', 32, 3 * 3600 + 24 * 60),
+        metric('weekly', '周额度', 61, 4 * 86400 + 5 * 3600),
+        metric('zcode-mcp', 'MCP 调用量', 24, 4 * 86400 + 5 * 3600),
+      ],
       fetchedAt: agoIso(60),
       refreshIntervalSec: 300,
       uptime24h: 99.9,
@@ -251,24 +255,29 @@ function buildAccounts(): AccountSummary[] {
       name: 'CommandCode 备用',
       providerId: 'commandCode',
       credentialKind: 'bearerAPIKey',
-      kind: 'balance',
-      healthStatus: 'stale',
-      subtitle: 'API · USD',
+      kind: 'progress',
+      healthStatus: 'normal',
+      subtitle: 'Coding Plan',
+      planName: 'Coding Plan',
       keyMasked: 'cc-****129e',
       metadata: {},
-      metrics: [],
-      balance: {
-        amount: 8.45,
-        currency: 'USD',
-        composition: '缓存快照 · 10:18',
-        estimatedRemainingDays: 9,
-      },
-      fetchedAt: agoIso(720),
+      metrics: [
+        metric('credit-progress', '月', 64, 21 * 86400 + 6 * 3600),
+        metric('five-hour', '5 小时', 38, 3 * 3600 + 12 * 60),
+        metric('weekly', '周', 86, 4 * 86400 + 12 * 3600, 'warning'),
+        { id: 'request-count', label: '累计请求', semantic: 'value', value: 12840 },
+        {
+          id: 'purchased-remaining',
+          label: '购买剩余',
+          semantic: 'value',
+          value: 6.2,
+          currency: '$',
+        },
+      ],
+      fetchedAt: agoIso(60),
       refreshIntervalSec: 900,
-      cooldownUntil: isoIn(8 * 60),
       uptime24h: 98.4,
-      statusText: '429 冷却 · 8m',
-      stale: true,
+      statusText: '月消耗 64%',
       sortOrder: 8,
     },
     {
@@ -380,8 +389,26 @@ function buildAccounts(): AccountSummary[] {
 
 let cooldownUntil = 0
 
-export function mockSummary(): SummaryResponse {
+/**
+ * Credential mutations (including reorder) drive the mock summary order so a
+ * drag-reorder survives a reload in mock mode just like the real backend.
+ */
+function orderedMockAccounts(): AccountSummary[] {
   const accounts = buildAccounts()
+  const credentials = mockListCredentials()
+  const rank = new Map(credentials.map((credential, index) => [credential.id, index]))
+  return [...accounts].sort((a, b) => {
+    const rankA = rank.get(a.id)
+    const rankB = rank.get(b.id)
+    if (rankA === undefined && rankB === undefined) return 0
+    if (rankA === undefined) return 1
+    if (rankB === undefined) return -1
+    return rankA - rankB
+  })
+}
+
+export function mockSummary(): SummaryResponse {
+  const accounts = orderedMockAccounts()
   const alertCount = accounts.filter((account) => account.healthStatus !== 'normal').length
   const activeAlerts = mockAlertHistoryState.filter(
     (entry) =>
@@ -1676,9 +1703,42 @@ function keySuffix(secret: string): string {
 let mockCredentialState: Credential[] | null = null
 let mockCredentialCounter = 0
 
+const MOCK_CREDENTIAL_ORDER_KEY = 'mytoken.mock.credentialOrder'
+
+function readMockCredentialOrder(): string[] | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = window.sessionStorage.getItem(MOCK_CREDENTIAL_ORDER_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) && parsed.every((id) => typeof id === 'string')
+      ? (parsed as string[])
+      : null
+  } catch {
+    return null
+  }
+}
+
+function rememberMockCredentialOrder(ids: string[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.sessionStorage.setItem(MOCK_CREDENTIAL_ORDER_KEY, JSON.stringify(ids))
+  } catch {
+    // Storage may be unavailable; the in-memory mock order still works.
+  }
+}
+
+function applyStoredMockCredentialOrder(seed: Credential[]): Credential[] {
+  const stored = readMockCredentialOrder()
+  if (!stored || stored.length !== seed.length) return seed
+  const byId = new Map(seed.map((credential) => [credential.id, credential]))
+  if (!stored.every((id) => byId.has(id))) return seed
+  return stored.map((id, index) => ({ ...byId.get(id)!, sortOrder: index }))
+}
+
 function seedMockCredentials(): Credential[] {
   const stamp = Math.floor(now() / 1000)
-  return [
+  return applyStoredMockCredentialOrder([
     {
       id: 'A1B2C3D4-1111-4000-8000-000000000001',
       name: 'GLM Coding 主号',
@@ -1808,6 +1868,38 @@ function seedMockCredentials(): Credential[] {
       updatedAt: stamp - 7200,
     },
     {
+      id: 'A1B2C3D4-9999-4000-8000-000000000009',
+      name: '阶跃星辰 API',
+      providerId: 'stepfun',
+      credentialKind: 'apiKey',
+      keySuffix: '7c2d',
+      maskedSecret: 'sk-****7c2d',
+      metadata: { usageKind: 'api' },
+      sortOrder: 8,
+      enabled: true,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 900,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 3600,
+    },
+    {
+      id: 'A1B2C3D4-AAAA-4000-8000-00000000000A',
+      name: '阶跃星辰 Step Plan',
+      providerId: 'stepfun',
+      credentialKind: 'apiKey',
+      keySuffix: '4f81',
+      maskedSecret: 'sk-****4f81',
+      metadata: { usageKind: 'plan' },
+      sortOrder: 9,
+      enabled: true,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 900,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 3600,
+    },
+    {
       id: 'A1B2C3D4-BBBB-4000-8000-00000000000B',
       name: 'MiniMax M Plan',
       providerId: 'minimax',
@@ -1815,7 +1907,7 @@ function seedMockCredentials(): Credential[] {
       keySuffix: '3a91',
       maskedSecret: 'sk-****3a91',
       metadata: { usageKind: 'plan' },
-      sortOrder: 8,
+      sortOrder: 10,
       enabled: true,
       autoPaused: false,
       pauseReason: '',
@@ -1831,7 +1923,7 @@ function seedMockCredentials(): Credential[] {
       keySuffix: '5b20',
       maskedSecret: 'sk-****5b20',
       metadata: { usageKind: 'api' },
-      sortOrder: 9,
+      sortOrder: 11,
       enabled: true,
       autoPaused: false,
       pauseReason: '',
@@ -1847,7 +1939,7 @@ function seedMockCredentials(): Credential[] {
       keySuffix: '7c1d',
       maskedSecret: 'vela_…****7c1d',
       metadata: { workspaceId: 'ws-demo', balanceWarningThreshold: '1' },
-      sortOrder: 10,
+      sortOrder: 12,
       enabled: true,
       autoPaused: false,
       pauseReason: '',
@@ -1855,7 +1947,7 @@ function seedMockCredentials(): Credential[] {
       createdAt: stamp - 86400,
       updatedAt: stamp - 3600,
     },
-  ]
+  ])
 }
 
 function credentialStore(): Credential[] {
@@ -1966,6 +2058,7 @@ export function mockReorderCredentials(ids: string[]): Credential[] {
     return { ...found, sortOrder: index, updatedAt: Math.floor(now() / 1000) }
   })
   mockCredentialState = reordered
+  rememberMockCredentialOrder(ids)
   return mockListCredentials()
 }
 

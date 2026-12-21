@@ -1,14 +1,29 @@
-import { useMemo, type ReactNode } from 'react'
+import {
+  useMemo,
+  useRef,
+  type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import type { AccountSummary, UsageMetric } from '../api/types'
 import type { CardDensity, ResolvedMode, ThemePalette } from '../theme/palettes'
 import { useCountdown } from '../hooks/useCountdown'
 import { formatMetricValue, formatMoney } from '../utils/format'
 import { healthColor, healthLabel } from '../utils/health'
+import { compactVisibleMetrics } from '../utils/metricVisibility'
 import { formatFullDateTime, formatResetDuration, formatSyncTime, type Timestamp } from '../utils/time'
-import { FocusRingGaugeView } from './FocusRingGauge'
+import { clampPercent, FocusRingGaugeView } from './FocusRingGauge'
 import { Icon } from './Icons'
+import { MetricProgressBarView } from './MetricProgressBar'
 import { ProviderBadge } from './ProviderBadge'
 import { StatusDot } from './StatusDot'
+
+const CLICK_SUPPRESS_AFTER_DRAG_MS = 300
+const DRAG_DISTANCE_THRESHOLD_PX = 6
+const DEFAULT_RING_SIZE = 52
+/** Compact CommandCode cells shrink the ring so the row stays 70px tall. */
+export const COMPACT_VERTICAL_RING_SIZE = 36
 
 function metadataString(account: AccountSummary, key: string): string | null {
   const value = account.metadata?.[key]
@@ -86,7 +101,70 @@ function MetricSecondary({ target, fallback }: { target: Timestamp; fallback: st
   return <>{text}</>
 }
 
-function MetricCell({
+function MetricText({
+  metric,
+  palette,
+  vertical = false,
+}: {
+  metric: UsageMetric
+  palette: ThemePalette
+  vertical?: boolean
+}) {
+  const target = useMemo(() => metricResetTarget(metric), [metric])
+  const fallback = useMemo(() => formatMetricValue(metric), [metric])
+  return (
+    <div className={vertical ? 'w-full min-w-0' : 'min-w-0 flex-1'}>
+      <div
+        className={`truncate font-semibold ${vertical ? 'text-[10px] leading-[13px]' : 'text-xs'}`}
+        style={{ color: palette.ink }}
+      >
+        {metric.label}
+      </div>
+      <div
+        className={`truncate font-mono tabular-nums ${
+          vertical ? 'text-[10px] leading-[13px]' : 'text-xs'
+        }`}
+        style={{ color: palette.sub }}
+      >
+        <MetricSecondary target={target} fallback={fallback} />
+      </div>
+    </div>
+  )
+}
+
+/** Compact percent cell: ring + text horizontally, or ring over text on CommandCode. */
+function RingMetricCell({
+  metric,
+  palette,
+  vertical,
+}: {
+  metric: UsageMetric
+  palette: ThemePalette
+  vertical: boolean
+}) {
+  return (
+    <div
+      className={`surface-tile metric-cell ${
+        vertical
+          ? 'metric-cell-vertical flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-line px-1.5 py-0.5 text-center'
+          : 'metric-cell-horizontal flex min-w-0 items-center gap-2 rounded-xl border border-line px-2.5 py-2'
+      }`}
+      style={{ background: palette.tile }}
+      data-metric-cell={vertical ? 'vertical' : 'horizontal'}
+    >
+      <FocusRingGaugeView
+        percent={metric.percent}
+        tone={metric.tone}
+        palette={palette}
+        size={vertical ? COMPACT_VERTICAL_RING_SIZE : DEFAULT_RING_SIZE}
+      />
+      <MetricText metric={metric} palette={palette} vertical={vertical} />
+    </div>
+  )
+}
+
+/** Full percent cell: macOS-style label row, progress bar and reset row. */
+function ProgressMetricCell({
   metric,
   palette,
 }: {
@@ -95,29 +173,71 @@ function MetricCell({
 }) {
   const target = useMemo(() => metricResetTarget(metric), [metric])
   const fallback = useMemo(() => formatMetricValue(metric), [metric])
+  const rounded = Math.round(clampPercent(metric.percent))
   return (
     <div
-      className="surface-tile flex min-w-0 items-center gap-2 rounded-xl border border-line px-2.5 py-2"
+      className="surface-tile metric-cell metric-progress-cell flex min-w-0 flex-col gap-1.5 rounded-xl border border-line px-2.5 py-2"
       style={{ background: palette.tile }}
+      data-metric-cell="progress"
     >
-      {metric.percent !== null && metric.percent !== undefined ? (
-        <FocusRingGaugeView
-          percent={metric.percent}
-          tone={metric.tone}
-          palette={palette}
-          size={52}
-        />
-      ) : null}
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-xs font-semibold" style={{ color: palette.ink }}>
+      <div className="flex min-w-0 items-baseline justify-between gap-2">
+        <span className="truncate text-xs font-semibold" style={{ color: palette.ink }}>
           {metric.label}
-        </div>
-        <div className="truncate font-mono text-xs tabular-nums" style={{ color: palette.sub }}>
+        </span>
+        <span
+          className="shrink-0 font-mono text-xs font-semibold tabular-nums"
+          style={{ color: palette.ink }}
+          data-metric-percent
+        >
+          {rounded}%
+        </span>
+      </div>
+      <MetricProgressBarView
+        percent={metric.percent}
+        palette={palette}
+        tone={metric.tone}
+        ariaLabel={`${metric.label} ${rounded}%`}
+      />
+      <div
+        className="flex min-w-0 items-center gap-1 font-mono text-xs tabular-nums"
+        style={{ color: palette.sub }}
+      >
+        <Icon name="clock" size={11} className="shrink-0 opacity-75" />
+        <span className="truncate">
+          {target !== null ? '重置 ' : ''}
           <MetricSecondary target={target} fallback={fallback} />
-        </div>
+        </span>
       </div>
     </div>
   )
+}
+
+function MetricCell({
+  metric,
+  palette,
+  density,
+  vertical = false,
+}: {
+  metric: UsageMetric
+  palette: ThemePalette
+  density: CardDensity
+  vertical?: boolean
+}) {
+  if (metric.percent === null || metric.percent === undefined) {
+    return (
+      <div
+        className="surface-tile metric-cell flex min-w-0 items-center gap-2 rounded-xl border border-line px-2.5 py-2"
+        style={{ background: palette.tile }}
+        data-metric-cell="text"
+      >
+        <MetricText metric={metric} palette={palette} />
+      </div>
+    )
+  }
+  if (density === 'compact') {
+    return <RingMetricCell metric={metric} palette={palette} vertical={vertical} />
+  }
+  return <ProgressMetricCell metric={metric} palette={palette} />
 }
 
 function ValueStatTile({
@@ -151,6 +271,18 @@ function metricGridClass(count: number): string {
   return `metric-grid ${sizeClass}`
 }
 
+export interface AccountCardDragProps {
+  draggable?: boolean
+  dragging?: boolean
+  dropTarget?: boolean
+  dropPosition?: 'before' | 'after' | null
+  onDragStart?: (event: ReactDragEvent<HTMLButtonElement>) => void
+  onDragOver?: (event: ReactDragEvent<HTMLButtonElement>) => void
+  onDragLeave?: (event: ReactDragEvent<HTMLButtonElement>) => void
+  onDrop?: (event: ReactDragEvent<HTMLButtonElement>) => void
+  onDragEnd?: (event: ReactDragEvent<HTMLButtonElement>) => void
+}
+
 export interface AccountCardProps {
   account: AccountSummary
   palette: ThemePalette
@@ -160,6 +292,8 @@ export interface AccountCardProps {
   onSelect: (account: AccountSummary) => void
   /** Embedded/share boards render a static card without hover or focus chrome. */
   interactive?: boolean
+  /** HTML5 drag-reorder wiring; only honoured on interactive cards. */
+  drag?: AccountCardDragProps
 }
 
 export function AccountCard({
@@ -170,18 +304,25 @@ export function AccountCard({
   selected = false,
   onSelect,
   interactive = true,
+  drag,
 }: AccountCardProps) {
   const compact = density === 'compact'
+  const compactVertical = compact && account.providerId === 'commandCode'
+  const dragEnabled = interactive && Boolean(drag?.draggable)
+  const draggedRef = useRef(false)
+  const suppressClickUntilRef = useRef(0)
+  const pointerDownRef = useRef<{ x: number; y: number } | null>(null)
   const disabled = account.enabled === false || account.healthStatus === 'disabled'
   const subtitle = accountSubtitle(account)
   const statusColor = healthColor(account.healthStatus, mode)
-  const percentMetrics = account.metrics.filter(
+  const visibleMetrics = compact ? compactVisibleMetrics(account) : account.metrics
+  const percentMetrics = visibleMetrics.filter(
     (metric) => metric.percent !== null && metric.percent !== undefined,
   )
-  const secondaryMetrics = account.metrics.filter(
+  const secondaryMetrics = visibleMetrics.filter(
     (metric) => metric.percent === null || metric.percent === undefined,
   )
-  const primaryMetric = percentMetrics[0] ?? account.metrics[0] ?? null
+  const primaryMetric = percentMetrics[0] ?? visibleMetrics[0] ?? null
   const syncTimeLabel = formatSyncTime(account.fetchedAt)
   const fullSyncTime = formatFullDateTime(account.fetchedAt)
   const rawFooterText =
@@ -229,7 +370,12 @@ export function AccountCard({
     body = (
       <div className="value-grid-wrap space-y-2">
         <div className="grid grid-cols-1 gap-2">
-          <MetricCell metric={primaryMetric} palette={palette} />
+          <MetricCell
+            metric={primaryMetric}
+            palette={palette}
+            density={density}
+            vertical={compactVertical}
+          />
         </div>
         {!compact && extraStats.length > 0 ? (
           <div className="grid grid-cols-2 gap-2">
@@ -244,18 +390,28 @@ export function AccountCard({
     const displayedPercent = compact ? percentMetrics.slice(0, 3) : percentMetrics
     const displayedSecondary = compact ? [] : secondaryMetrics
     const fallbackOnly =
-      displayedPercent.length === 0 && account.metrics.length > 0
-        ? [account.metrics[0]]
+      displayedPercent.length === 0 && visibleMetrics.length > 0
+        ? [visibleMetrics[0]]
         : []
     const gaugeItems = displayedPercent.length > 0 ? displayedPercent : fallbackOnly
+    const verticalCells = compactVertical && gaugeItems.some((metric) => metric.percent != null)
+    const gaugeGridClass = `${metricGridClass(gaugeItems.length)}${
+      verticalCells ? ' metric-vertical' : ''
+    }`
 
     body =
       gaugeItems.length > 0 || displayedSecondary.length > 0 ? (
         <div className="space-y-2">
           {gaugeItems.length > 0 ? (
-            <div className={metricGridClass(gaugeItems.length)}>
+            <div className={gaugeGridClass}>
               {gaugeItems.map((metric) => (
-                <MetricCell key={metric.id} metric={metric} palette={palette} />
+                <MetricCell
+                  key={metric.id}
+                  metric={metric}
+                  palette={palette}
+                  density={density}
+                  vertical={compactVertical}
+                />
               ))}
             </div>
           ) : null}
@@ -274,13 +430,65 @@ export function AccountCard({
       )
   }
 
+  const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return
+    pointerDownRef.current = { x: event.clientX, y: event.clientY }
+  }
+
+  const handleClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    const down = pointerDownRef.current
+    pointerDownRef.current = null
+    if (dragEnabled && (draggedRef.current || Date.now() < suppressClickUntilRef.current)) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (
+      dragEnabled &&
+      event.detail > 0 &&
+      down &&
+      (Math.abs(event.clientX - down.x) > DRAG_DISTANCE_THRESHOLD_PX ||
+        Math.abs(event.clientY - down.y) > DRAG_DISTANCE_THRESHOLD_PX)
+    ) {
+      return
+    }
+    onSelect(account)
+  }
+
+  const handleDragStart = (event: ReactDragEvent<HTMLButtonElement>) => {
+    draggedRef.current = true
+    drag?.onDragStart?.(event)
+  }
+
+  const handleDragEnd = (event: ReactDragEvent<HTMLButtonElement>) => {
+    draggedRef.current = false
+    suppressClickUntilRef.current = Date.now() + CLICK_SUPPRESS_AFTER_DRAG_MS
+    drag?.onDragEnd?.(event)
+  }
+
+  const handleDrop = (event: ReactDragEvent<HTMLButtonElement>) => {
+    suppressClickUntilRef.current = Date.now() + CLICK_SUPPRESS_AFTER_DRAG_MS
+    drag?.onDrop?.(event)
+  }
+
+  const dragClass = dragEnabled
+    ? [
+        'is-draggable',
+        drag?.dragging ? 'is-dragging' : '',
+        drag?.dropTarget ? 'is-drop-target' : '',
+        drag?.dropTarget && drag?.dropPosition === 'before' ? 'drop-before' : '',
+        drag?.dropTarget && drag?.dropPosition === 'after' ? 'drop-after' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : ''
   const cardClass = `account-card flex w-full min-w-0 flex-col justify-between gap-2.5 rounded-2xl border p-3.5 text-left ${
     disabled ? 'opacity-80' : ''
   } ${
     interactive
       ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
       : ''
-  }`
+  } ${dragClass}`
   const cardStyle = {
     background: palette.card,
     borderColor: selected ? palette.accent : palette.border,
@@ -349,7 +557,12 @@ export function AccountCard({
 
   if (!interactive) {
     return (
-      <div className={cardClass} style={cardStyle} title={healthLabel(account.healthStatus)}>
+      <div
+        data-account-id={account.id}
+        className={cardClass}
+        style={cardStyle}
+        title={healthLabel(account.healthStatus)}
+      >
         {content}
       </div>
     )
@@ -357,7 +570,24 @@ export function AccountCard({
   return (
     <button
       type="button"
-      onClick={() => onSelect(account)}
+      data-account-id={account.id}
+      onClick={handleClick}
+      onPointerDown={dragEnabled ? handlePointerDown : undefined}
+      draggable={dragEnabled ? true : undefined}
+      data-dragging={dragEnabled && drag?.dragging ? 'true' : undefined}
+      data-drop-target={dragEnabled && drag?.dropTarget ? 'true' : undefined}
+      data-drop-position={
+        dragEnabled && drag?.dropTarget && drag?.dropPosition ? drag.dropPosition : undefined
+      }
+      {...(dragEnabled
+        ? {
+            onDragStart: handleDragStart,
+            onDragOver: (event: ReactDragEvent<HTMLButtonElement>) => drag?.onDragOver?.(event),
+            onDragLeave: (event: ReactDragEvent<HTMLButtonElement>) => drag?.onDragLeave?.(event),
+            onDrop: handleDrop,
+            onDragEnd: handleDragEnd,
+          }
+        : {})}
       aria-pressed={selected}
       title={healthLabel(account.healthStatus)}
       className={cardClass}

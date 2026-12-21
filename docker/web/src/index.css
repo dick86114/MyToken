@@ -351,6 +351,47 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   transform: translateY(-1px);
 }
 
+/* Dashboard card drag reorder (desktop pointer, unfiltered admin dashboard). */
+.account-card[draggable='true'] {
+  -webkit-user-drag: element;
+  cursor: grab;
+}
+
+.account-card.is-dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+  transform: none;
+}
+
+.account-card.is-drop-target {
+  position: relative;
+  outline: 2px solid var(--mt-accent);
+  outline-offset: 2px;
+}
+
+.account-card.is-drop-target::before,
+.account-card.is-drop-target::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--mt-accent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.account-card.is-drop-target.drop-before::before {
+  top: -8px;
+  opacity: 1;
+}
+
+.account-card.is-drop-target.drop-after::after {
+  bottom: -8px;
+  opacity: 1;
+}
+
 .card-inner-flow {
   display: flex;
   flex-direction: column;
@@ -383,6 +424,13 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   }
   .metric-grid.metric-3 > :last-child {
     grid-column: span 2;
+  }
+  /* Compact CommandCode cards keep three ring-over-label cells on one row. */
+  .metric-grid.metric-3.metric-vertical {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .metric-grid.metric-3.metric-vertical > :last-child {
+    grid-column: span 1;
   }
 }
 

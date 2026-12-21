@@ -7,7 +7,7 @@ import { THEMES } from '../theme/palettes'
 import { ThemeProvider } from '../theme/ThemeProvider'
 import { formatDurationMs } from '../utils/format'
 import { isAlerting } from '../utils/health'
-import { AccountCard, accountSubtitle } from './AccountCard'
+import { COMPACT_VERTICAL_RING_SIZE, AccountCard, accountSubtitle } from './AccountCard'
 
 const palette = THEMES.default.light
 
@@ -216,6 +216,133 @@ describe('AccountCard density, semantic formatters and disabled isolation', () =
     )
     expect(disabledMarkup).toContain('已停用')
     expect(disabledMarkup).toContain('暂停同步且不计入告警')
+  })
+})
+
+describe('AccountCard compact GLM MCP exclusion and full progress bars (#165)', () => {
+  const count = (markup: string, needle: string) => markup.split(needle).length - 1
+
+  function glmWithMcp(): AccountSummary {
+    return {
+      id: 'cred-glm-mcp',
+      name: 'GLM Coding 主号',
+      providerId: 'glm',
+      kind: 'progress',
+      healthStatus: 'normal',
+      enabled: true,
+      metrics: [
+        { id: 'five-hour', label: '5 小时用量', semantic: 'usedQuota', percent: 42, resetInSeconds: 3600 },
+        { id: 'weekly', label: '每周用量', semantic: 'usedQuota', percent: 18, resetInSeconds: 86400 },
+        { id: 'zcode-mcp', label: 'MCP 调用量', semantic: 'usedQuota', percent: 24, resetInSeconds: 86400 },
+        { id: 'model-calls', label: '模型调用量', semantic: 'value', value: 1234 },
+      ],
+    }
+  }
+
+  it('hides GLM MCP usage in compact density and keeps it in full density', () => {
+    const account = glmWithMcp()
+    const compact = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="compact" onSelect={vi.fn()} />,
+    )
+    expect(compact).not.toContain('MCP 调用量')
+    expect(compact).not.toContain('zcode-mcp')
+    expect(compact).toContain('5 小时用量')
+    expect(compact).toContain('每周用量')
+    expect(count(compact, 'data-focus-ring')).toBe(2)
+    expect(compact).toContain('metric-grid metric-2')
+
+    const full = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="full" onSelect={vi.fn()} />,
+    )
+    expect(full).toContain('MCP 调用量')
+    expect(full).toContain('模型调用量')
+    expect(count(full, 'data-metric-progress-bar')).toBe(3)
+    expect(full).not.toContain('data-focus-ring')
+  })
+
+  it('renders full-density percent metrics as progress bars with aria values and tone colours', () => {
+    const account: AccountSummary = {
+      id: 'cred-full-progress',
+      name: '火山方舟',
+      providerId: 'volcengine',
+      kind: 'progress',
+      healthStatus: 'warning',
+      enabled: true,
+      metrics: [
+        { id: 'fiveHour', label: '5 小时', semantic: 'usedQuota', percent: 86, resetInSeconds: 3600, tone: 'warning' },
+        { id: 'weekly', label: '周额度', semantic: 'usedQuota', percent: 96, resetInSeconds: 86400, tone: 'critical' },
+      ],
+    }
+    const full = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="full" onSelect={vi.fn()} />,
+    )
+    expect(full).not.toContain('data-focus-ring')
+    expect(count(full, 'data-metric-progress-bar')).toBe(2)
+    expect(count(full, 'role="progressbar"')).toBe(2)
+    expect(full).toContain('aria-valuenow="86"')
+    expect(full).toContain('aria-valuenow="96"')
+    expect(full).toContain('aria-label="5 小时 86%"')
+    expect(full).toContain('aria-label="周额度 96%"')
+    expect(full).toContain('#D9932E')
+    expect(full).toContain('#E15B5B')
+    expect(full).toContain('metric-grid metric-2')
+    expect(full).toContain('重置 ')
+    expect(full).toContain('1h')
+    expect(full).not.toMatch(/text-\[(?:9|10|11)px\]/)
+
+    const compact = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="compact" onSelect={vi.fn()} />,
+    )
+    expect(compact).toContain('data-focus-ring')
+    expect(compact).not.toContain('data-metric-progress-bar')
+  })
+
+  it('stacks CommandCode compact rings above their labels in one three-column row', () => {
+    const account: AccountSummary = {
+      id: 'cred-cc',
+      name: 'CommandCode Pro',
+      providerId: 'commandCode',
+      kind: 'progress',
+      healthStatus: 'normal',
+      enabled: true,
+      metrics: [
+        { id: 'credit-progress', label: '月', semantic: 'usedQuota', percent: 64, resetInSeconds: 86400 },
+        { id: 'five-hour', label: '5 小时', semantic: 'usedQuota', percent: 38, resetInSeconds: 3600 },
+        { id: 'weekly', label: '周', semantic: 'usedQuota', percent: 86, resetInSeconds: 7200 },
+        { id: 'request-count', label: '累计请求', semantic: 'value', value: 12840 },
+      ],
+    }
+    const compact = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="compact" onSelect={vi.fn()} />,
+    )
+    expect(compact).toContain('metric-grid metric-3 metric-vertical')
+    expect(count(compact, 'data-focus-ring')).toBe(3)
+    expect(count(compact, 'metric-cell-vertical')).toBe(3)
+    expect(count(compact, 'metric-cell-horizontal')).toBe(0)
+    expect(count(compact, 'flex-col')).toBeGreaterThanOrEqual(3)
+    expect(compact).toContain(`width:${COMPACT_VERTICAL_RING_SIZE}px`)
+    expect(compact).toContain(`height:${COMPACT_VERTICAL_RING_SIZE}px`)
+    expect(COMPACT_VERTICAL_RING_SIZE).toBeGreaterThanOrEqual(36)
+    expect(COMPACT_VERTICAL_RING_SIZE).toBeLessThanOrEqual(40)
+    expect(compact).toContain('5 小时')
+    // Ring precedes the label text inside each vertical cell.
+    const firstCell = compact.indexOf('metric-cell-vertical')
+    const firstRing = compact.indexOf('data-focus-ring', firstCell)
+    const firstLabel = compact.indexOf('月', firstRing)
+    expect(firstCell).toBeGreaterThan(-1)
+    expect(firstRing).toBeGreaterThan(firstCell)
+    expect(firstLabel).toBeGreaterThan(firstRing)
+    // Compact keeps secondary values hidden.
+    expect(compact).not.toContain('累计请求')
+
+    const full = renderWithTheme(
+      <AccountCard account={account} palette={palette} mode="light" density="full" onSelect={vi.fn()} />,
+    )
+    expect(full).not.toContain('metric-cell-vertical')
+    expect(full).not.toContain('metric-vertical')
+    expect(count(full, 'data-metric-progress-bar')).toBe(3)
+    expect(full).not.toContain('data-focus-ring')
+    expect(full).toContain('累计请求')
   })
 })
 
