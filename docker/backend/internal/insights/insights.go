@@ -160,6 +160,11 @@ func (s *Service) Provider() string { return s.provider }
 // Model returns the configured model name.
 func (s *Service) Model() string { return s.model }
 
+// Client returns the static completer supplied to NewService, or nil when the
+// service only accepts per-request clients. Sibling read-only AI endpoints use
+// it to share the environment-only wiring without changing insights behavior.
+func (s *Service) Client() Completer { return s.client }
+
 // attemptTimeout reports the budget of one model call. A client that exposes
 // its own timeout (llm.Client does) wins over the service option so a
 // db-configured 120s request is never cut short by a lower env fallback value.
