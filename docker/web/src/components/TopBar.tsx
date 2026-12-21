@@ -49,8 +49,8 @@ export function TopBar({
             value={density}
             onChange={setDensity}
             options={[
-              { value: 'full', label: '完整' },
               { value: 'compact', label: '简洁' },
+              { value: 'full', label: '完整' },
             ]}
           />
           <button
@@ -87,8 +87,8 @@ export function TopBar({
               value={density}
               onChange={setDensity}
               options={[
-                { value: 'full', label: '完整' },
                 { value: 'compact', label: '简洁' },
+                { value: 'full', label: '完整' },
               ]}
             />
             <button

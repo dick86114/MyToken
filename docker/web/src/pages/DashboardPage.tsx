@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { api } from '../api/client'
 import type { AccountSummary, SummaryBalance } from '../api/types'
 import { PROVIDER_ORDER } from '../api/providers'
-import { AccountCard } from '../components/AccountCard'
+import { AccountCard, type AccountCardDragProps } from '../components/AccountCard'
 import { Icon } from '../components/Icons'
 import { InspectorDrawer } from '../components/InspectorDrawer'
 import { InspectorPanel } from '../components/InspectorPanel'
@@ -9,8 +10,18 @@ import { MasonryGrid } from '../components/MasonryGrid'
 import { SpringBottomSheet } from '../components/SpringBottomSheet'
 import { TopBar } from '../components/TopBar'
 import { useSummary } from '../data/SummaryProvider'
+import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useViewportProfile } from '../hooks/useViewportProfile'
 import { useTheme } from '../theme/ThemeProvider'
+import {
+  applyItemOrder,
+  dropPositionForPoint,
+  moveIdToTarget,
+  sameIdOrder,
+  sameIdSet,
+  type CardDropPosition,
+} from '../utils/cardReorder'
+import { describeApiError } from '../utils/errors'
 import {
   formatMoney,
   formatSyncSuccessRate,
@@ -21,6 +32,18 @@ import { estimateAccountCardHeight } from '../utils/masonry'
 import { formatClockTime, toMillis, type Timestamp } from '../utils/time'
 
 const CURRENCY_ORDER = ['CNY', 'USD']
+
+interface CardDragState {
+  draggedId: string | null
+  overId: string | null
+  overPosition: CardDropPosition | null
+}
+
+const EMPTY_CARD_DRAG: CardDragState = {
+  draggedId: null,
+  overId: null,
+  overPosition: null,
+}
 
 function deriveBalances(accounts: AccountSummary[]): SummaryBalance[] {
   const totals = new Map<string, number>()
@@ -115,8 +138,31 @@ export function DashboardPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [showDisabled, setShowDisabled] = useState(false)
+  const pointerFine = useMediaQuery('(pointer:fine)')
+  const [localOrder, setLocalOrder] = useState<string[] | null>(null)
+  const [dragState, setDragState] = useState<CardDragState>(EMPTY_CARD_DRAG)
+  const dragStateRef = useRef<CardDragState>(EMPTY_CARD_DRAG)
+  const reorderInFlightRef = useRef(false)
+  const [reorderNotice, setReorderNotice] = useState<string | null>(null)
 
-  const accounts = summary?.accounts ?? []
+  const accounts = useMemo(() => summary?.accounts ?? [], [summary])
+  const orderedAccounts = useMemo(
+    () => applyItemOrder(accounts, localOrder),
+    [accounts, localOrder],
+  )
+
+  // Drop the optimistic order once the server reflects it, or when the account
+  // set changed underneath us so the server list wins.
+  useEffect(() => {
+    if (!localOrder) return
+    const serverIds = accounts.map((account) => account.id)
+    if (sameIdOrder(serverIds, localOrder) || !sameIdSet(serverIds, localOrder)) {
+      setLocalOrder(null)
+    }
+  }, [accounts, localOrder])
+
+  const dragReorderEnabled =
+    pointerFine && providerFilter === 'all' && accounts.length > 1
 
   const providerIds = useMemo(() => {
     const order = new Map<string, number>(PROVIDER_ORDER.map((id, index) => [id, index]))
@@ -149,8 +195,8 @@ export function DashboardPage() {
 
   const filteredAccounts =
     providerFilter === 'all'
-      ? accounts
-      : accounts.filter((account) => account.providerId === providerFilter)
+      ? orderedAccounts
+      : orderedAccounts.filter((account) => account.providerId === providerFilter)
 
   const activeAccounts = filteredAccounts.filter(
     (account) => account.enabled !== false && account.healthStatus !== 'disabled',
@@ -204,6 +250,148 @@ export function DashboardPage() {
   const handleSelect = (account: AccountSummary) => {
     setSelectedId(account.id)
     if (!isWide16x9) setDrawerOpen(true)
+  }
+
+  const applyDragState = useCallback((next: CardDragState) => {
+    dragStateRef.current = next
+    setDragState(next)
+  }, [])
+
+  useEffect(() => {
+    if (!dragReorderEnabled && dragStateRef.current.draggedId !== null) {
+      applyDragState(EMPTY_CARD_DRAG)
+    }
+  }, [dragReorderEnabled, applyDragState])
+
+  const handleCardDragStart = useCallback(
+    (accountId: string, event: DragEvent<HTMLButtonElement>) => {
+      const transfer = event.dataTransfer
+      if (transfer) {
+        try {
+          transfer.effectAllowed = 'move'
+          transfer.setData('text/plain', accountId)
+        } catch {
+          // Synthetic drag events may expose a read-only DataTransfer.
+        }
+      }
+      applyDragState({ draggedId: accountId, overId: null, overPosition: null })
+      setReorderNotice(null)
+    },
+    [applyDragState],
+  )
+
+  const handleCardDragOver = useCallback(
+    (accountId: string, event: DragEvent<HTMLButtonElement>) => {
+      const current = dragStateRef.current
+      if (!current.draggedId) return
+      if (current.draggedId === accountId) {
+        if (current.overId !== null) {
+          applyDragState({ ...current, overId: null, overPosition: null })
+        }
+        return
+      }
+      event.preventDefault()
+      const transfer = event.dataTransfer
+      if (transfer) {
+        try {
+          transfer.dropEffect = 'move'
+        } catch {
+          // Ignore read-only DataTransfer shims.
+        }
+      }
+      const position = dropPositionForPoint(
+        typeof event.clientY === 'number' ? event.clientY : null,
+        event.currentTarget.getBoundingClientRect(),
+      )
+      if (current.overId !== accountId || current.overPosition !== position) {
+        applyDragState({ ...current, overId: accountId, overPosition: position })
+      }
+    },
+    [applyDragState],
+  )
+
+  const handleCardDragLeave = useCallback(
+    (accountId: string, event: DragEvent<HTMLButtonElement>) => {
+      const current = dragStateRef.current
+      if (current.overId !== accountId) return
+      const related = event.relatedTarget as Node | null
+      if (related && event.currentTarget.contains(related)) return
+      applyDragState({ ...current, overId: null, overPosition: null })
+    },
+    [applyDragState],
+  )
+
+  const commitCardReorder = useCallback(
+    async (draggedId: string, targetId: string, position: CardDropPosition | null) => {
+      if (reorderInFlightRef.current) return
+      const previousIds = orderedAccounts.map((account) => account.id)
+      const nextIds = moveIdToTarget(previousIds, draggedId, targetId, position)
+      if (!nextIds) return
+      reorderInFlightRef.current = true
+      setLocalOrder(nextIds)
+      setReorderNotice(null)
+      try {
+        const reordered = await api.reorderCredentials(nextIds)
+        const responseIds = reordered.map((credential) => credential.id)
+        if (sameIdOrder(responseIds, nextIds)) setLocalOrder(responseIds)
+        void Promise.resolve(reload()).catch(() => undefined)
+      } catch (cause) {
+        setLocalOrder(previousIds)
+        setReorderNotice(`排序保存失败：${describeApiError(cause)}`)
+        // Read the server order back and drop the optimistic override once it lands.
+        void Promise.resolve()
+          .then(() => reload())
+          .catch(() => undefined)
+          .finally(() => setLocalOrder(null))
+      } finally {
+        reorderInFlightRef.current = false
+      }
+    },
+    [orderedAccounts, reload],
+  )
+
+  const handleCardDrop = useCallback(
+    (accountId: string, event: DragEvent<HTMLButtonElement>) => {
+      const current = dragStateRef.current
+      if (!current.draggedId) return
+      event.preventDefault()
+      const draggedId = current.draggedId
+      const position =
+        current.overId === accountId
+          ? current.overPosition
+          : dropPositionForPoint(
+              typeof event.clientY === 'number' ? event.clientY : null,
+              event.currentTarget.getBoundingClientRect(),
+            )
+      applyDragState(EMPTY_CARD_DRAG)
+      if (draggedId === accountId) return
+      void commitCardReorder(draggedId, accountId, position)
+    },
+    [applyDragState, commitCardReorder],
+  )
+
+  const handleCardDragEnd = useCallback(() => {
+    applyDragState(EMPTY_CARD_DRAG)
+  }, [applyDragState])
+
+  const dragPropsFor = (account: AccountSummary): AccountCardDragProps | undefined => {
+    if (!dragReorderEnabled) return undefined
+    const dragging = dragState.draggedId === account.id
+    const dropTarget =
+      dragState.draggedId !== null &&
+      dragState.draggedId !== account.id &&
+      dragState.overId === account.id
+    return {
+      draggable: true,
+      dragging,
+      dropTarget,
+      dropPosition: dropTarget ? dragState.overPosition : null,
+      onDragStart: (event) => handleCardDragStart(account.id, event),
+      onDragOver: (event) => handleCardDragOver(account.id, event),
+      onDragLeave: (event) => handleCardDragLeave(account.id, event),
+      onDrop: (event) => handleCardDrop(account.id, event),
+      onDragEnd: handleCardDragEnd,
+    }
   }
 
   const showRightRail = (isWide16x9 && !inspectorOpen) || profile === '4:3' || profile === '1:1'
@@ -295,6 +483,15 @@ export function DashboardPage() {
             </div>
           ) : (
             <div className="space-y-4">
+              {reorderNotice ? (
+                <div
+                  role="alert"
+                  className="surface-card rounded-2xl border border-line px-3 py-2 text-xs"
+                  style={{ background: palette.card, color: 'var(--mt-crit)' }}
+                >
+                  {reorderNotice}
+                </div>
+              ) : null}
               {activeAccounts.length > 0 ? (
                 <MasonryGrid
                   items={activeAccounts}
@@ -310,6 +507,7 @@ export function DashboardPage() {
                       density={density}
                       selected={isWide16x9 && inspectorOpen && selectedAccount?.id === account.id}
                       onSelect={handleSelect}
+                      drag={dragPropsFor(account)}
                     />
                   )}
                 />
@@ -356,6 +554,7 @@ export function DashboardPage() {
                           density={density}
                           selected={isWide16x9 && inspectorOpen && selectedAccount?.id === account.id}
                           onSelect={handleSelect}
+                          drag={dragPropsFor(account)}
                         />
                       )}
                     />
