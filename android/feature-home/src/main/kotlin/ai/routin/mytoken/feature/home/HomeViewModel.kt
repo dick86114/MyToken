@@ -38,6 +38,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Data freshness buckets, mirroring the macOS popover freshness semantics. */
 enum class FreshnessLevel { NEVER, JUST_NOW, RECENT, OLD, EXPIRED }
@@ -103,6 +104,8 @@ class HomeViewModel(
     private val credentialOrderIds: Flow<List<String>> = emptyFlow(),
     usageCardDensityFlow: Flow<UsageCardDensity> = flowOf(UsageCardDensity.FULL),
     private val onUsageCardDensityChange: suspend (UsageCardDensity) -> Unit = {},
+    /** Persists the home card order; wired to CredentialOrderStore.saveOrder. */
+    private val onCredentialOrderChange: suspend (List<String>) -> Unit = {},
     private val clock: Clock = Clock.systemUTC(),
     refreshOnStart: Boolean = true,
     private val retryOnFailure: Boolean = false,
@@ -140,11 +143,19 @@ class HomeViewModel(
         viewModelScope.launch { onUsageCardDensityChange(density) }
     }
 
+    /**
+     * Optimistic home order while a drag drop is being persisted. It is
+     * released once the persisted [credentialOrderIds] flow echoes the new
+     * order, or on save failure / timeout.
+     */
+    private val pendingCredentialOrder = MutableStateFlow<List<String>?>(null)
+
     private val orderedCredentialsFlow = combine(
         repository.observeCredentials(),
         credentialOrderIds,
-    ) { credentials, orderIds ->
-        orderCredentials(credentials, orderIds)
+        pendingCredentialOrder,
+    ) { credentials, orderIds, localOrder ->
+        orderCredentials(credentials, localOrder ?: orderIds)
     }
 
     /**
@@ -279,6 +290,44 @@ class HomeViewModel(
     }
 
     /**
+     * Moves the home card at [fromIndex] to [toIndex] in the currently rendered
+     * card list ([HomeUiState.cards]) and persists the whole resulting order.
+     *
+     * Writing the full rendered order also folds credentials that are not in
+     * the stored order yet (for example imported by server sync) into it. The
+     * persisted order stays a flat id list, matching the existing pinned
+     * semantics. Indices that are out of range or a no-op write nothing.
+     */
+    fun reorderCredentials(fromIndex: Int, toIndex: Int) {
+        val renderedIds = state.value.cards.map { it.credential.id.toString() }
+        val currentIds = pendingCredentialOrder.value ?: renderedIds
+        if (fromIndex !in currentIds.indices || toIndex !in currentIds.indices || fromIndex == toIndex) {
+            return
+        }
+        val reordered = currentIds.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
+        // Optimistic: the home list reflects the drop immediately. The pending
+        // order is released once the persisted flow echoes these ids so a later
+        // reorder from the credential page is not masked by a stale override.
+        pendingCredentialOrder.value = reordered
+        viewModelScope.launch {
+            try {
+                onCredentialOrderChange(reordered)
+                withTimeoutOrNull(ORDER_ECHO_TIMEOUT_MILLIS) {
+                    credentialOrderIds.first { it == reordered }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                // Best-effort: the persisted order stays authoritative on failure.
+            } finally {
+                if (pendingCredentialOrder.value == reordered) {
+                    pendingCredentialOrder.value = null
+                }
+            }
+        }
+    }
+
+    /**
      * Uses the same phone-local order persisted by the credential page. IDs that
      * have not been ordered yet keep repository order after the ordered prefix.
      */
@@ -402,5 +451,6 @@ class HomeViewModel(
     private companion object {
         const val DEFAULT_NOW_TICK_MILLIS: Long = 30_000L
         const val FAILURE_RETRY_DELAY_MILLIS: Long = 1_000L
+        const val ORDER_ECHO_TIMEOUT_MILLIS: Long = 1_000L
     }
 }
