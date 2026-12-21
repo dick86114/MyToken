@@ -29,13 +29,14 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +73,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,9 +99,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -111,6 +118,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
@@ -119,7 +127,9 @@ import kotlin.math.min
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -200,6 +210,9 @@ fun HomeScreen(
     var pagerHasUserInput by remember { mutableStateOf(false) }
     // 大屏右侧详情的选中项；折叠/旋转后仍保留，切回 compact 时交给现有整页详情。
     var wideDetailId by rememberSaveable { mutableStateOf<UUID?>(null) }
+    // 手机完整模式拖拽卡浮层：渲染在分页语义容器外，跟随手指且不受条目回收影响。
+    val fullListOverlay = remember { FullListDragOverlayState() }
+    val pageAreaBounds = remember { mutableStateOf(Rect.Zero) }
 
     // 下载期间保持弹窗打开并展示进度；下载结束（成功或失败）后自动收起，
     // 但缺安装权限时保留弹窗，引导用户去系统授权。
@@ -673,11 +686,17 @@ fun HomeScreen(
         val contentPadding = PaddingValues(top = headerHeightDp + 2.dp, bottom = 12.dp)
         val spacing = if (pageDensity.isCompact()) 8.dp else 12.dp
 
+        val autoScrollHotZonePx = with(density) { 72.dp.toPx() }
+        val autoScrollMaxSpeedPxPerSec = with(density) { 1000.dp.toPx() }
+
         // 两个瀑布流模式共用：长按拖拽排序只在可见卡片间生效，复用 FullList 的
         // 长按触发、震动、点击抑制与 mapDragMoveToFullOrder 落位语义。
+        // 拖拽中本地 dragOrder 实时重排，其他卡片用 staggered grid 位移动画让位。
+        @Suppress("DEPRECATION")
+        @OptIn(ExperimentalFoundationApi::class)
         @Composable
         fun gridPage(
-            dragState: HomeGridDragState,
+            dragState: GridLiveReorderState,
             gridState: LazyStaggeredGridState,
             pageDensity: UsageCardDensity,
             pageColumns: Int,
@@ -687,31 +706,39 @@ fun HomeScreen(
             val haptic = LocalHapticFeedback.current
             val cardShape = remember { RoundedCornerShape(MyTokenRadius.card) }
             val dragElevationPx = with(density) { 12.dp.toPx() }
+            val placementSpec = remember {
+                spring<IntOffset>(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                )
+            }
             val visibleCardIds = remember(visibleCards) {
                 visibleCards.map { it.credential.id.toString() }
             }
             val allCardIds = remember(state.cards) {
                 state.cards.map { it.credential.id.toString() }
             }
-            val visibleIndexById = remember(visibleCardIds) {
-                visibleCardIds.withIndex().associate { it.value to it.index }
+            val cardById = remember(visibleCards) {
+                visibleCards.associateBy { it.credential.id.toString() }
             }
-            // 布局回调在根坐标系里记录卡片原槽位边界；拖拽开始时快照成 GridCardBounds，
-            // 拖动期间被拖卡只做图层位移，网格布局不重排，探针始终以原中心为准。
-            val boundsById = remember { mutableMapOf<String, Rect>() }
             val latestVisibleCardIds by rememberUpdatedState(visibleCardIds)
             val latestAllCardIds by rememberUpdatedState(allCardIds)
+            val latestCardById by rememberUpdatedState(cardById)
             val latestOnReorder by rememberUpdatedState(onReorderCredentials)
-            // 拖拽过程中卡片集合变化（筛选、删除、同步导入）时放弃本次拖拽，不落库。
-            LaunchedEffect(visibleCardIds) {
-                if (dragState.isDragging) dragState.cancel()
-            }
-            fun snapshotGridBounds(): List<GridCardBounds> =
-                latestVisibleCardIds.mapIndexedNotNull { cardIndex, cardIdString ->
-                    boundsById[cardIdString]?.let { rect ->
+            // 布局回调在根坐标系里记录各卡槽位边界；拖拽与自动滚动期间持续刷新。
+            val boundsById = remember { mutableStateMapOf<String, Rect>() }
+            val hostBounds = remember { mutableStateOf(Rect.Zero) }
+            val layoutPass = remember { intArrayOf(0) }
+            val reorderGate = remember { intArrayOf(-1) }
+            // 手指相对位置（按下点 + 累计位移），用于边缘热区判定。
+            val pointerY = remember { mutableFloatStateOf(0f) }
+
+            fun snapshotBounds(order: List<String>): List<GridCardBounds> =
+                order.mapIndexedNotNull { index, cardId ->
+                    boundsById[cardId]?.let { rect ->
                         GridCardBounds(
-                            id = cardIdString,
-                            index = cardIndex,
+                            id = cardId,
+                            index = index,
                             left = rect.left,
                             top = rect.top,
                             right = rect.right,
@@ -720,137 +747,274 @@ fun HomeScreen(
                     }
                 }
 
-            LazyVerticalStaggeredGrid(
-                state = gridState,
-                columns = StaggeredGridCells.Fixed(pageColumns),
+            fun evaluateReorder() {
+                if (!dragState.isDragging) return
+                // 换位后至少等一次布局刷新，避免用换位前的旧槽位边界反复横跳。
+                if (reorderGate[0] >= 0 && layoutPass[0] <= reorderGate[0]) return
+                val currentOrder = dragState.order
+                if (currentOrder.isEmpty()) return
+                val target = dragState.reorderTarget(
+                    fingerCenterX = dragState.fingerCenterX,
+                    fingerCenterY = dragState.fingerCenterY,
+                    cardBounds = snapshotBounds(currentOrder),
+                    currentIndex = dragState.currentIndex,
+                ) ?: return
+                val from = dragState.currentIndex
+                if (target == from || target !in currentOrder.indices) return
+                dragState.applyOrderMove(currentOrder, from, target)
+                reorderGate[0] = layoutPass[0]
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+
+            val latestEvaluate = rememberUpdatedState<() -> Unit>({ evaluateReorder() })
+            val gestureCallbacks = HomeDragGestureCallbacks(
+                onStartAt = { rootX, rootY ->
+                    val hitId = boundsById.entries
+                        .firstOrNull { it.value.contains(Offset(rootX, rootY)) }
+                        ?.key
+                    val card = hitId?.let { latestCardById[it] }
+                    val ids = latestVisibleCardIds
+                    val rect = hitId?.let { boundsById[it] }
+                    if (hitId == null || card == null || rect == null || ids.size < 2 ||
+                        !isHomeCardDraggable(card, ids.size)
+                    ) {
+                        false
+                    } else {
+                        dragState.start(
+                            orderedIds = ids,
+                            draggedId = hitId,
+                            startCenterX = (rect.left + rect.right) / 2f,
+                            startCenterY = (rect.top + rect.bottom) / 2f,
+                            bounds = snapshotBounds(ids),
+                        ).also { started ->
+                            if (started) {
+                                dragState.suppressClick(hitId)
+                                reorderGate[0] = -1
+                                pointerY.floatValue = rootY
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                        }
+                    }
+                },
+                onMove = { dx, dy ->
+                    dragState.updateFinger(dx, dy)
+                    pointerY.floatValue += dy
+                    latestEvaluate.value()
+                },
+                onEnd = {
+                    val startOrder = dragState.initialOrder
+                    val draggedId = dragState.draggingId
+                    val move = dragState.finish()
+                    if (move != null) {
+                        mapDragMoveToFullOrder(
+                            visibleIds = startOrder,
+                            allIds = latestAllCardIds,
+                            fromVisibleIndex = move.first,
+                            toVisibleIndex = move.second,
+                        )?.let { (fromGlobal, toGlobal) ->
+                            latestOnReorder(fromGlobal, toGlobal)
+                        }
+                    }
+                    reorderGate[0] = -1
+                    pointerY.floatValue = 0f
+                    // 长按后原地松手仍可能触发卡片 clickable，
+                    // 等抬手事件分发完再解除点击抑制，避免误进详情。
+                    if (draggedId != null) {
+                        scope.launch {
+                            withFrameNanos { }
+                            dragState.clearSuppressedClick(draggedId)
+                        }
+                    }
+                },
+                onCancel = {
+                    val draggedId = dragState.draggingId
+                    dragState.cancel()
+                    reorderGate[0] = -1
+                    pointerY.floatValue = 0f
+                    if (draggedId != null) dragState.clearSuppressedClick(draggedId)
+                },
+            )
+            val latestGesture by rememberUpdatedState(gestureCallbacks)
+            // 拖拽过程中卡片集合变化（筛选、删除、同步导入）时放弃本次拖拽，不落库；
+            // 实时重排只改本地 dragOrder，按起始快照 id 集合比较避免误取消。
+            LaunchedEffect(visibleCardIds) {
+                if (dragState.isDragging &&
+                    visibleCardIds.toSet() != dragState.initialOrder.toSet()
+                ) {
+                    val draggedId = dragState.draggingId
+                    dragState.cancel()
+                    reorderGate[0] = -1
+                    pointerY.floatValue = 0f
+                    if (draggedId != null) dragState.clearSuppressedClick(draggedId)
+                }
+            }
+
+            val renderOrder = if (dragState.isDragging) dragState.order else visibleCardIds
+            val renderCards = remember(visibleCards, renderOrder) {
+                if (renderOrder == visibleCardIds) {
+                    visibleCards
+                } else {
+                    val byId = visibleCards.associateBy { it.credential.id.toString() }
+                    renderOrder.mapNotNull { byId[it] }
+                }
+            }
+
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .testTag(pageTag),
-                contentPadding = contentPadding,
-                horizontalArrangement = Arrangement.spacedBy(spacing),
-                verticalItemSpacing = spacing,
-                // v1 不做边缘自动滚动：拖拽期间暂停网格滚动，只允许在可见卡片间排序。
-                userScrollEnabled = !dragState.isDragging,
-            ) {
-                staggeredItems(
-                    items = visibleCards,
-                    key = { it.credential.id },
-                    contentType = { "credential-usage-card" },
-                ) { card ->
-                    val cardId = card.credential.id
-                    val cardIdString = cardId.toString()
-                    val index = visibleIndexById[cardIdString] ?: 0
-                    val isDragging = dragState.draggingId == cardIdString
-                    val isDropTarget = dragState.isDragging &&
-                        !isDragging &&
-                        dragState.targetIndex == index &&
-                        dragState.targetIndex != dragState.fromIndex
-                    val canDrag = isHomeCardDraggable(card, visibleCards.size)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .zIndex(if (isDragging) 1f else 0f)
-                            // onGloballyPositioned 在 graphicsLayer 外层：记录的是网格原槽位边界，
-                            // 不会随被拖卡的图层位移漂移。
-                            .onGloballyPositioned { coordinates ->
-                                boundsById[cardIdString] = coordinates.boundsInRoot()
-                            }
-                            .then(
-                                if (isDropTarget) {
-                                    Modifier.border(2.dp, colors.actionFill, cardShape)
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .then(
-                                if (canDrag) {
-                                    Modifier.pointerInput(cardIdString, index) {
-                                        var dragBounds: List<GridCardBounds> = emptyList()
-                                        detectDragGesturesAfterLongPress(
-                                            onDragStart = {
-                                                val startIndex =
-                                                    latestVisibleCardIds.indexOf(cardIdString)
-                                                if (startIndex >= 0 && latestVisibleCardIds.size >= 2) {
-                                                    dragBounds = snapshotGridBounds()
-                                                    dragState.start(
-                                                        id = cardIdString,
-                                                        index = startIndex,
-                                                    )
-                                                    dragState.suppressClick(cardIdString)
-                                                    haptic.performHapticFeedback(
-                                                        HapticFeedbackType.LongPress,
-                                                    )
-                                                }
-                                            },
-                                            onDragEnd = {
-                                                val move = dragState.finish()
-                                                if (move != null && move.first != move.second) {
-                                                    mapDragMoveToFullOrder(
-                                                        visibleIds = latestVisibleCardIds,
-                                                        allIds = latestAllCardIds,
-                                                        fromVisibleIndex = move.first,
-                                                        toVisibleIndex = move.second,
-                                                    )?.let { (fromGlobal, toGlobal) ->
-                                                        latestOnReorder(fromGlobal, toGlobal)
-                                                    }
-                                                }
-                                                // 长按后原地松手仍可能触发卡片 clickable，
-                                                // 等抬手事件分发完再解除点击抑制，避免误进详情。
-                                                scope.launch {
-                                                    withFrameNanos { }
-                                                    dragState.clearSuppressedClick(cardIdString)
-                                                }
-                                            },
-                                            onDragCancel = {
-                                                dragState.cancel()
-                                                dragState.clearSuppressedClick(cardIdString)
-                                            },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragState.drag(
-                                                    deltaX = dragAmount.x,
-                                                    deltaY = dragAmount.y,
-                                                    cards = dragBounds,
-                                                )
-                                            },
-                                        )
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            // pointerInput 在 graphicsLayer 外层：卡片 2D 位移不改变手势坐标系。
-                            .graphicsLayer {
-                                translationX = if (isDragging) dragState.offsetX else 0f
-                                translationY = if (isDragging) dragState.offsetY else 0f
-                                val scale = if (isDragging) 1.02f else 1f
-                                scaleX = scale
-                                scaleY = scale
-                                // 抬起态沿用卡片圆角与阴影色，松手后显式复位。
-                                shape = if (isDragging) cardShape else RectangleShape
-                                shadowElevation = if (isDragging) dragElevationPx else 0f
-                            },
-                    ) {
-                        DisposableEffect(cardIdString) {
-                            onDispose { boundsById.remove(cardIdString) }
-                        }
-                        cardItem(
-                            card = card,
-                            density = pageDensity,
-                            onOpen = {
-                                if (!dragState.consumeSuppressedClick(cardIdString)) {
-                                    onOpenCredential(cardId)
-                                }
-                            },
+                    .onGloballyPositioned { coordinates ->
+                        val rect = coordinates.boundsInRoot()
+                        if (hostBounds.value != rect) hostBounds.value = rect
+                    }
+                    .pointerInput(Unit) {
+                        detectHomeDragAfterLongPress(
+                            hostOrigin = { hostBounds.value.topLeft },
+                            callbacks = { latestGesture },
                         )
+                    },
+            ) {
+                fun currentAutoScrollVelocity(): Float {
+                    val viewportTop = hostBounds.value.top +
+                        (headerHeightPx - collapsedPx + pullOffsetPx).coerceAtLeast(0f)
+                    return dragAutoScrollVelocity(
+                        centerY = pointerY.floatValue,
+                        viewportTop = viewportTop,
+                        viewportBottom = hostBounds.value.bottom,
+                        hotZonePx = autoScrollHotZonePx,
+                        maxSpeedPxPerSec = autoScrollMaxSpeedPxPerSec,
+                    )
+                }
+                LaunchedEffect(dragState.isDragging) {
+                    if (!dragState.isDragging) return@LaunchedEffect
+                    var skipCurrentEmission = false
+                    while (isActive) {
+                        // 只在探针进入热区时请求帧；离开热区或滚到边界即停，不空转帧。
+                        val velocityFlow = snapshotFlow { currentAutoScrollVelocity() }
+                        if (skipCurrentEmission) {
+                            velocityFlow.drop(1).first { it != 0f }
+                        } else {
+                            velocityFlow.first { it != 0f }
+                        }
+                        var lastFrameNanos = withFrameNanos { it }
+                        var atBoundary = false
+                        var scrolledAny = false
+                        while (isActive) {
+                            val now = withFrameNanos { it }
+                            val dt = ((now - lastFrameNanos) / 1_000_000_000f)
+                                .coerceIn(0f, 0.1f)
+                            lastFrameNanos = now
+                            // 对照上一帧布局刷新后的槽位边界求目标。
+                            latestEvaluate.value()
+                            val velocity = currentAutoScrollVelocity()
+                            if (velocity == 0f) break
+                            val consumed = if (dt > 0f) {
+                                gridState.scrollBy(velocity * dt)
+                            } else {
+                                0f
+                            }
+                            if (consumed != 0f) scrolledAny = true
+                            if (consumed == 0f) {
+                                atBoundary = true
+                                break
+                            }
+                        }
+                        if (scrolledAny && isActive) {
+                            // 最后一帧滚动后的布局边界变化再补一次目标判定。
+                            withFrameNanos { }
+                            latestEvaluate.value()
+                        }
+                        skipCurrentEmission = atBoundary
                     }
                 }
-                item(
-                    key = "credential_end",
-                    contentType = "credential-end",
-                    span = StaggeredGridItemSpan.FullLine,
+                // 换位后等一帧布局刷新槽位边界，手指不动时也能继续向下一目标让位。
+                LaunchedEffect(dragState.isDragging, dragState.order) {
+                    if (!dragState.isDragging) return@LaunchedEffect
+                    withFrameNanos { }
+                    latestEvaluate.value()
+                }
+
+                LazyVerticalStaggeredGrid(
+                    state = gridState,
+                    columns = StaggeredGridCells.Fixed(pageColumns),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag(pageTag),
+                    contentPadding = contentPadding,
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                    verticalItemSpacing = spacing,
+                    // 拖拽期间暂停用户滚动，由拖拽状态循环驱动边缘自动滚动。
+                    userScrollEnabled = !dragState.isDragging,
                 ) {
-                    CredentialEndActions(onManage = onManageCredentials)
+                    staggeredItems(
+                        items = renderCards,
+                        key = { it.credential.id },
+                        contentType = { "credential-usage-card" },
+                    ) { card ->
+                        val cardId = card.credential.id
+                        val cardIdString = cardId.toString()
+                        val isDraggingCard = dragState.draggingId == cardIdString
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (isDraggingCard) 1f else 0f)
+                                // onGloballyPositioned 在动画层与拖拽位移层外层：
+                                // 记录的是网格槽位边界，不会随位移动画漂移。
+                                .onGloballyPositioned { coordinates ->
+                                    boundsById[cardIdString] = unclippedBoundsInRoot(coordinates)
+                                    layoutPass[0] += 1
+                                }
+                                .animateItemPlacement(
+                                    animationSpec = if (isDraggingCard || !motionEnabled) {
+                                        snap()
+                                    } else {
+                                        placementSpec
+                                    },
+                                )
+                                .graphicsLayer {
+                                    if (isDraggingCard) {
+                                        // 探针视觉中心固定跟随手指；槽位滚动或换位造成的
+                                        // 布局中心变化由 translation 补偿吸收，视觉不跳。
+                                        val slot = boundsById[cardIdString]
+                                        if (slot != null) {
+                                            translationX = dragState.fingerCenterX - slot.center.x
+                                            translationY = dragState.fingerCenterY - slot.center.y
+                                        }
+                                        val scale = 1.02f
+                                        scaleX = scale
+                                        scaleY = scale
+                                        // 抬起态沿用卡片圆角与阴影色，松手后显式复位。
+                                        shape = cardShape
+                                        shadowElevation = dragElevationPx
+                                    } else {
+                                        val scale = 1f
+                                        scaleX = scale
+                                        scaleY = scale
+                                        shape = RectangleShape
+                                        shadowElevation = 0f
+                                    }
+                                },
+                        ) {
+                            DisposableEffect(cardIdString) {
+                                onDispose { boundsById.remove(cardIdString) }
+                            }
+                            cardItem(
+                                card = card,
+                                density = pageDensity,
+                                onOpen = {
+                                    if (!dragState.consumeSuppressedClick(cardIdString)) {
+                                        onOpenCredential(cardId)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    item(
+                        key = "credential_end",
+                        contentType = "credential-end",
+                        span = StaggeredGridItemSpan.FullLine,
+                    ) {
+                        CredentialEndActions(onManage = onManageCredentials)
+                    }
                 }
             }
         }
@@ -871,140 +1035,257 @@ fun HomeScreen(
                         val allCardIds = remember(state.cards) {
                             state.cards.map { it.credential.id.toString() }
                         }
+                        val cardById = remember(visibleCards) {
+                            visibleCards.associateBy { it.credential.id.toString() }
+                        }
                         val latestVisibleCardIds by rememberUpdatedState(visibleCardIds)
                         val latestAllCardIds by rememberUpdatedState(allCardIds)
+                        val latestCardById by rememberUpdatedState(cardById)
                         val latestOnReorder by rememberUpdatedState(onReorderCredentials)
+                        // 槽位边界只在按下命中卡片与定位浮层起点时使用；布局不重排。
+                        val boundsById = remember { mutableMapOf<String, Rect>() }
+                        val hostBounds = remember { mutableStateOf(Rect.Zero) }
+                        // 手指相对位置（按下点 + 累计位移），用于边缘热区判定。
+                        val pointerY = remember { mutableFloatStateOf(0f) }
+                        val dragStartIds = remember { mutableStateOf<List<String>>(emptyList()) }
+
+                        val gestureCallbacks = HomeDragGestureCallbacks(
+                            onStartAt = { rootX, rootY ->
+                                val hitId = boundsById.entries
+                                    .firstOrNull { it.value.contains(Offset(rootX, rootY)) }
+                                    ?.key
+                                val card = hitId?.let { latestCardById[it] }
+                                val ids = latestVisibleCardIds
+                                val index = if (hitId != null) ids.indexOf(hitId) else -1
+                                val rect = hitId?.let { boundsById[it] }
+                                val slotHeight = if (rect != null) rect.height + itemSpacingPx else 0f
+                                if (hitId == null || card == null || rect == null ||
+                                    index < 0 || ids.size < 2 || slotHeight <= 0f ||
+                                    !isHomeCardDraggable(card, ids.size)
+                                ) {
+                                    false
+                                } else {
+                                    fullListOverlay.originX =
+                                        rect.left - pageAreaBounds.value.left
+                                    fullListOverlay.originY =
+                                        rect.top - pageAreaBounds.value.top
+                                    fullListOverlay.fingerDeltaY = 0f
+                                    fullListOverlay.density = pageDensity
+                                    fullListOverlay.card = card
+                                    pointerY.floatValue = rootY
+                                    dragStartIds.value = ids.toList()
+                                    dragState.start(
+                                        id = hitId,
+                                        index = index,
+                                        slotHeightPx = slotHeight,
+                                        itemCount = ids.size,
+                                    )
+                                    dragState.suppressClick(hitId)
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    true
+                                }
+                            },
+                            onMove = { _, dy ->
+                                // 浮层视觉中心只跟手指：自动滚动不改变 fingerDeltaY。
+                                fullListOverlay.fingerDeltaY += dy
+                                pointerY.floatValue += dy
+                                dragState.drag(dy, latestVisibleCardIds.size)
+                            },
+                            onEnd = {
+                                val draggedId = dragState.draggingId
+                                val move = dragState.finish()
+                                if (move != null && move.first != move.second) {
+                                    mapDragMoveToFullOrder(
+                                        visibleIds = latestVisibleCardIds,
+                                        allIds = latestAllCardIds,
+                                        fromVisibleIndex = move.first,
+                                        toVisibleIndex = move.second,
+                                    )?.let { (fromGlobal, toGlobal) ->
+                                        latestOnReorder(fromGlobal, toGlobal)
+                                    }
+                                }
+                                dragStartIds.value = emptyList()
+                                fullListOverlay.fingerDeltaY = 0f
+                                fullListOverlay.card = null
+                                pointerY.floatValue = 0f
+                                // 长按后原地松手仍可能触发卡片 clickable，
+                                // 等抬手事件分发完再解除点击抑制，避免误进详情。
+                                if (draggedId != null) {
+                                    scope.launch {
+                                        withFrameNanos { }
+                                        dragState.clearSuppressedClick(draggedId)
+                                    }
+                                }
+                            },
+                            onCancel = {
+                                val draggedId = dragState.draggingId
+                                dragState.cancel()
+                                dragStartIds.value = emptyList()
+                                fullListOverlay.fingerDeltaY = 0f
+                                fullListOverlay.card = null
+                                pointerY.floatValue = 0f
+                                if (draggedId != null) dragState.clearSuppressedClick(draggedId)
+                            },
+                        )
+                        val latestGesture by rememberUpdatedState(gestureCallbacks)
                         // 拖拽过程中卡片集合变化（筛选、删除、同步导入）时放弃本次拖拽，不落库。
                         LaunchedEffect(visibleCardIds) {
-                            if (dragState.isDragging) dragState.cancel()
-                        }
-                        LazyColumn(
-                            state = homeScrollStates.full,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag(pageTag),
-                            contentPadding = contentPadding,
-                            verticalArrangement = Arrangement.spacedBy(spacing),
-                            // v1 不做边缘自动滚动：拖拽期间暂停列表滚动，只允许在可见卡片间排序。
-                            userScrollEnabled = !dragState.isDragging,
-                        ) {
-                            itemsIndexed(
-                                items = visibleCards,
-                                key = { _, card -> card.credential.id },
-                                contentType = { _, _ -> "credential-usage-card" },
-                            ) { index, card ->
-                                val cardId = card.credential.id
-                                val cardIdString = cardId.toString()
-                                val isDragging = dragState.draggingId == cardIdString
-                                val canDrag = isHomeCardDraggable(card, visibleCards.size)
-                                var cardHeightPx by remember(cardId) { mutableFloatStateOf(0f) }
-                                val shiftTarget = dragState.shiftFor(index)
-                                val animatedShift by animateFloatAsState(
-                                    targetValue = shiftTarget,
-                                    animationSpec = if (dragState.isDragging && motionEnabled) {
-                                        spring(
-                                            dampingRatio = Spring.DampingRatioNoBouncy,
-                                            stiffness = Spring.StiffnessMediumLow,
-                                        )
-                                    } else {
-                                        snap()
-                                    },
-                                    label = "home-drag-shift",
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .zIndex(if (isDragging) 1f else 0f)
-                                        .onSizeChanged { cardHeightPx = it.height.toFloat() }
-                                        .then(
-                                            if (canDrag) {
-                                                Modifier.pointerInput(cardIdString, index) {
-                                                    detectDragGesturesAfterLongPress(
-                                                        onDragStart = {
-                                                            val startIndex =
-                                                                latestVisibleCardIds.indexOf(cardIdString)
-                                                            if (startIndex >= 0 && latestVisibleCardIds.size >= 2) {
-                                                                val measuredHeight = cardHeightPx.takeIf { it > 0f }
-                                                                    ?: homeScrollStates.full.layoutInfo
-                                                                        .visibleItemsInfo
-                                                                        .firstOrNull { it.key == cardId }
-                                                                        ?.size
-                                                                        ?.toFloat()
-                                                                    ?: 0f
-                                                                dragState.start(
-                                                                    id = cardIdString,
-                                                                    index = startIndex,
-                                                                    slotHeightPx = measuredHeight + itemSpacingPx,
-                                                                )
-                                                                dragState.suppressClick(cardIdString)
-                                                                haptic.performHapticFeedback(
-                                                                    HapticFeedbackType.LongPress,
-                                                                )
-                                                            }
-                                                        },
-                                                        onDragEnd = {
-                                                            val move = dragState.finish()
-                                                            if (move != null && move.first != move.second) {
-                                                                mapDragMoveToFullOrder(
-                                                                    visibleIds = latestVisibleCardIds,
-                                                                    allIds = latestAllCardIds,
-                                                                    fromVisibleIndex = move.first,
-                                                                    toVisibleIndex = move.second,
-                                                                )?.let { (fromGlobal, toGlobal) ->
-                                                                    latestOnReorder(fromGlobal, toGlobal)
-                                                                }
-                                                            }
-                                                            // 长按后原地松手仍可能触发卡片 clickable，
-                                                            // 等抬手事件分发完再解除点击抑制，避免误进详情。
-                                                            scope.launch {
-                                                                withFrameNanos { }
-                                                                dragState.clearSuppressedClick(cardIdString)
-                                                            }
-                                                        },
-                                                        onDragCancel = {
-                                                            dragState.cancel()
-                                                            dragState.clearSuppressedClick(cardIdString)
-                                                        },
-                                                        onDrag = { change, dragAmount ->
-                                                            change.consume()
-                                                            dragState.drag(dragAmount.y, latestVisibleCardIds.size)
-                                                        },
-                                                    )
-                                                }
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        // pointerInput 在 graphicsLayer 外层：卡片位移不改变手势坐标系。
-                                        .graphicsLayer {
-                                            translationY = if (isDragging) dragState.dragOffsetY else animatedShift
-                                            val scale = if (isDragging) 1.02f else 1f
-                                            scaleX = scale
-                                            scaleY = scale
-                                            // 抬起态沿用卡片圆角与阴影色，松手后显式复位。
-                                            shape = if (isDragging) cardShape else RectangleShape
-                                            shadowElevation = if (isDragging) dragElevationPx else 0f
-                                        },
-                                ) {
-                                    cardItem(
-                                        card = card,
-                                        density = pageDensity,
-                                        onOpen = {
-                                            if (!dragState.consumeSuppressedClick(cardIdString)) {
-                                                onOpenCredential(cardId)
-                                            }
-                                        },
-                                    )
+                            if (dragState.isDragging &&
+                                visibleCardIds.toSet() != dragStartIds.value.toSet()
+                            ) {
+                                val draggedId = dragState.draggingId
+                                dragState.cancel()
+                                dragStartIds.value = emptyList()
+                                fullListOverlay.fingerDeltaY = 0f
+                                fullListOverlay.card = null
+                                pointerY.floatValue = 0f
+                                if (draggedId != null) {
+                                    dragState.clearSuppressedClick(draggedId)
                                 }
                             }
-                            item(key = "credential_end", contentType = "credential-end") {
-                                CredentialEndActions(onManage = onManageCredentials)
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .onGloballyPositioned { coordinates ->
+                                    val rect = coordinates.boundsInRoot()
+                                    if (hostBounds.value != rect) hostBounds.value = rect
+                                }
+                                .pointerInput(Unit) {
+                                    detectHomeDragAfterLongPress(
+                                        hostOrigin = { hostBounds.value.topLeft },
+                                        callbacks = { latestGesture },
+                                    )
+                                },
+                        ) {
+                            fun currentAutoScrollVelocity(): Float {
+                                val viewportTop = hostBounds.value.top +
+                                    (headerHeightPx - collapsedPx + pullOffsetPx)
+                                        .coerceAtLeast(0f)
+                                return dragAutoScrollVelocity(
+                                    centerY = pointerY.floatValue,
+                                    viewportTop = viewportTop,
+                                    viewportBottom = hostBounds.value.bottom,
+                                    hotZonePx = autoScrollHotZonePx,
+                                    maxSpeedPxPerSec = autoScrollMaxSpeedPxPerSec,
+                                )
                             }
+                            LaunchedEffect(dragState.isDragging) {
+                                if (!dragState.isDragging) return@LaunchedEffect
+                                var skipCurrentEmission = false
+                                while (isActive) {
+                                    // 只在探针进入热区时请求帧；离开热区或滚到边界即停。
+                                    val velocityFlow = snapshotFlow {
+                                        currentAutoScrollVelocity()
+                                    }
+                                    if (skipCurrentEmission) {
+                                        velocityFlow.drop(1).first { it != 0f }
+                                    } else {
+                                        velocityFlow.first { it != 0f }
+                                    }
+                                    var lastFrameNanos = withFrameNanos { it }
+                                    var atBoundary = false
+                                    while (isActive) {
+                                        val now = withFrameNanos { it }
+                                        val dt = ((now - lastFrameNanos) / 1_000_000_000f)
+                                            .coerceIn(0f, 0.1f)
+                                        lastFrameNanos = now
+                                        val velocity = currentAutoScrollVelocity()
+                                        if (velocity == 0f) break
+                                        val consumed = if (dt > 0f) {
+                                            homeScrollStates.full.scrollBy(velocity * dt)
+                                        } else {
+                                            0f
+                                        }
+                                        if (consumed != 0f) {
+                                            // 槽位随滚动上移/下移，校正偏移并重算目标。
+                                            dragState.applyAutoScroll(consumed)
+                                        } else {
+                                            atBoundary = true
+                                            break
+                                        }
+                                    }
+                                    skipCurrentEmission = atBoundary
+                                }
+                            }
+
+                            LazyColumn(
+                                state = homeScrollStates.full,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag(pageTag),
+                                contentPadding = contentPadding,
+                                verticalArrangement = Arrangement.spacedBy(spacing),
+                                // 拖拽期间暂停用户滚动，由拖拽状态循环驱动边缘自动滚动。
+                                userScrollEnabled = !dragState.isDragging,
+                            ) {
+                                itemsIndexed(
+                                    items = visibleCards,
+                                    key = { _, card -> card.credential.id },
+                                    contentType = { _, _ -> "credential-usage-card" },
+                                ) { index, card ->
+                                    val cardId = card.credential.id
+                                    val cardIdString = cardId.toString()
+                                    val isDragging = dragState.draggingId == cardIdString
+                                    val shiftTarget = dragState.shiftFor(index)
+                                    val animatedShift by animateFloatAsState(
+                                        targetValue = shiftTarget,
+                                        animationSpec = if (dragState.isDragging && motionEnabled) {
+                                            spring(
+                                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                                stiffness = Spring.StiffnessMediumLow,
+                                            )
+                                        } else {
+                                            snap()
+                                        },
+                                        label = "home-drag-shift",
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .zIndex(if (isDragging) 1f else 0f)
+                                            .onGloballyPositioned { coordinates ->
+                                                boundsById[cardIdString] =
+                                                    unclippedBoundsInRoot(coordinates)
+                                            }
+                                            // pointerInput 已提升到视口容器：条目被回收或
+                                            // 自动滚动时手势不中断，坐标也不受布局变化影响。
+                                            .graphicsLayer {
+                                                // 被拖卡由视口浮层绘制，原槽位只保留占位高度。
+                                                alpha = if (isDragging) 0f else 1f
+                                                translationY = animatedShift
+                                                val scale = 1f
+                                                scaleX = scale
+                                                scaleY = scale
+                                                shape = RectangleShape
+                                                shadowElevation = 0f
+                                            },
+                                    ) {
+                                        DisposableEffect(cardIdString) {
+                                            onDispose { boundsById.remove(cardIdString) }
+                                        }
+                                        cardItem(
+                                            card = card,
+                                            density = pageDensity,
+                                            onOpen = {
+                                                if (!dragState.consumeSuppressedClick(cardIdString)) {
+                                                    onOpenCredential(cardId)
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                                item(key = "credential_end", contentType = "credential-end") {
+                                    CredentialEndActions(onManage = onManageCredentials)
+                                }
+                            }
+
                         }
                     }
 
                     HomeScrollMode.FullWideGrid -> {
-                        val dragState = remember { HomeGridDragState() }
+                        val dragState = remember { GridLiveReorderState() }
                         gridPage(
                             dragState = dragState,
                             gridState = homeScrollStates.fullWide,
@@ -1017,7 +1298,7 @@ fun HomeScreen(
 
                     // 简洁卡高度随内容自适应，用瀑布流避免相邻列因行数不同而对不齐。
                     HomeScrollMode.CompactGrid -> {
-                        val dragState = remember { HomeGridDragState() }
+                        val dragState = remember { GridLiveReorderState() }
                         gridPage(
                             dragState = dragState,
                             gridState = homeScrollStates.compact,
@@ -1086,7 +1367,11 @@ fun HomeScreen(
                             .fillMaxWidth()
                             .clipToBounds()
                             .nestedScroll(pullConnection)
-                            .then(pullGestureModifier),
+                            .then(pullGestureModifier)
+                            .onGloballyPositioned { coordinates ->
+                                val rect = coordinates.boundsInRoot()
+                                if (pageAreaBounds.value != rect) pageAreaBounds.value = rect
+                            },
                     ) {
                         HorizontalPager(
                             state = pagerState,
@@ -1127,6 +1412,34 @@ fun HomeScreen(
 
                                     else -> modePage(pageDensity = pageDensity)
                                 }
+                            }
+                        }
+
+                        val overlayCard = fullListOverlay.card
+                        if (overlayCard != null) {
+                            val overlayCardShape = remember { RoundedCornerShape(MyTokenRadius.card) }
+                            val overlayShadowPx = with(density) { 12.dp.toPx() }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .fillMaxWidth()
+                                    .zIndex(2f)
+                                    .clearAndSetSemantics { }
+                                    .graphicsLayer {
+                                        translationX = fullListOverlay.originX
+                                        translationY = fullListOverlay.originY +
+                                            fullListOverlay.fingerDeltaY
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
+                                        shape = overlayCardShape
+                                        shadowElevation = overlayShadowPx
+                                    },
+                            ) {
+                                cardItem(
+                                    card = overlayCard,
+                                    density = fullListOverlay.density,
+                                    onOpen = {},
+                                )
                             }
                         }
 
@@ -1464,4 +1777,113 @@ internal fun EmptyState(
             text = "添加凭证",
         )
     }
+}
+
+/**
+ * Callbacks for the container-level home drag gesture. Bound once per
+ * composition and read through `rememberUpdatedState`, so the live gesture can
+ * outlive item recompositions (and, in the full list, item disposal while its
+ * original slot scrolls off screen).
+ */
+
+/** Full layout bounds in root coordinates, not clipped by scrolling viewports. */
+private fun unclippedBoundsInRoot(coordinates: androidx.compose.ui.layout.LayoutCoordinates): Rect {
+    val position = coordinates.positionInRoot()
+    val width = coordinates.size.width.toFloat()
+    val height = coordinates.size.height.toFloat()
+    return Rect(
+        left = position.x,
+        top = position.y,
+        right = position.x + width,
+        bottom = position.y + height,
+    )
+}
+
+private class HomeDragGestureCallbacks(
+    val onStartAt: (rootX: Float, rootY: Float) -> Boolean,
+    val onMove: (dx: Float, dy: Float) -> Unit,
+    val onEnd: () -> Unit,
+    val onCancel: () -> Unit,
+)
+
+/**
+ * Long-press drag detector attached to the whole list/grid viewport instead of
+ * individual cards. The pointer is observed in the Initial pass so that, once
+ * the long press is armed, drag movement is consumed before the list scrollable
+ * can claim it, and so layout changes (live reorders, auto-scrolling) never
+ * alter the gesture coordinate space.
+ */
+private suspend fun PointerInputScope.detectHomeDragAfterLongPress(
+    hostOrigin: () -> Offset,
+    callbacks: () -> HomeDragGestureCallbacks,
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val pointerId = down.id
+        val downPosition = down.position
+        val longPressed = awaitHomeLongPressOrCancel(pointerId, downPosition)
+        if (!longPressed) return@awaitEachGesture
+        val origin = hostOrigin()
+        val current = callbacks()
+        if (!current.onStartAt(origin.x + downPosition.x, origin.y + downPosition.y)) {
+            return@awaitEachGesture
+        }
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == pointerId }
+                if (change == null) {
+                    current.onCancel()
+                    return@awaitEachGesture
+                }
+                if (!change.pressed) {
+                    change.consume()
+                    current.onEnd()
+                    return@awaitEachGesture
+                }
+                val delta = change.positionChange()
+                change.consume()
+                if (delta.x != 0f || delta.y != 0f) current.onMove(delta.x, delta.y)
+            }
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            current.onCancel()
+            throw c
+        }
+    }
+}
+
+private suspend fun AwaitPointerEventScope.awaitHomeLongPressOrCancel(
+    pointerId: androidx.compose.ui.input.pointer.PointerId,
+    downPosition: Offset,
+): Boolean {
+    val timeout = viewConfiguration.longPressTimeoutMillis
+    val touchSlop = viewConfiguration.touchSlop
+    val completed = withTimeoutOrNull(timeout) {
+        var possible = true
+        while (possible) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull { it.id == pointerId }
+            if (change == null || !change.pressed) {
+                possible = false
+            } else if ((change.position - downPosition).getDistance() > touchSlop) {
+                possible = false
+            }
+        }
+        false
+    }
+    return completed == null
+}
+
+/**
+ * Visual overlay for the dragged full-list card. Hoisted out of the pager page
+ * semantics subtree so the original (invisible) list item remains the single
+ * semantics node for the card, while the overlay keeps drawing when
+ * LazyColumn recycles the item's off-screen slot during auto-scroll.
+ */
+private class FullListDragOverlayState {
+    var card: CredentialCardUi? by mutableStateOf(null)
+    var density: UsageCardDensity by mutableStateOf(UsageCardDensity.FULL)
+    var originX: Float by mutableFloatStateOf(0f)
+    var originY: Float by mutableFloatStateOf(0f)
+    var fingerDeltaY: Float by mutableFloatStateOf(0f)
 }

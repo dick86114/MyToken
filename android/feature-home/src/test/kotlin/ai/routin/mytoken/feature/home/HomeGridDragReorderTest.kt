@@ -347,6 +347,243 @@ class HomeGridDragReorderTest {
         assertEquals(130f, state.offsetX, 0.001f)
     }
 
+    private fun liveBounds(order: List<String>): List<GridCardBounds> {
+        val slots = listOf(
+            floatArrayOf(0f, 0f, 100f, 100f),
+            floatArrayOf(110f, 0f, 210f, 100f),
+            floatArrayOf(0f, 110f, 100f, 210f),
+            floatArrayOf(110f, 110f, 210f, 210f),
+        )
+        return order.mapIndexedNotNull { index, id ->
+            slots.getOrNull(index)?.let { rect ->
+                card(id, index, rect[0], rect[1], rect[2], rect[3])
+            }
+        }
+    }
+
+    @Test
+    fun `moveOrderItem moves items forward and backward and ignores invalid moves`() {
+        val order = listOf("A", "B", "C")
+        assertEquals(listOf("B", "C", "A"), moveOrderItem(order, 0, 2))
+        assertEquals(listOf("C", "A", "B"), moveOrderItem(order, 2, 0))
+        assertEquals(listOf("A", "C", "B"), moveOrderItem(order, 1, 2))
+        assertEquals(listOf("B", "A", "C"), moveOrderItem(order, 1, 0))
+        assertEquals(order, moveOrderItem(order, 1, 1))
+        assertEquals(order, moveOrderItem(order, -1, 2))
+        assertEquals(order, moveOrderItem(order, 0, 5))
+    }
+
+    @Test
+    fun `GridLiveReorderState start requires two cards valid id and finite centre`() {
+        val state = GridLiveReorderState()
+        assertFalse(state.start(emptyList(), "A", 10f, 10f))
+        assertFalse(state.start(listOf("A"), "A", 10f, 10f))
+        assertFalse(state.start(listOf("A", "B"), "missing", 10f, 10f))
+        assertFalse(state.start(listOf("A", "B"), "A", Float.NaN, 10f))
+        assertFalse(state.start(listOf("A", "B"), "A", 10f, Float.POSITIVE_INFINITY))
+        assertFalse(state.isDragging)
+        assertTrue(state.order.isEmpty())
+
+        val bounds = liveBounds(listOf("A", "B"))
+        assertTrue(state.start(listOf("A", "B"), "A", 50f, 50f, bounds))
+        assertTrue(state.isDragging)
+        assertEquals("A", state.draggingId)
+        assertEquals(listOf("A", "B"), state.order)
+        assertEquals(listOf("A", "B"), state.initialOrder)
+        assertEquals(bounds, state.boundsAtStart)
+        assertEquals(0, state.startIndex)
+        assertEquals(0, state.currentIndex)
+        assertEquals(50f, state.startCenterX, 0.001f)
+        assertEquals(50f, state.fingerCenterX, 0.001f)
+    }
+
+    @Test
+    fun `GridLiveReorderState updateFinger accumulates deltas and ignores non-finite`() {
+        val state = GridLiveReorderState()
+        assertTrue(state.start(listOf("A", "B"), "A", 50f, 50f))
+        state.updateFinger(10f, -5f)
+        assertEquals(60f, state.fingerCenterX, 0.001f)
+        assertEquals(45f, state.fingerCenterY, 0.001f)
+        state.updateFinger(Float.NaN, 10f)
+        state.updateFinger(10f, Float.POSITIVE_INFINITY)
+        assertEquals(60f, state.fingerCenterX, 0.001f)
+        assertEquals(45f, state.fingerCenterY, 0.001f)
+        state.cancel()
+        state.updateFinger(20f, 20f)
+        assertEquals(0f, state.fingerCenterX, 0.001f)
+        assertEquals(0f, state.fingerCenterY, 0.001f)
+    }
+
+    @Test
+    fun `GridLiveReorderState reorderTarget waits for hysteresis past the card edge`() {
+        val state = GridLiveReorderState()
+        val order = listOf("A", "B", "C")
+        assertTrue(state.start(order, "A", 50f, 50f))
+        val bounds = liveBounds(order)
+
+        // Inside B near its left edge, before the central 80% zone or its centre.
+        assertNull(state.reorderTarget(115f, 50f, bounds, 0))
+        assertNull(state.reorderTarget(129f, 50f, bounds, 0))
+        // Entering the central zone is enough, including at the centre.
+        assertEquals(1, state.reorderTarget(130f, 50f, bounds, 0))
+        assertEquals(1, state.reorderTarget(160f, 50f, bounds, 0))
+        // Crossing the target centre to the far side is accepted even near the edge.
+        assertEquals(1, state.reorderTarget(205f, 50f, bounds, 0))
+    }
+
+    @Test
+    fun `GridLiveReorderState reorderTarget requires crossing back to flip order`() {
+        val state = GridLiveReorderState()
+        assertTrue(state.start(listOf("A", "B", "C"), "A", 50f, 50f))
+        val boundsBefore = liveBounds(state.order)
+        assertEquals(1, state.reorderTarget(160f, 50f, boundsBefore, 0))
+        state.applyOrderMove(state.order, 0, 1)
+        assertEquals(listOf("B", "A", "C"), state.order)
+        assertEquals(1, state.currentIndex)
+
+        // B now sits on the left slot and A on the right; the finger is on A's slot.
+        val boundsAfter = liveBounds(state.order)
+        assertNull(state.reorderTarget(160f, 50f, boundsAfter, 1))
+        assertNull(state.reorderTarget(95f, 50f, boundsAfter, 1))
+        assertNull(state.reorderTarget(85f, 50f, boundsAfter, 1))
+        // Only entering B's central zone flips the order back.
+        assertEquals(0, state.reorderTarget(80f, 50f, boundsAfter, 1))
+    }
+
+    @Test
+    fun `GridLiveReorderState supports multiple reorders and finish reports start to final index`() {
+        val state = GridLiveReorderState()
+        assertTrue(state.start(listOf("A", "B", "C"), "A", 50f, 50f))
+        state.updateFinger(110f, 0f)
+        assertEquals(160f, state.fingerCenterX, 0.001f)
+        assertEquals(1, state.reorderTarget(state.fingerCenterX, state.fingerCenterY, liveBounds(state.order), 0))
+        state.applyOrderMove(state.order, state.currentIndex, 1)
+        assertEquals(listOf("B", "A", "C"), state.order)
+        assertEquals(1, state.currentIndex)
+
+        // Finger still on A's new slot: no further reorder.
+        assertNull(
+            state.reorderTarget(state.fingerCenterX, state.fingerCenterY, liveBounds(state.order), 1),
+        )
+
+        state.updateFinger(-110f, 110f)
+        assertEquals(50f, state.fingerCenterX, 0.001f)
+        assertEquals(160f, state.fingerCenterY, 0.001f)
+        assertEquals(
+            2,
+            state.reorderTarget(state.fingerCenterX, state.fingerCenterY, liveBounds(state.order), 1),
+        )
+        state.applyOrderMove(state.order, state.currentIndex, 2)
+        assertEquals(listOf("B", "C", "A"), state.order)
+        assertEquals(2, state.currentIndex)
+
+        assertEquals(0 to 2, state.finish())
+        assertFalse(state.isDragging)
+        assertNull(state.draggingId)
+        assertTrue(state.order.isEmpty())
+        assertTrue(state.initialOrder.isEmpty())
+        assertEquals(-1, state.startIndex)
+        assertEquals(-1, state.currentIndex)
+        assertNull(state.finish())
+    }
+
+    @Test
+    fun `GridLiveReorderState finish returns null when the card did not move`() {
+        val state = GridLiveReorderState()
+        assertTrue(state.start(listOf("A", "B"), "A", 50f, 50f))
+        state.updateFinger(20f, 20f)
+        assertNull(state.finish())
+        assertFalse(state.isDragging)
+        assertTrue(state.order.isEmpty())
+        assertEquals(0f, state.fingerCenterX, 0.001f)
+    }
+
+    @Test
+    fun `GridLiveReorderState cancel restores the initial order without a move`() {
+        val state = GridLiveReorderState()
+        assertTrue(state.start(listOf("A", "B", "C"), "A", 50f, 50f))
+        assertEquals(1, state.reorderTarget(160f, 50f, liveBounds(state.order), 0))
+        state.applyOrderMove(state.order, 0, 1)
+        assertEquals(listOf("B", "A", "C"), state.order)
+
+        state.cancel()
+        assertFalse(state.isDragging)
+        assertNull(state.finish())
+        assertTrue(state.order.isEmpty())
+        assertTrue(state.initialOrder.isEmpty())
+        assertEquals(-1, state.currentIndex)
+    }
+
+    @Test
+    fun `GridLiveReorderState applyOrderMove ignores invalid moves`() {
+        val state = GridLiveReorderState()
+        // Idle state ignores order moves.
+        state.applyOrderMove(listOf("A", "B"), 0, 1)
+        assertTrue(state.order.isEmpty())
+
+        assertTrue(state.start(listOf("A", "B", "C"), "A", 50f, 50f))
+        state.applyOrderMove(state.order, 0, 0)
+        state.applyOrderMove(state.order, -1, 2)
+        state.applyOrderMove(state.order, 0, 9)
+        assertEquals(listOf("A", "B", "C"), state.order)
+        assertEquals(0, state.currentIndex)
+    }
+
+    @Test
+    fun `GridLiveReorderState excludes dragged card and missing bounds as targets`() {
+        val state = GridLiveReorderState()
+        assertTrue(state.start(listOf("A", "B", "C"), "A", 50f, 50f))
+
+        // Probe inside a huge dragged card slot is still never selected.
+        val hugeSelf = listOf(
+            card("A", 0, 0f, 0f, 400f, 400f),
+            card("B", 1, 110f, 0f, 210f, 100f),
+        )
+        assertEquals(1, state.reorderTarget(160f, 50f, hugeSelf, 0))
+        assertNull(state.reorderTarget(300f, 300f, hugeSelf, 0))
+
+        // Only the dragged card has bounds: nothing to target.
+        assertNull(
+            state.reorderTarget(50f, 50f, listOf(card("A", 0, 0f, 0f, 100f, 100f)), 0),
+        )
+
+        // Cards without bounds are skipped; a candidate with bounds still wins.
+        val missingB = listOf(card("C", 2, 0f, 110f, 100f, 210f))
+        assertNull(state.reorderTarget(160f, 50f, missingB, 0))
+        assertEquals(2, state.reorderTarget(50f, 160f, missingB, 0))
+
+        // With dragged bounds missing only the central zone accepts a target.
+        val onlyB = listOf(card("B", 1, 110f, 0f, 210f, 100f))
+        assertNull(state.reorderTarget(115f, 50f, onlyB, 0))
+        assertEquals(1, state.reorderTarget(160f, 50f, onlyB, 0))
+    }
+
+    @Test
+    fun `GridLiveReorderState reorderTarget ignores non-finite probes and empty bounds`() {
+        val state = GridLiveReorderState()
+        assertTrue(state.start(listOf("A", "B", "C"), "A", 50f, 50f))
+        val bounds = liveBounds(state.order)
+        assertNull(state.reorderTarget(Float.NaN, 50f, bounds, 0))
+        assertNull(state.reorderTarget(50f, Float.POSITIVE_INFINITY, bounds, 0))
+        assertNull(state.reorderTarget(50f, 50f, emptyList(), 0))
+
+        // Probe in the current slot keeps the current index (null target).
+        assertNull(state.reorderTarget(50f, 50f, bounds, 0))
+    }
+
+    @Test
+    fun `GridLiveReorderState click suppression consumes only the matching card once`() {
+        val state = GridLiveReorderState()
+        state.suppressClick("a")
+        assertFalse(state.consumeSuppressedClick("b"))
+        assertTrue(state.consumeSuppressedClick("a"))
+        assertFalse(state.consumeSuppressedClick("a"))
+
+        state.suppressClick("b")
+        state.clearSuppressedClick("b")
+        assertFalse(state.consumeSuppressedClick("b"))
+    }
+
     @Test
     fun `HomeGridDragState click suppression consumes only the matching card once`() {
         val state = HomeGridDragState()
