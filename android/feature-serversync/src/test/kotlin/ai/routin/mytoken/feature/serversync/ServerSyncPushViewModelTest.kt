@@ -4,6 +4,7 @@ import ai.routin.mytoken.domain.model.AppError
 import ai.routin.mytoken.domain.model.Credential
 import ai.routin.mytoken.domain.model.CredentialSecret
 import ai.routin.mytoken.domain.model.ProviderId
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -542,6 +543,58 @@ class ServerSyncPushViewModelTest {
     }
 
     @Test
+    fun `push connect forwards username saves last username and password per account`() = runTest(dispatcher) {
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.onDirectionChange(ServerSyncDirection.PUSH)
+        vm.onAddressChange(addressA.canonicalString)
+        vm.onUsernameChange("  Alice  ")
+        vm.onPasswordChange("typed-password")
+        vm.onRememberPasswordChange(true)
+        vm.startConnect()
+        advanceUntilIdle()
+
+        assertEquals(ServerSyncPhase.PREVIEW, vm.state.value.phase)
+        val call = repository.preparePushCalls.single()
+        assertEquals(addressA.canonicalString, call.address)
+        assertEquals("typed-password", call.password)
+        assertEquals("Alice", call.username)
+        assertEquals(addressA, store.lastAddress)
+        assertEquals("Alice", store.lastUsernames[addressA.canonicalString])
+        assertEquals(
+            "typed-password",
+            store.passwords[pushAccountStorageKey(addressA, "Alice")],
+        )
+    }
+
+    @Test
+    fun `push auto connect restores username and removes only that account password on 401`() = runTest(dispatcher) {
+        store.lastAddress = addressA
+        store.lastUsernames[addressA.canonicalString] = "alice"
+        store.passwords[pushAccountStorageKey(addressA, "alice")] = "saved-password"
+        store.passwords[pushAccountStorageKey(addressA, "bob")] = "bob-password"
+        repository.preparePushError = ServerSyncFailure.InvalidPassword
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.onDirectionChange(ServerSyncDirection.PUSH)
+        vm.onAppear()
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertEquals(ServerSyncPhase.FORM, state.phase)
+        assertEquals(addressA.canonicalString, state.address)
+        assertEquals("alice", state.username)
+        assertEquals("", state.password)
+        assertFalse(state.rememberPassword)
+        assertEquals(1, repository.preparePushCalls.size)
+        assertEquals("alice", repository.preparePushCalls.single().username)
+        assertEquals("saved-password", repository.preparePushCalls.single().password)
+        assertNull(store.passwords[pushAccountStorageKey(addressA, "alice")])
+        assertEquals("bob-password", store.passwords[pushAccountStorageKey(addressA, "bob")])
+        assertEquals("alice", store.lastUsernames[addressA.canonicalString])
+    }
+
+    @Test
     fun `direction switch from pull preview resets plans and switches back`() = runTest(dispatcher) {
         val vm = viewModel()
         advanceUntilIdle()
@@ -570,6 +623,7 @@ private data class PushPrepareCall(
     val address: String,
     val password: String,
     val credentialIds: List<UUID>,
+    val username: String = "",
 )
 
 private class PushFakeRepository : ServerSyncRepository {
@@ -630,6 +684,7 @@ private class PushFakeRepository : ServerSyncRepository {
     override suspend fun fetchBackup(
         address: ServerSyncAddress,
         password: String,
+        username: String,
         onProgress: (ServerSyncProgress) -> Unit,
     ): Result<ServerSyncBackup> {
         fetchCalls.add(address.canonicalString to password)
@@ -656,10 +711,16 @@ private class PushFakeRepository : ServerSyncRepository {
         address: ServerSyncAddress,
         password: String,
         localCredentials: List<ServerSyncLocalCredential>,
+        username: String,
         onProgress: (ServerSyncProgress) -> Unit,
     ): Result<ServerSyncPushPreparation> {
         preparePushCalls.add(
-            PushPrepareCall(address.canonicalString, password, localCredentials.map { it.credential.id })
+            PushPrepareCall(
+                address.canonicalString,
+                password,
+                localCredentials.map { it.credential.id },
+                username,
+            )
         )
         for (step in progressSteps) {
             onProgress(step)
@@ -679,8 +740,14 @@ private class PushFakeRepository : ServerSyncRepository {
     }
 }
 
+private fun pushAccountStorageKey(address: ServerSyncAddress, username: String = ""): String {
+    val normalized = username.trim().lowercase(Locale.ROOT)
+    return if (normalized.isEmpty()) address.canonicalString else "${address.canonicalString}|$normalized"
+}
+
 private class PushFakeSettingsStore : ServerSyncSettingsStore {
     var lastAddress: ServerSyncAddress? = null
+    val lastUsernames = LinkedHashMap<String, String>()
     val passwords = LinkedHashMap<String, String>()
 
     override suspend fun readLastAddress(): ServerSyncAddress? = lastAddress
@@ -693,18 +760,35 @@ private class PushFakeSettingsStore : ServerSyncSettingsStore {
         lastAddress = null
     }
 
-    override suspend fun readPassword(address: ServerSyncAddress): String? =
-        passwords[address.canonicalString]
+    override suspend fun readLastUsername(address: ServerSyncAddress): String? =
+        lastUsernames[address.canonicalString]?.takeIf { it.isNotBlank() }
 
-    override suspend fun savePassword(address: ServerSyncAddress, password: String) {
-        if (password.isEmpty()) {
-            passwords.remove(address.canonicalString)
+    override suspend fun saveLastUsername(address: ServerSyncAddress, username: String) {
+        val trimmed = username.trim()
+        if (trimmed.isEmpty()) {
+            lastUsernames.remove(address.canonicalString)
         } else {
-            passwords[address.canonicalString] = password
+            lastUsernames[address.canonicalString] = trimmed
         }
     }
 
-    override suspend fun removePassword(address: ServerSyncAddress) {
-        passwords.remove(address.canonicalString)
+    override suspend fun removeLastUsername(address: ServerSyncAddress) {
+        lastUsernames.remove(address.canonicalString)
+    }
+
+    override suspend fun readPassword(address: ServerSyncAddress, username: String): String? =
+        passwords[pushAccountStorageKey(address, username)]
+
+    override suspend fun savePassword(address: ServerSyncAddress, username: String, password: String) {
+        val key = pushAccountStorageKey(address, username)
+        if (password.isEmpty()) {
+            passwords.remove(key)
+        } else {
+            passwords[key] = password
+        }
+    }
+
+    override suspend fun removePassword(address: ServerSyncAddress, username: String) {
+        passwords.remove(pushAccountStorageKey(address, username))
     }
 }

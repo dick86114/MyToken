@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.dp
 fun ServerSyncScreen(
     state: ServerSyncUiState,
     onAddressChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onTogglePasswordVisibility: () -> Unit,
     onRememberPasswordChange: (Boolean) -> Unit,
@@ -112,6 +113,7 @@ fun ServerSyncScreen(
                         ServerSyncPhase.FORM -> ServerSyncFormContent(
                             state = state,
                             onAddressChange = onAddressChange,
+                            onUsernameChange = onUsernameChange,
                             onPasswordChange = onPasswordChange,
                             onTogglePasswordVisibility = onTogglePasswordVisibility,
                             onRememberPasswordChange = onRememberPasswordChange,
@@ -217,6 +219,7 @@ private fun ServerSyncTopBar(
 private fun ServerSyncFormContent(
     state: ServerSyncUiState,
     onAddressChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onTogglePasswordVisibility: () -> Unit,
     onRememberPasswordChange: (Boolean) -> Unit,
@@ -273,6 +276,15 @@ private fun ServerSyncFormContent(
             }
 
             MyTokenTextField(
+                value = state.username,
+                onValueChange = onUsernameChange,
+                label = "账号（用户名）",
+                supportingText = "多账号实例请填写用户名；单管理员实例可留空，兼容旧版单管理员登录。",
+                keyboardType = KeyboardType.Text,
+                modifier = Modifier.testTag("server_sync_username"),
+            )
+
+            MyTokenTextField(
                 value = state.password,
                 onValueChange = onPasswordChange,
                 label = "管理员密码",
@@ -317,7 +329,7 @@ private fun ServerSyncFormContent(
                         color = colors.ink,
                     )
                     Text(
-                        text = "默认关闭。勾选后密码使用系统 Keystore 加密保存在本机（按服务端地址区分）；取消勾选或清空地址会删除记录。",
+                        text = "默认关闭。勾选后密码使用系统 Keystore 加密保存在本机（按服务端地址 + 账号区分）；取消勾选或清空地址会删除记录。",
                         style = MyTokenType.caption,
                         color = colors.muted,
                     )

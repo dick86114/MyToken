@@ -14,6 +14,7 @@ interface ServerSyncBackupFetcher {
     suspend fun fetchBackup(
         address: ServerSyncAddress,
         password: String,
+        username: String = "",
         onProgress: (ServerSyncProgress) -> Unit = {},
     ): Result<ServerSyncBackup>
 }
@@ -24,6 +25,7 @@ interface ServerSyncBackupPusher {
         address: ServerSyncAddress,
         password: String,
         localCredentials: List<ServerSyncLocalCredential>,
+        username: String = "",
         onProgress: (ServerSyncProgress) -> Unit = {},
     ): Result<ServerSyncPushPreparation>
 
@@ -53,6 +55,7 @@ class ServerSyncClient(
     suspend fun fetchBackup(
         rawAddress: String,
         password: String,
+        username: String = "",
         onProgress: (ServerSyncProgress) -> Unit = {},
     ): Result<ServerSyncBackup> {
         val address = try {
@@ -60,15 +63,16 @@ class ServerSyncClient(
         } catch (failure: ServerSyncFailure) {
             return Result.failure(failure)
         }
-        return fetchBackup(address, password, onProgress)
+        return fetchBackup(address, password, username, onProgress)
     }
 
     override suspend fun fetchBackup(
         address: ServerSyncAddress,
         password: String,
+        username: String,
         onProgress: (ServerSyncProgress) -> Unit,
     ): Result<ServerSyncBackup> = try {
-        Result.success(fetchBackupInternal(address, password, onProgress))
+        Result.success(fetchBackupInternal(address, password, username, onProgress))
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (failure: ServerSyncFailure) {
@@ -80,12 +84,13 @@ class ServerSyncClient(
     private suspend fun fetchBackupInternal(
         address: ServerSyncAddress,
         password: String,
+        username: String,
         onProgress: (ServerSyncProgress) -> Unit,
     ): ServerSyncBackup {
         onProgress(ServerSyncProgress.CheckingServer)
         checkHealth(address)
         onProgress(ServerSyncProgress.SigningIn)
-        val sessionCookie = signIn(address, password)
+        val sessionCookie = signIn(address, password, username)
         onProgress(ServerSyncProgress.DownloadingCredentials)
         return downloadBackup(address, sessionCookie)
     }
@@ -110,10 +115,15 @@ class ServerSyncClient(
         }
     }
 
-    private suspend fun signIn(address: ServerSyncAddress, password: String): String {
+    private suspend fun signIn(
+        address: ServerSyncAddress,
+        password: String,
+        username: String,
+    ): String {
+        val normalizedUsername = username.trim().takeIf { it.isNotEmpty() }
         val requestBody = json.encodeToString(
             LoginPayload.serializer(),
-            LoginPayload(password = password),
+            LoginPayload(username = normalizedUsername, password = password),
         ).toByteArray(Charsets.UTF_8)
         val request = ServerSyncHttpRequest(
             method = "POST",
@@ -136,7 +146,19 @@ class ServerSyncClient(
         return when (response.statusCode) {
             in 200..299 -> extractSessionCookie(response)
                 ?: throw ServerSyncFailure.InvalidResponse
+            400 -> {
+                if (errorCode(response) == "username_required") {
+                    throw ServerSyncFailure.UsernameRequired
+                }
+                throw ServerSyncFailure.ServerError(400)
+            }
             401 -> throw ServerSyncFailure.InvalidPassword
+            403 -> {
+                if (errorCode(response) == "account_disabled") {
+                    throw ServerSyncFailure.AccountDisabled
+                }
+                throw ServerSyncFailure.ServerError(403)
+            }
             409 -> {
                 if (errorCode(response) == "setup_required") {
                     throw ServerSyncFailure.SetupRequired
@@ -182,9 +204,10 @@ class ServerSyncClient(
         address: ServerSyncAddress,
         password: String,
         localCredentials: List<ServerSyncLocalCredential>,
+        username: String,
         onProgress: (ServerSyncProgress) -> Unit,
     ): Result<ServerSyncPushPreparation> = try {
-        Result.success(preparePushInternal(address, password, localCredentials, onProgress))
+        Result.success(preparePushInternal(address, password, username, localCredentials, onProgress))
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (failure: ServerSyncFailure) {
@@ -196,13 +219,14 @@ class ServerSyncClient(
     private suspend fun preparePushInternal(
         address: ServerSyncAddress,
         password: String,
+        username: String,
         localCredentials: List<ServerSyncLocalCredential>,
         onProgress: (ServerSyncProgress) -> Unit,
     ): ServerSyncPushPreparation {
         onProgress(ServerSyncProgress.CheckingServer)
         checkHealth(address)
         onProgress(ServerSyncProgress.SigningIn)
-        val sessionCookie = signIn(address, password)
+        val sessionCookie = signIn(address, password, username)
         onProgress(ServerSyncProgress.DownloadingCredentials)
         val exported = downloadBackupDocument(address, sessionCookie)
         onProgress(ServerSyncProgress.PreparingPush)
@@ -444,8 +468,12 @@ class ServerSyncClient(
     }
 
     @Serializable
-    private data class LoginPayload(val password: String) {
-        override fun toString(): String = "LoginPayload(password=<redacted>)"
+    private data class LoginPayload(
+        val username: String? = null,
+        val password: String,
+    ) {
+        override fun toString(): String =
+            "LoginPayload(username=<redacted>, password=<redacted>)"
     }
 
     @Serializable
@@ -468,7 +496,10 @@ class ServerSyncClient(
         private const val EXPORT_TIMEOUT_MILLIS = 30_000
         private const val IMPORT_TIMEOUT_MILLIS = 60_000
 
-        private val json = Json { encodeDefaults = true }
+        private val json = Json {
+            encodeDefaults = false
+            explicitNulls = false
+        }
         private val lenientJson = Json {
             ignoreUnknownKeys = true
             isLenient = true

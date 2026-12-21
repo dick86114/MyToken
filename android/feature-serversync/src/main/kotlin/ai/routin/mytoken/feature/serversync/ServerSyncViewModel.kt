@@ -22,6 +22,7 @@ data class ServerSyncUiState(
     val phase: ServerSyncPhase = ServerSyncPhase.FORM,
     val direction: ServerSyncDirection = ServerSyncDirection.PULL,
     val address: String = "",
+    val username: String = "",
     val password: String = "",
     val rememberPassword: Boolean = false,
     val passwordVisible: Boolean = false,
@@ -44,7 +45,7 @@ data class ServerSyncUiState(
         }
 
     override fun toString(): String =
-        "ServerSyncUiState(phase=$phase, direction=$direction, address=$address, password=<redacted>, " +
+        "ServerSyncUiState(phase=$phase, direction=$direction, address=$address, username=$username, password=<redacted>, " +
             "rememberPassword=$rememberPassword, passwordVisible=$passwordVisible, " +
             "connectingMessage=$connectingMessage, mode=$mode, previewAddress=$previewAddress, " +
             "plan=$plan, pushPlan=$pushPlan, isApplying=$isApplying, applyResult=$applyResult, " +
@@ -94,7 +95,10 @@ class ServerSyncViewModel(
         val versionAtStart = inputVersion
         val lastAddress = runCatching { settingsStore.readLastAddress() }.getOrNull()
         if (lastAddress != null) {
-            val savedPassword = runCatching { settingsStore.readPassword(lastAddress) }
+            val lastUsername = runCatching { settingsStore.readLastUsername(lastAddress) }
+                .getOrNull()
+                .orEmpty()
+            val savedPassword = runCatching { settingsStore.readPassword(lastAddress, lastUsername) }
                 .getOrNull()
                 .orEmpty()
             if (inputVersion == versionAtStart) {
@@ -103,6 +107,7 @@ class ServerSyncViewModel(
                 _state.update {
                     it.copy(
                         address = lastAddress.canonicalString,
+                        username = lastUsername,
                         password = savedPassword,
                         rememberPassword = savedPassword.isNotEmpty(),
                     )
@@ -135,14 +140,17 @@ class ServerSyncViewModel(
         _state.update { it.copy(address = newValue, errorMessage = null) }
         val trimmed = newValue.trim()
         if (trimmed.isEmpty()) {
-            // 清空地址时同时删除当前关联服务端的已保存密码与上次地址记录。
+            // 清空地址时同时删除当前关联服务端（地址 + 当前账号）的已保存密码、
+            // 上次账号与上次地址记录。
             val previous = associatedAddress
+            val previousUsername = _state.value.username
             associatedAddress = null
             autoConnectPending = false
             autoConnectHandled = true
             addressLoadGeneration += 1
             _state.update {
                 it.copy(
+                    username = "",
                     password = "",
                     rememberPassword = false,
                     passwordVisible = false,
@@ -150,7 +158,10 @@ class ServerSyncViewModel(
             }
             viewModelScope.launch {
                 runCatching {
-                    if (previous != null) settingsStore.removePassword(previous)
+                    if (previous != null) {
+                        settingsStore.removePassword(previous, previousUsername)
+                        settingsStore.removeLastUsername(previous)
+                    }
                     settingsStore.removeLastAddress()
                 }
             }
@@ -163,17 +174,60 @@ class ServerSyncViewModel(
             return
         }
         if (parsed == associatedAddress) return
-        // 地址变化视为新的服务端：旧地址的密码不会自动套用到新地址，
-        // 只加载新地址自己保存过的密码。
+        // 地址变化视为新的服务端：旧地址的账号与密码不会自动套用到新地址，
+        // 只加载新地址自己保存过的上次账号及其密码。
         associatedAddress = parsed
         autoConnectPending = false
         val generation = ++addressLoadGeneration
         val versionAtStart = inputVersion
         viewModelScope.launch {
-            val saved = runCatching { settingsStore.readPassword(parsed) }.getOrNull().orEmpty()
+            val lastUsername = runCatching { settingsStore.readLastUsername(parsed) }
+                .getOrNull()
+                .orEmpty()
+            val saved = runCatching { settingsStore.readPassword(parsed, lastUsername) }
+                .getOrNull()
+                .orEmpty()
             if (generation != addressLoadGeneration ||
                 associatedAddress != parsed ||
                 inputVersion != versionAtStart
+            ) {
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    username = lastUsername,
+                    password = saved,
+                    rememberPassword = saved.isNotEmpty(),
+                    passwordVisible = false,
+                )
+            }
+        }
+    }
+
+    fun onUsernameChange(newValue: String) {
+        inputVersion += 1
+        _state.update { current ->
+            current.copy(
+                username = newValue,
+                errorMessage = if (newValue.isNotEmpty()) null else current.errorMessage,
+            )
+        }
+        val target = associatedAddress ?: try {
+            ServerSyncAddress.parse(_state.value.address)
+        } catch (_: ServerSyncFailure) {
+            null
+        } ?: return
+        val usernameSnapshot = newValue.trim()
+        val generation = ++addressLoadGeneration
+        val versionAtStart = inputVersion
+        viewModelScope.launch {
+            val saved = runCatching { settingsStore.readPassword(target, usernameSnapshot) }
+                .getOrNull()
+                .orEmpty()
+            if (generation != addressLoadGeneration ||
+                associatedAddress != target ||
+                inputVersion != versionAtStart ||
+                _state.value.username.trim() != usernameSnapshot
             ) {
                 return@launch
             }
@@ -214,9 +268,10 @@ class ServerSyncViewModel(
         } catch (_: ServerSyncFailure) {
             null
         }
+        val username = _state.value.username
         if (target != null) {
             viewModelScope.launch {
-                runCatching { settingsStore.removePassword(target) }
+                runCatching { settingsStore.removePassword(target, username) }
             }
         }
     }
@@ -295,6 +350,7 @@ class ServerSyncViewModel(
             )
         }
         val passwordSnapshot = current.password
+        val usernameSnapshot = current.username.trim()
         val rememberSnapshot = current.rememberPassword
         val directionSnapshot = current.direction
         val isAutomatic = origin == ConnectionOrigin.AUTOMATIC
@@ -302,7 +358,11 @@ class ServerSyncViewModel(
         connectJob = viewModelScope.launch {
             when (directionSnapshot) {
                 ServerSyncDirection.PULL -> {
-                    val result = repository.fetchBackup(parsedAddress, passwordSnapshot) { progress ->
+                    val result = repository.fetchBackup(
+                        parsedAddress,
+                        passwordSnapshot,
+                        usernameSnapshot,
+                    ) { progress ->
                         updateConnectingProgress(generation, progress)
                     }
                     if (generation != connectGeneration) return@launch
@@ -310,6 +370,7 @@ class ServerSyncViewModel(
                         onSuccess = { backup ->
                             handleConnectSuccess(
                                 address = parsedAddress,
+                                username = usernameSnapshot,
                                 password = passwordSnapshot,
                                 rememberPassword = rememberSnapshot,
                                 backup = backup,
@@ -319,6 +380,7 @@ class ServerSyncViewModel(
                             handleConnectFailure(
                                 origin = origin,
                                 address = parsedAddress,
+                                username = usernameSnapshot,
                                 cause = cause,
                             )
                         },
@@ -332,6 +394,7 @@ class ServerSyncViewModel(
                         handleConnectFailure(
                             origin = origin,
                             address = parsedAddress,
+                            username = usernameSnapshot,
                             cause = cause,
                             messageOverride = localCredentialsFailureMessage(cause),
                         )
@@ -341,6 +404,7 @@ class ServerSyncViewModel(
                         handleConnectFailure(
                             origin = origin,
                             address = parsedAddress,
+                            username = usernameSnapshot,
                             cause = null,
                             messageOverride = "本机没有可推送的凭证，请先添加凭证后再试",
                         )
@@ -350,6 +414,7 @@ class ServerSyncViewModel(
                         parsedAddress,
                         passwordSnapshot,
                         localCredentials,
+                        usernameSnapshot,
                     ) { progress ->
                         updateConnectingProgress(generation, progress)
                     }
@@ -358,6 +423,7 @@ class ServerSyncViewModel(
                         onSuccess = { preparation ->
                             handlePushConnectSuccess(
                                 address = parsedAddress,
+                                username = usernameSnapshot,
                                 password = passwordSnapshot,
                                 rememberPassword = rememberSnapshot,
                                 preparation = preparation,
@@ -367,6 +433,7 @@ class ServerSyncViewModel(
                             handleConnectFailure(
                                 origin = origin,
                                 address = parsedAddress,
+                                username = usernameSnapshot,
                                 cause = cause,
                             )
                         },
@@ -389,17 +456,19 @@ class ServerSyncViewModel(
 
     private suspend fun handleConnectSuccess(
         address: ServerSyncAddress,
+        username: String,
         password: String,
         rememberPassword: Boolean,
         backup: ServerSyncBackup,
     ) {
-        // 连接成功后才持久化规范化地址与（勾选时的）加密密码。
+        // 连接成功后才持久化规范化地址、上次账号与（勾选时的）加密密码。
         runCatching {
             settingsStore.saveLastAddress(address)
+            settingsStore.saveLastUsername(address, username)
             if (rememberPassword) {
-                settingsStore.savePassword(address, password)
+                settingsStore.savePassword(address, username, password)
             } else {
-                settingsStore.removePassword(address)
+                settingsStore.removePassword(address, username)
             }
         }
         associatedAddress = address
@@ -437,17 +506,19 @@ class ServerSyncViewModel(
 
     private suspend fun handlePushConnectSuccess(
         address: ServerSyncAddress,
+        username: String,
         password: String,
         rememberPassword: Boolean,
         preparation: ServerSyncPushPreparation,
     ) {
-        // 连接成功后才持久化规范化地址与（勾选时的）加密密码。
+        // 连接成功后才持久化规范化地址、上次账号与（勾选时的）加密密码。
         runCatching {
             settingsStore.saveLastAddress(address)
+            settingsStore.saveLastUsername(address, username)
             if (rememberPassword) {
-                settingsStore.savePassword(address, password)
+                settingsStore.savePassword(address, username, password)
             } else {
-                settingsStore.removePassword(address)
+                settingsStore.removePassword(address, username)
             }
         }
         associatedAddress = address
@@ -472,6 +543,7 @@ class ServerSyncViewModel(
     private suspend fun handleConnectFailure(
         origin: ConnectionOrigin,
         address: ServerSyncAddress,
+        username: String,
         cause: Throwable?,
         messageOverride: String? = null,
     ) {
@@ -481,7 +553,7 @@ class ServerSyncViewModel(
         pushPreparation = null
         hasFetchedBackup = false
         if (origin == ConnectionOrigin.AUTOMATIC && failure is ServerSyncFailure.InvalidPassword) {
-            runCatching { settingsStore.removePassword(address) }
+            runCatching { settingsStore.removePassword(address, username) }
             _state.update {
                 it.copy(
                     phase = ServerSyncPhase.FORM,

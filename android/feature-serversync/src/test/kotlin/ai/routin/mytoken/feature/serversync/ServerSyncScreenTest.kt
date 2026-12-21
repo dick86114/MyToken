@@ -5,7 +5,12 @@ import ai.routin.mytoken.core.ui.MyTokenTheme
 import ai.routin.mytoken.domain.model.CredentialKind
 import ai.routin.mytoken.domain.model.ProviderId
 import java.util.UUID
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -16,6 +21,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -157,6 +163,7 @@ class ServerSyncScreenTest {
     private fun setContent(
         state: ServerSyncUiState,
         onAddressChange: (String) -> Unit = {},
+        onUsernameChange: (String) -> Unit = {},
         onPasswordChange: (String) -> Unit = {},
         onTogglePasswordVisibility: () -> Unit = {},
         onRememberPasswordChange: (Boolean) -> Unit = {},
@@ -174,6 +181,7 @@ class ServerSyncScreenTest {
                 ServerSyncScreen(
                     state = state,
                     onAddressChange = onAddressChange,
+                    onUsernameChange = onUsernameChange,
                     onPasswordChange = onPasswordChange,
                     onTogglePasswordVisibility = onTogglePasswordVisibility,
                     onRememberPasswordChange = onRememberPasswordChange,
@@ -195,24 +203,30 @@ class ServerSyncScreenTest {
         var connectCalls = 0
         var toggleCalls = 0
         var rememberValue: Boolean? = null
+        var usernameChange: String? = null
         var passwordChange: String? = null
         var closeCalls = 0
         setContent(
             state = ServerSyncUiState(
                 phase = ServerSyncPhase.FORM,
                 address = "https://mytoken.example.com",
+                username = "alice",
                 password = "secret",
                 rememberPassword = false,
             ),
             onConnect = { connectCalls++ },
             onTogglePasswordVisibility = { toggleCalls++ },
             onRememberPasswordChange = { rememberValue = it },
+            onUsernameChange = { usernameChange = it },
             onPasswordChange = { passwordChange = it },
             onClose = { closeCalls++ },
         )
 
         composeRule.onNodeWithText("从服务器同步").assertIsDisplayed()
         composeRule.onNodeWithTag("server_sync_address").assertIsDisplayed()
+        composeRule.onNodeWithTag("server_sync_username").assertIsDisplayed()
+        composeRule.onNodeWithTag("server_sync_username").assertTextContains("alice")
+        composeRule.onNodeWithText("账号（用户名）").assertExists()
         composeRule.onNodeWithTag("server_sync_password").assertIsDisplayed()
         composeRule.onNodeWithTag("server_sync_remember_password").assertIsOff()
         composeRule.onNodeWithContentDescription("显示密码").assertExists()
@@ -225,8 +239,61 @@ class ServerSyncScreenTest {
         assertEquals(1, connectCalls)
         assertEquals(1, toggleCalls)
         assertEquals(true, rememberValue)
+        assertNull(usernameChange)
         assertEquals("new-secret", passwordChange)
         assertEquals(1, closeCalls)
+    }
+
+    @Test
+    fun `username field is editable and forwards input`() {
+        var latestUsername: String? = null
+        composeRule.setContent {
+            var state by remember {
+                mutableStateOf(
+                    ServerSyncUiState(
+                        phase = ServerSyncPhase.FORM,
+                        address = "https://mytoken.example.com",
+                        username = "alice",
+                        password = "secret",
+                    )
+                )
+            }
+            MyTokenTheme {
+                ServerSyncScreen(
+                    state = state,
+                    onAddressChange = {},
+                    onUsernameChange = {
+                        latestUsername = it
+                        state = state.copy(username = it)
+                    },
+                    onPasswordChange = {},
+                    onTogglePasswordVisibility = {},
+                    onRememberPasswordChange = {},
+                    onConnect = {},
+                    onReturnToForm = {},
+                    onModeChange = {},
+                    onApply = {},
+                    onDone = {},
+                    onClose = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("server_sync_username").performTextReplacement("bob")
+        assertEquals("bob", latestUsername)
+        composeRule.onNodeWithTag("server_sync_username").assertTextContains("bob")
+    }
+
+    @Test
+    fun `username required inline error renders multi account prompt`() {
+        setContent(
+            state = ServerSyncUiState(
+                phase = ServerSyncPhase.FORM,
+                address = "https://mytoken.example.com",
+                errorMessage = ServerSyncFailure.UsernameRequired.userMessage,
+            )
+        )
+        composeRule.onNodeWithTag("server_sync_error").assertIsDisplayed()
+        composeRule.onNodeWithText("服务端已启用多账号，请填写用户名").assertIsDisplayed()
     }
 
     @Test

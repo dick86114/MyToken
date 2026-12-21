@@ -21,6 +21,7 @@ class ServerSyncRepositoryTest {
             override suspend fun fetchBackup(
                 address: ServerSyncAddress,
                 password: String,
+                username: String,
                 onProgress: (ServerSyncProgress) -> Unit,
             ): Result<ServerSyncBackup> = Result.failure(ServerSyncFailure.Unreachable)
         },
@@ -475,14 +476,17 @@ class ServerSyncRepositoryTest {
         )
         val progress = mutableListOf<ServerSyncProgress>()
         var captured: Triple<String, String, List<ServerSyncProgress>>? = null
+        var capturedUsername: String? = null
         val repo = ServerSyncRepositoryImpl(
             fetcher = object : ServerSyncBackupFetcher {
                 override suspend fun fetchBackup(
                     address: ServerSyncAddress,
                     password: String,
+                    username: String,
                     onProgress: (ServerSyncProgress) -> Unit,
                 ): Result<ServerSyncBackup> {
                     onProgress(ServerSyncProgress.CheckingServer)
+                    capturedUsername = username
                     captured = Triple(address.canonicalString, password, progress.toList())
                     return Result.success(backup)
                 }
@@ -490,11 +494,12 @@ class ServerSyncRepositoryTest {
             credentialRepository = store,
         )
         val address = ServerSyncAddress.parse("HTTP://Example.com:80/")
-        val result = repo.fetchBackup(address, "pw") { progress.add(it) }
+        val result = repo.fetchBackup(address, "pw", "alice") { progress.add(it) }
 
         assertEquals(backup, result.getOrThrow())
         assertEquals("http://example.com", captured!!.first)
         assertEquals("pw", captured!!.second)
+        assertEquals("alice", capturedUsername)
         assertEquals(listOf(ServerSyncProgress.CheckingServer), captured!!.third)
         assertNotNull(repo)
     }
