@@ -20,6 +20,7 @@ enum class ServerSyncPhase {
 
 data class ServerSyncUiState(
     val phase: ServerSyncPhase = ServerSyncPhase.FORM,
+    val direction: ServerSyncDirection = ServerSyncDirection.PULL,
     val address: String = "",
     val password: String = "",
     val rememberPassword: Boolean = false,
@@ -28,8 +29,10 @@ data class ServerSyncUiState(
     val mode: ServerSyncMode = ServerSyncMode.MERGE,
     val previewAddress: String = "",
     val plan: ServerSyncPlan? = null,
+    val pushPlan: ServerSyncPushPlan? = null,
     val isApplying: Boolean = false,
     val applyResult: ServerSyncApplyResult? = null,
+    val pushApplyResult: ServerSyncPushApplyResult? = null,
     val errorMessage: String? = null,
 ) {
     /** 当前输入地址是否为可解析的明文 http 地址（用于表单警告）。 */
@@ -41,11 +44,11 @@ data class ServerSyncUiState(
         }
 
     override fun toString(): String =
-        "ServerSyncUiState(phase=$phase, address=$address, password=<redacted>, " +
+        "ServerSyncUiState(phase=$phase, direction=$direction, address=$address, password=<redacted>, " +
             "rememberPassword=$rememberPassword, passwordVisible=$passwordVisible, " +
             "connectingMessage=$connectingMessage, mode=$mode, previewAddress=$previewAddress, " +
-            "plan=$plan, isApplying=$isApplying, applyResult=$applyResult, " +
-            "errorMessage=$errorMessage)"
+            "plan=$plan, pushPlan=$pushPlan, isApplying=$isApplying, applyResult=$applyResult, " +
+            "pushApplyResult=$pushApplyResult, errorMessage=$errorMessage)"
 }
 
 /**
@@ -69,6 +72,7 @@ class ServerSyncViewModel(
 
     private var associatedAddress: ServerSyncAddress? = null
     private var serverCredentials: List<ServerSyncCredential> = emptyList()
+    private var pushPreparation: ServerSyncPushPreparation? = null
     private var hasFetchedBackup = false
     private var inputVersion = 0
     private var addressLoadGeneration = 0
@@ -217,6 +221,50 @@ class ServerSyncViewModel(
         }
     }
 
+    /**
+     * 切换同步方向：取消当前进行中的任务并回到表单，保留地址、密码与记住密码设置。
+     * 已记住密码且页面已出现时，按新方向重新自动连接。
+     */
+    fun onDirectionChange(newDirection: ServerSyncDirection) {
+        val current = _state.value
+        if (current.direction == newDirection) return
+        val hasAppeared = appeared
+        connectGeneration += 1
+        planGeneration += 1
+        applyGeneration += 1
+        connectJob?.cancel()
+        connectJob = null
+        applyJob?.cancel()
+        applyJob = null
+        pushPreparation = null
+        serverCredentials = emptyList()
+        hasFetchedBackup = false
+        _state.update {
+            it.copy(
+                direction = newDirection,
+                mode = ServerSyncMode.MERGE,
+                phase = ServerSyncPhase.FORM,
+                errorMessage = null,
+                passwordVisible = false,
+                connectingMessage = ServerSyncProgress.CheckingServer.message,
+                plan = null,
+                previewAddress = "",
+                pushPlan = null,
+                applyResult = null,
+                pushApplyResult = null,
+                isApplying = false,
+            )
+        }
+        if (!hasAppeared) return
+        autoConnectPending = false
+        autoConnectHandled = true
+        val updated = _state.value
+        val parseable = runCatching { ServerSyncAddress.parse(updated.address) }.isSuccess
+        if (updated.rememberPassword && updated.password.isNotEmpty() && parseable) {
+            beginConnect(ConnectionOrigin.AUTOMATIC)
+        }
+    }
+
     fun startConnect() {
         beginConnect(ConnectionOrigin.MANUAL)
     }
@@ -248,38 +296,94 @@ class ServerSyncViewModel(
         }
         val passwordSnapshot = current.password
         val rememberSnapshot = current.rememberPassword
+        val directionSnapshot = current.direction
         val isAutomatic = origin == ConnectionOrigin.AUTOMATIC
         val generation = ++connectGeneration
         connectJob = viewModelScope.launch {
-            val result = repository.fetchBackup(parsedAddress, passwordSnapshot) { progress ->
-                if (generation == connectGeneration) {
-                    _state.update { state ->
-                        if (state.phase == ServerSyncPhase.CONNECTING) {
-                            state.copy(connectingMessage = progress.message)
-                        } else {
-                            state
-                        }
+            when (directionSnapshot) {
+                ServerSyncDirection.PULL -> {
+                    val result = repository.fetchBackup(parsedAddress, passwordSnapshot) { progress ->
+                        updateConnectingProgress(generation, progress)
                     }
+                    if (generation != connectGeneration) return@launch
+                    result.fold(
+                        onSuccess = { backup ->
+                            handleConnectSuccess(
+                                address = parsedAddress,
+                                password = passwordSnapshot,
+                                rememberPassword = rememberSnapshot,
+                                backup = backup,
+                            )
+                        },
+                        onFailure = { cause ->
+                            handleConnectFailure(
+                                origin = origin,
+                                address = parsedAddress,
+                                cause = cause,
+                            )
+                        },
+                    )
+                }
+
+                ServerSyncDirection.PUSH -> {
+                    val localResult = repository.loadLocalCredentialsForPush()
+                    if (generation != connectGeneration) return@launch
+                    val localCredentials = localResult.getOrElse { cause ->
+                        handleConnectFailure(
+                            origin = origin,
+                            address = parsedAddress,
+                            cause = cause,
+                            messageOverride = localCredentialsFailureMessage(cause),
+                        )
+                        return@launch
+                    }
+                    if (localCredentials.isEmpty()) {
+                        handleConnectFailure(
+                            origin = origin,
+                            address = parsedAddress,
+                            cause = null,
+                            messageOverride = "本机没有可推送的凭证，请先添加凭证后再试",
+                        )
+                        return@launch
+                    }
+                    val result = repository.preparePush(
+                        parsedAddress,
+                        passwordSnapshot,
+                        localCredentials,
+                    ) { progress ->
+                        updateConnectingProgress(generation, progress)
+                    }
+                    if (generation != connectGeneration) return@launch
+                    result.fold(
+                        onSuccess = { preparation ->
+                            handlePushConnectSuccess(
+                                address = parsedAddress,
+                                password = passwordSnapshot,
+                                rememberPassword = rememberSnapshot,
+                                preparation = preparation,
+                            )
+                        },
+                        onFailure = { cause ->
+                            handleConnectFailure(
+                                origin = origin,
+                                address = parsedAddress,
+                                cause = cause,
+                            )
+                        },
+                    )
                 }
             }
-            if (generation != connectGeneration) return@launch
-            result.fold(
-                onSuccess = { backup ->
-                    handleConnectSuccess(
-                        address = parsedAddress,
-                        password = passwordSnapshot,
-                        rememberPassword = rememberSnapshot,
-                        backup = backup,
-                    )
-                },
-                onFailure = { cause ->
-                    handleConnectFailure(
-                        origin = origin,
-                        address = parsedAddress,
-                        cause = cause,
-                    )
-                },
-            )
+        }
+    }
+
+    private fun updateConnectingProgress(generation: Int, progress: ServerSyncProgress) {
+        if (generation != connectGeneration) return
+        _state.update { state ->
+            if (state.phase == ServerSyncPhase.CONNECTING) {
+                state.copy(connectingMessage = progress.message)
+            } else {
+                state
+            }
         }
     }
 
@@ -331,14 +435,50 @@ class ServerSyncViewModel(
         )
     }
 
+    private suspend fun handlePushConnectSuccess(
+        address: ServerSyncAddress,
+        password: String,
+        rememberPassword: Boolean,
+        preparation: ServerSyncPushPreparation,
+    ) {
+        // 连接成功后才持久化规范化地址与（勾选时的）加密密码。
+        runCatching {
+            settingsStore.saveLastAddress(address)
+            if (rememberPassword) {
+                settingsStore.savePassword(address, password)
+            } else {
+                settingsStore.removePassword(address)
+            }
+        }
+        associatedAddress = address
+        serverCredentials = emptyList()
+        hasFetchedBackup = false
+        pushPreparation = preparation
+        val plan = ServerSyncPushPlanner.makePlan(preparation, _state.value.mode)
+        _state.update {
+            it.copy(
+                phase = ServerSyncPhase.PREVIEW,
+                previewAddress = address.canonicalString,
+                plan = null,
+                pushPlan = plan,
+                applyResult = null,
+                pushApplyResult = null,
+                errorMessage = null,
+                passwordVisible = false,
+            )
+        }
+    }
+
     private suspend fun handleConnectFailure(
         origin: ConnectionOrigin,
         address: ServerSyncAddress,
-        cause: Throwable,
+        cause: Throwable?,
+        messageOverride: String? = null,
     ) {
         val failure = cause as? ServerSyncFailure
-        val message = failure?.userMessage ?: "连接服务端失败，请稍后重试"
+        val message = messageOverride ?: failure?.userMessage ?: "连接服务端失败，请稍后重试"
         serverCredentials = emptyList()
+        pushPreparation = null
         hasFetchedBackup = false
         if (origin == ConnectionOrigin.AUTOMATIC && failure is ServerSyncFailure.InvalidPassword) {
             runCatching { settingsStore.removePassword(address) }
@@ -350,6 +490,7 @@ class ServerSyncViewModel(
                     passwordVisible = false,
                     previewAddress = "",
                     plan = null,
+                    pushPlan = null,
                     errorMessage = message,
                 )
             }
@@ -359,6 +500,7 @@ class ServerSyncViewModel(
                     phase = ServerSyncPhase.FORM,
                     previewAddress = "",
                     plan = null,
+                    pushPlan = null,
                     errorMessage = message,
                 )
             }
@@ -374,14 +516,17 @@ class ServerSyncViewModel(
         autoConnectPending = false
         autoConnectHandled = true
         serverCredentials = emptyList()
+        pushPreparation = null
         hasFetchedBackup = false
         _state.update {
             it.copy(
                 phase = ServerSyncPhase.FORM,
                 passwordVisible = false,
                 plan = null,
+                pushPlan = null,
                 previewAddress = "",
                 applyResult = null,
+                pushApplyResult = null,
                 errorMessage = null,
                 isApplying = false,
                 connectingMessage = ServerSyncProgress.CheckingServer.message,
@@ -392,9 +537,19 @@ class ServerSyncViewModel(
     fun onModeChange(mode: ServerSyncMode) {
         val current = _state.value
         if (current.phase != ServerSyncPhase.PREVIEW || current.mode == mode) return
-        _state.update { it.copy(mode = mode, plan = null, errorMessage = null) }
-        if (!hasFetchedBackup) return
-        rebuildPlan()
+        when (current.direction) {
+            ServerSyncDirection.PULL -> {
+                _state.update { it.copy(mode = mode, plan = null, errorMessage = null) }
+                if (!hasFetchedBackup) return
+                rebuildPlan()
+            }
+
+            ServerSyncDirection.PUSH -> {
+                val preparation = pushPreparation
+                val plan = preparation?.let { ServerSyncPushPlanner.makePlan(it, mode) }
+                _state.update { it.copy(mode = mode, pushPlan = plan, errorMessage = null) }
+            }
+        }
     }
 
     private fun rebuildPlan() {
@@ -423,8 +578,15 @@ class ServerSyncViewModel(
 
     fun apply() {
         val current = _state.value
-        val plan = current.plan ?: return
         if (current.phase != ServerSyncPhase.PREVIEW || current.isApplying) return
+        when (current.direction) {
+            ServerSyncDirection.PULL -> applyPull(current)
+            ServerSyncDirection.PUSH -> applyPush(current)
+        }
+    }
+
+    private fun applyPull(current: ServerSyncUiState) {
+        val plan = current.plan ?: return
         _state.update { it.copy(isApplying = true, errorMessage = null) }
         val generation = ++applyGeneration
         applyJob = viewModelScope.launch {
@@ -439,6 +601,7 @@ class ServerSyncViewModel(
                         it.copy(
                             phase = ServerSyncPhase.COMPLETED,
                             applyResult = applied,
+                            pushApplyResult = null,
                             plan = null,
                             previewAddress = "",
                             password = "",
@@ -460,6 +623,53 @@ class ServerSyncViewModel(
         }
     }
 
+    private fun applyPush(current: ServerSyncUiState) {
+        val preparation = pushPreparation ?: return
+        val plan = current.pushPlan ?: return
+        if (!plan.canApply) return
+        _state.update { it.copy(isApplying = true, errorMessage = null) }
+        val generation = ++applyGeneration
+        val modeSnapshot = current.mode
+        applyJob = viewModelScope.launch {
+            val result = repository.applyPush(preparation, modeSnapshot)
+            if (generation != applyGeneration) return@launch
+            result.fold(
+                onSuccess = { response ->
+                    val applied = ServerSyncPushPlanner.makeApplyResult(
+                        response = response,
+                        preparation = preparation,
+                        mode = modeSnapshot,
+                    )
+                    pushPreparation = null
+                    serverCredentials = emptyList()
+                    hasFetchedBackup = false
+                    planGeneration += 1
+                    _state.update {
+                        it.copy(
+                            phase = ServerSyncPhase.COMPLETED,
+                            pushApplyResult = applied,
+                            pushPlan = null,
+                            plan = null,
+                            previewAddress = "",
+                            password = "",
+                            passwordVisible = false,
+                            isApplying = false,
+                            errorMessage = null,
+                        )
+                    }
+                },
+                onFailure = { cause ->
+                    _state.update {
+                        it.copy(
+                            isApplying = false,
+                            errorMessage = pushApplyFailureMessage(cause),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
     /** 关闭页面或完成后丢弃内存中的密码、服务端凭证与预览计划。 */
     fun cancel() {
         connectGeneration += 1
@@ -474,6 +684,7 @@ class ServerSyncViewModel(
 
     private fun clearSensitiveState() {
         serverCredentials = emptyList()
+        pushPreparation = null
         hasFetchedBackup = false
         _state.update {
             it.copy(
@@ -481,8 +692,10 @@ class ServerSyncViewModel(
                 password = "",
                 passwordVisible = false,
                 plan = null,
+                pushPlan = null,
                 previewAddress = "",
                 applyResult = null,
+                pushApplyResult = null,
                 isApplying = false,
                 errorMessage = null,
             )
@@ -494,6 +707,14 @@ class ServerSyncViewModel(
         else -> "应用同步失败，请稍后重试"
     }
 
+    private fun pushApplyFailureMessage(cause: Throwable): String =
+        (cause as? ServerSyncFailure)?.userMessage ?: "推送到服务器失败，请稍后重试"
+
+    private fun localCredentialsFailureMessage(cause: Throwable): String = when (cause) {
+        is ServerSyncFailure -> cause.userMessage
+        else -> "读取本机凭证失败，请稍后重试"
+    }
+
     override fun onCleared() {
         connectGeneration += 1
         planGeneration += 1
@@ -501,6 +722,7 @@ class ServerSyncViewModel(
         connectJob?.cancel()
         applyJob?.cancel()
         serverCredentials = emptyList()
+        pushPreparation = null
         super.onCleared()
     }
 

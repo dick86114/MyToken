@@ -647,7 +647,100 @@ private class FakeServerSyncRepository : ServerSyncRepository {
         applyError?.let { return Result.failure(it) }
         return Result.success(applyResult)
     }
+
+    var localCredentialsForPush: List<ServerSyncLocalCredential> = listOf(
+        ServerSyncLocalCredential(
+            credential = ServerSyncFixtures.localCredential(),
+            secret = CredentialSecret.ApiKey("sk-test-secret"),
+        )
+    )
+    var loadLocalError: Throwable? = null
+    var loadLocalCalls = 0
+    val preparePushCalls = mutableListOf<PreparePushCall>()
+    var preparePushError: Throwable? = null
+    var preparePushProgressSteps: List<ServerSyncProgress> = listOf(
+        ServerSyncProgress.CheckingServer,
+        ServerSyncProgress.SigningIn,
+        ServerSyncProgress.DownloadingCredentials,
+        ServerSyncProgress.PreparingPush,
+    )
+    var preparePushProgressDelayMs: Long = 0
+    var pushPreparationFactory: (
+        ServerSyncAddress,
+        List<ServerSyncLocalCredential>,
+    ) -> ServerSyncPushPreparation = { address, locals ->
+        val previewItems = locals.mapIndexed { index, local ->
+            ServerSyncImportItem(
+                id = local.credential.id,
+                name = local.credential.name,
+                providerId = local.credential.providerId.rawValue,
+                credentialKind = local.credential.credentialKind.rawValue,
+                keySuffix = "cret",
+                sortOrder = index,
+                enabled = local.credential.isEnabled,
+            )
+        }
+        ServerSyncPushPreparation(
+            address = address,
+            serverCredentials = emptyList(),
+            duplicates = emptyList(),
+            uploadCredentialIDs = locals.map { it.credential.id },
+            serverPreview = ServerSyncImportPreview(
+                dryRun = true,
+                mode = ServerSyncMode.MERGE.wireValue,
+                added = previewItems,
+            ),
+            uploadDocumentData = byteArrayOf(),
+            sessionCookie = ServerSyncFixtures.SESSION_TOKEN,
+        )
+    }
+    val applyPushCalls = mutableListOf<Pair<ServerSyncPushPreparation, ServerSyncMode>>()
+    var applyPushError: Throwable? = null
+    var applyPushHandler: suspend (ServerSyncPushPreparation, ServerSyncMode) -> Result<ServerSyncImportPreview> =
+        { _, mode ->
+            Result.success(
+                ServerSyncImportPreview(dryRun = false, mode = mode.wireValue)
+            )
+        }
+
+    override suspend fun loadLocalCredentialsForPush(): Result<List<ServerSyncLocalCredential>> {
+        loadLocalCalls += 1
+        loadLocalError?.let { return Result.failure(it) }
+        return Result.success(localCredentialsForPush)
+    }
+
+    override suspend fun preparePush(
+        address: ServerSyncAddress,
+        password: String,
+        localCredentials: List<ServerSyncLocalCredential>,
+        onProgress: (ServerSyncProgress) -> Unit,
+    ): Result<ServerSyncPushPreparation> {
+        preparePushCalls.add(
+            PreparePushCall(address.canonicalString, password, localCredentials.map { it.credential.id })
+        )
+        for (step in preparePushProgressSteps) {
+            onProgress(step)
+            if (preparePushProgressDelayMs > 0) delay(preparePushProgressDelayMs)
+        }
+        preparePushError?.let { return Result.failure(it) }
+        return Result.success(pushPreparationFactory(address, localCredentials))
+    }
+
+    override suspend fun applyPush(
+        preparation: ServerSyncPushPreparation,
+        mode: ServerSyncMode,
+    ): Result<ServerSyncImportPreview> {
+        applyPushCalls.add(preparation to mode)
+        applyPushError?.let { return Result.failure(it) }
+        return applyPushHandler(preparation, mode)
+    }
 }
+
+private data class PreparePushCall(
+    val address: String,
+    val password: String,
+    val credentialIds: List<UUID>,
+)
 
 private class FakeServerSyncSettingsStore : ServerSyncSettingsStore {
     var lastAddress: ServerSyncAddress? = null

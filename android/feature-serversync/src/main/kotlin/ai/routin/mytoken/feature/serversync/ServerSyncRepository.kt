@@ -25,6 +25,26 @@ interface ServerSyncRepository {
 
     /** 应用计划到凭证仓储；只写凭证与密钥，失败时回滚已完成的写入。 */
     suspend fun apply(plan: ServerSyncPlan): Result<ServerSyncApplyResult>
+
+    /**
+     * 读取本机凭证（当前渲染顺序：用户排序优先，其余按仓储顺序）与密钥，
+     * 供推送编码与重复预检；不写入任何内容。
+     */
+    suspend fun loadLocalCredentialsForPush(): Result<List<ServerSyncLocalCredential>>
+
+    /** 登录、拉取服务端导出包、剔除重复项并生成上传文档与 dryRun 预览。 */
+    suspend fun preparePush(
+        address: ServerSyncAddress,
+        password: String,
+        localCredentials: List<ServerSyncLocalCredential>,
+        onProgress: (ServerSyncProgress) -> Unit = {},
+    ): Result<ServerSyncPushPreparation>
+
+    /** 把与 dryRun 相同的上传文档按指定模式应用到服务端。 */
+    suspend fun applyPush(
+        preparation: ServerSyncPushPreparation,
+        mode: ServerSyncMode,
+    ): Result<ServerSyncImportPreview>
 }
 
 /**
@@ -39,6 +59,9 @@ interface ServerSyncRepository {
 class ServerSyncRepositoryImpl(
     private val fetcher: ServerSyncBackupFetcher,
     private val credentialRepository: CredentialRepository,
+    /** 当前渲染顺序的凭证 ID 列表（如首页/凭证页持久化排序）；缺失项按仓储顺序补齐。 */
+    private val credentialOrderProvider: suspend () -> List<String> = { emptyList() },
+    private val pusher: ServerSyncBackupPusher? = null,
 ) : ServerSyncRepository {
 
     override suspend fun fetchBackup(
@@ -46,6 +69,63 @@ class ServerSyncRepositoryImpl(
         password: String,
         onProgress: (ServerSyncProgress) -> Unit,
     ): Result<ServerSyncBackup> = fetcher.fetchBackup(address, password, onProgress)
+
+    override suspend fun loadLocalCredentialsForPush(): Result<List<ServerSyncLocalCredential>> = try {
+        val local = credentialRepository.observeCredentials().first()
+        val orderIds = runCatching { credentialOrderProvider() }.getOrElse { emptyList() }
+        val ordered = orderCredentials(local, orderIds)
+        val credentials = ordered.map { credential ->
+            val secret = try {
+                credentialRepository.readSecret(credential.id)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Throwable) {
+                null
+            }
+            ServerSyncLocalCredential(credential = credential, secret = secret)
+        }
+        Result.success(credentials)
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (cause: Throwable) {
+        Result.failure(AppError.Storage("failed to read local credentials", cause))
+    }
+
+    override suspend fun preparePush(
+        address: ServerSyncAddress,
+        password: String,
+        localCredentials: List<ServerSyncLocalCredential>,
+        onProgress: (ServerSyncProgress) -> Unit,
+    ): Result<ServerSyncPushPreparation> {
+        val target = pusherOrNull()
+            ?: return Result.failure(AppError.Storage("server push is not configured"))
+        return target.preparePush(address, password, localCredentials, onProgress)
+    }
+
+    override suspend fun applyPush(
+        preparation: ServerSyncPushPreparation,
+        mode: ServerSyncMode,
+    ): Result<ServerSyncImportPreview> {
+        val target = pusherOrNull()
+            ?: return Result.failure(AppError.Storage("server push is not configured"))
+        return target.applyPush(preparation, mode)
+    }
+
+    private fun pusherOrNull(): ServerSyncBackupPusher? =
+        pusher ?: fetcher as? ServerSyncBackupPusher
+
+    /** 与首页/凭证页同一套排序规则：已保存顺序优先，其余保持仓储顺序。 */
+    private fun orderCredentials(
+        credentials: List<Credential>,
+        orderIds: List<String>,
+    ): List<Credential> {
+        if (orderIds.isEmpty()) return credentials
+        val byId = credentials.associateBy { it.id.toString() }
+        val ordered = orderIds.asSequence().distinct().mapNotNull(byId::get).toList()
+        val orderedIds = ordered.mapTo(HashSet()) { it.id.toString() }
+        val remainder = credentials.filter { it.id.toString() !in orderedIds }
+        return ordered + remainder
+    }
 
     override suspend fun buildPlan(
         serverCredentials: List<ServerSyncCredential>,

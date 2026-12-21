@@ -134,7 +134,11 @@ class AppGraph(context: Context) {
     }
 
     val serverSyncRepository: ServerSyncRepositoryImpl by lazy {
-        ServerSyncRepositoryImpl(ServerSyncClient(), credentialRepository)
+        ServerSyncRepositoryImpl(
+            fetcher = ServerSyncClient(),
+            credentialRepository = credentialRepository,
+            credentialOrderProvider = { credentialOrderStore.order.first() },
+        )
     }
 
     val appUpdateController: GitHubAppUpdateController by lazy {
