@@ -434,6 +434,7 @@ enum ServerSyncPushPlanner {
 protocol ServerSyncBackupPushing: Sendable {
     func preparePush(
         from address: ServerSyncAddress,
+        username: String,
         password: String,
         localCredentials: [ServerSyncLocalCredential],
         progress: (@Sendable (ServerSyncProgress) async -> Void)?
@@ -448,6 +449,7 @@ protocol ServerSyncBackupPushing: Sendable {
 extension ServerSyncClient: ServerSyncBackupPushing {
     func preparePush(
         from rawAddress: String,
+        username: String = "",
         password: String,
         localCredentials: [ServerSyncLocalCredential],
         progress: (@Sendable (ServerSyncProgress) async -> Void)? = nil
@@ -455,6 +457,7 @@ extension ServerSyncClient: ServerSyncBackupPushing {
         let address = try ServerSyncAddress.parse(rawAddress)
         return try await preparePush(
             from: address,
+            username: username,
             password: password,
             localCredentials: localCredentials,
             progress: progress
@@ -463,6 +466,7 @@ extension ServerSyncClient: ServerSyncBackupPushing {
 
     func preparePush(
         from address: ServerSyncAddress,
+        username: String = "",
         password: String,
         localCredentials: [ServerSyncLocalCredential],
         progress: (@Sendable (ServerSyncProgress) async -> Void)? = nil
@@ -470,7 +474,11 @@ extension ServerSyncClient: ServerSyncBackupPushing {
         await progress?(.checkingServer)
         try await checkHealth(address: address)
         await progress?(.signingIn)
-        let sessionCookie = try await signIn(address: address, password: password)
+        let sessionCookie = try await signIn(
+            address: address,
+            username: username,
+            password: password
+        )
         await progress?(.downloadingCredentials)
         let exported = try await downloadBackupDocument(address: address, sessionCookie: sessionCookie)
         await progress?(.preparingPush)

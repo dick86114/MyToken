@@ -95,7 +95,7 @@ final class ServerSyncPushViewSourceTests: XCTestCase {
 
         XCTAssertTrue(viewSource.contains("performPushConnect"))
         XCTAssertTrue(viewSource.contains("isAutomatic, error == .invalidPassword"))
-        XCTAssertTrue(viewSource.contains("passwordStore.removePassword(for: address)"))
+        XCTAssertTrue(viewSource.contains("passwordStore.removePassword(for: address, username: username)"))
         XCTAssertTrue(viewSource.contains("returnToForm()"))
         XCTAssertTrue(viewSource.contains("更换服务器"))
         XCTAssertTrue(viewSource.contains("client: any ServerSyncBackupFetching"))

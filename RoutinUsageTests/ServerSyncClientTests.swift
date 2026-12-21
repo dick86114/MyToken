@@ -283,6 +283,114 @@ final class ServerSyncClientTests: XCTestCase {
         }
     }
 
+
+    func test登录体仅在用户名非空时发送username() async throws {
+        let exportData = try ServerSyncFixtures.backupData(credentials: [
+            ServerSyncFixtures.credential(name: "主力", secret: "sk-secret", sortOrder: 0)
+        ])
+        let cases: [(input: String, expected: String?)] = [
+            ("Alice", "Alice"),
+            ("  Bob  ", "Bob"),
+            ("", nil),
+            ("   ", nil)
+        ]
+        for scenario in cases {
+            let log = ServerSyncRequestLog()
+            let (client, registration) = makeClient { request in
+                log.append(request)
+                let url = request.url!
+                switch url.path {
+                case "/healthz":
+                    return ServerSyncFixtures.httpResponse(url: url, status: 200)
+                case "/api/auth/login":
+                    return ServerSyncFixtures.httpResponse(
+                        url: url,
+                        status: 200,
+                        headers: Self.loginCookieHeaders()
+                    )
+                default:
+                    return ServerSyncFixtures.httpResponse(
+                        url: url,
+                        status: 200,
+                        body: exportData
+                    )
+                }
+            }
+            defer { withExtendedLifetime(registration) {} }
+
+            _ = try await client.fetchBackup(
+                from: Self.baseAddress,
+                username: scenario.input,
+                password: Self.password
+            )
+
+            let loginRequest = try XCTUnwrap(log.firstRequest(path: "/api/auth/login"))
+            let loginBody = try XCTUnwrap(loginRequest.httpBody)
+            let loginJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: loginBody) as? [String: Any])
+            if let expected = scenario.expected {
+                XCTAssertEqual(loginJSON["username"] as? String, expected, "输入：\(scenario.input)")
+            } else {
+                XCTAssertNil(loginJSON["username"], "用户名留空时不应发送 username 字段")
+                XCTAssertFalse(loginJSON.keys.contains("username"))
+            }
+            XCTAssertEqual(loginJSON["password"] as? String, Self.password)
+            let text = String(data: loginBody, encoding: .utf8) ?? ""
+            XCTAssertFalse(text.contains("null"), "不应发送 null 占位字段")
+        }
+    }
+
+    func test多账号登录错误映射用户名必填与账号禁用() async throws {
+        let scenarios: [(status: Int, code: String, expected: ServerSyncError, keyword: String)] = [
+            (400, "username_required", .usernameRequired, "服务端已启用多账号，请填写用户名"),
+            (403, "account_disabled", .accountDisabled, "账号已被禁用"),
+            (400, "invalid_request", .serverError(statusCode: 400), "HTTP 400"),
+            (403, "forbidden", .serverError(statusCode: 403), "HTTP 403")
+        ]
+        for scenario in scenarios {
+            let body = Data(#"{"error":{"code":"\#(scenario.code)","message":"error \#(Self.secretMarker)"}}"#.utf8)
+            let log = ServerSyncRequestLog()
+            let (client, registration) = makeClient { request in
+                log.append(request)
+                let url = request.url!
+                if url.path == "/healthz" {
+                    return ServerSyncFixtures.httpResponse(url: url, status: 200)
+                }
+                return ServerSyncFixtures.httpResponse(url: url, status: scenario.status, body: body)
+            }
+            defer { withExtendedLifetime(registration) {} }
+
+            do {
+                _ = try await client.fetchBackup(
+                    from: Self.baseAddress,
+                    username: "Alice",
+                    password: Self.password
+                )
+                XCTFail("场景 \(scenario.code) 应抛错")
+            } catch let error as ServerSyncError {
+                XCTAssertEqual(error, scenario.expected)
+                let text = error.errorDescription ?? ""
+                XCTAssertTrue(text.contains(scenario.keyword), "文案应包含「\(scenario.keyword)」，实际：\(text)")
+                let full = "\(error) \(error.localizedDescription) \(String(reflecting: error))"
+                XCTAssertFalse(full.contains(Self.password))
+                XCTAssertFalse(full.contains(Self.secretMarker))
+                XCTAssertFalse(full.contains("Alice"))
+            } catch {
+                XCTFail("意外错误：\(error)")
+            }
+            XCTAssertEqual(log.paths, ["/healthz", "/api/auth/login"])
+        }
+    }
+
+    func test用户名必填错误文案精确提示填写用户名() {
+        XCTAssertEqual(
+            ServerSyncError.usernameRequired.errorDescription,
+            "服务端已启用多账号，请填写用户名"
+        )
+        XCTAssertTrue(
+            ServerSyncError.accountDisabled.errorDescription?.contains("禁用") == true
+        )
+    }
+
     func test服务端未初始化409提示先完成初始化() async {
         let body = Data(#"{"error":{"code":"setup_required","message":"admin password has not been initialized"}}"#.utf8)
         let (client, registration) = makeClient { request in

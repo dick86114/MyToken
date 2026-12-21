@@ -13,6 +13,7 @@ final class ServerSyncModel {
 
     var direction: ServerSyncDirection = .pull
     var address = ""
+    var username = ""
     var password = ""
     var rememberPassword = false
     var mode: ServerSyncMode = .merge
@@ -166,13 +167,16 @@ final class ServerSyncModel {
         errorMessage = nil
         let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            // 清空地址时同时删除当前关联服务端的已保存密码与上次地址记录。
+            // 清空地址时同时删除当前账号在当前服务端上的已保存密码、上次账号与上次地址记录；
+            // 同一地址下其他账号保存的密码不受影响。
             if let previous = associatedAddress {
-                passwordStore.removePassword(for: previous)
+                passwordStore.removePassword(for: previous, username: username)
+                addressStore.removeLastUsername(for: previous)
             }
             addressStore.removeLastAddress()
             associatedAddress = nil
             shouldAutoConnectOnAppear = false
+            username = ""
             password = ""
             rememberPassword = false
             isPasswordVisible = false
@@ -183,10 +187,33 @@ final class ServerSyncModel {
             return
         }
         guard newAddress != associatedAddress else { return }
-        // 地址变化视为新的服务端：旧地址的密码不会自动套用到新地址，
-        // 只加载新地址自己保存过的密码。
+        // 地址变化视为新的服务端：旧地址的账号与密码不会自动套用到新地址，
+        // 只加载新地址自己记住的账号与密码（新表单中先输入的账号予以保留）。
+        let hadAssociatedAddress = associatedAddress != nil
+        let rememberedUsername = addressStore.readLastUsername(for: newAddress) ?? ""
+        let typedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
         associatedAddress = newAddress
-        if let saved = passwordStore.readPassword(for: newAddress) {
+        if hadAssociatedAddress || !rememberedUsername.isEmpty || typedUsername.isEmpty {
+            username = rememberedUsername
+        }
+        if let saved = passwordStore.readPassword(for: newAddress, username: username) {
+            password = saved
+            rememberPassword = true
+        } else {
+            password = ""
+            rememberPassword = false
+        }
+        isPasswordVisible = false
+    }
+
+    /// 账号变化时按「地址 + 账号」切换记住的密码；没有保存过则清空旧账号密码，避免误用。
+    func usernameDidChange(_ newValue: String) {
+        errorMessage = nil
+        guard let target = associatedAddress ?? (try? ServerSyncAddress.parse(address)) else {
+            return
+        }
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let saved = passwordStore.readPassword(for: target, username: trimmed), !saved.isEmpty {
             password = saved
             rememberPassword = true
         } else {
@@ -205,7 +232,7 @@ final class ServerSyncModel {
         guard !enabled else { return }
         let target = associatedAddress ?? (try? ServerSyncAddress.parse(address))
         if let target {
-            passwordStore.removePassword(for: target)
+            passwordStore.removePassword(for: target, username: username)
         }
     }
 
@@ -336,8 +363,12 @@ final class ServerSyncModel {
         guard let lastAddress = addressStore.readLastAddress() else { return }
         address = lastAddress.canonicalString
         associatedAddress = lastAddress
-        guard let savedPassword = passwordStore.readPassword(for: lastAddress),
-              !savedPassword.isEmpty else {
+        username = addressStore.readLastUsername(for: lastAddress) ?? ""
+        guard let savedPassword = passwordStore.readPassword(
+            for: lastAddress,
+            username: username
+        ),
+        !savedPassword.isEmpty else {
             password = ""
             rememberPassword = false
             return
@@ -376,6 +407,7 @@ final class ServerSyncModel {
         associatedAddress = parsedAddress
         phase = .connecting
         connectingMessage = ServerSyncProgress.checkingServer.message
+        let usernameSnapshot = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let passwordSnapshot = password
         let isAutomatic = origin == .automatic
         let directionSnapshot = direction
@@ -387,6 +419,7 @@ final class ServerSyncModel {
             case .pull:
                 await self.performConnect(
                     address: parsedAddress,
+                    username: usernameSnapshot,
                     password: passwordSnapshot,
                     isAutomatic: isAutomatic,
                     operationID: operationID
@@ -394,6 +427,7 @@ final class ServerSyncModel {
             case .push:
                 await self.performPushConnect(
                     address: parsedAddress,
+                    username: usernameSnapshot,
                     password: passwordSnapshot,
                     localCredentials: localCredentials,
                     isAutomatic: isAutomatic,
@@ -427,23 +461,29 @@ final class ServerSyncModel {
 
     private func performConnect(
         address: ServerSyncAddress,
+        username: String,
         password: String,
         isAutomatic: Bool,
         operationID: UUID
     ) async {
         do {
-            let backup = try await client.fetchBackup(from: address, password: password) { [weak self] progress in
+            let backup = try await client.fetchBackup(
+                from: address,
+                username: username,
+                password: password
+            ) { [weak self] progress in
                 await self?.updateProgress(progress)
             }
             guard !Task.isCancelled, connectOperationID == operationID else { return }
             addressStore.saveLastAddress(address)
+            addressStore.saveLastUsername(username, for: address)
             serverCredentials = backup.credentials
             hasFetchedBackup = true
             associatedAddress = address
             if rememberPassword {
-                try? passwordStore.savePassword(password, for: address)
+                try? passwordStore.savePassword(password, for: address, username: username)
             } else {
-                passwordStore.removePassword(for: address)
+                passwordStore.removePassword(for: address, username: username)
             }
             rebuildPlan()
             errorMessage = nil
@@ -454,7 +494,7 @@ final class ServerSyncModel {
         } catch let error as ServerSyncError {
             guard !Task.isCancelled, connectOperationID == operationID else { return }
             if isAutomatic, error == .invalidPassword {
-                passwordStore.removePassword(for: address)
+                passwordStore.removePassword(for: address, username: username)
                 rememberPassword = false
                 self.password = ""
                 isPasswordVisible = false
@@ -470,6 +510,7 @@ final class ServerSyncModel {
 
     private func performPushConnect(
         address: ServerSyncAddress,
+        username: String,
         password: String,
         localCredentials: [ServerSyncLocalCredential],
         isAutomatic: Bool,
@@ -478,6 +519,7 @@ final class ServerSyncModel {
         do {
             let preparation = try await pushClient.preparePush(
                 from: address,
+                username: username,
                 password: password,
                 localCredentials: localCredentials
             ) { [weak self] progress in
@@ -485,15 +527,16 @@ final class ServerSyncModel {
             }
             guard !Task.isCancelled, connectOperationID == operationID else { return }
             addressStore.saveLastAddress(address)
+            addressStore.saveLastUsername(username, for: address)
             serverCredentials = []
             hasFetchedBackup = false
             plan = nil
             pushPreparation = preparation
             associatedAddress = address
             if rememberPassword {
-                try? passwordStore.savePassword(password, for: address)
+                try? passwordStore.savePassword(password, for: address, username: username)
             } else {
-                passwordStore.removePassword(for: address)
+                passwordStore.removePassword(for: address, username: username)
             }
             rebuildPushPlan()
             errorMessage = nil
@@ -504,7 +547,7 @@ final class ServerSyncModel {
         } catch let error as ServerSyncError {
             guard !Task.isCancelled, connectOperationID == operationID else { return }
             if isAutomatic, error == .invalidPassword {
-                passwordStore.removePassword(for: address)
+                passwordStore.removePassword(for: address, username: username)
                 rememberPassword = false
                 self.password = ""
                 isPasswordVisible = false
@@ -581,6 +624,7 @@ struct ServerSyncView: View {
                 case .form:
                     formContent(
                         address: $model.address,
+                        username: $model.username,
                         password: $model.password,
                         passwordVisible: $model.isPasswordVisible
                     )
@@ -629,6 +673,9 @@ struct ServerSyncView: View {
         }
         .onChange(of: model.address) { _, newValue in
             model.addressDidChange(newValue)
+        }
+        .onChange(of: model.username) { _, newValue in
+            model.usernameDidChange(newValue)
         }
         .onChange(of: model.password) { _, newValue in
             // 自动连接 401 会程序化清空密码并保留错误提示，只有用户输入新内容时才清除旧错误。
@@ -680,6 +727,7 @@ struct ServerSyncView: View {
 
     private func formContent(
         address: Binding<String>,
+        username: Binding<String>,
         password: Binding<String>,
         passwordVisible: Binding<Bool>
     ) -> some View {
@@ -696,11 +744,19 @@ struct ServerSyncView: View {
                 if model.usesPlainHTTP {
                     SettingsNotice(
                         tone: .warning,
-                        message: "http:// 会以明文传输管理员密码和凭证密钥。建议改用 HTTPS，或仅在可信局域网中使用。",
+                        message: "http:// 会以明文传输账号密码和凭证密钥。建议改用 HTTPS，或仅在可信局域网中使用。",
                         title: "连接未加密",
                         systemImage: "exclamationmark.shield.fill"
                     )
                 }
+
+                SettingsLabeledTextField(
+                    label: "账号（用户名）",
+                    text: username,
+                    prompt: "留空以兼容单管理员实例",
+                    helpText: "服务端启用多账号时填写用户名；仅有一个管理员的实例可留空。上次使用的账号会按服务端地址自动记住。",
+                    autoFocus: false
+                )
 
                 SettingsLabeledTextField(
                     label: "管理员密码",
@@ -742,7 +798,7 @@ struct ServerSyncView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("记住密码")
                     .font(SettingsTypography.rowTitle)
-                Text("默认关闭。勾选后密码保存在本机应用存储中（按服务端地址区分）；取消勾选或清空地址会删除记录。")
+                Text("默认关闭。勾选后密码保存在本机应用存储中（按服务端地址和账号区分）；取消勾选或清空地址会删除记录。")
                     .font(SettingsTypography.secondary)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

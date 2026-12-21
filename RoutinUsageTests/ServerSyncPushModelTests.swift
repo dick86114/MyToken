@@ -715,6 +715,61 @@ final class ServerSyncPushModelTests: XCTestCase {
         XCTAssertEqual(calls.last?.password, "new-password")
     }
 
+
+    func test推送自动连接回填上次账号并按地址与账号使用已存密码() async throws {
+        let context = ServerSyncPushModelTestContext()
+        defer { context.cleanUp() }
+        let localID = UUID()
+        try context.seedCredentials([
+            .init(id: localID, name: "本机凭证", secret: "sk-local-secret", providerID: .deepseek, credentialKind: .apiKey)
+        ])
+        let address = try ServerSyncAddress.parse(Self.baseAddress)
+        context.addressStore.saveLastAddress(address)
+        context.addressStore.saveLastUsername("Alice", for: address)
+        try context.passwordStore.savePassword("alice-push-secret", for: address, username: "Alice")
+        try context.passwordStore.savePassword("bob-push-secret", for: address, username: "bob")
+        let preparation = try makePreparation(
+            uploadCredentialIDs: [localID],
+            preview: ServerSyncImportPreviewResponse(
+                dryRun: true,
+                mode: "merge",
+                added: [
+                    .init(
+                        id: localID,
+                        name: "本机凭证",
+                        providerID: "deepseek",
+                        credentialKind: "apiKey",
+                        keySuffix: "",
+                        sortOrder: 0,
+                        enabled: true
+                    )
+                ]
+            )
+        )
+        let pushStub = ServerSyncPushStub(preparation: preparation)
+        let model = ServerSyncModel(
+            environment: context.environment,
+            client: ServerSyncPullFetchStub(backup: nil),
+            pushClient: pushStub
+        )
+
+        XCTAssertEqual(model.username, "Alice")
+        XCTAssertEqual(model.password, "alice-push-secret")
+        XCTAssertTrue(model.rememberPassword)
+        model.setDirection(.push)
+        model.onAppear()
+        await 等待条件 { model.phase == .preview }
+
+        let prepareCalls = await pushStub.prepareCallsSnapshot()
+        XCTAssertEqual(prepareCalls.count, 1)
+        XCTAssertEqual(prepareCalls.first?.address, Self.baseAddress)
+        XCTAssertEqual(prepareCalls.first?.username, "Alice")
+        XCTAssertEqual(prepareCalls.first?.password, "alice-push-secret")
+        XCTAssertEqual(context.passwordStore.readPassword(for: address, username: "Alice"), "alice-push-secret")
+        XCTAssertEqual(context.passwordStore.readPassword(for: address, username: "bob"), "bob-push-secret")
+        XCTAssertEqual(context.addressStore.readLastUsername(for: address), "Alice")
+    }
+
     private func makePreparation(
         serverCredentials: [ServerSyncSavedCredential] = [],
         duplicates: [ServerSyncPushDuplicate] = [],
@@ -876,6 +931,7 @@ private actor ServerSyncPullFetchStub: ServerSyncBackupFetching {
 
     func fetchBackup(
         from address: ServerSyncAddress,
+        username: String,
         password: String,
         progress: (@Sendable (ServerSyncProgress) async -> Void)?
     ) async throws -> ConfigurationBackupV1 {
@@ -894,6 +950,7 @@ private actor ServerSyncPullFetchStub: ServerSyncBackupFetching {
 private actor ServerSyncPushStub: ServerSyncBackupPushing {
     struct PrepareCall: Equatable, Sendable {
         let address: String
+        let username: String
         let password: String
         let credentialIDs: [UUID]
         let secrets: [String?]
@@ -925,12 +982,14 @@ private actor ServerSyncPushStub: ServerSyncBackupPushing {
 
     func preparePush(
         from address: ServerSyncAddress,
+        username: String,
         password: String,
         localCredentials: [ServerSyncLocalCredential],
         progress: (@Sendable (ServerSyncProgress) async -> Void)?
     ) async throws -> ServerSyncPushPreparation {
         prepareCalls.append(PrepareCall(
             address: address.canonicalString,
+            username: username,
             password: password,
             credentialIDs: localCredentials.map(\.configuration.id),
             secrets: localCredentials.map(\.secret)

@@ -84,6 +84,72 @@ final class ServerSyncPasswordStoreTests: XCTestCase {
         XCTAssertEqual(defaults.data(forKey: "keyConfigurations"), Data("unrelated".utf8))
     }
 
+
+    func test同一地址不同用户名密码互不覆盖() throws {
+        let (defaults, suiteName) = Self.cleanDefaults()
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        let store = AppLocalServerSyncPasswordStore(defaults: defaults)
+        let address = try ServerSyncAddress.parse("http://192.168.1.10:8080/")
+        let otherAddress = try ServerSyncAddress.parse("http://192.168.1.10:8081")
+
+        try store.savePassword("admin-secret", for: address, username: "admin")
+        try store.savePassword("alice-secret", for: address, username: "Alice")
+        try store.savePassword("blank-secret", for: address)
+        try store.savePassword("other-admin-secret", for: otherAddress, username: "admin")
+
+        XCTAssertEqual(store.readPassword(for: address, username: "admin"), "admin-secret")
+        XCTAssertEqual(store.readPassword(for: address, username: "alice"), "alice-secret")
+        XCTAssertEqual(store.readPassword(for: address, username: " ALICE "), "alice-secret")
+        XCTAssertEqual(store.readPassword(for: address, username: ""), "blank-secret")
+        XCTAssertEqual(store.readPassword(for: address, username: "   "), "blank-secret")
+        XCTAssertEqual(store.readPassword(for: address), "blank-secret")
+        XCTAssertEqual(store.readPassword(for: otherAddress, username: "admin"), "other-admin-secret")
+        XCTAssertEqual(store.readPassword(for: otherAddress), nil)
+
+        store.removePassword(for: address, username: "ALICE")
+
+        XCTAssertNil(store.readPassword(for: address, username: "alice"))
+        XCTAssertEqual(store.readPassword(for: address, username: "admin"), "admin-secret")
+        XCTAssertEqual(store.readPassword(for: address, username: ""), "blank-secret")
+        XCTAssertEqual(store.readPassword(for: otherAddress, username: "admin"), "other-admin-secret")
+
+        try store.savePassword("", for: address, username: "admin")
+
+        XCTAssertNil(store.readPassword(for: address, username: "admin"))
+        XCTAssertEqual(store.readPassword(for: address, username: ""), "blank-secret")
+
+        store.removePassword(for: address)
+        XCTAssertNil(store.readPassword(for: address, username: ""))
+        XCTAssertEqual(store.readPassword(for: otherAddress, username: "admin"), "other-admin-secret")
+        XCTAssertNil(defaults.data(forKey: AppLocalServerSyncAddressStore.defaultLastUsernameStorageKey))
+    }
+
+    func test旧版仅地址记录继续作为空用户名账号读取() throws {
+        let (defaults, suiteName) = Self.cleanDefaults()
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        let store = AppLocalServerSyncPasswordStore(defaults: defaults)
+        let address = try ServerSyncAddress.parse("https://mytoken.example.com")
+        let legacyData = try JSONEncoder().encode([address.canonicalString: "legacy-password"])
+        defaults.set(legacyData, forKey: AppLocalServerSyncPasswordStore.defaultStorageKey)
+
+        XCTAssertEqual(store.readPassword(for: address), "legacy-password")
+        XCTAssertEqual(store.readPassword(for: address, username: ""), "legacy-password")
+        XCTAssertEqual(store.readPassword(for: address, username: "   "), "legacy-password")
+        XCTAssertNil(store.readPassword(for: address, username: "admin"))
+
+        try store.savePassword("multi-admin-secret", for: address, username: "admin")
+        XCTAssertEqual(store.readPassword(for: address, username: "admin"), "multi-admin-secret")
+        XCTAssertEqual(store.readPassword(for: address, username: ""), "legacy-password")
+
+        try store.savePassword("new-blank-secret", for: address, username: "")
+        XCTAssertEqual(store.readPassword(for: address), "new-blank-secret")
+        XCTAssertEqual(store.readPassword(for: address, username: "admin"), "multi-admin-secret")
+    }
+
     func test记住密码存储不依赖系统钥匙串() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Sync", "ServerSyncClient.swift"
