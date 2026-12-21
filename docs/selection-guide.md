@@ -126,8 +126,8 @@ MyToken Docker Web 的「选型指南」页（`#/guide`）提供两块**离线�
 
 ### 4.2 归一化评分（0–100）
 
-- **价格分**：有效价 = `0.3 × inputPerM + 0.7 × outputPerM`（USD/百万 tokens）。以候选集中最低有效价为基准：`100 / (1 + ln(有效价 / 最低价))`，越便宜越高；免费模型 100；缺价记 0。
-- **速度分**：`min(100, tokensPerSecond / 200 × 100)`；缺速度记中性分 50。
+- **价格分**：有效价 = `0.3 × inputPerM + 0.7 × outputPerM`（USD/百万 tokens）。以**当前任务候选集**中的最低有效价为基准：`100 / (1 + ln(有效价 / 最低价))`，越便宜越高；免费模型 100；缺价记 0（缺价模型不参与最低价计算，也不抬高他人的最低价）。因此同一模型在不同任务的候选集里价格分会不同。
+- **速度分**：`min(100, tokensPerSecond / 200 × 100)`；缺速度记中性分 50。`200 tok/s = 100 分` 是编辑设定的归一化标尺（用于把 tok/s 映射到 0–100，不是公开数据）。
 - **质量分**：直接使用 `quality.score`（0–100 截断）；缺质量记中性分 50。
 
 ### 4.3 档位权重与综合分
@@ -178,6 +178,7 @@ MyToken Docker Web 的「选型指南」页（`#/guide`）提供两块**离线�
   - 请求体仅包含当前 `task`、`tier`、Top 3 `modelIds`、平台摘要（名称、最多 3 条优点/缺点、计费说明，均截断）与模型事实文本；总大小受 32 KiB 上限约束（发送上限：task 500 字符、platformFacts 30 条、modelFacts 50 条；本页实际发送 12 条平台摘要与 3 条模型事实），不含账户名、密钥或用量数据。
   - 后端未配置 LLM 时返回 `200 { "enabled": false, "reason": "not_configured" }`，页面显示禁用态并引导至 `#/settings?section=llm`；成功返回 `{ enabled: true, provider, model, generatedAt, cached, sections: { summary, reasons[], caveats[] } }`（无 `cacheTtlMinutes` 字段）；「重新生成」按钮以 `?refresh=1` 绕过后端缓存；失败沿用 insights 的 502 `llm_*` 错误形态；请求校验失败为 `413 request_too_large` 与 `400 invalid_request / invalid_json`，页面展示对应可读文案与重试。
   - 结果固定展示「AI 生成，仅供参考」并回显本页数据来源与数据包更新日期；缓存命中显示「缓存」。
+  - Web 端未做 `sessionStorage` 本地缓存：切换任务/档位会自动携带当前请求重发（后端按请求指纹缓存兜底），切回原选项会重新进入加载态。
 - 平台档案与模型推荐不构成购买建议，不包含返佣或导流链接。
 
 ## 7. 后续端与平台×模型可用性矩阵（预留）
