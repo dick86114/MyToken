@@ -243,8 +243,61 @@ class OpenDesignUsageProviderTest {
         val percent = fiveHour.used!!.multiply(BigDecimal(100)).divide(fiveHour.limit!!, 6, java.math.RoundingMode.HALF_UP)
         assertEquals(0, percent.compareTo(BigDecimal("120.000000")))
         assertEquals(UsageMetricHealthState.Critical, fiveHour.healthState)
-        val balance = snapshot.metrics.first { it.id == "balance" }
-        assertEquals(UsageMetricHealthState.Critical, balance.healthState)
+        // 存在有效窗口时零余额不再加入 balance 指标；Critical 由超额窗口决定。
+        assertEquals(listOf("five-hour"), snapshot.metrics.map { it.id })
+    }
+
+    @Test
+    fun zeroBalanceWithActiveWindowsOmitsBalanceMetricAndKeepsWindowHealth() = runTest {
+        val preflight = """
+            {"balanceUsd":"0","codingPlan":{"eligible":true,"tier":"go","windows":[
+              {"durationSeconds":18000,"usedCredits":"5400","limitCredits":"10000",
+               "remainingCredits":"4600","resetsAt":"2026-12-16T05:00:00.000Z"},
+              {"durationSeconds":604800,"usedCredits":"2610","limitCredits":"3000",
+               "remainingCredits":"390","resetsAt":"2026-12-22T00:00:00.000Z"}
+            ]}}
+        """.trimIndent()
+        val transport = PathRoutedTransport(preflight = { 200 to preflight })
+        val snapshot = provider(transport).fetchUsage(credential(), secret).getOrThrow()
+
+        // 窗口正常 + 零余额：仅保留窗口指标，不再出现 Critical 的 balance 指标。
+        assertEquals(listOf("five-hour", "weekly"), snapshot.metrics.map { it.id })
+        val fiveHour = snapshot.metrics[0]
+        val weekly = snapshot.metrics[1]
+        assertEquals(UsageMetricHealthState.Normal, fiveHour.healthState)
+        assertEquals(UsageMetricHealthState.Warning, weekly.healthState)
+        assertEquals(1, snapshot.status)
+        assertEquals(null, snapshot.statusText)
+    }
+
+    @Test
+    fun zeroBalanceWithoutValidWindowsKeepsCriticalBalanceMetric() = runTest {
+        // eligible=true 但窗口缺失/无法解析：没有任何有效窗口指标，维持原规则（balance Critical）。
+        val preflight = """
+            {"balanceUsd":"0","codingPlan":{"eligible":true,"tier":"go","windows":[
+              {"durationSeconds":18000,"limitCredits":"0","usedCredits":"0"}
+            ]}}
+        """.trimIndent()
+        val transport = PathRoutedTransport(preflight = { 200 to preflight })
+        val snapshot = provider(transport).fetchUsage(credential(), secret).getOrThrow()
+
+        assertEquals(listOf("balance"), snapshot.metrics.map { it.id })
+        assertEquals(UsageMetricHealthState.Critical, snapshot.metrics[0].healthState)
+    }
+
+    @Test
+    fun ineligiblePlanWithZeroBalanceKeepsCriticalBalanceMetric() = runTest {
+        val preflight = """
+            {"balanceUsd":"0","codingPlan":{"eligible":false,"tier":"go","windows":[
+              {"durationSeconds":18000,"usedCredits":"0","limitCredits":"50000","remainingCredits":"50000"}
+            ]}}
+        """.trimIndent()
+        val transport = PathRoutedTransport(preflight = { 200 to preflight })
+        val snapshot = provider(transport).fetchUsage(credential(), secret).getOrThrow()
+
+        assertEquals(0, snapshot.status)
+        assertEquals(listOf("balance"), snapshot.metrics.map { it.id })
+        assertEquals(UsageMetricHealthState.Critical, snapshot.metrics[0].healthState)
     }
 
     @Test
