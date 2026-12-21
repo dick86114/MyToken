@@ -17,6 +17,9 @@ enum ServerSyncError: LocalizedError, Equatable, Sendable {
     case blockedBySystemPolicy
     case dnsFailed
     case connectionRefused
+    case backupTooLarge
+    case pushRejected
+    case localCredentialUnavailable
 
     /// 把 URLSession 的底层网络错误映射为可读的同步错误：
     /// 仅细分用户可以自查的几类，其余网络错误统一归为 `.unreachable`，
@@ -69,6 +72,12 @@ enum ServerSyncError: LocalizedError, Equatable, Sendable {
             return "服务端返回错误（HTTP \(statusCode)），请稍后重试"
         case .responseTooLarge:
             return "服务端返回的数据超过大小限制，已中止同步"
+        case .backupTooLarge:
+            return "推送的凭证数据超过服务端 10 MB 大小限制，请减少凭证数量后重试"
+        case .pushRejected:
+            return "服务端拒绝了推送的凭证数据；若凭证配置有效仍被拒绝，可能是服务端版本不支持该供应商或新字段，请先升级 MyToken Docker 服务端"
+        case .localCredentialUnavailable:
+            return "读取本机凭证密钥失败，请重新保存凭证后再试"
         }
     }
 
@@ -85,6 +94,7 @@ enum ServerSyncProgress: Equatable, Sendable {
     case checkingServer
     case signingIn
     case downloadingCredentials
+    case preparingPush
 
     var message: String {
         switch self {
@@ -94,6 +104,8 @@ enum ServerSyncProgress: Equatable, Sendable {
             return "正在登录服务端…"
         case .downloadingCredentials:
             return "正在拉取服务端凭证…"
+        case .preparingPush:
+            return "正在生成推送预览…"
         }
     }
 }
@@ -288,9 +300,9 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
     private static let healthSizeLimit = 64 * 1024
     private static let loginSizeLimit = 128 * 1024
 
-    private let session: URLSession
+    let session: URLSession
     private let transport: ServerSyncHTTPTransport
-    private let exportSizeLimit: Int
+    let exportSizeLimit: Int
 
     init(
         configuration: URLSessionConfiguration = ServerSyncClient.makeEphemeralConfiguration(),
@@ -346,7 +358,7 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
         return try await downloadBackup(address: address, sessionCookie: sessionCookie)
     }
 
-    private func checkHealth(address: ServerSyncAddress) async throws {
+    func checkHealth(address: ServerSyncAddress) async throws {
         guard let url = endpointURL(baseURL: address.url, path: "healthz") else {
             throw ServerSyncError.invalidAddress
         }
@@ -366,7 +378,7 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
         }
     }
 
-    private func signIn(address: ServerSyncAddress, password: String) async throws -> String {
+    func signIn(address: ServerSyncAddress, password: String) async throws -> String {
         guard let url = endpointURL(baseURL: address.url, path: "api/auth/login") else {
             throw ServerSyncError.invalidAddress
         }
@@ -414,6 +426,15 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
         address: ServerSyncAddress,
         sessionCookie: String
     ) async throws -> ConfigurationBackupV1 {
+        try await downloadBackupDocument(address: address, sessionCookie: sessionCookie).backup
+    }
+
+    /// 拉取完整导出包，同时原样保留服务端 `settings` 的 JSON 对象，
+    /// 供推送时原样回填，避免把客户端偏好或未知字段带入服务端。
+    func downloadBackupDocument(
+        address: ServerSyncAddress,
+        sessionCookie: String
+    ) async throws -> ServerSyncDownloadedBackup {
         guard let url = endpointURL(
             baseURL: address.url,
             path: "api/v1/backup/export",
@@ -441,8 +462,9 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
             throw ServerSyncError.serverError(statusCode: response.statusCode)
         }
 
+        let backup: ConfigurationBackupV1
         do {
-            return try ConfigurationBackupService.backup(from: response.body)
+            backup = try ConfigurationBackupService.backup(from: response.body)
         } catch let error as ConfigurationBackupError {
             switch error {
             case .unsupportedSchema:
@@ -453,9 +475,17 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
         } catch {
             throw ServerSyncError.invalidResponse
         }
+
+        let rawSettings: ServerSyncRawJSONValue
+        do {
+            rawSettings = try ServerSyncRawJSONValue.settings(fromBackupData: response.body)
+        } catch {
+            throw ServerSyncError.invalidResponse
+        }
+        return ServerSyncDownloadedBackup(backup: backup, rawSettings: rawSettings)
     }
 
-    private func send(
+    func send(
         _ request: URLRequest,
         maxResponseBytes: Int
     ) async throws -> ServerSyncHTTPResponse {
@@ -479,7 +509,7 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
         }
     }
 
-    private func endpointURL(
+    func endpointURL(
         baseURL: URL,
         path: String,
         queryItems: [URLQueryItem]? = nil
@@ -531,7 +561,7 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
     }
 
     /// 只读取错误码，忽略服务端错误消息，避免响应体中的内容进入本地错误文案。
-    private func errorCode(in response: ServerSyncHTTPResponse) -> String? {
+    func errorCode(in response: ServerSyncHTTPResponse) -> String? {
         try? JSONDecoder().decode(ErrorEnvelope.self, from: response.body).error?.code
     }
 

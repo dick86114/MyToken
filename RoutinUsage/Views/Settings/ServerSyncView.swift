@@ -8,8 +8,10 @@ final class ServerSyncModel {
         case connecting
         case preview
         case completed(ServerSyncApplyResult)
+        case pushCompleted(ServerSyncPushApplyResult)
     }
 
+    var direction: ServerSyncDirection = .pull
     var address = ""
     var password = ""
     var rememberPassword = false
@@ -18,18 +20,24 @@ final class ServerSyncModel {
     private(set) var phase: Phase = .form
     private(set) var errorMessage: String?
     private(set) var connectingMessage = ServerSyncProgress.checkingServer.message
+    private(set) var pushPlan: ServerSyncPushPlan?
+    private(set) var isApplyingPush = false
 
     @ObservationIgnored private(set) var plan: ServerSyncPlan?
     @ObservationIgnored private let environment: AppEnvironment
     @ObservationIgnored private let passwordStore: any ServerSyncPasswordStoring
     @ObservationIgnored private let addressStore: any ServerSyncAddressStoring
     @ObservationIgnored private let client: any ServerSyncBackupFetching
+    @ObservationIgnored private let pushClient: any ServerSyncBackupPushing
     @ObservationIgnored private(set) var serverCredentials: [ConfigurationBackupCredential] = []
     @ObservationIgnored private(set) var hasFetchedBackup = false
     @ObservationIgnored private(set) var associatedAddress: ServerSyncAddress?
     @ObservationIgnored private var connectTask: Task<Void, Never>?
     @ObservationIgnored private var shouldAutoConnectOnAppear = false
     @ObservationIgnored private var hasHandledOnAppear = false
+    @ObservationIgnored private var pushPreparation: ServerSyncPushPreparation?
+    @ObservationIgnored private var pushOperationID = UUID()
+    @ObservationIgnored private var connectOperationID = UUID()
 
     private enum ConnectionOrigin {
         case manual
@@ -38,12 +46,20 @@ final class ServerSyncModel {
 
     init(
         environment: AppEnvironment,
-        client: any ServerSyncBackupFetching = ServerSyncClient()
+        client: any ServerSyncBackupFetching = ServerSyncClient(),
+        pushClient: (any ServerSyncBackupPushing)? = nil
     ) {
         self.environment = environment
         self.passwordStore = environment.serverSyncPasswordStore
         self.addressStore = environment.serverSyncAddressStore
         self.client = client
+        if let pushClient {
+            self.pushClient = pushClient
+        } else if let client = client as? any ServerSyncBackupPushing {
+            self.pushClient = client
+        } else {
+            self.pushClient = ServerSyncClient()
+        }
         self.rememberPassword = false
         restoreLastAddress()
     }
@@ -84,6 +100,29 @@ final class ServerSyncModel {
         return "将删除本地独有的 \(plan.localOnly.count) 条凭证，并导入服务端 \(plan.items.count) 条凭证。此操作无法撤销。"
     }
 
+    var pushOverwriteWarningMessage: String {
+        guard let plan = pushPlan else { return "" }
+        if plan.counts.uploadTotal == 0 {
+            return "本机没有可推送的凭证，无法覆盖服务端。"
+        }
+        if plan.serverOnly.isEmpty {
+            return "将用本机的 \(plan.counts.uploadTotal) 条凭证整体替换服务端凭证，服务端没有独有的凭证会被删除。此操作无法撤销。"
+        }
+        return "将删除服务端独有的 \(plan.serverOnly.count) 条凭证，并以本机的 \(plan.counts.uploadTotal) 条凭证整体替换服务端。此操作无法撤销。"
+    }
+
+    var pushOverwriteConfirmationMessage: String {
+        guard let plan = pushPlan else { return "" }
+        if plan.serverOnly.isEmpty {
+            return "将用本机的 \(plan.counts.uploadTotal) 条凭证整体替换服务端凭证。此操作无法撤销。"
+        }
+        return "将删除服务端独有的 \(plan.serverOnly.count) 条凭证，并推送本机 \(plan.counts.uploadTotal) 条凭证。此操作无法撤销。"
+    }
+
+    var pushApplyCount: Int {
+        pushPlan?.counts.uploadTotal ?? 0
+    }
+
     /// 打开 sheet 时只尝试一次自动连接（存在上次地址且勾选过记住密码）。
     func onAppear() {
         guard !hasHandledOnAppear else { return }
@@ -92,6 +131,35 @@ final class ServerSyncModel {
         shouldAutoConnectOnAppear = false
         guard phase == .form else { return }
         beginConnect(origin: .automatic)
+    }
+
+    /// 切换同步方向：取消当前进行中的任务并回到表单，保留地址、密码与记住密码设置。
+    /// 已记住密码且此前已完成首次出现处理时，按新方向重新自动连接。
+    func setDirection(_ newDirection: ServerSyncDirection) {
+        guard direction != newDirection else { return }
+        let hasAppeared = hasHandledOnAppear
+        direction = newDirection
+        mode = .merge
+        connectTask?.cancel()
+        connectTask = nil
+        connectOperationID = UUID()
+        pushOperationID = UUID()
+        phase = .form
+        errorMessage = nil
+        isPasswordVisible = false
+        serverCredentials = []
+        hasFetchedBackup = false
+        plan = nil
+        pushPreparation = nil
+        pushPlan = nil
+        isApplyingPush = false
+        guard hasAppeared else { return }
+        shouldAutoConnectOnAppear = false
+        if rememberPassword,
+           !password.isEmpty,
+           (try? ServerSyncAddress.parse(address)) != nil {
+            beginConnect(origin: .automatic)
+        }
     }
 
     func addressDidChange(_ newValue: String) {
@@ -144,7 +212,12 @@ final class ServerSyncModel {
     func setMode(_ newMode: ServerSyncMode) {
         guard mode != newMode else { return }
         mode = newMode
-        rebuildPlan()
+        switch direction {
+        case .pull:
+            rebuildPlan()
+        case .push:
+            rebuildPushPlan()
+        }
     }
 
     func startConnect() {
@@ -156,6 +229,8 @@ final class ServerSyncModel {
     func returnToForm() {
         connectTask?.cancel()
         connectTask = nil
+        connectOperationID = UUID()
+        pushOperationID = UUID()
         phase = .form
         errorMessage = nil
         isPasswordVisible = false
@@ -164,6 +239,9 @@ final class ServerSyncModel {
         serverCredentials = []
         hasFetchedBackup = false
         plan = nil
+        pushPreparation = nil
+        pushPlan = nil
+        isApplyingPush = false
     }
 
     func cancel() {
@@ -179,11 +257,16 @@ final class ServerSyncModel {
     func clearSensitiveState() {
         connectTask?.cancel()
         connectTask = nil
+        connectOperationID = UUID()
+        pushOperationID = UUID()
         password = ""
         isPasswordVisible = false
         serverCredentials = []
         hasFetchedBackup = false
         plan = nil
+        pushPreparation = nil
+        pushPlan = nil
+        isApplyingPush = false
     }
 
     func apply() -> String? {
@@ -199,6 +282,52 @@ final class ServerSyncModel {
             return nil
         } catch {
             errorMessage = "应用同步失败，请稍后重试"
+            return nil
+        }
+    }
+
+    /// 推送应用：把与 dryRun 相同的上传文档与模式发往服务端，成功后展示 applied 摘要。
+    @discardableResult
+    func applyPush() async -> String? {
+        guard direction == .push,
+              phase == .preview,
+              let preparation = pushPreparation,
+              let plan = pushPlan,
+              plan.canApply,
+              !isApplyingPush
+        else {
+            return nil
+        }
+        errorMessage = nil
+        isApplyingPush = true
+        let operationID = UUID()
+        pushOperationID = operationID
+        let modeSnapshot = mode
+        defer {
+            if pushOperationID == operationID {
+                isApplyingPush = false
+            }
+        }
+        do {
+            let response = try await pushClient.applyPush(preparation, mode: modeSnapshot)
+            guard pushOperationID == operationID, !Task.isCancelled else { return nil }
+            let result = ServerSyncPushPlanner.makeApplyResult(
+                response: response,
+                preparation: preparation,
+                mode: modeSnapshot
+            )
+            clearSensitiveState()
+            phase = .pushCompleted(result)
+            return result.summaryText
+        } catch is CancellationError {
+            return nil
+        } catch let error as ServerSyncError {
+            guard pushOperationID == operationID else { return nil }
+            errorMessage = error.errorDescription ?? "推送到服务器失败，请稍后重试"
+            return nil
+        } catch {
+            guard pushOperationID == operationID else { return nil }
+            errorMessage = "推送到服务器失败，请稍后重试"
             return nil
         }
     }
@@ -235,34 +364,78 @@ final class ServerSyncModel {
             return
         }
 
+        var localCredentials: [ServerSyncLocalCredential] = []
+        if direction == .push {
+            localCredentials = localCredentialsForPush()
+            guard !localCredentials.isEmpty else {
+                errorMessage = "本机没有可推送的凭证，请先添加凭证后再试"
+                return
+            }
+        }
+
         associatedAddress = parsedAddress
         phase = .connecting
         connectingMessage = ServerSyncProgress.checkingServer.message
         let passwordSnapshot = password
         let isAutomatic = origin == .automatic
+        let directionSnapshot = direction
+        let operationID = UUID()
+        connectOperationID = operationID
         connectTask = Task { [weak self] in
             guard let self else { return }
-            await self.performConnect(
-                address: parsedAddress,
-                password: passwordSnapshot,
-                isAutomatic: isAutomatic
-            )
-            if !Task.isCancelled {
+            switch directionSnapshot {
+            case .pull:
+                await self.performConnect(
+                    address: parsedAddress,
+                    password: passwordSnapshot,
+                    isAutomatic: isAutomatic,
+                    operationID: operationID
+                )
+            case .push:
+                await self.performPushConnect(
+                    address: parsedAddress,
+                    password: passwordSnapshot,
+                    localCredentials: localCredentials,
+                    isAutomatic: isAutomatic,
+                    operationID: operationID
+                )
+            }
+            if !Task.isCancelled, self.connectOperationID == operationID {
                 self.connectTask = nil
             }
+        }
+    }
+
+    private func localCredentialsForPush() -> [ServerSyncLocalCredential] {
+        let store = environment.store
+        let displayOrder = environment.settings.displayOrder.popoverCredentialIDs
+        var orderedIDs = displayOrder
+        var seen = Set(displayOrder)
+        for keyID in store.orderedKeyIDs where seen.insert(keyID).inserted {
+            orderedIDs.append(keyID)
+        }
+        return orderedIDs.compactMap { keyID in
+            guard let configuration = store.state(for: keyID)?.configuration else {
+                return nil
+            }
+            return ServerSyncLocalCredential(
+                configuration: configuration,
+                secret: store.secretForExport(for: keyID)
+            )
         }
     }
 
     private func performConnect(
         address: ServerSyncAddress,
         password: String,
-        isAutomatic: Bool
+        isAutomatic: Bool,
+        operationID: UUID
     ) async {
         do {
             let backup = try await client.fetchBackup(from: address, password: password) { [weak self] progress in
                 await self?.updateProgress(progress)
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, connectOperationID == operationID else { return }
             addressStore.saveLastAddress(address)
             serverCredentials = backup.credentials
             hasFetchedBackup = true
@@ -276,11 +449,10 @@ final class ServerSyncModel {
             errorMessage = nil
             phase = .preview
         } catch is CancellationError {
-            if phase == .connecting {
-                phase = .form
-            }
+            guard connectOperationID == operationID, phase == .connecting else { return }
+            phase = .form
         } catch let error as ServerSyncError {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, connectOperationID == operationID else { return }
             if isAutomatic, error == .invalidPassword {
                 passwordStore.removePassword(for: address)
                 rememberPassword = false
@@ -290,7 +462,57 @@ final class ServerSyncModel {
             errorMessage = error.errorDescription ?? "连接服务端失败，请稍后重试"
             phase = .form
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, connectOperationID == operationID else { return }
+            errorMessage = "连接服务端失败，请稍后重试"
+            phase = .form
+        }
+    }
+
+    private func performPushConnect(
+        address: ServerSyncAddress,
+        password: String,
+        localCredentials: [ServerSyncLocalCredential],
+        isAutomatic: Bool,
+        operationID: UUID
+    ) async {
+        do {
+            let preparation = try await pushClient.preparePush(
+                from: address,
+                password: password,
+                localCredentials: localCredentials
+            ) { [weak self] progress in
+                await self?.updateProgress(progress)
+            }
+            guard !Task.isCancelled, connectOperationID == operationID else { return }
+            addressStore.saveLastAddress(address)
+            serverCredentials = []
+            hasFetchedBackup = false
+            plan = nil
+            pushPreparation = preparation
+            associatedAddress = address
+            if rememberPassword {
+                try? passwordStore.savePassword(password, for: address)
+            } else {
+                passwordStore.removePassword(for: address)
+            }
+            rebuildPushPlan()
+            errorMessage = nil
+            phase = .preview
+        } catch is CancellationError {
+            guard connectOperationID == operationID, phase == .connecting else { return }
+            phase = .form
+        } catch let error as ServerSyncError {
+            guard !Task.isCancelled, connectOperationID == operationID else { return }
+            if isAutomatic, error == .invalidPassword {
+                passwordStore.removePassword(for: address)
+                rememberPassword = false
+                self.password = ""
+                isPasswordVisible = false
+            }
+            errorMessage = error.errorDescription ?? "连接服务端失败，请稍后重试"
+            phase = .form
+        } catch {
+            guard !Task.isCancelled, connectOperationID == operationID else { return }
             errorMessage = "连接服务端失败，请稍后重试"
             phase = .form
         }
@@ -314,11 +536,20 @@ final class ServerSyncModel {
             }
         )
     }
+
+    private func rebuildPushPlan() {
+        guard let pushPreparation else { return }
+        pushPlan = ServerSyncPushPlanner.makePlan(
+            preparation: pushPreparation,
+            mode: mode
+        )
+    }
 }
 
 struct ServerSyncView: View {
     @State private var model: ServerSyncModel
     @State private var showsOverwriteConfirmation = false
+    @State private var showsPushOverwriteConfirmation = false
     private let onClose: () -> Void
     private let onApplied: (String) -> Void
 
@@ -339,6 +570,8 @@ struct ServerSyncView: View {
         VStack(spacing: 0) {
             header
 
+            directionPicker
+
             Rectangle()
                 .fill(SettingsDesign.dividerColor(colorScheme))
                 .frame(height: 0.8)
@@ -354,13 +587,31 @@ struct ServerSyncView: View {
                 case .connecting:
                     connectingContent
                 case .preview:
-                    previewContent
+                    if model.direction == .push {
+                        pushPreviewContent
+                    } else {
+                        previewContent
+                    }
                 case .completed:
                     EmptyView()
+                case .pushCompleted:
+                    pushCompletedContent
                 }
             }
 
             footer
+                .confirmationDialog(
+                    "确定覆盖服务端凭证？",
+                    isPresented: $showsPushOverwriteConfirmation,
+                    titleVisibility: .visible
+                ) {
+                    Button("覆盖服务端并推送 \(model.pushApplyCount) 条", role: .destructive) {
+                        startPushApply()
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text(model.pushOverwriteConfirmationMessage)
+                }
         }
         .frame(width: 520)
         .frame(minHeight: 480, idealHeight: 600, maxHeight: 760)
@@ -396,8 +647,10 @@ struct ServerSyncView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             SettingsModalTitle(
-                "从服务器同步",
-                subtitle: "从 MyToken Docker 服务端拉取已配置凭证；只同步凭证，不套用服务端偏好设置"
+                model.direction == .push ? "推送到服务器" : "从服务器同步",
+                subtitle: model.direction == .push
+                    ? "将本机凭证推送到 MyToken Docker 服务端；只写服务端凭证，不改服务端偏好设置"
+                    : "从 MyToken Docker 服务端拉取已配置凭证；只同步凭证，不套用服务端偏好设置"
             )
 
             Spacer()
@@ -411,6 +664,18 @@ struct ServerSyncView: View {
         .padding(.horizontal, SettingsDesign.modalPadding)
         .padding(.top, SettingsDesign.modalPadding)
         .padding(.bottom, SettingsDesign.modalHeaderSpacing)
+    }
+
+    private var directionPicker: some View {
+        SettingsSegmentedControl(
+            options: ServerSyncDirection.allCases,
+            selection: directionBinding,
+            title: \.title,
+            accessibilityLabel: "同步方向"
+        )
+        .padding(.horizontal, SettingsDesign.modalPadding)
+        .padding(.bottom, 12)
+        .accessibilityIdentifier("serverSync.direction")
     }
 
     private func formContent(
@@ -449,6 +714,15 @@ struct ServerSyncView: View {
                 )
 
                 rememberPasswordRow
+
+                if model.direction == .push {
+                    SettingsNotice(
+                        tone: .info,
+                        message: "推送只写服务端凭证，不改服务端偏好设置；服务端现有偏好会原样保留。",
+                        title: "仅推送凭证",
+                        systemImage: "arrow.up.circle.fill"
+                    )
+                }
 
                 if let errorMessage = model.errorMessage {
                     SettingsNotice(
@@ -555,6 +829,252 @@ struct ServerSyncView: View {
                 .accessibilityLabel("重新填写服务器地址")
             }
             .frame(minHeight: 200)
+        }
+    }
+
+    @ViewBuilder
+    private var pushPreviewContent: some View {
+        if let plan = model.pushPlan {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    SettingsNotice(
+                        tone: .info,
+                        message: "推送只写服务端凭证，不改服务端偏好设置；上传文档的偏好设置会原样使用服务端当前值。",
+                        title: "仅推送凭证",
+                        systemImage: "arrow.up.circle.fill"
+                    )
+
+                    SettingsGroup(
+                        title: "推送方式",
+                        subtitle: "增量合并只新增或更新服务端凭证，覆盖服务端会删除服务端独有凭证。"
+                    ) {
+                        SettingsSegmentedControl(
+                            options: ServerSyncMode.allCases,
+                            selection: modeBinding,
+                            title: { $0.pushTitle },
+                            accessibilityLabel: "推送模式"
+                        )
+                        .padding(.vertical, 8)
+                    }
+
+                    pushStatsSection(plan: plan)
+                    pushItemsSection(plan: plan)
+
+                    if !plan.canApply {
+                        SettingsNotice(
+                            tone: .info,
+                            message: "本机凭证均已在服务端存在同密钥凭证，没有需要推送的凭证。",
+                            title: "无需推送",
+                            systemImage: "checkmark.circle.fill"
+                        )
+                    }
+
+                    if plan.mode == .overwrite {
+                        SettingsNotice(
+                            tone: .warning,
+                            message: model.pushOverwriteWarningMessage,
+                            title: "覆盖服务端为破坏性操作",
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        serverOnlySection(plan: plan, title: "服务端将删除的凭证")
+                    } else if !plan.serverOnly.isEmpty {
+                        serverOnlySection(plan: plan, title: "服务端独有保留的凭证")
+                    }
+
+                    if let errorMessage = model.errorMessage {
+                        SettingsNotice(
+                            tone: .error,
+                            message: errorMessage,
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                    }
+                }
+                .padding(.horizontal, SettingsDesign.modalPadding)
+                .padding(.vertical, 18)
+            }
+        } else {
+            ContentUnavailableView {
+                Label("没有可预览的推送内容", systemImage: "arrow.up.circle")
+            } description: {
+                Text("请返回重新连接服务端。")
+            } actions: {
+                Button("重新填写") {
+                    model.returnToForm()
+                }
+                .accessibilityLabel("重新填写服务器地址")
+            }
+            .frame(minHeight: 200)
+        }
+    }
+
+    private func pushStatsSection(plan: ServerSyncPushPlan) -> some View {
+        let counts = plan.counts
+        return SettingsGroup(
+            title: "推送预览",
+            subtitle: "服务端：\(model.previewServerAddress)，将上传 \(counts.uploadTotal) 条凭证，推送后服务端共 \(counts.resultingServerTotal) 条"
+        ) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 108), spacing: 6)],
+                alignment: .leading,
+                spacing: 6
+            ) {
+                SettingsStatusPill(text: "新增 \(counts.added)", tone: .success)
+                SettingsStatusPill(text: "更新 \(counts.updated)", tone: .info)
+                SettingsStatusPill(text: "冲突跳过 \(counts.skippedConflict)", tone: .warning)
+                SettingsStatusPill(text: "重复跳过 \(counts.skippedDuplicate)", tone: .warning)
+                if plan.mode == .overwrite {
+                    SettingsStatusPill(text: "服务端将删除 \(counts.removed)", tone: .error)
+                } else {
+                    SettingsStatusPill(text: "服务端独有保留 \(counts.serverOnly)", tone: .neutral)
+                }
+            }
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func pushItemsSection(plan: ServerSyncPushPlan) -> some View {
+        SettingsGroup(
+            title: "推送明细",
+            subtitle: "按服务端预览列出；跳过项不会写入服务端。"
+        ) {
+            if plan.rows.isEmpty {
+                Text("没有可推送的凭证。")
+                    .font(SettingsTypography.secondary)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(plan.rows.enumerated()), id: \.element.id) { index, row in
+                        if index > 0 {
+                            SettingsRowDivider()
+                        }
+                        pushPreviewRow(row)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func pushPreviewRow(_ row: ServerSyncPushRow) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.name)
+                    .font(SettingsTypography.body.weight(.medium))
+                    .lineLimit(1)
+                Text(pushCredentialSubtitle(providerID: row.providerID, keySuffix: row.keySuffix))
+                    .font(SettingsTypography.secondary)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 12)
+
+            VStack(alignment: .trailing, spacing: 3) {
+                SettingsStatusPill(
+                    text: row.action.title,
+                    tone: pushActionTone(row.action)
+                )
+                if let reason = row.reason {
+                    Text(reason)
+                        .font(SettingsTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 250, alignment: .trailing)
+                }
+            }
+        }
+        .padding(.vertical, 7)
+    }
+
+    private func serverOnlySection(plan: ServerSyncPushPlan, title: String) -> some View {
+        SettingsGroup(title: "\(title)（\(plan.serverOnly.count)）") {
+            if plan.serverOnly.isEmpty {
+                Text("服务端没有独有凭证。")
+                    .font(SettingsTypography.secondary)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(plan.serverOnly.enumerated()), id: \.element.id) { index, credential in
+                        if index > 0 {
+                            SettingsRowDivider()
+                        }
+                        HStack(spacing: 10) {
+                            Text(credential.name)
+                                .font(SettingsTypography.body.weight(.medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 12)
+                            Text(pushCredentialSubtitle(
+                                providerID: credential.providerID,
+                                keySuffix: credential.keySuffix
+                            ))
+                            .font(SettingsTypography.secondary)
+                            .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 7)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var pushCompletedContent: some View {
+        if case let .pushCompleted(result) = model.phase {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    SettingsNotice(
+                        tone: .success,
+                        message: result.summaryText,
+                        title: "推送完成",
+                        systemImage: "checkmark.circle.fill"
+                    )
+
+                    SettingsGroup(
+                        title: "推送结果",
+                        subtitle: "服务端：\(model.previewServerAddress)"
+                    ) {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 108), spacing: 6)],
+                            alignment: .leading,
+                            spacing: 6
+                        ) {
+                            SettingsStatusPill(text: "新增 \(result.added)", tone: .success)
+                            SettingsStatusPill(text: "更新 \(result.updated)", tone: .info)
+                            SettingsStatusPill(text: "冲突跳过 \(result.skippedConflict)", tone: .warning)
+                            SettingsStatusPill(text: "重复跳过 \(result.skippedDuplicate)", tone: .warning)
+                            if result.mode == .overwrite {
+                                SettingsStatusPill(text: "服务端删除 \(result.removed)", tone: .error)
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+
+                    if !result.warnings.isEmpty {
+                        SettingsGroup(title: "服务端提示（\(result.warnings.count)）") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(result.warnings.enumerated()), id: \.offset) { _, warning in
+                                    Text(warning)
+                                        .font(SettingsTypography.secondary)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.vertical, 8)
+                        }
+                    }
+
+                    Text("推送只写服务端凭证，未改动服务端偏好设置。")
+                        .font(SettingsTypography.secondary)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, SettingsDesign.modalPadding)
+                .padding(.vertical, 18)
+            }
         }
     }
 
@@ -702,24 +1222,55 @@ struct ServerSyncView: View {
                     Button("取消", action: close)
                         .keyboardShortcut(.cancelAction)
                 case .preview:
-                    Text(model.mode.subtitle)
-                        .font(SettingsTypography.secondary)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 12)
-                    Button("更换服务器") {
-                        model.returnToForm()
+                    if model.direction == .push {
+                        Text(model.mode.pushSubtitle)
+                            .font(SettingsTypography.secondary)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if model.isApplyingPush {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("正在推送到服务端…")
+                                .font(SettingsTypography.secondary)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 12)
+                        Button("更换服务器") {
+                            model.returnToForm()
+                        }
+                        .accessibilityLabel("更换服务器")
+                        Button("取消", action: close)
+                            .keyboardShortcut(.cancelAction)
+                        Button("应用") {
+                            pushApplyTapped()
+                        }
+                        .liquidGlassButton(prominent: true)
+                        .disabled(model.pushPlan?.canApply != true || model.isApplyingPush)
+                        .accessibilityLabel("应用服务器推送")
+                    } else {
+                        Text(model.mode.subtitle)
+                            .font(SettingsTypography.secondary)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 12)
+                        Button("更换服务器") {
+                            model.returnToForm()
+                        }
+                        .accessibilityLabel("更换服务器")
+                        Button("取消", action: close)
+                            .keyboardShortcut(.cancelAction)
+                        Button("应用") {
+                            applyTapped()
+                        }
+                        .liquidGlassButton(prominent: true)
+                        .disabled(model.plan == nil)
+                        .accessibilityLabel("应用服务器同步")
                     }
-                    .accessibilityLabel("更换服务器")
-                    Button("取消", action: close)
-                        .keyboardShortcut(.cancelAction)
-                    Button("应用") {
-                        applyTapped()
-                    }
-                    .liquidGlassButton(prominent: true)
-                    .disabled(model.plan == nil)
-                    .accessibilityLabel("应用服务器同步")
                 case .completed:
+                    Spacer()
+                    Button("完成", action: close)
+                        .liquidGlassButton(prominent: true)
+                case .pushCompleted:
                     Spacer()
                     Button("完成", action: close)
                         .liquidGlassButton(prominent: true)
@@ -728,6 +1279,13 @@ struct ServerSyncView: View {
             .padding(.horizontal, SettingsDesign.modalPadding)
             .padding(.vertical, 14)
         }
+    }
+
+    private var directionBinding: Binding<ServerSyncDirection> {
+        Binding(
+            get: { model.direction },
+            set: { model.setDirection($0) }
+        )
     }
 
     private var modeBinding: Binding<ServerSyncMode> {
@@ -759,6 +1317,21 @@ struct ServerSyncView: View {
         onClose()
     }
 
+    private func pushApplyTapped() {
+        guard let plan = model.pushPlan, plan.canApply, !model.isApplyingPush else { return }
+        if plan.mode == .overwrite {
+            showsPushOverwriteConfirmation = true
+        } else {
+            startPushApply()
+        }
+    }
+
+    private func startPushApply() {
+        Task {
+            await model.applyPush()
+        }
+    }
+
     private func close() {
         model.cancel()
         onClose()
@@ -784,6 +1357,29 @@ struct ServerSyncView: View {
         case let .skipDuplicate(existingName):
             return "本地已有同供应商同密钥的「\(existingName)」"
         }
+    }
+
+    private func pushActionTone(_ action: ServerSyncPushAction) -> SettingsNoticeTone {
+        switch action {
+        case .add:
+            return .success
+        case .update:
+            return .info
+        case .skipConflict, .skipDuplicate:
+            return .warning
+        }
+    }
+
+    private func pushCredentialSubtitle(providerID: String, keySuffix: String) -> String {
+        let providerName: String
+        if let providerID = ProviderID(rawValue: providerID) {
+            providerName = providerDisplayName(providerID)
+        } else {
+            providerName = providerID
+        }
+        let trimmedSuffix = keySuffix.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSuffix.isEmpty else { return providerName }
+        return "\(providerName) · 尾号 \(trimmedSuffix)"
     }
 
     private func providerDisplayName(_ providerID: ProviderID) -> String {

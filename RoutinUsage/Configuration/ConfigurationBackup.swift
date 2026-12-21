@@ -241,14 +241,13 @@ enum ConfigurationBackupService {
         return decoder
     }
 
-    @MainActor
-    static func makeBackup(
-        settings: AppSettings,
-        credentials: [KeyConfiguration],
-        secretReader: (UUID) -> String?,
-        exportedAt: Date = .now
-    ) throws -> ConfigurationBackupV1 {
-        let backupCredentials = try credentials.map { configuration -> ConfigurationBackupCredential in
+    /// 按传入顺序生成备份凭证：校验密钥存在并按白名单过滤 metadata。
+    /// 拉取备份与推送上传共用同一套凭证构建规则。
+    static func makeCredentials(
+        configurations: [KeyConfiguration],
+        secretReader: (UUID) -> String?
+    ) throws -> [ConfigurationBackupCredential] {
+        try configurations.map { configuration -> ConfigurationBackupCredential in
             guard let secret = secretReader(configuration.id), !secret.isEmpty else {
                 throw ConfigurationBackupError.invalidCredential(configuration.id)
             }
@@ -263,6 +262,19 @@ enum ConfigurationBackupService {
                 metadata: configuration.metadata.filter { metadataAllowlist.contains($0.key) }
             )
         }
+    }
+
+    @MainActor
+    static func makeBackup(
+        settings: AppSettings,
+        credentials: [KeyConfiguration],
+        secretReader: (UUID) -> String?,
+        exportedAt: Date = .now
+    ) throws -> ConfigurationBackupV1 {
+        let backupCredentials = try makeCredentials(
+            configurations: credentials,
+            secretReader: secretReader
+        )
 
         return ConfigurationBackupV1(
             schemaVersion: ConfigurationBackupV1.schemaVersion,
