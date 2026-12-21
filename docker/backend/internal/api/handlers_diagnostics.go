@@ -106,6 +106,7 @@ type DiagnosticsAlert struct {
 
 func (s *Server) handleDiagnosticsExport(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	workspaceID := workspaceIDFromContext(ctx)
 	now := s.now()
 	nowUnix := now.Unix()
 	uptimeSeconds := int64(now.Sub(s.startedAt).Seconds())
@@ -134,13 +135,13 @@ func (s *Server) handleDiagnosticsExport(w http.ResponseWriter, r *http.Request)
 		hitRate = float64(hits) / float64(total)
 	}
 
-	credentials, err := s.store.ListCredentials(ctx)
+	credentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		slog.Error("diagnostics list credentials failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not export diagnostics")
 		return
 	}
-	snapshots, err := s.store.ListLatestSnapshots(ctx)
+	snapshots, err := s.store.ListLatestSnapshots(ctx, workspaceID)
 	if err != nil {
 		slog.Error("diagnostics list snapshots failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not export diagnostics")
@@ -184,7 +185,7 @@ func (s *Server) handleDiagnosticsExport(w http.ResponseWriter, r *http.Request)
 		})
 	}
 
-	channels, err := s.store.ListAlertChannels(ctx)
+	channels, err := s.store.ListAlertChannels(ctx, workspaceID)
 	if err != nil {
 		slog.Warn("diagnostics list alert channels failed", "error", mtcrypto.Scrub(err.Error()))
 	}
@@ -198,7 +199,7 @@ func (s *Server) handleDiagnosticsExport(w http.ResponseWriter, r *http.Request)
 		})
 	}
 
-	audits, err := s.store.ListSyncAuditLogs(ctx, "", diagnosticsRecentLimit)
+	audits, err := s.store.ListSyncAuditLogs(ctx, workspaceID, "", diagnosticsRecentLimit)
 	if err != nil {
 		slog.Warn("diagnostics list sync audits failed", "error", mtcrypto.Scrub(err.Error()))
 	}
@@ -215,7 +216,7 @@ func (s *Server) handleDiagnosticsExport(w http.ResponseWriter, r *http.Request)
 		})
 	}
 
-	alertRows, err := s.store.ListAlertHistory(ctx, diagnosticsRecentLimit)
+	alertRows, err := s.store.ListAlertHistory(ctx, workspaceID, diagnosticsRecentLimit)
 	if err != nil {
 		slog.Warn("diagnostics list alert history failed", "error", mtcrypto.Scrub(err.Error()))
 	}
@@ -243,7 +244,7 @@ func (s *Server) handleDiagnosticsExport(w http.ResponseWriter, r *http.Request)
 			MetricsPublic:        s.metricsPublic,
 			AllowPrivateUpstream: s.allowPrivateUpstream,
 			CookieSecure:         s.cookieSecure,
-			EmbedPolicy:          s.loadEmbedPolicy(ctx),
+			EmbedPolicy:          s.loadEmbedPolicy(ctx, workspaceID),
 		},
 		Database: DiagnosticsDatabase{
 			SchemaVersion: storage.SchemaVersion,

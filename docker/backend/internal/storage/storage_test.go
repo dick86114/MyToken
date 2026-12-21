@@ -10,6 +10,8 @@ import (
 	"github.com/mytoken/server/internal/model"
 )
 
+const testWorkspaceID = "ws-storage-test"
+
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 	store, err := Open(context.Background(), filepath.Join(t.TempDir(), "mytoken-test.db"))
@@ -124,20 +126,20 @@ func TestCredentialCRUDAndUpsertConflict(t *testing.T) {
 
 	first := sampleCredential("cred-a", "First", "glm", 1)
 	second := sampleCredential("cred-b", "Second", "deepseek", 0)
-	if err := store.CreateCredential(ctx, &first); err != nil {
+	if err := store.CreateCredential(ctx, testWorkspaceID, &first); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if err := store.CreateCredential(ctx, &second); err != nil {
+	if err := store.CreateCredential(ctx, testWorkspaceID, &second); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	credentials, err := store.ListCredentials(ctx)
+	credentials, err := store.ListCredentials(ctx, testWorkspaceID)
 	if err != nil {
 		t.Fatalf("ListCredentials: %v", err)
 	}
 	if len(credentials) != 2 || credentials[0].ID != "cred-b" {
 		t.Fatalf("unexpected order: %+v", credentials)
 	}
-	loaded, err := store.GetCredential(ctx, "cred-a")
+	loaded, err := store.GetCredential(ctx, testWorkspaceID, "cred-a")
 	if err != nil || loaded.Name != "First" || !loaded.Enabled || loaded.Metadata["baseURL"] == "" {
 		t.Fatalf("GetCredential: %+v, %v", loaded, err)
 	}
@@ -146,38 +148,38 @@ func TestCredentialCRUDAndUpsertConflict(t *testing.T) {
 	first.Enabled = false
 	first.Metadata = map[string]string{"region": "cn-beijing"}
 	first.UpdatedAt = 1_700_000_100
-	if err := store.UpdateCredential(ctx, &first); err != nil {
+	if err := store.UpdateCredential(ctx, testWorkspaceID, &first); err != nil {
 		t.Fatalf("UpdateCredential: %v", err)
 	}
-	loaded, _ = store.GetCredential(ctx, "cred-a")
+	loaded, _ = store.GetCredential(ctx, testWorkspaceID, "cred-a")
 	if loaded.Name != "Renamed" || loaded.Enabled || loaded.Metadata["region"] != "cn-beijing" {
 		t.Fatalf("update did not persist: %+v", loaded)
 	}
 
-	created, err := store.UpsertCredential(ctx, &first)
+	created, err := store.UpsertCredential(ctx, testWorkspaceID, &first)
 	if err != nil || created {
 		t.Fatalf("upsert existing = %v, %v", created, err)
 	}
 	conflicting := sampleCredential("cred-a", "Other provider", "opencode", 5)
-	if _, err := store.UpsertCredential(ctx, &conflicting); !errors.Is(err, ErrProviderConflict) {
+	if _, err := store.UpsertCredential(ctx, testWorkspaceID, &conflicting); !errors.Is(err, ErrProviderConflict) {
 		t.Fatalf("upsert conflict error = %v", err)
 	}
 
-	if err := store.DeleteCredential(ctx, "cred-b"); err != nil {
+	if err := store.DeleteCredential(ctx, testWorkspaceID, "cred-b"); err != nil {
 		t.Fatalf("DeleteCredential: %v", err)
 	}
-	if _, err := store.GetCredential(ctx, "cred-b"); !errors.Is(err, model.ErrCredentialNotFound) {
+	if _, err := store.GetCredential(ctx, testWorkspaceID, "cred-b"); !errors.Is(err, model.ErrCredentialNotFound) {
 		t.Fatalf("deleted credential error = %v", err)
 	}
-	if err := store.DeleteCredential(ctx, "cred-b"); !errors.Is(err, model.ErrCredentialNotFound) {
+	if err := store.DeleteCredential(ctx, testWorkspaceID, "cred-b"); !errors.Is(err, model.ErrCredentialNotFound) {
 		t.Fatalf("double delete error = %v", err)
 	}
 
 	// Clean up via the overwrite helper.
-	if err := store.DeleteAllCredentials(ctx); err != nil {
+	if err := store.DeleteAllCredentials(ctx, testWorkspaceID); err != nil {
 		t.Fatalf("DeleteAllCredentials: %v", err)
 	}
-	if remaining, _ := store.ListCredentials(ctx); len(remaining) != 0 {
+	if remaining, _ := store.ListCredentials(ctx, testWorkspaceID); len(remaining) != 0 {
 		t.Fatalf("credentials remain: %d", len(remaining))
 	}
 }
@@ -190,7 +192,7 @@ func TestReorderCredentialsAtomicValidation(t *testing.T) {
 	c2 := sampleCredential("c2", "Second", "deepseek", 1)
 	c3 := sampleCredential("c3", "Third", "routin", 2)
 	for _, item := range []*model.Credential{&c1, &c2, &c3} {
-		if err := store.CreateCredential(ctx, item); err != nil {
+		if err := store.CreateCredential(ctx, testWorkspaceID, item); err != nil {
 			t.Fatalf("CreateCredential(%s): %v", item.ID, err)
 		}
 	}
@@ -203,16 +205,16 @@ func TestReorderCredentialsAtomicValidation(t *testing.T) {
 		{"c1", "c2", "unknown"},
 		{"c1", "c2", "c3", "extra"},
 	} {
-		if _, err := store.ReorderCredentials(ctx, bad, 1_700_000_500); !errors.Is(err, ErrInvalidReorder) {
+		if _, err := store.ReorderCredentials(ctx, testWorkspaceID, bad, 1_700_000_500); !errors.Is(err, ErrInvalidReorder) {
 			t.Fatalf("ReorderCredentials(%v) error = %v, want ErrInvalidReorder", bad, err)
 		}
 	}
-	listed, err := store.ListCredentials(ctx)
+	listed, err := store.ListCredentials(ctx, testWorkspaceID)
 	if err != nil || listed[0].ID != "c1" || listed[1].ID != "c2" || listed[2].ID != "c3" {
 		t.Fatalf("order mutated on failed reorder: %+v, err=%v", listed, err)
 	}
 
-	reordered, err := store.ReorderCredentials(ctx, []string{"c3", "c1", "c2"}, 1_700_000_600)
+	reordered, err := store.ReorderCredentials(ctx, testWorkspaceID, []string{"c3", "c1", "c2"}, 1_700_000_600)
 	if err != nil {
 		t.Fatalf("ReorderCredentials: %v", err)
 	}
@@ -228,7 +230,7 @@ func TestSnapshotReadWriteAndCascade(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
 	credential := sampleCredential("cred-a", "First", "glm", 0)
-	if err := store.CreateCredential(ctx, &credential); err != nil {
+	if err := store.CreateCredential(ctx, testWorkspaceID, &credential); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	percent := 61.5
@@ -259,10 +261,10 @@ func TestSnapshotReadWriteAndCascade(t *testing.T) {
 		}},
 		FetchedAt: 1_700_000_200,
 	}
-	if err := store.UpsertLatestSnapshot(ctx, snapshot); err != nil {
+	if err := store.UpsertLatestSnapshot(ctx, testWorkspaceID, snapshot); err != nil {
 		t.Fatalf("UpsertLatestSnapshot: %v", err)
 	}
-	loaded, err := store.GetLatestSnapshot(ctx, "cred-a")
+	loaded, err := store.GetLatestSnapshot(ctx, testWorkspaceID, "cred-a")
 	if err != nil || loaded == nil {
 		t.Fatalf("GetLatestSnapshot: %v", err)
 	}
@@ -276,18 +278,18 @@ func TestSnapshotReadWriteAndCascade(t *testing.T) {
 	snapshot.HealthStatus = model.HealthCritical
 	snapshot.FetchedAt = 1_700_000_300
 	snapshot.Metrics = nil
-	if err := store.UpsertLatestSnapshot(ctx, snapshot); err != nil {
+	if err := store.UpsertLatestSnapshot(ctx, testWorkspaceID, snapshot); err != nil {
 		t.Fatalf("second UpsertLatestSnapshot: %v", err)
 	}
-	all, err := store.ListLatestSnapshots(ctx)
+	all, err := store.ListLatestSnapshots(ctx, testWorkspaceID)
 	if err != nil || len(all) != 1 || all["cred-a"].HealthStatus != model.HealthCritical || all["cred-a"].Metrics == nil {
 		t.Fatalf("ListLatestSnapshots: %+v, %v", all, err)
 	}
 
-	if err := store.DeleteCredential(ctx, "cred-a"); err != nil {
+	if err := store.DeleteCredential(ctx, testWorkspaceID, "cred-a"); err != nil {
 		t.Fatalf("DeleteCredential: %v", err)
 	}
-	if snapshot, err := store.GetLatestSnapshot(ctx, "cred-a"); err != nil || snapshot != nil {
+	if snapshot, err := store.GetLatestSnapshot(ctx, testWorkspaceID, "cred-a"); err != nil || snapshot != nil {
 		t.Fatalf("snapshot survived cascade: %+v, %v", snapshot, err)
 	}
 }
@@ -296,34 +298,34 @@ func TestSettingsAndAudit(t *testing.T) {
 	ctx := context.Background()
 	store := newTestStore(t)
 
-	if _, exists, err := store.GetSetting(ctx, "missing"); err != nil || exists {
+	if _, exists, err := store.GetSystemSetting(ctx, "missing"); err != nil || exists {
 		t.Fatalf("missing setting = %v, %v", exists, err)
 	}
-	if err := store.SetJSON(ctx, "ui.theme", "fjord"); err != nil {
+	if err := store.SetSystemJSON(ctx, "ui.theme", "fjord"); err != nil {
 		t.Fatalf("SetJSON: %v", err)
 	}
 	var theme string
-	exists, err := store.GetJSON(ctx, "ui.theme", &theme)
+	exists, err := store.GetSystemJSON(ctx, "ui.theme", &theme)
 	if err != nil || !exists || theme != "fjord" {
 		t.Fatalf("GetJSON = %q, %v, %v", theme, exists, err)
 	}
-	raw, exists, err := store.GetSetting(ctx, "ui.theme")
+	raw, exists, err := store.GetSystemSetting(ctx, "ui.theme")
 	if err != nil || !exists || raw != `"fjord"` {
 		t.Fatalf("GetSetting = %q, %v, %v", raw, exists, err)
 	}
-	if err := store.SetSetting(ctx, "raw", `{"ok":true}`); err != nil {
+	if err := store.SetSystemSetting(ctx, "raw", `{"ok":true}`); err != nil {
 		t.Fatalf("SetSetting: %v", err)
 	}
-	if err := store.DeleteSetting(ctx, "raw"); err != nil {
+	if err := store.DeleteSystemSetting(ctx, "raw"); err != nil {
 		t.Fatalf("DeleteSetting: %v", err)
 	}
 
 	credential := sampleCredential("cred-a", "First", "glm", 0)
-	if err := store.CreateCredential(ctx, &credential); err != nil {
+	if err := store.CreateCredential(ctx, testWorkspaceID, &credential); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	httpStatus := 429
-	id, err := store.AppendSyncAudit(ctx, SyncAuditLog{
+	id, err := store.AppendSyncAudit(ctx, testWorkspaceID, SyncAuditLog{
 		CredentialID: "cred-a",
 		TriggerType:  "scheduled",
 		Status:       "rate_limited",
@@ -334,7 +336,7 @@ func TestSettingsAndAudit(t *testing.T) {
 	if err != nil || id == 0 {
 		t.Fatalf("AppendSyncAudit: %d, %v", id, err)
 	}
-	logs, err := store.ListSyncAuditLogs(ctx, "cred-a", 10)
+	logs, err := store.ListSyncAuditLogs(ctx, testWorkspaceID, "cred-a", 10)
 	if err != nil || len(logs) != 1 || logs[0].HTTPStatus == nil || *logs[0].HTTPStatus != 429 {
 		t.Fatalf("ListSyncAuditLogs: %+v, %v", logs, err)
 	}
@@ -347,7 +349,7 @@ func TestTransactionCommitAndRollback(t *testing.T) {
 	sentinel := errors.New("rollback")
 	err := store.WithTx(ctx, func(tx *Tx) error {
 		credential := sampleCredential("cred-rollback", "Rollback", "glm", 0)
-		if err := tx.CreateCredential(ctx, &credential); err != nil {
+		if err := tx.CreateCredential(ctx, testWorkspaceID, &credential); err != nil {
 			return err
 		}
 		return sentinel
@@ -355,17 +357,17 @@ func TestTransactionCommitAndRollback(t *testing.T) {
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("WithTx error = %v", err)
 	}
-	if credentials, _ := store.ListCredentials(ctx); len(credentials) != 0 {
+	if credentials, _ := store.ListCredentials(ctx, testWorkspaceID); len(credentials) != 0 {
 		t.Fatalf("rollback left %d credentials", len(credentials))
 	}
 
 	if err := store.WithTx(ctx, func(tx *Tx) error {
 		credential := sampleCredential("cred-commit", "Commit", "glm", 0)
-		return tx.CreateCredential(ctx, &credential)
+		return tx.CreateCredential(ctx, testWorkspaceID, &credential)
 	}); err != nil {
 		t.Fatalf("commit tx: %v", err)
 	}
-	if credentials, _ := store.ListCredentials(ctx); len(credentials) != 1 || credentials[0].ID != "cred-commit" {
+	if credentials, _ := store.ListCredentials(ctx, testWorkspaceID); len(credentials) != 1 || credentials[0].ID != "cred-commit" {
 		t.Fatalf("commit missing credential: %+v", credentials)
 	}
 }

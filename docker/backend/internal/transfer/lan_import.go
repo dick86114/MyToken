@@ -227,7 +227,7 @@ func summarizeLANCandidates(candidates []lanImportCandidate) LANPullSummary {
 // importLANCandidates encrypts each secret and upserts by credential UUID in a
 // single transaction. Conflicts with an existing different-provider ID are
 // reported, never overwritten.
-func (r *LANReceiver) importLANCandidates(ctx context.Context, candidates []lanImportCandidate) (*LANPullResult, error) {
+func (r *LANReceiver) importLANCandidates(ctx context.Context, workspaceID string, candidates []lanImportCandidate) (*LANPullResult, error) {
 	result := &LANPullResult{}
 	now := r.now().Unix()
 	err := r.store.WithTx(ctx, func(tx *storage.Tx) error {
@@ -263,7 +263,7 @@ func (r *LANReceiver) importLANCandidates(ctx context.Context, candidates []lanI
 				CreatedAt:          now,
 				UpdatedAt:          now,
 			}
-			created, err := tx.UpsertCredential(ctx, &record)
+			created, err := tx.UpsertCredential(ctx, workspaceID, &record)
 			if errors.Is(err, storage.ErrProviderConflict) {
 				result.Conflicts++
 				continue

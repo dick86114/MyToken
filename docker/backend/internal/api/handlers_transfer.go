@@ -35,10 +35,11 @@ func (s *Server) handleTransferPull(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, transfer.LANErrorInvalidURI, "uri is required")
 		return
 	}
+	workspaceID := workspaceIDFromContext(r.Context())
 	if strings.TrimSpace(request.ConfirmCode) == "" {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()
-		preview, err := s.lanReceiver.Pull(ctx, uri)
+		preview, err := s.lanReceiver.Pull(ctx, workspaceID, uri)
 		if err != nil {
 			s.writeLANTransferError(w, err)
 			return
@@ -46,13 +47,13 @@ func (s *Server) handleTransferPull(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, preview)
 		return
 	}
-	result, err := s.lanReceiver.Confirm(r.Context(), uri, strings.TrimSpace(request.ConfirmCode))
+	result, err := s.lanReceiver.Confirm(r.Context(), workspaceID, uri, strings.TrimSpace(request.ConfirmCode))
 	if err != nil {
 		s.writeLANTransferError(w, err)
 		return
 	}
 	if s.scheduler != nil && len(result.ImportedIDs) > 0 {
-		s.scheduler.EnqueueImmediate(r.Context(), result.ImportedIDs...)
+		s.scheduler.EnqueueImmediate(r.Context(), workspaceID, result.ImportedIDs...)
 	}
 	writeJSON(w, http.StatusOK, result)
 }

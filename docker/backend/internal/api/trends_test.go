@@ -61,7 +61,7 @@ func seedTrendCredential(t *testing.T, env *testEnv, name, providerID string) mo
 		CreatedAt:          1,
 		UpdatedAt:          1,
 	}
-	if err := env.store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := env.store.CreateCredential(context.Background(), env.ws(), &credential); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	return credential
@@ -69,7 +69,7 @@ func seedTrendCredential(t *testing.T, env *testEnv, name, providerID string) mo
 
 func seedTrendSnapshot(t *testing.T, env *testEnv, credentialID string, metrics []model.NormalizedUsageMetric) {
 	t.Helper()
-	if err := env.store.UpsertLatestSnapshot(context.Background(), model.Snapshot{
+	if err := env.store.UpsertLatestSnapshot(context.Background(), env.ws(), model.Snapshot{
 		CredentialID: credentialID,
 		HealthStatus: model.HealthNormal,
 		Kind:         model.KindPeriodic,
@@ -82,7 +82,7 @@ func seedTrendSnapshot(t *testing.T, env *testEnv, credentialID string, metrics 
 
 func seedTrendSample(t *testing.T, env *testEnv, credentialID string, metric model.NormalizedUsageMetric, at int64) {
 	t.Helper()
-	if err := env.store.InsertUsageSamples(context.Background(), credentialID, []model.NormalizedUsageMetric{metric}, at); err != nil {
+	if err := env.store.InsertUsageSamples(context.Background(), env.ws(), credentialID, []model.NormalizedUsageMetric{metric}, at); err != nil {
 		t.Fatalf("InsertUsageSamples: %v", err)
 	}
 }
@@ -164,7 +164,7 @@ func TestTrendsPeriodicSeriesReferenceLinesHitsAndCompare(t *testing.T) {
 		{CredentialID: periodic.ID, TriggerType: "scheduled", Status: "ok", CreatedAt: now - 2*3600},
 		{CredentialID: periodic.ID, TriggerType: "scheduled", Status: "error", CreatedAt: now - 3600},
 	} {
-		if _, err := env.store.AppendSyncAudit(ctx, entry); err != nil {
+		if _, err := env.store.AppendSyncAudit(ctx, env.ws(), entry); err != nil {
 			t.Fatalf("AppendSyncAudit: %v", err)
 		}
 	}
@@ -326,9 +326,9 @@ func TestTrendsAcceptsReadTokenButNotRefreshToken(t *testing.T) {
 	ctx := context.Background()
 	insertToken := func(raw, scope string) {
 		if _, err := env.store.DB().ExecContext(ctx,
-			`INSERT INTO api_tokens (id, name, token_prefix, token_hash, scopes_json, is_revoked, created_at)
-			 VALUES (?, ?, ?, ?, ?, 0, ?)`,
-			uuid.NewString(), scope+" token", "mt_ro_test", mtcrypto.TokenHash(raw),
+			`INSERT INTO api_tokens (id, workspace_id, name, token_prefix, token_hash, scopes_json, is_revoked, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+			uuid.NewString(), env.ws(), scope+" token", "mt_ro_test", mtcrypto.TokenHash(raw),
 			fmt.Sprintf(`["%s"]`, scope), time.Now().Unix(),
 		); err != nil {
 			t.Fatalf("insert token: %v", err)
@@ -448,7 +448,7 @@ func TestTrendsContinuousWindowAndAllActiveAccounts(t *testing.T) {
 
 	disabled := seedTrendCredential(t, env, "Disabled GLM", "glm")
 	disabled.Enabled = false
-	if err := env.store.UpdateCredential(ctx, &disabled); err != nil {
+	if err := env.store.UpdateCredential(ctx, env.ws(), &disabled); err != nil {
 		t.Fatalf("UpdateCredential disable: %v", err)
 	}
 	seedTrendSnapshot(t, env, disabled.ID, []model.NormalizedUsageMetric{percentTrendMetric(91, now+3600)})
@@ -506,9 +506,9 @@ func TestTrendsContinuousWindowAndAllActiveAccounts(t *testing.T) {
 
 	// 4. Restricted read token only receives allowed active accounts
 	if _, err := env.store.DB().ExecContext(ctx,
-		`INSERT INTO api_tokens (id, name, token_prefix, token_hash, scopes_json, allowed_credential_ids_json, is_revoked, created_at)
-		 VALUES (?, 'scoped', 'mt_sc', ?, '["read"]', ?, 0, ?)`,
-		uuid.NewString(), mtcrypto.TokenHash("mt_scoped_read"), fmt.Sprintf(`[%q]`, activeQuota.ID), now,
+		`INSERT INTO api_tokens (id, workspace_id, name, token_prefix, token_hash, scopes_json, allowed_credential_ids_json, is_revoked, created_at)
+		 VALUES (?, ?, 'scoped', 'mt_sc', ?, '["read"]', ?, 0, ?)`,
+		uuid.NewString(), env.ws(), mtcrypto.TokenHash("mt_scoped_read"), fmt.Sprintf(`[%q]`, activeQuota.ID), now,
 	); err != nil {
 		t.Fatalf("insert scoped token: %v", err)
 	}

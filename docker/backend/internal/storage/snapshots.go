@@ -10,8 +10,9 @@ import (
 	"github.com/mytoken/server/internal/model"
 )
 
-// UpsertLatestSnapshot stores the newest snapshot for a credential.
-func (s *Store) UpsertLatestSnapshot(ctx context.Context, snapshot model.Snapshot) error {
+// UpsertLatestSnapshot stores the newest snapshot for a credential that must
+// belong to workspaceID.
+func (s *Store) UpsertLatestSnapshot(ctx context.Context, workspaceID string, snapshot model.Snapshot) error {
 	snapshot.Normalize()
 	allowedModels, err := json.Marshal(snapshot.AllowedModels)
 	if err != nil {
@@ -29,10 +30,12 @@ func (s *Store) UpsertLatestSnapshot(ctx context.Context, snapshot model.Snapsho
 	if snapshot.LastError != "" {
 		lastError = snapshot.LastError
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO latest_snapshots (
+	result, err := s.db.ExecContext(ctx, `INSERT INTO latest_snapshots (
 		credential_id, health_status, kind, plan_name, status_text, billing_mode,
 		subscription_end_at, allowed_models_json, metrics_json, fetched_at, last_error
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	)
+	SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+	WHERE EXISTS (SELECT 1 FROM credentials WHERE id = ? AND workspace_id = ?)
 	ON CONFLICT(credential_id) DO UPDATE SET
 		health_status = excluded.health_status,
 		kind = excluded.kind,
@@ -55,9 +58,18 @@ func (s *Store) UpsertLatestSnapshot(ctx context.Context, snapshot model.Snapsho
 		string(metrics),
 		snapshot.FetchedAt,
 		lastError,
+		snapshot.CredentialID,
+		workspaceID,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert latest snapshot: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("upsert latest snapshot rows: %w", err)
+	}
+	if affected == 0 {
+		return model.ErrCredentialNotFound
 	}
 	return nil
 }
@@ -109,23 +121,28 @@ func scanSnapshot(row rowScanner) (*model.Snapshot, error) {
 
 // MarkSnapshotHealth changes only the health/last-error columns so a failed
 // refresh (429/401/timeout) keeps the last successful metrics and fetchedAt.
-// A credential without a snapshot is a no-op.
-func (s *Store) MarkSnapshotHealth(ctx context.Context, credentialID string, health model.HealthStatus, lastError string) error {
+// A credential without a snapshot (or outside workspaceID) is a no-op.
+func (s *Store) MarkSnapshotHealth(ctx context.Context, workspaceID, credentialID string, health model.HealthStatus, lastError string) error {
 	var errorValue any
 	if lastError != "" {
 		errorValue = lastError
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`UPDATE latest_snapshots SET health_status = ?, last_error = ? WHERE credential_id = ?`,
-		string(health), errorValue, credentialID); err != nil {
+		`UPDATE latest_snapshots SET health_status = ?, last_error = ?
+		 WHERE credential_id = ?
+		   AND EXISTS (SELECT 1 FROM credentials WHERE id = ? AND workspace_id = ?)`,
+		string(health), errorValue, credentialID, credentialID, workspaceID); err != nil {
 		return fmt.Errorf("mark snapshot health: %w", err)
 	}
 	return nil
 }
 
-// GetLatestSnapshot returns the cached snapshot for one credential.
-func (s *Store) GetLatestSnapshot(ctx context.Context, credentialID string) (*model.Snapshot, error) {
-	row := s.db.QueryRowContext(ctx, snapshotSelect+` WHERE credential_id = ?`, credentialID)
+// GetLatestSnapshot returns the cached snapshot for one credential in workspaceID.
+func (s *Store) GetLatestSnapshot(ctx context.Context, workspaceID, credentialID string) (*model.Snapshot, error) {
+	row := s.db.QueryRowContext(ctx, snapshotSelect+`
+		WHERE credential_id = ?
+		  AND credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)`,
+		credentialID, workspaceID)
 	snapshot, err := scanSnapshot(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -136,9 +153,11 @@ func (s *Store) GetLatestSnapshot(ctx context.Context, credentialID string) (*mo
 	return snapshot, nil
 }
 
-// ListLatestSnapshots returns all cached snapshots keyed by credential ID.
-func (s *Store) ListLatestSnapshots(ctx context.Context) (map[string]model.Snapshot, error) {
-	rows, err := s.db.QueryContext(ctx, snapshotSelect)
+// ListLatestSnapshots returns all cached snapshots in workspaceID keyed by
+// credential ID.
+func (s *Store) ListLatestSnapshots(ctx context.Context, workspaceID string) (map[string]model.Snapshot, error) {
+	rows, err := s.db.QueryContext(ctx, snapshotSelect+`
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list latest snapshots: %w", err)
 	}

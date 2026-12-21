@@ -112,7 +112,7 @@ func TestAlertChannelAdminAPIEncryptsAndRedacts(t *testing.T) {
 		t.Fatalf("url was not redacted: %v", config["url"])
 	}
 
-	rawConfig, err := env.store.ListAlertChannels(context.Background())
+	rawConfig, err := env.store.ListAlertChannels(context.Background(), env.ws())
 	if err != nil || len(rawConfig) != 1 {
 		t.Fatalf("ListAlertChannels: %v %+v", err, rawConfig)
 	}
@@ -244,7 +244,7 @@ func TestAlertHistoryAPIAndTestFailure(t *testing.T) {
 		CreatedAt:          env.now.Unix(),
 		UpdatedAt:          env.now.Unix(),
 	}
-	if err := env.store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := env.store.CreateCredential(context.Background(), env.ws(), &credential); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	percent := 99.0
@@ -321,7 +321,7 @@ func TestSummaryActiveAlertsFollowsPersistedAlertHistory(t *testing.T) {
 	credential := seedTrendCredential(t, env, "GLM 主号", "glm")
 	seedTrendSnapshot(t, env, credential.ID, []model.NormalizedUsageMetric{percentTrendMetric(92, env.now.Unix()+3600)})
 	// Snapshot itself has HealthWarning, so kpis.Warning == 1, yet alert_history is empty.
-	if err := env.store.UpsertLatestSnapshot(ctx, model.Snapshot{
+	if err := env.store.UpsertLatestSnapshot(ctx, env.ws(), model.Snapshot{
 		CredentialID: credential.ID,
 		HealthStatus: model.HealthWarning,
 		Kind:         model.KindPeriodic,

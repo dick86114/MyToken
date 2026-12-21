@@ -56,7 +56,7 @@ func TestSchedulerEvaluatesAlertsAfterEveryRefreshOutcome(t *testing.T) {
 	harness := newSchedulerHarness(t, 0, 4)
 	credential := harness.insertCredential("alert-hook", 300)
 
-	if err := harness.engine.fetchAndStore(context.Background(), credential, "scheduled"); err != nil {
+	if err := harness.engine.fetchAndStore(context.Background(), testWorkspaceID, credential, "scheduled"); err != nil {
 		t.Fatalf("fetchAndStore success: %v", err)
 	}
 	if count := harness.sink.snapshotCount(); count != 1 {
@@ -66,7 +66,7 @@ func TestSchedulerEvaluatesAlertsAfterEveryRefreshOutcome(t *testing.T) {
 	harness.provider.behavior = func(int) (model.Snapshot, error) {
 		return model.Snapshot{}, model.Unauthorized("rejected")
 	}
-	_ = harness.engine.fetchAndStore(context.Background(), credential, "scheduled")
+	_ = harness.engine.fetchAndStore(context.Background(), testWorkspaceID, credential, "scheduled")
 	failures := harness.sink.failureCalls()
 	if len(failures) != 1 || failures[0].kind != "unauthorized" || failures[0].httpStatus != 401 {
 		t.Fatalf("unauthorized failures = %+v", failures)
@@ -79,7 +79,7 @@ func TestSchedulerEvaluatesAlertsAfterEveryRefreshOutcome(t *testing.T) {
 	}
 	current := rateCredential
 	for index := 0; index < 3; index++ {
-		_ = rateHarness.engine.fetchAndStore(context.Background(), current, "scheduled")
+		_ = rateHarness.engine.fetchAndStore(context.Background(), testWorkspaceID, current, "scheduled")
 		current = rateHarness.loadCredential(rateCredential.ID)
 	}
 	failures = rateHarness.sink.failureCalls()
@@ -97,7 +97,7 @@ func TestSchedulerEvaluatesAlertsAfterEveryRefreshOutcome(t *testing.T) {
 	errorHarness.provider.behavior = func(int) (model.Snapshot, error) {
 		return model.Snapshot{}, errors.New("upstream exploded")
 	}
-	_ = errorHarness.engine.fetchAndStore(context.Background(), errorCredential, "scheduled")
+	_ = errorHarness.engine.fetchAndStore(context.Background(), testWorkspaceID, errorCredential, "scheduled")
 	failures = errorHarness.sink.failureCalls()
 	if len(failures) != 1 || failures[0].kind != "error" {
 		t.Fatalf("generic failures = %+v", failures)
@@ -109,13 +109,13 @@ func TestSchedulerRunsWithoutAlertSink(t *testing.T) {
 	harness := newSchedulerHarness(t, 0, 1)
 	harness.engine.alerts = nil
 	credential := harness.insertCredential("no-alerts", 300)
-	if err := harness.engine.fetchAndStore(context.Background(), credential, "scheduled"); err != nil {
+	if err := harness.engine.fetchAndStore(context.Background(), testWorkspaceID, credential, "scheduled"); err != nil {
 		t.Fatalf("fetchAndStore without sink: %v", err)
 	}
 	harness.engine.alerts = nil
 	harness.provider.behavior = func(int) (model.Snapshot, error) {
 		return model.Snapshot{}, model.Unauthorized("rejected")
 	}
-	_ = harness.engine.fetchAndStore(context.Background(), harness.loadCredential(credential.ID), "manual")
+	_ = harness.engine.fetchAndStore(context.Background(), testWorkspaceID, harness.loadCredential(credential.ID), "manual")
 	time.Sleep(10 * time.Millisecond)
 }

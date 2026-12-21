@@ -281,7 +281,7 @@ func TestLANPullPreviewThenConfirmImports(t *testing.T) {
 	ctx := context.Background()
 	uri := stub.uri()
 
-	preview, err := receiver.Pull(ctx, uri)
+	preview, err := receiver.Pull(ctx, testWorkspaceID, uri)
 	if err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
@@ -297,21 +297,21 @@ func TestLANPullPreviewThenConfirmImports(t *testing.T) {
 		preview.Summary.SkippedWithoutSecret != 1 || preview.Summary.Conflicts != 0 {
 		t.Fatalf("unexpected preview summary: %+v", preview.Summary)
 	}
-	if credentials, err := store.ListCredentials(ctx); err != nil || len(credentials) != 0 {
+	if credentials, err := store.ListCredentials(ctx, testWorkspaceID); err != nil || len(credentials) != 0 {
 		t.Fatalf("preview must not write credentials: %d %v", len(credentials), err)
 	}
 	if receiver.PendingSessions() != 1 {
 		t.Fatalf("pending sessions = %d, want 1", receiver.PendingSessions())
 	}
 
-	if _, err := receiver.Confirm(ctx, uri, "000000"); LANErrorCode(err) != LANErrorCodeMismatch {
+	if _, err := receiver.Confirm(ctx, testWorkspaceID, uri, "000000"); LANErrorCode(err) != LANErrorCodeMismatch {
 		t.Fatalf("wrong code error = %v, want %s", err, LANErrorCodeMismatch)
 	}
 	if receiver.PendingSessions() != 1 {
 		t.Fatal("a wrong confirmation code must keep the pending preview")
 	}
 
-	result, err := receiver.Confirm(ctx, uri, "482193")
+	result, err := receiver.Confirm(ctx, testWorkspaceID, uri, "482193")
 	if err != nil {
 		t.Fatalf("Confirm: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestLANPullPreviewThenConfirmImports(t *testing.T) {
 		t.Fatal("confirm must consume the pending preview")
 	}
 
-	credentials, err := store.ListCredentials(ctx)
+	credentials, err := store.ListCredentials(ctx, testWorkspaceID)
 	if err != nil {
 		t.Fatalf("list credentials: %v", err)
 	}
@@ -371,13 +371,13 @@ func TestLANPullMarksUpdatesAndConflicts(t *testing.T) {
 			Enabled: true, RefreshIntervalSec: 300, CreatedAt: now, UpdatedAt: now,
 		},
 	} {
-		if err := store.CreateCredential(ctx, &existing); err != nil {
+		if err := store.CreateCredential(ctx, testWorkspaceID, &existing); err != nil {
 			t.Fatalf("seed credential: %v", err)
 		}
 	}
 
 	stub := newStubMacServer(t, buildStubLANPackage(t), nil)
-	preview, err := receiver.Pull(ctx, stub.uri())
+	preview, err := receiver.Pull(ctx, testWorkspaceID, stub.uri())
 	if err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
@@ -385,14 +385,14 @@ func TestLANPullMarksUpdatesAndConflicts(t *testing.T) {
 	if preview.Summary.Added != 1 || preview.Summary.Updated != 1 || preview.Summary.Conflicts != 1 || preview.Summary.Skipped != 1 {
 		t.Fatalf("unexpected preview: %+v", preview.Summary)
 	}
-	result, err := receiver.Confirm(ctx, stub.uri(), stub.code)
+	result, err := receiver.Confirm(ctx, testWorkspaceID, stub.uri(), stub.code)
 	if err != nil {
 		t.Fatalf("Confirm: %v", err)
 	}
 	if result.Added != 1 || result.Updated != 1 || result.Conflicts != 1 || result.Skipped != 1 || result.Imported != 2 {
 		t.Fatalf("unexpected result: %+v", result)
 	}
-	glm, err := store.GetCredential(ctx, strings.ToLower(stubGLMID))
+	glm, err := store.GetCredential(ctx, testWorkspaceID, strings.ToLower(stubGLMID))
 	if err != nil {
 		t.Fatalf("load conflicted credential: %v", err)
 	}
@@ -411,7 +411,7 @@ func TestLANPullExpiredURI(t *testing.T) {
 	values.Set("expiry", time.Now().Add(-time.Minute).UTC().Format("2006-01-02T15:04:05.000Z"))
 	values.Set("code", "482193")
 	uri := "mytoken-transfer://v1?" + values.Encode()
-	if _, err := receiver.Pull(context.Background(), uri); LANErrorCode(err) != LANErrorExpired {
+	if _, err := receiver.Pull(context.Background(), testWorkspaceID, uri); LANErrorCode(err) != LANErrorExpired {
 		t.Fatalf("expired URI error = %v", err)
 	}
 }
@@ -426,7 +426,7 @@ func TestLANPullRejectsPublicAddressBeforeDialing(t *testing.T) {
 	values.Set("expiry", time.Now().Add(time.Minute).UTC().Format("2006-01-02T15:04:05.000Z"))
 	values.Set("code", "482193")
 	uri := "mytoken-transfer://v1?" + values.Encode()
-	if _, err := receiver.Pull(context.Background(), uri); LANErrorCode(err) != LANErrorPublicAddressRejected {
+	if _, err := receiver.Pull(context.Background(), testWorkspaceID, uri); LANErrorCode(err) != LANErrorPublicAddressRejected {
 		t.Fatalf("public address error = %v", err)
 	}
 }
@@ -447,7 +447,7 @@ func TestLANPullUnreachable(t *testing.T) {
 	values.Set("expiry", time.Now().Add(time.Minute).UTC().Format("2006-01-02T15:04:05.000Z"))
 	values.Set("code", "482193")
 	uri := "mytoken-transfer://v1?" + values.Encode()
-	if _, err := receiver.Pull(context.Background(), uri); LANErrorCode(err) != LANErrorUnreachable {
+	if _, err := receiver.Pull(context.Background(), testWorkspaceID, uri); LANErrorCode(err) != LANErrorUnreachable {
 		t.Fatalf("unreachable error = %v", err)
 	}
 }
@@ -456,14 +456,14 @@ func TestLANPullTamperedCiphertextFails(t *testing.T) {
 	receiver, store, _ := newLANTestEnv(t)
 	stub := newStubMacServer(t, buildStubLANPackage(t), func(server *stubMacServer) { server.tamper = true })
 	ctx := context.Background()
-	if _, err := receiver.Pull(ctx, stub.uri()); LANErrorCode(err) != LANErrorDecryptFailed {
+	if _, err := receiver.Pull(ctx, testWorkspaceID, stub.uri()); LANErrorCode(err) != LANErrorDecryptFailed {
 		t.Fatalf("tampered ciphertext error = %v", err)
 	}
 	stub.wait(t)
 	if receiver.PendingSessions() != 0 {
 		t.Fatal("a failed decrypt must not create a pending preview")
 	}
-	if credentials, err := store.ListCredentials(ctx); err != nil || len(credentials) != 0 {
+	if credentials, err := store.ListCredentials(ctx, testWorkspaceID); err != nil || len(credentials) != 0 {
 		t.Fatalf("tampered payload must not write credentials: %d %v", len(credentials), err)
 	}
 }
@@ -476,12 +476,12 @@ func TestLANPullPendingExpiry(t *testing.T) {
 		server.expiresAt = base.Add(10 * time.Minute)
 	})
 	ctx := context.Background()
-	if _, err := receiver.Pull(ctx, stub.uri()); err != nil {
+	if _, err := receiver.Pull(ctx, testWorkspaceID, stub.uri()); err != nil {
 		t.Fatalf("Pull: %v", err)
 	}
 	stub.wait(t)
 	receiver.SetClock(func() time.Time { return base.Add(6 * time.Minute) })
-	if _, err := receiver.Confirm(ctx, stub.uri(), stub.code); LANErrorCode(err) != LANErrorExpired {
+	if _, err := receiver.Confirm(ctx, testWorkspaceID, stub.uri(), stub.code); LANErrorCode(err) != LANErrorExpired {
 		t.Fatalf("expired pending error = %v", err)
 	}
 }
@@ -546,7 +546,7 @@ func TestLANPullAcceptsSpecHKDFInfoVariant(t *testing.T) {
 	stub := newStubMacServer(t, buildStubLANPackage(t), func(server *stubMacServer) {
 		server.legacyHKDF = true
 	})
-	preview, err := receiver.Pull(context.Background(), stub.uri())
+	preview, err := receiver.Pull(context.Background(), testWorkspaceID, stub.uri())
 	if err != nil {
 		t.Fatalf("Pull with spec HKDF info: %v", err)
 	}

@@ -62,7 +62,7 @@ func (s *Server) handleMCPResourceRead(ctx context.Context, principal *TokenPrin
 			Settings SummarySettings `json:"settings"`
 		}{
 			mcpSummaryOutput: summary,
-			Settings:         s.currentSettings(ctx),
+			Settings:         s.currentSettings(ctx, principal.WorkspaceID),
 		}
 	case "mytoken://alerts/active":
 		alerts, err := s.mcpAlerts(ctx, principal, "active", 50)

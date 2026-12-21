@@ -22,7 +22,7 @@ func percentMetric(id string, percent float64, resetAt int64) model.NormalizedUs
 
 func insertSamples(t *testing.T, store *storage.Store, credentialID string, at int64, metrics ...model.NormalizedUsageMetric) {
 	t.Helper()
-	if err := store.InsertUsageSamples(context.Background(), credentialID, metrics, at); err != nil {
+	if err := store.InsertUsageSamples(context.Background(), testWorkspaceID, credentialID, metrics, at); err != nil {
 		t.Fatalf("InsertUsageSamples: %v", err)
 	}
 }
@@ -65,7 +65,7 @@ func TestRunMaintenanceAggregatesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("maintenance produced no rollups: %+v", result)
 	}
 
-	hours, err := store.ListHourlyRollups(context.Background(), credential.ID, "fiveHour",
+	hours, err := store.ListHourlyRollups(context.Background(), testWorkspaceID, credential.ID, "fiveHour",
 		dayOne.Unix(), dayTwo.Add(24*time.Hour).Unix())
 	if err != nil {
 		t.Fatalf("ListHourlyRollups: %v", err)
@@ -88,7 +88,7 @@ func TestRunMaintenanceAggregatesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("second hit hour = %+v, want 1 hit from 2 samples", secondDayHour)
 	}
 
-	days, err := store.ListDailyRollups(context.Background(), credential.ID, "fiveHour",
+	days, err := store.ListDailyRollups(context.Background(), testWorkspaceID, credential.ID, "fiveHour",
 		dayOne.Unix(), dayTwo.Unix())
 	if err != nil {
 		t.Fatalf("ListDailyRollups: %v", err)
@@ -105,7 +105,7 @@ func TestRunMaintenanceAggregatesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("day one avg = %v, want 73.4", firstDay.AvgPercent)
 	}
 
-	balanceDays, err := store.ListDailyRollups(context.Background(), credential.ID, "balance",
+	balanceDays, err := store.ListDailyRollups(context.Background(), testWorkspaceID, credential.ID, "balance",
 		dayOne.Unix(), dayTwo.Unix())
 	if err != nil {
 		t.Fatalf("ListDailyRollups(balance): %v", err)
@@ -127,7 +127,7 @@ func TestRunMaintenanceAggregatesAndIsIdempotent(t *testing.T) {
 	if _, err := service.RunMaintenance(context.Background(), now); err != nil {
 		t.Fatalf("second RunMaintenance: %v", err)
 	}
-	hoursAgain, err := store.ListHourlyRollups(context.Background(), credential.ID, "fiveHour",
+	hoursAgain, err := store.ListHourlyRollups(context.Background(), testWorkspaceID, credential.ID, "fiveHour",
 		dayOne.Unix(), dayTwo.Add(24*time.Hour).Unix())
 	if err != nil {
 		t.Fatalf("ListHourlyRollups again: %v", err)
@@ -135,7 +135,7 @@ func TestRunMaintenanceAggregatesAndIsIdempotent(t *testing.T) {
 	if len(hoursAgain) != len(hours) {
 		t.Fatalf("hourly rows = %d after rerun, want %d", len(hoursAgain), len(hours))
 	}
-	daysAgain, err := store.ListDailyRollups(context.Background(), credential.ID, "fiveHour",
+	daysAgain, err := store.ListDailyRollups(context.Background(), testWorkspaceID, credential.ID, "fiveHour",
 		dayOne.Unix(), dayTwo.Unix())
 	if err != nil {
 		t.Fatalf("ListDailyRollups again: %v", err)
@@ -154,7 +154,7 @@ func TestRunMaintenanceAppliesRetentionAndCheckpoints(t *testing.T) {
 	insertSamples(t, store, credential.ID, now.Add(-10*24*time.Hour).Unix(), percentMetric("old", 50, 1000))
 	insertSamples(t, store, credential.ID, now.Add(-time.Hour).Unix(), percentMetric("recent", 60, 2000))
 
-	if _, err := store.AppendSyncAudit(ctx, storage.SyncAuditLog{
+	if _, err := store.AppendSyncAudit(ctx, testWorkspaceID, storage.SyncAuditLog{
 		CredentialID: credential.ID,
 		TriggerType:  "scheduled",
 		Status:       "ok",
@@ -162,7 +162,7 @@ func TestRunMaintenanceAppliesRetentionAndCheckpoints(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AppendSyncAudit old: %v", err)
 	}
-	if _, err := store.AppendSyncAudit(ctx, storage.SyncAuditLog{
+	if _, err := store.AppendSyncAudit(ctx, testWorkspaceID, storage.SyncAuditLog{
 		CredentialID: credential.ID,
 		TriggerType:  "scheduled",
 		Status:       "ok",
@@ -173,12 +173,12 @@ func TestRunMaintenanceAppliesRetentionAndCheckpoints(t *testing.T) {
 
 	oldHourly := now.Add(-100 * 24 * time.Hour).Unix()
 	oldDaily := now.Add(-400 * 24 * time.Hour).Unix()
-	if err := store.UpsertHourlyRollups(ctx, []storage.HourlyRollup{{
+	if err := store.UpsertHourlyRollups(ctx, testWorkspaceID, []storage.HourlyRollup{{
 		CredentialID: credential.ID, MetricID: "old", BucketStart: oldHourly, SampleCount: 1,
 	}}); err != nil {
 		t.Fatalf("UpsertHourlyRollups: %v", err)
 	}
-	if err := store.UpsertDailyRollups(ctx, []storage.DailyRollup{{
+	if err := store.UpsertDailyRollups(ctx, testWorkspaceID, []storage.DailyRollup{{
 		CredentialID: credential.ID, MetricID: "old", DayStart: oldDaily,
 	}}); err != nil {
 		t.Fatalf("UpsertDailyRollups: %v", err)
@@ -198,21 +198,21 @@ func TestRunMaintenanceAppliesRetentionAndCheckpoints(t *testing.T) {
 		t.Fatalf("audit retention deleted nothing")
 	}
 
-	oldSamples, err := store.ListRawSamples(ctx, credential.ID, "old", 0, now.Unix())
+	oldSamples, err := store.ListRawSamples(ctx, testWorkspaceID, credential.ID, "old", 0, now.Unix())
 	if err != nil {
 		t.Fatalf("ListRawSamples old: %v", err)
 	}
 	if len(oldSamples) != 0 {
 		t.Fatalf("old raw samples = %d, want 0", len(oldSamples))
 	}
-	recentSamples, err := store.ListRawSamples(ctx, credential.ID, "recent", 0, now.Unix())
+	recentSamples, err := store.ListRawSamples(ctx, testWorkspaceID, credential.ID, "recent", 0, now.Unix())
 	if err != nil {
 		t.Fatalf("ListRawSamples recent: %v", err)
 	}
 	if len(recentSamples) != 1 {
 		t.Fatalf("recent raw samples = %d, want 1", len(recentSamples))
 	}
-	oldHours, err := store.ListHourlyRollups(ctx, credential.ID, "old", oldHourly, oldHourly)
+	oldHours, err := store.ListHourlyRollups(ctx, testWorkspaceID, credential.ID, "old", oldHourly, oldHourly)
 	if err != nil {
 		t.Fatalf("ListHourlyRollups old: %v", err)
 	}

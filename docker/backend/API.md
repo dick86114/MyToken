@@ -13,50 +13,99 @@ transfer pull (`mytoken-transfer://v1`), and redacted diagnostics export.
 
 ## Authentication
 
-Two mechanisms exist:
+The server is multi-account and multi-tenant. Accounts are created only by
+instance administrators (no self-signup, email verification, password-reset
+email or billing). Every business record belongs to a workspace
+(`workspace_id`); a session cookie or bearer token can only read and mutate
+data in its own workspace. Cross-workspace resources are always reported as
+`404 not_found` so their existence is not leaked. Instance administrators
+manage accounts only and do **not** implicitly gain access to anyone else's
+workspace data.
 
-1. **Admin session cookie** — obtained from `POST /api/auth/setup` or
-   `POST /api/auth/login`. Cookie name `mytoken_session`, `HttpOnly`,
-   `SameSite=Lax`, path `/`, lifetime 7 days. The `Secure` attribute follows
-   `MYTOKEN_COOKIE_SECURE` (`auto` by default: sets `Secure` when TLS is direct
-   or `X-Forwarded-Proto: https` is present; `true` always sets `Secure`;
-   `false` disables it). Its HMAC is derived from the master key. The password
-   can be rotated from a signed-in session with `POST /api/v1/auth/password`:
-   every previously issued cookie stops working and the response sets a fresh
-   cookie so the current session stays signed in. Once a password hash exists in
-   SQLite, container restarts preserve the stored password unless
-   `MYTOKEN_FORCE_RESET_PASSWORD=true` is explicitly set.
-2. **Bearer API token** — `Authorization: Bearer mt_...`, created in the admin
-   UI or with `POST /api/v1/tokens`. Only the SHA-256 hash is stored; the
+### Sessions
+
+1. **Session cookie** — obtained from `POST /api/auth/setup`,
+   `POST /api/auth/login`, or re-issued for another membership with
+   `POST /api/auth/workspace`. Cookie name `mytoken_session`, `HttpOnly`,
+   `SameSite=Lax`, path `/`, lifetime 7 days, `Max-Age=604800`. The `Secure`
+   attribute follows `MYTOKEN_COOKIE_SECURE` (`auto` by default: sets `Secure`
+   when TLS is direct or `X-Forwarded-Proto: https` is present; `true` always
+   sets `Secure`; `false` disables it). The value is an HMAC-signed payload
+   `{sub:userID, ws:workspaceID, sv:sessionVersion, iat, exp}`. Every request
+   re-validates the signature/expiry, loads the user and rejects disabled
+   accounts, stale `session_version` values and removed workspace memberships
+   with `401 unauthorized`. `POST /api/v1/auth/password` increments
+   `session_version`, invalidating every other session, and returns a fresh
+   cookie for the caller.
+2. **Bearer API token** — `Authorization: Bearer mt_...`, created in the UI or
+   with `POST /api/v1/tokens`. Tokens belong to the workspace of the session
+   that created them (`api_tokens.workspace_id`); all reads/refreshes/MCP/embed
+   calls using the token are restricted to that workspace (never another
+   workspace, even if an ID is supplied). Only the SHA-256 hash is stored; the
    plaintext is returned exactly once by the create response. Each token carries
    a scope set and an optional credential allowlist:
 
 | Scope | Grants |
 | --- | --- |
-| `read` | `GET /api/v1/summary`, `/accounts`, `/accounts/{id}`, `/trends`, `/trends/export.csv`, `/events` |
+| `read` | `GET /api/v1/summary`, `/accounts`, `/accounts/{id}`, `/trends`, `/trends/export.csv`, `/insights`, `/events` |
 | `refresh` | `POST /api/v1/refresh` (and MCP `trigger_refresh` together with `mcp`) |
 | `mcp` | `POST/GET/DELETE /mcp` |
 | `metrics` | `GET /metrics` |
 | `embed` | `GET /embed`, `/api/v1/embed/summary`, `/badge/*.svg` when `requireToken` is enabled (always scoped by `allowedCredentialIds`) |
 
-Admin endpoints (`/api/v1/auth/password`, `/credentials/*`, `/settings`,
-`/embed/policy`, `/diagnostics/export`, `/backup/*`, `/transfer/*`, `/tokens`,
-`/alerts/*`, `/shares/*`) accept **only** the session cookie. A request without a
-token (or with an unknown, revoked or expired token) is `401`; a valid token
-missing the required scope is `403 insufficient_scope`. Tokens restricted with
-`allowedCredentialIds` only see and refresh those accounts: list responses are
-filtered, and direct access to another account is `403 account_forbidden`. A
-restricted token must target one allowed account when refreshing (a full refresh
-is rejected).
+Tokens restricted with `allowedCredentialIds` only see and refresh those
+accounts: list responses are filtered, and direct access to another account in
+the same workspace is `403 account_forbidden` (or `403` for badges, checked
+before an existence probe); the token must target one allowed account when
+refreshing (a full refresh is rejected). Tokens without the `embed` scope cannot
+use the public embed/badge surfaces.
+
+### Workspace roles and endpoint tiers
+
+Workspace roles are ordered `viewer < member < admin < owner`:
+
+| Role | Grants |
+| --- | --- |
+| `viewer` | Read-only GETs of workspace data, settings, tokens, shares, members and alerts |
+| `member` | `viewer` + business writes: credential CRUD/test/reorder, refresh, workspace settings/embed policy, tokens/shares/alerts configuration, backup/import/export, transfer pull, password change |
+| `admin` | `member` + workspace rename and member add/update/remove |
+| `owner` | Everything in the workspace (at least one owner is always required) |
+
+- Public routes: `/healthz`, `/embed`, `/share/{token}`, `/badge/{name}.svg`,
+  `/api/v1/embed/summary`, `/api/v1/share/{token}/summary`, `/api/auth/*`, and
+  `/metrics` per its own configuration.
+- Read tier (`/summary`, `/accounts`, `/accounts/{id}`, `/trends`,
+  `/trends/export.csv`, `/insights`, `/events`): a session cookie with role
+  `viewer` or higher, or a bearer token with the `read` scope.
+- Refresh tier (`POST /api/v1/refresh`): a session cookie with role `member` or
+  higher, or a bearer token with the `refresh` scope.
+- Session-only tiers: all remaining `/api/v1/**` routes accept **only** the
+  session cookie (bearer tokens are rejected). Session-only GETs require
+  `viewer+`; business writes require `member+`; member management and workspace
+  rename require `admin+`; `/api/v1/admin/users*` and the instance-level LLM
+  configuration writes (`PUT /api/v1/settings/llm`, `POST
+  /api/v1/settings/llm/test`, `POST /api/v1/settings/llm/models`) require an
+  instance administrator (`isInstanceAdmin=true`), regardless of workspace
+  role. Insufficient workspace role or a non-instance-admin session on those
+  routes returns `403 forbidden`; missing or invalid credential returns `401
+  unauthorized`.
+- A request without a token (or with an unknown, revoked or expired token) is
+  `401`; a valid token missing the required scope is `403 insufficient_scope`.
+- A session that belongs to one workspace sees only that workspace's data,
+  settings, tokens, shares, alerts, members and SSE events. `workspaces[]` in
+  `GET /api/auth/session` lists every membership; switching re-issues a cookie
+  scoped to the chosen workspace.
 
 `GET /api/v1/events` accepts `?token=mt_...` because `EventSource` cannot set
 headers; `/embed`, `/api/v1/embed/summary` and `/badge/*.svg` also accept
 `Authorization: Bearer mt_...` or `?token=mt_...` when token enforcement is
 enabled. Do not put tokens in URLs anywhere else.
 
-Failed login lockout: 5 consecutive failures lock login for 5 minutes
-(`429`, `Retry-After` header). A successful login resets the counter.
-
+Failed login lockout is tracked **per username + client IP**: 5 consecutive
+failures lock that combination for 5 minutes (`429 locked` with `Retry-After`),
+so one client cannot lock out every account. A successful login resets the
+counter. The same lockout applies to the current-password check in
+`POST /api/v1/auth/password`.
 ## Errors
 
 ```json
@@ -65,11 +114,11 @@ Failed login lockout: 5 consecutive failures lock login for 5 minutes
 
 | Status | Codes |
 | --- | --- |
-| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_reorder`, `invalid_settings`, `invalid_embed_policy`, `invalid_metric`, `invalid_token`, `invalid_share`, `invalid_alert`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload`, `weak_password`, `invalid_uri`, `public_address_rejected` |
+| 400 | `invalid_json`, `invalid_request`, `invalid_credential`, `invalid_reorder`, `invalid_settings`, `invalid_embed_policy`, `invalid_metric`, `invalid_token`, `invalid_share`, `invalid_alert`, `invalid_username`, `invalid_password`, `invalid_role`, `invalid_workspace`, `invalid_operation`, `username_required`, `last_owner`, `unsupported_schema`, `duplicate_credential_id`, `no_credentials`, `invalid_mode`, `invalid_upload`, `weak_password`, `invalid_uri`, `public_address_rejected` |
 | 401 | `unauthorized`, `invalid_credentials`, `invalid_token` |
-| 403 | `insufficient_scope`, `account_forbidden` |
-| 404 | `not_found`, `embed_disabled`, `session_not_found` |
-| 409 | `setup_required`, `already_initialized`, `code_mismatch` |
+| 403 | `insufficient_scope`, `account_forbidden`, `forbidden`, `account_disabled` |
+| 404 | `not_found`, `user_not_found`, `embed_disabled`, `session_not_found` |
+| 409 | `setup_required`, `already_initialized`, `username_taken`, `already_member`, `code_mismatch` |
 | 410 | `expired` |
 | 413 | `backup_too_large` |
 | 422 | `decrypt_failed`, `invalid_payload` |
@@ -98,51 +147,126 @@ the global log scrubber before being displayed.
 
 ### `GET /api/auth/session`
 
+When a user exists, returns the current identity (or only the base fields when
+unauthenticated):
+
 ```json
-{"authenticated":true,"needsSetup":false}
+{
+  "authenticated": true,
+  "needsSetup": false,
+  "version": "0.0.6",
+  "user": {"id":"...","username":"admin","displayName":"默认管理员","isInstanceAdmin":true},
+  "workspace": {"id":"...","name":"admin 的空间","role":"owner"},
+  "workspaces": [
+    {"id":"...","name":"admin 的空间","role":"owner"},
+    {"id":"...","name":"团队空间","role":"member"}
+  ]
+}
 ```
 
-`needsSetup` is `true` when no password is stored and
-`MYTOKEN_ADMIN_PASSWORD` was not supplied.
+`needsSetup` is `true` only when no account exists yet and no
+`MYTOKEN_ADMIN_PASSWORD` bootstrap ran. Unauthenticated responses omit `user`,
+`workspace` and `workspaces`. Unknown/tampered/expired cookies, disabled
+accounts, stale `session_version` values and removed memberships all report
+`authenticated: false` (or `401 unauthorized` on protected routes), never an
+account-existence detail.
 
 ### `POST /api/auth/setup`
 
-First-run only. Body `{"password":"..."}` (8–72 bytes). Creates the admin
-password, issues a session cookie, returns
-`{"authenticated":true,"needsSetup":false}`. Subsequent calls return `409
-already_initialized`.
+First-run only; returns `409 already_initialized` once any user exists. Body
+`{"username?":"admin","password":"...","displayName?":"..."}`. `username`
+defaults to `"admin"` so legacy clients sending only `{"password":"..."}` keep
+working; usernames must match `[A-Za-z0-9._-]{3,32}` (`400 invalid_username`),
+passwords are 8–72 bytes (`400 invalid_password`). Creates the first instance
+administrator plus a personal workspace named `<username> 的空间` with role
+`owner`, issues a session cookie for that workspace, and returns the session
+response above.
 
 ### `POST /api/auth/login`
 
-Body `{"password":"..."}`. Returns `{"authenticated":true,"needsSetup":false}`
-and `Set-Cookie`. Errors: `409 setup_required`, `401 invalid_credentials`,
-`429 locked` (with `Retry-After`).
+Body `{"username?":"...","password":"..."}`. Returns the session response and
+`Set-Cookie`.
+
+- An empty/omitted `username` maps to the sole account **only** on a
+  single-user instance (legacy client upgrade compatibility). On any
+  multi-account instance it returns `400 username_required`.
+- Username matching is case-insensitive; wrong passwords and unknown usernames
+  return the same `401 invalid_credentials` response (no account-existence
+  leak).
+- `403 account_disabled` is returned only after the password matched a disabled
+  account.
+- `429 locked` includes `Retry-After`; lockout is per username + IP.
+- `409 setup_required` before first-run setup.
+- A successful login lands in the account's first workspace; use
+  `POST /api/auth/workspace` to switch.
+
+### `POST /api/auth/workspace`
+
+Requires a valid session cookie. Body `{"workspaceId":"..."}`. Checks that the
+signed-in user is a member of the target workspace; non-members and unknown
+workspaces both return `404 not_found` (no existence leak). Re-issues the
+session cookie bound to that workspace and returns the session response.
 
 ### `POST /api/auth/logout`
 
 Clears the cookie and returns `{"ok":true}`.
 
-### `POST /api/v1/auth/password` (admin session)
+### `POST /api/v1/auth/password` (session cookie required)
 
-Rotates the admin password. Requires a valid `mytoken_session` cookie — this
-route lives under `/api/v1` because it goes through the same admin-session
-middleware as the other management endpoints.
-
-Body:
+Rotates the **current** account's password. Body:
 
 ```json
 {"currentPassword":"old secret","newPassword":"new secret"}
 ```
 
-`currentPassword` is verified with the login rules, including the 5-failure
-lockout. `newPassword` must be 8–72 bytes and different from the current
-password. On success every previously issued session cookie is invalidated,
-a fresh cookie is set for the caller, and the response matches login:
-`{"authenticated":true,"needsSetup":false}`.
+`currentPassword` is verified with the login rules, including the per
+username+IP 5-failure lockout. `newPassword` must be 8–72 bytes and different
+from the current password. On success `session_version` is incremented so every
+other session for that account is immediately invalidated, a fresh cookie for
+the current session is set, and the session response is returned.
 
 Errors: `401 invalid_credentials`, `400 weak_password`, `400 invalid_json`,
-`409 setup_required`, `429 locked` (with `Retry-After`), `401 unauthorized`
-when no session cookie is present.
+`429 locked` (with `Retry-After`), `401 unauthorized` when no session cookie is
+present.
+
+## Accounts and workspace administration (session cookie required)
+
+### Instance administrators: `/api/v1/admin/users*`
+
+Only a signed-in account with `isInstanceAdmin=true` may call these routes;
+other sessions receive `403 forbidden`. Passwords and password hashes are never
+returned. Instance administrators can manage accounts but do **not** implicitly
+access any other account's workspace data (they must be a workspace member to
+read it).
+
+- `GET /api/v1/admin/users` → `{"users":[{id, username, displayName, isInstanceAdmin, isDisabled, createdAt, lastLoginAt}]}`.
+- `POST /api/v1/admin/users` body `{username, password, displayName?, isInstanceAdmin?}` → `201` user. Username 3–32 chars `[A-Za-z0-9._-]` and unique case-insensitively (`400 invalid_username`, `409 username_taken`); password 8–72 bytes (`400 invalid_password`). Also creates a personal workspace `<username> 的空间` with the new user as `owner`.
+- `PATCH /api/v1/admin/users/{id}` body `{displayName?, isDisabled?, isInstanceAdmin?}` → `200` user. Disabling bumps `session_version` so all of that account's sessions are invalidated. Disabling yourself or removing the last active instance administrator returns `400 invalid_operation`. Unknown ID → `404 not_found`.
+- `POST /api/v1/admin/users/{id}/reset-password` body `{password}` → `200` user. Validates the password policy, stores a new bcrypt hash and bumps `session_version` (all of that user's sessions become `401`). `400 invalid_password`, `404 not_found`. No password or hash is returned.
+
+### Workspace members: `/api/v1/workspace/members*` and `PATCH /api/v1/workspace`
+
+Member listing is available to every workspace role (`viewer+`); add/update/
+remove and rename require workspace `admin+` (`403 forbidden` otherwise).
+
+- `GET /api/v1/workspace/members` → `{"members":[{userId, username, displayName, role}]}` for the current workspace only.
+- `POST /api/v1/workspace/members` body `{username, role}` adds an **existing**
+  account (case-insensitive username lookup) to the current workspace. Unknown
+  username → `404 user_not_found`; invalid role → `400 invalid_role`; already a
+  member → `409 already_member`. Returns `201` member.
+- `PATCH /api/v1/workspace/members/{userId}` body `{role}` → `200` member.
+  Removing or demoting the last owner returns `400 last_owner`. Unknown member
+  → `404 not_found`.
+- `DELETE /api/v1/workspace/members/{userId}` → `204`. Last owner →
+  `400 last_owner`; a removed member's existing cookies bound to that workspace
+  immediately become invalid (`401`). Unknown member → `404 not_found`.
+- `PATCH /api/v1/workspace` body `{name}` → `200 {"workspace":{id,name,role}}`.
+  Name must be non-empty and at most 100 characters (`400 invalid_workspace`);
+  available to `admin+`.
+
+Personal workspaces are created automatically for every account; an account
+that is invited to another workspace can switch between memberships with
+`POST /api/auth/workspace`.
 
 ## Read endpoints
 
@@ -279,17 +403,26 @@ connection tests.
 
 Public `/embed`, `/api/v1/embed/summary` and `/badge/*.svg` are **disabled by
 default** (`MYTOKEN_EMBED_ENABLED=false`, returning `404`) and governed by a
-runtime policy persisted in SQLite (`GET/PUT /api/v1/embed/policy`). Every read
-is served from the local SQLite cache; no handler can call a provider or the
-scheduler. Each route has an in-memory fixed-window rate limit of 120 requests
-per minute per key (client IP plus, for share routes, the hashed share token).
-Exceeding it returns `429 {"error":{"code":"rate_limited",...}}` with
-`Retry-After`.
+per-workspace runtime policy persisted in `workspace_settings`
+(`embed.policy`). Access resolution is token-first: when a bearer/`?token=`
+token is supplied it is authenticated first, its workspace is selected, and
+that workspace's `embed.policy` is enforced (the token must also carry the
+`embed` scope and its workspace/allowlist applies). Without a token, the
+legacy default workspace is used when it exists; on a fresh single-workspace
+instance the sole workspace is used; on a multi-workspace instance without the
+legacy default workspace there is no anonymous data workspace, so anonymous
+embed/badge requests behave as if the placeholder policy is disabled (`404`).
+Every read is served from the local SQLite cache; no handler can call a
+provider or the scheduler. Each route has an in-memory fixed-window rate limit
+of 120 requests per minute per key (client IP plus, for share routes, the
+hashed share token). Exceeding it returns
+`429 {"error":{"code":"rate_limited",...}}` with `Retry-After`.
 
-### `GET /api/v1/embed/policy` and `PUT /api/v1/embed/policy` (admin session)
+### `GET /api/v1/embed/policy` and `PUT /api/v1/embed/policy` (session cookie required)
 
-Reads or updates the runtime public embed & badge security guard persisted in
-`system_settings` (`embed.policy`), seeded from `MYTOKEN_EMBED_*` env vars:
+Reads or updates the current workspace's runtime public embed & badge security
+guard persisted in `workspace_settings` (`embed.policy`), seeded per workspace
+from `MYTOKEN_EMBED_*` env defaults:
 
 ```json
 {
@@ -300,6 +433,7 @@ Reads or updates the runtime public embed & badge security guard persisted in
 }
 ```
 
+- `GET` requires `viewer+`; `PUT` requires `member+` in the current workspace.
 - `PUT` accepts any subset of those 4 fields.
 - `frameAncestors` is strictly validated (non-empty, max 1024 bytes, no CR/LF or
   `;`) and rejected with `400 invalid_embed_policy`.
@@ -373,7 +507,9 @@ monetary status string is present anywhere in the response.
 ### `GET /share/{token}` and `GET /api/v1/share/{token}/summary`
 
 High-entropy `/share/{token}` links remain active even when `policy.enabled` is
-`false`. `/share/{token}` returns the same SPA shell with
+`false`. The share link row stores its own `workspace_id`, and all share data
+(theme, credentials, summary) resolves in that workspace regardless of the
+viewer's IP or tokens. `/share/{token}` returns the same SPA shell with
 `window.__MYTOKEN_SHARE__ = {theme,mode,hideBalance}` and sets
 `Content-Security-Policy: frame-ancestors 'none'` + `X-Frame-Options: DENY`.
 `/api/v1/share/{token}/summary` returns the same public summary shape, filtered
@@ -395,7 +531,7 @@ hidden; `已停用` when disabled). `summary.svg` excludes disabled accounts and
 restricted-out credentials. No account name, key suffix or interface address is
 emitted.
 
-### Share link administration (admin session only)
+### Share link administration (session cookie required; viewer reads, member writes)
 
 | Method | Path | Description |
 | --- | --- | --- |
@@ -752,9 +888,12 @@ full refresh with such a token returns `403 account_forbidden`.
 - Success writes `latest_snapshots` plus a `sync_audit_logs` row and broadcasts
   `snapshot_updated` / `sync_status` over SSE.
 
-## API Tokens (admin session only)
+## API Tokens (session cookie required; viewer reads, member writes)
 
-Tokens authenticate the read, refresh, metrics and MCP surfaces. The raw value
+Tokens are bound to the current session's workspace (`api_tokens.workspace_id`);
+every request using a token reads, refreshes, queries MCP/embed or records
+metrics strictly within that workspace. Listing, creating, revoking and
+deleting tokens only affects the current workspace. The raw value
 (`mt_` + 43 base64url characters) is shown **once** in the create response and
 never again; only its SHA-256 hash is stored. `last_used_at` is written at most
 once per minute per token.
@@ -792,8 +931,8 @@ listed. Revoked tokens stay listed with `revoked: true`.
   Duplicates are removed and the stored array is sorted.
 - Expiry: `expiresAt` (Unix seconds, must be in the future) or `expiresInDays`
   (1–3650). Omit both for a non-expiring token.
-- `allowedCredentialIds`: optional; every ID must exist. An empty array allows
-  every account.
+- `allowedCredentialIds`: optional; every ID must exist in the current
+  workspace. An empty array allows every account in the token's workspace.
 - `201` response:
 
 ```json
@@ -811,7 +950,7 @@ Invalid scopes, empty names, past expiry and unknown allowed accounts return
 
 ### `DELETE /api/v1/tokens/{id}`
 
-Admin session only. Deletes a revoked token outright and returns `204`; an
+Session cookie required. Deletes a revoked token outright and returns `204`; an
 active token is revoked instead so the historical DELETE contract keeps working.
 Revocation is immediate: the next request with that token is `401`.
 `404 not_found` when the ID is unknown and `401 unauthorized` without an admin
@@ -826,7 +965,7 @@ value returns `400 invalid_query`.
 Permanently deletes every revoked token and returns `200` with
 `{"deleted": N}` while leaving active tokens untouched.
 
-## Alert notifications (admin session only)
+## Alert notifications (session cookie required)
 
 The Phase 3 engine evaluates rules synchronously after every successful refresh
 and after a 401/403 circuit break, a 429 backoff or a generic refresh error.
@@ -911,7 +1050,8 @@ All rules accept `cooldownSec` (0–604800, default 3600), `quietHours`
 
 ### `GET /api/v1/alerts/history?limit=200`
 
-Returns the newest delivery attempts first (at most 200 rows are retained):
+Returns the newest delivery attempts first for the current workspace (at most
+200 rows are retained per workspace):
 
 ```json
 {"history":[
@@ -963,13 +1103,15 @@ entry instead of channel results. `limit` must be a positive integer.
 
 Disabled by default. Set `MYTOKEN_METRICS_ENABLED=true` to expose it; otherwise
 the endpoint returns `404 not_found` (JSON, never the SPA shell). When enabled,
-authentication is the admin session, a Bearer token with the `metrics` scope, or
-no auth at all when `MYTOKEN_METRICS_PUBLIC=true` (trusted/internal networks
-only). Missing/invalid credentials return `401`; a valid token without
-`metrics` returns `403 insufficient_scope`. Restricted Bearer tokens filter all
-per-credential series by `allowedCredentialIds` and omit the global
-`mytoken_cache_hits_total` family. Reads record one `source="metrics"` hit in
-`cache_hit_daily`.
+authentication is a session cookie (any workspace role), a Bearer token with
+the `metrics` scope, or no auth at all when `MYTOKEN_METRICS_PUBLIC=true`
+(trusted/internal networks only). Missing/invalid credentials return `401`; a
+valid token without `metrics` returns `403 insufficient_scope`. Session and
+public reads are **instance-level** and include every workspace with
+credentials. Bearer token reads are restricted to the token's workspace;
+restricted tokens additionally filter all per-credential series by
+`allowedCredentialIds` and omit the global `mytoken_cache_hits_total` family.
+Reads record one `source="metrics"` hit in `cache_hit_daily` (instance-global).
 
 The exposition reads `latest_snapshots` and `cache_hit_daily` only; it never
 asks the scheduler or a provider for data.
@@ -1078,7 +1220,7 @@ secrets and metadata are never included.
 `resources/read` returns `contents[0].text` as `application/json`; an unknown
 URI is `-32602`.
 
-## Settings (admin session only)
+## Settings (session cookie required; viewer reads, member writes)
 
 ### `GET /api/v1/settings`
 
@@ -1097,9 +1239,10 @@ Partial update; omitted fields keep their stored value. Values are validated
 against the locked enums (`theme`: 7 IDs, `appearance`: `system|light|dark`,
 `density`: `full|compact`, `backgroundMaterial`:
 `solid|cottonPaper|brushedAluminum|liquidGlass|crumpledPaper`). Persisted to
-`system_settings` under `ui.theme`, `ui.appearance`, `ui.density` and
-`ui.backgroundMaterial` — the same keys the backup exporter reads, so an export
-after a settings change round-trips losslessly.
+`workspace_settings` for the current workspace under `ui.theme`,
+`ui.appearance`, `ui.density` and `ui.backgroundMaterial` — the same keys the
+backup exporter reads, so an export after a settings change round-trips
+losslessly. Each workspace has independent UI preferences and summary settings.
 
 ```json
 {"theme":"sand","density":"compact"}
@@ -1107,9 +1250,21 @@ after a settings change round-trips losslessly.
 
 Returns `200` with the full settings object. Invalid values return `400
 invalid_settings`; an empty body returns `400 invalid_settings`. Requires the
-admin session cookie (API tokens cannot change settings).
+session cookie with workspace role `member` or higher (API tokens cannot change
+settings). `GET` requires `viewer` or higher.
 
 ### `GET /api/v1/settings/llm`
+
+The `/api/v1/settings/llm*` configuration is **instance-level**, persisted in
+`system_settings` (`llm.config`, `llm.api_key`) rather than
+`workspace_settings`. `GET` is a masked, read-only view available to any
+signed-in workspace role (`viewer+`). Writing or probing the instance-wide
+configuration (`PUT /api/v1/settings/llm`, `POST /api/v1/settings/llm/test`,
+`POST /api/v1/settings/llm/models`) requires a session cookie whose account is
+an **instance administrator** (`isInstanceAdmin=true`); every other session —
+including workspace `owner`, `admin` or `member` accounts and owners of another
+workspace — receives `403 forbidden`. These endpoints do not grant access to
+any other workspace's data.
 
 Returns the effective AI analysis configuration. The API key is never returned
 in plaintext, only as a mask:
@@ -1173,7 +1328,8 @@ the in-memory insights cache.
   `system_settings`; only its mask is ever returned.
 - Successful saves return the same shape as `GET`. Validation failures return
   `400 invalid_llm_settings`; storage failures return `500 internal_error`.
-- Requires the admin session cookie.
+- Requires a session cookie whose account is an instance administrator
+  (`403 forbidden` for all other sessions, including workspace owners).
 
 ### `POST /api/v1/settings/llm/test`
 
@@ -1212,8 +1368,9 @@ A provider/transport failure returns `200` with `ok:false`, a machine-readable
 | `llm_unavailable` | Any other non-2xx response; `message` carries the truncated, scrubbed upstream text. |
 
 Invalid provider/base-URL/model values return `400 invalid_llm_settings`
-(validation happens before any upstream call). Requires the admin session
-cookie.
+(validation happens before any upstream call). Requires a session cookie whose
+account is an instance administrator (`403 forbidden` for all other sessions,
+including workspace owners).
 
 ### `POST /api/v1/settings/llm/models`
 
@@ -1254,7 +1411,9 @@ actual list.)
   `code` values as the test endpoint, and a readable, scrubbed `message`
   (401/403, 429, network, invalid response). Validation errors (unknown
   provider, bad base URL, `custom` without a base URL, undecodable body) return
-  `400 invalid_llm_settings`. Requires the admin session cookie.
+  `400 invalid_llm_settings`. Requires a session cookie whose account is an
+  instance administrator (`403 forbidden` for all other sessions, including
+  workspace owners).
 
 ```json
 {"ok": false, "models": [], "code": "llm_unauthorized", "message": "API Key 无效或无权限"}
@@ -1264,7 +1423,7 @@ Response `models` is always an array. The endpoint returns only what the
 provider lists for that key: a gateway or coding-plan endpoint may omit models
 the plan includes, or list models that are billed separately.
 
-## Version (admin session only)
+## Version (session cookie required)
 
 ### `GET /api/v1/version`
 
@@ -1280,10 +1439,10 @@ three seconds and fails silently.
 
 `latest` is `null` and `updateAvailable` is `false` when the running build is
 not a release version, is already current, or the Docker Hub query failed. The
-endpoint always returns `200`; only a missing admin session returns `401
+endpoint always returns `200`; only a missing session returns `401
 unauthorized`. Response sets `Cache-Control: no-store`.
 
-## Credentials (admin session only)
+## Credentials (session cookie required)
 
 Credential secrets are encrypted with AES-256-GCM before insertion; responses
 expose `keySuffix` (last 4 characters) and `maskedSecret` (e.g.
@@ -1385,7 +1544,7 @@ returns `200` for a provider outcome; the result is in `status`:
 - `unauthorized` (provider 401/403) sets `autoPaused=1` with a pause reason.
 - Provider messages are scrubbed before reaching the client.
 
-### `GET /api/v1/diagnostics/export` (admin session only)
+### `GET /api/v1/diagnostics/export` (session cookie required)
 
 Downloads a sanitized JSON troubleshooting bundle
 (`Content-Disposition: attachment; filename="mytoken-diagnostics-YYYYMMDD-HHMMSS.json"`,
@@ -1396,7 +1555,7 @@ alert channel summaries (`id`, `type`, `name`, `enabled` only — never URLs,
 secrets or SMTP passwords), recent sync audit rows, and recent scrubbed alert
 history rows. All error/message text is passed through `mtcrypto.Scrub`.
 
-## Backup import / export (admin session only)
+## Backup import / export (session cookie required)
 
 Compatible with the macOS `ConfigurationBackupV1` JSON produced by
 `ConfigurationBackupService`.
@@ -1475,7 +1634,7 @@ uppercase canonical UUID strings (`credentials[].id`, `displayOrder.*`, and
 `credentialUsagePreferences` dictionary keys to match Swift's `UUID.uuidString`
 dictionary lookups) and the eight metadata keys.
 
-## LAN transfer pull (`mytoken-transfer://v1`, admin session only)
+## LAN transfer pull (`mytoken-transfer://v1`, session cookie required; member+)
 
 Docker acts as the receiver — the Android role on the shared wire — for the
 single-use macOS LAN transfer protocol in
@@ -1578,4 +1737,23 @@ their own frame headers and injected metadata.
 
 The full Docker backend surface is implemented, tested, and wired behind
 `model.Provider`, `scheduler.Scheduler`, `netguard.Dialer`, and SQLite storage
-migrations (schema version `3`, including `alert_dedup`).
+migrations (schema version `4`, including `alert_dedup`, `users`,
+`workspaces`, `workspace_members` and `workspace_settings`).
+
+Schema version 4 migrates legacy single-admin databases in one transaction:
+when `system_settings.admin_password_hash` exists, it creates the `admin`
+account (instance administrator, preserving the bcrypt hash), creates the
+fixed default workspace `00000000-0000-4000-8000-000000000001` (`默认空间`,
+owner `admin`), assigns every existing credential/alert/token/share row to it,
+copies the workspace-level preferences (`macos_backup_settings`, `ui.theme`,
+`ui.appearance`, `ui.density`, `ui.backgroundMaterial`, `alert_thresholds`,
+`display_order`, `credential_usage_preferences`, `embed.policy`) into
+`workspace_settings`, and removes the old password keys from
+`system_settings`. Instance-level `llm.config`/`llm.api_key` stay where they
+are. A fresh database with no legacy password hash creates no account and
+reports `needsSetup:true` for first-run setup. `MYTOKEN_ADMIN_PASSWORD` on
+startup now bootstraps the default `admin` account + personal workspace when no
+user exists; on an existing database it only overwrites an existing admin
+password when `MYTOKEN_FORCE_RESET_PASSWORD=true`, and increments
+`session_version` so old sessions are invalidated. No signup, email
+verification, password-reset email or billing endpoints exist.

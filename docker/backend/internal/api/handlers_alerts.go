@@ -30,7 +30,7 @@ type alertRuleRequest struct {
 }
 
 func (s *Server) handleListAlertChannels(w http.ResponseWriter, r *http.Request) {
-	channels, err := s.alerts.ListChannels(r.Context())
+	channels, err := s.alerts.ListChannels(r.Context(), workspaceIDFromContext(r.Context()))
 	if err != nil {
 		slog.Error("list alert channels failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not list alert channels")
@@ -40,7 +40,7 @@ func (s *Server) handleListAlertChannels(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleGetAlertChannel(w http.ResponseWriter, r *http.Request) {
-	channel, err := s.alerts.GetChannel(r.Context(), chi.URLParam(r, "id"))
+	channel, err := s.alerts.GetChannel(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id"))
 	if errors.Is(err, alerts.ErrNotFound) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "alert channel not found")
 		return
@@ -59,7 +59,7 @@ func (s *Server) handleCreateAlertChannel(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
 		return
 	}
-	channel, err := s.alerts.CreateChannel(r.Context(), alerts.ChannelInput{
+	channel, err := s.alerts.CreateChannel(r.Context(), workspaceIDFromContext(r.Context()), alerts.ChannelInput{
 		Type:    request.Type,
 		Name:    request.Name,
 		Enabled: request.Enabled,
@@ -78,7 +78,7 @@ func (s *Server) handleUpdateAlertChannel(w http.ResponseWriter, r *http.Request
 		writeAPIError(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
 		return
 	}
-	channel, err := s.alerts.UpdateChannel(r.Context(), chi.URLParam(r, "id"), alerts.ChannelInput{
+	channel, err := s.alerts.UpdateChannel(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id"), alerts.ChannelInput{
 		Type:    request.Type,
 		Name:    request.Name,
 		Enabled: request.Enabled,
@@ -92,7 +92,7 @@ func (s *Server) handleUpdateAlertChannel(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleDeleteAlertChannel(w http.ResponseWriter, r *http.Request) {
-	if err := s.alerts.DeleteChannel(r.Context(), chi.URLParam(r, "id")); err != nil {
+	if err := s.alerts.DeleteChannel(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id")); err != nil {
 		s.writeAlertError(w, err, "could not delete alert channel")
 		return
 	}
@@ -101,7 +101,7 @@ func (s *Server) handleDeleteAlertChannel(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleTestAlertChannel(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	if err := s.alerts.TestChannel(r.Context(), id); err != nil {
+	if err := s.alerts.TestChannel(r.Context(), workspaceIDFromContext(r.Context()), id); err != nil {
 		if errors.Is(err, alerts.ErrNotFound) {
 			writeAPIError(w, http.StatusNotFound, "not_found", "alert channel not found")
 			return
@@ -118,7 +118,7 @@ func (s *Server) handleTestAlertChannel(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleListAlertRules(w http.ResponseWriter, r *http.Request) {
-	rules, err := s.alerts.ListRules(r.Context())
+	rules, err := s.alerts.ListRules(r.Context(), workspaceIDFromContext(r.Context()))
 	if err != nil {
 		slog.Error("list alert rules failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not list alert rules")
@@ -133,7 +133,7 @@ func (s *Server) handleCreateAlertRule(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
 		return
 	}
-	rule, err := s.alerts.CreateRule(r.Context(), alerts.RuleInput{
+	rule, err := s.alerts.CreateRule(r.Context(), workspaceIDFromContext(r.Context()), alerts.RuleInput{
 		CredentialID: request.CredentialID,
 		Type:         request.RuleType,
 		Threshold:    request.Threshold,
@@ -154,7 +154,7 @@ func (s *Server) handleUpdateAlertRule(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
 		return
 	}
-	rule, err := s.alerts.UpdateRule(r.Context(), chi.URLParam(r, "id"), alerts.RuleInput{
+	rule, err := s.alerts.UpdateRule(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id"), alerts.RuleInput{
 		CredentialID: request.CredentialID,
 		Type:         request.RuleType,
 		Threshold:    request.Threshold,
@@ -170,7 +170,7 @@ func (s *Server) handleUpdateAlertRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteAlertRule(w http.ResponseWriter, r *http.Request) {
-	if err := s.alerts.DeleteRule(r.Context(), chi.URLParam(r, "id")); err != nil {
+	if err := s.alerts.DeleteRule(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id")); err != nil {
 		s.writeAlertError(w, err, "could not delete alert rule")
 		return
 	}
@@ -187,7 +187,7 @@ func (s *Server) handleAlertHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	history, err := s.alerts.History(r.Context(), limit)
+	history, err := s.alerts.History(r.Context(), workspaceIDFromContext(r.Context()), limit)
 	if err != nil {
 		slog.Error("list alert history failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not list alert history")

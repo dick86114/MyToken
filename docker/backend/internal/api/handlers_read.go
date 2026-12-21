@@ -41,8 +41,9 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
-	s.recordCacheHit(r.Context())
-	summary, err := s.buildSummaryFor(r.Context(), tokenPrincipalFrom(r.Context()))
+	ctx := r.Context()
+	s.recordCacheHit(ctx)
+	summary, err := s.buildSummaryFor(ctx, workspaceIDFromContext(ctx), tokenPrincipalFrom(ctx))
 	if err != nil {
 		slog.Error("build summary failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached summary")
@@ -52,8 +53,9 @@ func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
-	s.recordCacheHit(r.Context())
-	summary, err := s.buildSummaryFor(r.Context(), tokenPrincipalFrom(r.Context()))
+	ctx := r.Context()
+	s.recordCacheHit(ctx)
+	summary, err := s.buildSummaryFor(ctx, workspaceIDFromContext(ctx), tokenPrincipalFrom(ctx))
 	if err != nil {
 		slog.Error("build accounts failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached accounts")
@@ -63,14 +65,13 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
-	s.recordCacheHit(r.Context())
+	ctx := r.Context()
+	s.recordCacheHit(ctx)
+	workspaceID := workspaceIDFromContext(ctx)
 	id := chi.URLParam(r, "id")
-	if principal := tokenPrincipalFrom(r.Context()); !principal.AllowsCredential(id) {
-		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
-		return
-	}
-	credential, err := s.store.GetCredential(r.Context(), id)
+	credential, err := s.store.GetCredential(ctx, workspaceID, id)
 	if errors.Is(err, model.ErrCredentialNotFound) {
+		// Unknown IDs and credentials in other workspaces are indistinguishable (404).
 		writeAPIError(w, http.StatusNotFound, "not_found", "account not found")
 		return
 	}
@@ -79,7 +80,11 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not load account")
 		return
 	}
-	snapshot, err := s.store.GetLatestSnapshot(r.Context(), id)
+	if principal := tokenPrincipalFrom(ctx); !principal.AllowsCredential(id) {
+		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
+		return
+	}
+	snapshot, err := s.store.GetLatestSnapshot(ctx, workspaceID, id)
 	if err != nil {
 		slog.Error("load account snapshot failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not load account snapshot")
@@ -87,9 +92,9 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	detail := AccountDetailResponse{
 		SummaryAccount: s.buildAccount(*credential, snapshot),
-		RecentEvents:   s.buildAccountRecentEvents(r.Context(), credential.ID),
+		RecentEvents:   s.buildAccountRecentEvents(ctx, workspaceID, credential.ID),
 	}
-	if stat, err := s.store.UptimeStats(r.Context(), credential.ID, s.now().Add(-24*time.Hour).Unix()); err == nil {
+	if stat, err := s.store.UptimeStats(ctx, workspaceID, credential.ID, s.now().Add(-24*time.Hour).Unix()); err == nil {
 		detail.Uptime24h = stat.Ratio()
 	} else {
 		slog.Warn("load account uptime failed", "error", mtcrypto.Scrub(err.Error()))
@@ -97,14 +102,11 @@ func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, detail)
 }
 
-func (s *Server) buildSummary(ctx context.Context) (*SummaryResponse, error) {
-	return s.buildSummaryFor(ctx, nil)
-}
-
-// buildSummaryFor filters the dashboard to the token's credential allowlist.
-// A nil principal (admin session) sees every account.
-func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal) (*SummaryResponse, error) {
-	credentials, err := s.store.ListCredentials(ctx)
+// buildSummaryFor builds the dashboard for workspaceID and filters it to the
+// token's credential allowlist. A nil principal (session) sees every account
+// in the workspace.
+func (s *Server) buildSummaryFor(ctx context.Context, workspaceID string, principal *TokenPrincipal) (*SummaryResponse, error) {
+	credentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +119,7 @@ func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal)
 		}
 		credentials = filtered
 	}
-	snapshots, err := s.store.ListLatestSnapshots(ctx)
+	snapshots, err := s.store.ListLatestSnapshots(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +127,7 @@ func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal)
 	summary := &SummaryResponse{
 		Version:  s.version,
 		Accounts: make([]SummaryAccount, 0, len(credentials)),
-		Settings: s.currentSettings(ctx),
+		Settings: s.currentSettings(ctx, workspaceID),
 	}
 	for _, credential := range credentials {
 		var snapshot *model.Snapshot
@@ -161,7 +163,7 @@ func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal)
 			allowedIDs = append(allowedIDs, credential.ID)
 		}
 	}
-	if badge, err := s.store.AlertBadgeSummary(ctx, restricted, allowedIDs, s.now().Add(-24*time.Hour).Unix()); err != nil {
+	if badge, err := s.store.AlertBadgeSummary(ctx, workspaceID, restricted, allowedIDs, s.now().Add(-24*time.Hour).Unix()); err != nil {
 		slog.Warn("read alert badge summary failed", "error", mtcrypto.Scrub(err.Error()))
 	} else {
 		summary.KPIs.ActiveAlerts = badge.ActiveAlerts
@@ -174,7 +176,7 @@ func (s *Server) buildSummaryFor(ctx context.Context, principal *TokenPrincipal)
 		rate := float64(hits) / float64(total)
 		summary.KPIs.CacheHitRate = &rate
 	}
-	if syncHealth, err := s.store.SyncHealthStatsSince(ctx, s.now().Unix()-86400); err != nil {
+	if syncHealth, err := s.store.SyncHealthStatsSince(ctx, workspaceID, s.now().Unix()-86400); err != nil {
 		slog.Warn("read 24h sync health stats failed", "error", mtcrypto.Scrub(err.Error()))
 	} else {
 		summary.KPIs.SyncTotal24h = syncHealth.Total
@@ -255,11 +257,11 @@ func (s *Server) buildAccount(credential model.Credential, snapshot *model.Snaps
 	return account
 }
 
-func (s *Server) buildAccountRecentEvents(ctx context.Context, credentialID string) []AccountEvent {
+func (s *Server) buildAccountRecentEvents(ctx context.Context, workspaceID, credentialID string) []AccountEvent {
 	events := make([]AccountEvent, 0)
 	since := s.now().Add(-7 * 24 * time.Hour).Unix()
 
-	if anomalies, err := s.store.RecentAnomalies(ctx, credentialID, since, 10); err == nil {
+	if anomalies, err := s.store.RecentAnomalies(ctx, workspaceID, credentialID, since, 10); err == nil {
 		for _, anomaly := range anomalies {
 			title := "同步异常"
 			severity := "warning"
@@ -289,7 +291,7 @@ func (s *Server) buildAccountRecentEvents(ctx context.Context, credentialID stri
 		slog.Warn("load recent anomalies failed", "error", mtcrypto.Scrub(err.Error()))
 	}
 
-	if history, err := s.store.ListAlertHistoryForCredential(ctx, credentialID, 10); err == nil {
+	if history, err := s.store.ListAlertHistoryForCredential(ctx, workspaceID, credentialID, 10); err == nil {
 		for _, row := range history {
 			title := "告警事件"
 			if row.Severity == "info" {
@@ -321,22 +323,22 @@ func (s *Server) buildAccountRecentEvents(ctx context.Context, credentialID stri
 	return events
 }
 
-func (s *Server) uiSetting(ctx context.Context, key string, allowed []string, fallback string) string {
+func (s *Server) uiSetting(ctx context.Context, workspaceID, key string, allowed []string, fallback string) string {
 	var value string
-	if exists, err := s.store.GetJSON(ctx, key, &value); err == nil && exists && slices.Contains(allowed, value) {
+	if exists, err := s.store.GetWorkspaceJSON(ctx, workspaceID, key, &value); err == nil && exists && slices.Contains(allowed, value) {
 		return value
 	}
 	return fallback
 }
 
-// currentSettings returns the effective web UI preferences, falling back to the
-// locked defaults when a value is absent or no longer valid.
-func (s *Server) currentSettings(ctx context.Context) SummarySettings {
+// currentSettings returns the effective web UI preferences for workspaceID,
+// falling back to the locked defaults when a value is absent or no longer valid.
+func (s *Server) currentSettings(ctx context.Context, workspaceID string) SummarySettings {
 	return SummarySettings{
-		Theme:              s.uiSetting(ctx, transfer.SettingUITheme, transfer.ValidThemes, "default"),
-		Appearance:         s.uiSetting(ctx, transfer.SettingUIAppearance, transfer.ValidAppearances, "system"),
-		Density:            s.uiSetting(ctx, transfer.SettingUIDensity, transfer.ValidDensities, "full"),
-		BackgroundMaterial: s.uiSetting(ctx, transfer.SettingUIBackgroundMaterial, transfer.ValidBackgroundMaterials, "solid"),
+		Theme:              s.uiSetting(ctx, workspaceID, transfer.SettingUITheme, transfer.ValidThemes, "default"),
+		Appearance:         s.uiSetting(ctx, workspaceID, transfer.SettingUIAppearance, transfer.ValidAppearances, "system"),
+		Density:            s.uiSetting(ctx, workspaceID, transfer.SettingUIDensity, transfer.ValidDensities, "full"),
+		BackgroundMaterial: s.uiSetting(ctx, workspaceID, transfer.SettingUIBackgroundMaterial, transfer.ValidBackgroundMaterials, "solid"),
 	}
 }
 
@@ -403,7 +405,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return
 			}
-			if !eventVisibleTo(principal, event) {
+			if !eventVisibleTo(principal, workspaceIDFromContext(r.Context()), event) {
 				continue
 			}
 			if err := writeSSE(w, event); err != nil {
@@ -423,12 +425,17 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 // allowedCredentialIds do not include that account. Non-account events (ready,
 // heartbeat) stay visible; a full-refresh sync_status carries no account and is
 // hidden from restricted tokens.
-func eventVisibleTo(principal *TokenPrincipal, event scheduler.Event) bool {
-	if principal == nil || !principal.Restricted() {
-		return true
-	}
+func eventVisibleTo(principal *TokenPrincipal, workspaceID string, event scheduler.Event) bool {
 	switch event.Type {
 	case "snapshot_updated", "sync_status", "alert_fired":
+		// Account/alert events are strictly workspace-scoped; an event without
+		// a matching workspace is never delivered.
+		if event.WorkspaceID == "" || event.WorkspaceID != workspaceID {
+			return false
+		}
+		if principal == nil || !principal.Restricted() {
+			return true
+		}
 		data, ok := event.Data.(map[string]any)
 		if !ok {
 			return false
@@ -436,6 +443,7 @@ func eventVisibleTo(principal *TokenPrincipal, event scheduler.Event) bool {
 		credentialID, _ := data["credentialId"].(string)
 		return credentialID != "" && principal.AllowsCredential(credentialID)
 	}
+	// Instance-level control events (ready, heartbeat) are visible to everyone.
 	return true
 }
 

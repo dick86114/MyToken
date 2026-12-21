@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const testWorkspaceID = "ws-scheduler-test"
+
 func TestCooldownAcquireAndRemaining(t *testing.T) {
 	now := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 	cooldown := NewCooldown(30 * time.Second)
@@ -39,7 +41,7 @@ func TestNoopSchedulerCooldownAndEvents(t *testing.T) {
 	events, cancel := scheduler.SnapshotUpdated()
 	defer cancel()
 
-	first := scheduler.TriggerRefresh(context.Background(), RefreshRequest{TriggerType: "manual"})
+	first := scheduler.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID, TriggerType: "manual"})
 	if !first.Accepted || first.Reason != "accepted" || first.CooldownRemainingSeconds != 0 {
 		t.Fatalf("first refresh = %+v", first)
 	}
@@ -48,7 +50,7 @@ func TestNoopSchedulerCooldownAndEvents(t *testing.T) {
 		t.Fatalf("event type = %q", event.Type)
 	}
 
-	second := scheduler.TriggerRefresh(context.Background(), RefreshRequest{CredentialID: "acct", TriggerType: "manual"})
+	second := scheduler.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID, CredentialID: "acct", TriggerType: "manual"})
 	if second.Accepted || second.Reason != "cooldown_active" || second.CooldownRemainingSeconds != 30 {
 		t.Fatalf("second refresh = %+v", second)
 	}
@@ -59,7 +61,7 @@ func TestNoopSchedulerCooldownAndEvents(t *testing.T) {
 	}
 
 	now = now.Add(31 * time.Second)
-	third := scheduler.TriggerRefresh(context.Background(), RefreshRequest{CredentialID: "acct", TriggerType: "manual"})
+	third := scheduler.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID, CredentialID: "acct", TriggerType: "manual"})
 	if !third.Accepted {
 		t.Fatalf("post-cooldown refresh = %+v", third)
 	}
@@ -70,7 +72,7 @@ func TestNoopSchedulerCooldownAndEvents(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 
-	scheduler.EnqueueImmediate(context.Background(), "cred-a", "", "cred-b")
+	scheduler.EnqueueImmediate(context.Background(), testWorkspaceID, "cred-a", "", "cred-b")
 	got := scheduler.EnqueuedImmediate()
 	if len(got) != 2 || got[0] != "cred-a" || got[1] != "cred-b" {
 		t.Fatalf("EnqueuedImmediate = %v, want [cred-a cred-b]", got)

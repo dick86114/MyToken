@@ -48,7 +48,8 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		s.writeTransferError(w, err)
 		return
 	}
-	preview, err := s.transfer.Import(r.Context(), parsed, transfer.ImportOptions{DryRun: dryRun, Mode: mode})
+	workspaceID := workspaceIDFromContext(r.Context())
+	preview, err := s.transfer.Import(r.Context(), workspaceID, parsed, transfer.ImportOptions{DryRun: dryRun, Mode: mode})
 	if err != nil {
 		s.writeTransferError(w, err)
 		return
@@ -66,7 +67,7 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(ids) > 0 {
-			s.scheduler.EnqueueImmediate(r.Context(), ids...)
+			s.scheduler.EnqueueImmediate(r.Context(), workspaceID, ids...)
 		}
 	}
 	writeJSON(w, http.StatusOK, preview)
@@ -77,7 +78,7 @@ func (s *Server) handleBackupExport(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = "full"
 	}
-	data, err := s.transfer.Export(r.Context(), mode)
+	data, err := s.transfer.Export(r.Context(), workspaceIDFromContext(r.Context()), mode)
 	if err != nil {
 		s.writeTransferError(w, err)
 		return

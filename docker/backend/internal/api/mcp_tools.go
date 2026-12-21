@@ -365,7 +365,7 @@ func buildMCPRouting(accounts []mcpAccount) []mcpRouteEntry {
 }
 
 func (s *Server) mcpSummaryOutput(ctx context.Context, principal *TokenPrincipal, provider, accountID string) (*mcpSummaryOutput, error) {
-	summary, err := s.buildSummaryFor(ctx, principal)
+	summary, err := s.buildSummaryFor(ctx, principal.WorkspaceID, principal)
 	if err != nil {
 		return nil, err
 	}
@@ -431,10 +431,7 @@ func (s *Server) toolAccountDetail(ctx context.Context, principal *TokenPrincipa
 	if accountID == "" {
 		return mcpToolResult{}, &mcpError{Code: rpcInvalidParams, Message: "account_id is required"}
 	}
-	if !principal.AllowsCredential(accountID) {
-		return errorToolResult("account is not allowed for this token"), nil
-	}
-	credential, err := s.store.GetCredential(ctx, accountID)
+	credential, err := s.store.GetCredential(ctx, principal.WorkspaceID, accountID)
 	if errors.Is(err, model.ErrCredentialNotFound) {
 		return errorToolResult("account not found"), nil
 	}
@@ -442,7 +439,10 @@ func (s *Server) toolAccountDetail(ctx context.Context, principal *TokenPrincipa
 		slog.Error("mcp account lookup failed", "error", mtcrypto.Scrub(err.Error()))
 		return mcpToolResult{}, &mcpError{Code: rpcInternalError, Message: "could not load account"}
 	}
-	snapshot, err := s.store.GetLatestSnapshot(ctx, accountID)
+	if !principal.AllowsCredential(accountID) {
+		return errorToolResult("account is not allowed for this token"), nil
+	}
+	snapshot, err := s.store.GetLatestSnapshot(ctx, principal.WorkspaceID, accountID)
 	if err != nil {
 		slog.Error("mcp snapshot lookup failed", "error", mtcrypto.Scrub(err.Error()))
 		return mcpToolResult{}, &mcpError{Code: rpcInternalError, Message: "could not load account snapshot"}
@@ -463,7 +463,7 @@ func (s *Server) toolAccountDetail(ctx context.Context, principal *TokenPrincipa
 			}
 		}
 	}
-	if stat, err := s.store.UptimeStats(ctx, accountID, s.now().Add(-24*time.Hour).Unix()); err == nil {
+	if stat, err := s.store.UptimeStats(ctx, principal.WorkspaceID, accountID, s.now().Add(-24*time.Hour).Unix()); err == nil {
 		output.Uptime24h = stat.Ratio()
 		attempts := stat.Attempts
 		output.UpstreamAttempts = &attempts
@@ -524,15 +524,12 @@ func (s *Server) toolUsageTrend(ctx context.Context, principal *TokenPrincipal, 
 	if !ok {
 		return mcpToolResult{}, &mcpError{Code: rpcInvalidParams, Message: "range must be one of 24h, 7d, 30d"}
 	}
-	if !principal.AllowsCredential(accountID) {
-		return errorToolResult("account is not allowed for this token"), nil
-	}
 	metricID := strings.TrimSpace(args.MetricID)
 	if metricID == "" {
 		metricID = strings.TrimSpace(args.MetricIDAlt)
 	}
 
-	credential, _, metric, failure := s.resolveTrendTarget(ctx, accountID, metricID)
+	credential, _, metric, failure := s.resolveTrendTarget(ctx, principal.WorkspaceID, accountID, metricID)
 	if failure != nil {
 		switch failure.status {
 		case http.StatusNotFound:
@@ -542,6 +539,9 @@ func (s *Server) toolUsageTrend(ctx context.Context, principal *TokenPrincipal, 
 		default:
 			return mcpToolResult{}, &mcpError{Code: rpcInternalError, Message: failure.message}
 		}
+	}
+	if !principal.AllowsCredential(accountID) {
+		return errorToolResult("account is not allowed for this token"), nil
 	}
 	now := s.now()
 	from := now.Unix() - window.span
@@ -567,7 +567,7 @@ func (s *Server) toolUsageTrend(ctx context.Context, principal *TokenPrincipal, 
 	output.Metric = metric.Label
 	output.Semantic = metric.Semantic
 
-	series, err := s.analytics.Series(ctx, accountID, metric.ID, from, to, window.bucket)
+	series, err := s.analytics.Series(ctx, principal.WorkspaceID, accountID, metric.ID, from, to, window.bucket)
 	if err != nil {
 		slog.Error("mcp trend series failed", "error", mtcrypto.Scrub(err.Error()))
 		return mcpToolResult{}, &mcpError{Code: rpcInternalError, Message: "could not build trend series"}
@@ -577,18 +577,18 @@ func (s *Server) toolUsageTrend(ctx context.Context, principal *TokenPrincipal, 
 
 	switch metric.Semantic {
 	case model.SemanticUsedQuota:
-		if hits, err := s.analytics.Last7DayHits(ctx, accountID, metric.ID, now); err == nil {
+		if hits, err := s.analytics.Last7DayHits(ctx, principal.WorkspaceID, accountID, metric.ID, now); err == nil {
 			output.HitCount = hits
 		}
 	case model.SemanticBalance:
-		if eta, err := s.analytics.BalanceETA(ctx, accountID, metric.ID, metric.Currency, metric.BalanceValue, now); err == nil {
+		if eta, err := s.analytics.BalanceETA(ctx, principal.WorkspaceID, accountID, metric.ID, metric.Currency, metric.BalanceValue, now); err == nil {
 			output.ETA = eta
 		}
-		if burn, err := s.analytics.DailyConsumption(ctx, accountID, metric.ID, from, to); err == nil {
+		if burn, err := s.analytics.DailyConsumption(ctx, principal.WorkspaceID, accountID, metric.ID, from, to); err == nil {
 			output.DailyBurn = burn
 		}
 	}
-	if stat, err := s.store.UptimeStats(ctx, accountID, now.Add(-24*time.Hour).Unix()); err == nil {
+	if stat, err := s.store.UptimeStats(ctx, principal.WorkspaceID, accountID, now.Add(-24*time.Hour).Unix()); err == nil {
 		output.Uptime = TrendUptime{
 			Ratio:       stat.Ratio(),
 			Successes:   stat.Successes,
@@ -627,7 +627,8 @@ func (s *Server) mcpAlerts(ctx context.Context, principal *TokenPrincipal, statu
 		normalizedStatus = "active"
 	}
 
-	credentials, err := s.store.ListCredentials(ctx)
+	workspaceID := principal.WorkspaceID
+	credentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -635,14 +636,14 @@ func (s *Server) mcpAlerts(ctx context.Context, principal *TokenPrincipal, statu
 	for _, credential := range credentials {
 		credByID[credential.ID] = credential
 	}
-	snapshots, err := s.store.ListLatestSnapshots(ctx)
+	snapshots, err := s.store.ListLatestSnapshots(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 
 	alerts := make([]mcpAlert, 0)
 	if normalizedStatus == "all" {
-		history, err := s.store.ListAlertHistory(ctx, storage.AlertHistoryRetention)
+		history, err := s.store.ListAlertHistory(ctx, workspaceID, storage.AlertHistoryRetention)
 		if err != nil {
 			return nil, err
 		}
@@ -684,7 +685,7 @@ func (s *Server) mcpAlerts(ctx context.Context, principal *TokenPrincipal, statu
 		return &mcpAlertsOutput{Alerts: alerts, Note: mcpAlertsNote}, nil
 	}
 
-	unrecovered, err := s.store.ListActiveUnrecoveredAlerts(ctx)
+	unrecovered, err := s.store.ListActiveUnrecoveredAlerts(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -868,6 +869,13 @@ func (s *Server) toolTriggerRefresh(ctx context.Context, principal *TokenPrincip
 	if accountID == "" {
 		accountID = strings.TrimSpace(args.AccountIDAlt)
 	}
+	if accountID != "" {
+		if _, err := s.store.GetCredential(ctx, principal.WorkspaceID, accountID); errors.Is(err, model.ErrCredentialNotFound) {
+			return errorToolResult("account not found"), nil
+		} else if err != nil {
+			return mcpToolResult{}, &mcpError{Code: rpcInternalError, Message: "could not load account"}
+		}
+	}
 	if principal.Restricted() {
 		if accountID == "" {
 			return errorToolResult("this token must refresh a specific allowed account"), nil
@@ -877,6 +885,7 @@ func (s *Server) toolTriggerRefresh(ctx context.Context, principal *TokenPrincip
 		}
 	}
 	result := s.scheduler.TriggerRefresh(ctx, scheduler.RefreshRequest{
+		WorkspaceID:  principal.WorkspaceID,
 		CredentialID: accountID,
 		TriggerType:  "mcp",
 	})

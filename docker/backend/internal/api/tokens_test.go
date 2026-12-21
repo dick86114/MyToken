@@ -31,7 +31,7 @@ func createCredentialForTest(t *testing.T, env *testEnv, id, name, provider stri
 		CreatedAt:          env.now.Unix(),
 		UpdatedAt:          env.now.Unix(),
 	}
-	if err := env.store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := env.store.CreateCredential(context.Background(), env.ws(), &credential); err != nil {
 		t.Fatalf("create credential %s: %v", id, err)
 	}
 }
@@ -313,25 +313,33 @@ func TestTokenLastUsedConcurrentBurstUsesOneWrite(t *testing.T) {
 
 func TestEventVisibilityForRestrictedToken(t *testing.T) {
 	principal := &TokenPrincipal{AllowedCredentialIDs: []string{"cred-a"}}
-	allowed := scheduler.Event{Type: "snapshot_updated", Data: map[string]any{"credentialId": "cred-a"}}
-	hidden := scheduler.Event{Type: "snapshot_updated", Data: map[string]any{"credentialId": "cred-b"}}
+	allowed := scheduler.Event{Type: "snapshot_updated", WorkspaceID: "ws-test", Data: map[string]any{"credentialId": "cred-a"}}
+	hidden := scheduler.Event{Type: "snapshot_updated", WorkspaceID: "ws-test", Data: map[string]any{"credentialId": "cred-b"}}
 	global := scheduler.Event{Type: "ready", Data: map[string]any{"serverTime": 1}}
-	fullRefresh := scheduler.Event{Type: "sync_status", Data: map[string]any{"credentialId": ""}}
+	fullRefresh := scheduler.Event{Type: "sync_status", WorkspaceID: "ws-test", Data: map[string]any{"credentialId": ""}}
+	otherWorkspace := scheduler.Event{Type: "snapshot_updated", WorkspaceID: "ws-other", Data: map[string]any{"credentialId": "cred-a"}}
+	noWorkspace := scheduler.Event{Type: "snapshot_updated", Data: map[string]any{"credentialId": "cred-a"}}
 
-	if !eventVisibleTo(principal, allowed) {
+	if !eventVisibleTo(principal, "ws-test", allowed) {
 		t.Fatal("allowed credential event must be visible")
 	}
-	if eventVisibleTo(principal, hidden) {
+	if eventVisibleTo(principal, "ws-test", hidden) {
 		t.Fatal("other credential event must be hidden")
 	}
-	if !eventVisibleTo(principal, global) {
+	if !eventVisibleTo(principal, "ws-test", global) {
 		t.Fatal("non-account events must remain visible")
 	}
-	if eventVisibleTo(principal, fullRefresh) {
+	if eventVisibleTo(principal, "ws-test", fullRefresh) {
 		t.Fatal("full refresh events must be hidden from restricted tokens")
 	}
-	if !eventVisibleTo(nil, hidden) {
-		t.Fatal("admin sessions see every event")
+	if !eventVisibleTo(nil, "ws-test", hidden) {
+		t.Fatal("full-role sessions see every event in their workspace")
+	}
+	if eventVisibleTo(nil, "ws-test", otherWorkspace) {
+		t.Fatal("another workspace's event must be hidden from sessions")
+	}
+	if eventVisibleTo(nil, "ws-test", noWorkspace) {
+		t.Fatal("unscoped account event must be hidden")
 	}
 }
 

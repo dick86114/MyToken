@@ -15,6 +15,9 @@ type Event struct {
 	Type string `json:"type"`
 	Data any    `json:"data,omitempty"`
 	At   int64  `json:"at"`
+	// WorkspaceID identifies the tenant that owns the event. It is stripped
+	// from the wire payload (never serialized) and used for SSE filtering.
+	WorkspaceID string `json:"-"`
 }
 
 // Hub is a fan-out broadcaster with per-subscriber buffering. Slow clients drop
@@ -69,11 +72,12 @@ func (h *Hub) Publish(event Event) {
 	}
 }
 
-// PublishSnapshotUpdated emits the snapshot_updated SSE event.
-func (h *Hub) PublishSnapshotUpdated(snapshot model.Snapshot) {
+// PublishSnapshotUpdated emits the snapshot_updated SSE event for a workspace.
+func (h *Hub) PublishSnapshotUpdated(workspaceID string, snapshot model.Snapshot) {
 	snapshot.Normalize()
 	h.Publish(Event{
-		Type: "snapshot_updated",
+		Type:        "snapshot_updated",
+		WorkspaceID: workspaceID,
 		Data: map[string]any{
 			"credentialId": snapshot.CredentialID,
 			"snapshot":     snapshot,
@@ -81,10 +85,11 @@ func (h *Hub) PublishSnapshotUpdated(snapshot model.Snapshot) {
 	})
 }
 
-// PublishSyncStatus emits the sync_status SSE event.
-func (h *Hub) PublishSyncStatus(credentialID, status, reason string) {
+// PublishSyncStatus emits the sync_status SSE event for a workspace.
+func (h *Hub) PublishSyncStatus(workspaceID, credentialID, status, reason string) {
 	h.Publish(Event{
-		Type: "sync_status",
+		Type:        "sync_status",
+		WorkspaceID: workspaceID,
 		Data: map[string]any{
 			"credentialId": credentialID,
 			"status":       status,
@@ -93,7 +98,7 @@ func (h *Hub) PublishSyncStatus(credentialID, status, reason string) {
 	})
 }
 
-// PublishAlertFired emits the alert_fired SSE event (Phase 3 engine).
-func (h *Hub) PublishAlertFired(payload any) {
-	h.Publish(Event{Type: "alert_fired", Data: payload})
+// PublishAlertFired emits the alert_fired SSE event (Phase 3 engine) for a workspace.
+func (h *Hub) PublishAlertFired(workspaceID string, payload any) {
+	h.Publish(Event{Type: "alert_fired", WorkspaceID: workspaceID, Data: payload})
 }

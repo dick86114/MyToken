@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -102,13 +103,24 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	accountID := trendQueryValue(r, "account_id", "accountId")
 	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
 	principal := tokenPrincipalFrom(r.Context())
-	if accountID != "" && !principal.AllowsCredential(accountID) {
-		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
-		return
-	}
 	refresh := trendFlag(r.URL.Query().Get("refresh"))
+	workspaceID := workspaceIDFromContext(r.Context())
+	if accountID != "" {
+		if _, err := s.store.GetCredential(r.Context(), workspaceID, accountID); errors.Is(err, model.ErrCredentialNotFound) {
+			writeAPIError(w, http.StatusNotFound, "not_found", "account not found")
+			return
+		} else if err != nil {
+			slog.Error("insights account lookup failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not load account")
+			return
+		}
+		if !principal.AllowsCredential(accountID) {
+			writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
+			return
+		}
+	}
 
-	payload, dataWindow, err := s.buildInsightsPayload(r.Context(), window, from, to, now, principal, accountID, scope)
+	payload, dataWindow, err := s.buildInsightsPayload(r.Context(), workspaceID, window, from, to, now, principal, accountID, scope)
 	if err != nil {
 		slog.Error("build insights payload failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not build insight data")
@@ -135,7 +147,13 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cacheKey := fmt.Sprintf("%s|%d|%s|%s%s", window.key, window.windowMinutes, scope, accountID, configFingerprint)
+	restrictionFingerprint := ""
+	if principal != nil && principal.Restricted() {
+		allowed := append([]string{}, principal.AllowedCredentialIDs...)
+		sort.Strings(allowed)
+		restrictionFingerprint = "|allow=" + strings.Join(allowed, ",")
+	}
+	cacheKey := fmt.Sprintf("%s|%s|%d|%s|%s%s%s", workspaceID, window.key, window.windowMinutes, scope, accountID, configFingerprint, restrictionFingerprint)
 	cacheTTL := time.Duration(cacheTTLMinutes) * time.Minute
 	if cacheTTLMinutes == 0 {
 		// Manual refresh: keep the cached analysis indefinitely and regenerate
@@ -238,6 +256,7 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 // no raw point arrays or secrets ever leave the server.
 func (s *Server) buildInsightsPayload(
 	ctx context.Context,
+	workspaceID string,
 	window trendWindow,
 	from, to int64,
 	now time.Time,
@@ -246,24 +265,24 @@ func (s *Server) buildInsightsPayload(
 ) (insightsPayload, InsightDataWindow, error) {
 	since24h := now.Add(-24 * time.Hour).Unix()
 
-	credentials, err := s.store.ListCredentials(ctx)
+	credentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return insightsPayload{}, InsightDataWindow{}, err
 	}
-	snapshots, err := s.store.ListLatestSnapshots(ctx)
+	snapshots, err := s.store.ListLatestSnapshots(ctx, workspaceID)
 	if err != nil {
 		return insightsPayload{}, InsightDataWindow{}, err
 	}
-	uptimes, err := s.store.ListUptimeStats(ctx, since24h)
+	uptimes, err := s.store.ListUptimeStats(ctx, workspaceID, since24h)
 	if err != nil {
 		slog.Warn("insights uptime stats failed", "error", mtcrypto.Scrub(err.Error()))
 		uptimes = map[string]storage.UptimeStat{}
 	}
-	syncStats, syncErr := s.store.SyncHealthStatsSince(ctx, since24h)
+	syncStats, syncErr := s.store.SyncHealthStatsSince(ctx, workspaceID, since24h)
 	if syncErr != nil {
 		slog.Warn("insights sync stats failed", "error", mtcrypto.Scrub(syncErr.Error()))
 	}
-	activeAlerts, alertErr := s.store.ListActiveUnrecoveredAlerts(ctx)
+	activeAlerts, alertErr := s.store.ListActiveUnrecoveredAlerts(ctx, workspaceID)
 	if alertErr != nil {
 		slog.Warn("insights alert count failed", "error", mtcrypto.Scrub(alertErr.Error()))
 		activeAlerts = nil
@@ -300,12 +319,12 @@ func (s *Server) buildInsightsPayload(
 
 	historyDays := 0.0
 	oldestHistory := int64(0)
-	if oldest, ok, oldestErr := s.store.OldestRawSampleAt(ctx); oldestErr != nil {
+	if oldest, ok, oldestErr := s.store.OldestRawSampleAt(ctx, workspaceID); oldestErr != nil {
 		slog.Warn("insights history range failed", "error", mtcrypto.Scrub(oldestErr.Error()))
 	} else if ok && oldest > 0 {
 		oldestHistory = oldest
 	}
-	if oldest, ok, rollupErr := s.store.OldestDailyRollupDay(ctx); rollupErr != nil {
+	if oldest, ok, rollupErr := s.store.OldestDailyRollupDay(ctx, workspaceID); rollupErr != nil {
 		slog.Warn("insights rollup range failed", "error", mtcrypto.Scrub(rollupErr.Error()))
 	} else if ok && oldest > 0 && (oldestHistory == 0 || oldest < oldestHistory) {
 		oldestHistory = oldest
@@ -353,7 +372,7 @@ func (s *Server) buildInsightsPayload(
 			copied := snapshot
 			snapshotPtr = &copied
 		}
-		metric := insightPrimaryMetric(ctx, s, credential.ID, snapshotPtr, from)
+		metric := insightPrimaryMetric(ctx, workspaceID, s, credential.ID, snapshotPtr, from)
 		if metric == nil || (metric.Semantic != model.SemanticUsedQuota && metric.Semantic != model.SemanticBalance) {
 			kpis.SkippedAccounts++
 			skippedAccounts = append(skippedAccounts, insightSkippedAccount{
@@ -365,7 +384,7 @@ func (s *Server) buildInsightsPayload(
 			continue
 		}
 
-		series, seriesErr := s.queryTrendSeries(ctx, credential.ID, metric.ID, window, from, to)
+		series, seriesErr := s.queryTrendSeries(ctx, workspaceID, credential.ID, metric.ID, window, from, to)
 		if seriesErr != nil {
 			slog.Warn("insights series failed", "credential", credential.ID, "error", mtcrypto.Scrub(seriesErr.Error()))
 			kpis.SkippedAccounts++
@@ -431,7 +450,7 @@ func (s *Server) buildInsightsPayload(
 				change := *account.BalanceEnd - *account.BalanceStart
 				account.BalanceChange = &change
 			}
-			account.DailyConsumption = balanceDailyConsumption(ctx, s, credential.ID, metric.ID, from, to, windowDays)
+			account.DailyConsumption = balanceDailyConsumption(ctx, workspaceID, s, credential.ID, metric.ID, from, to, windowDays)
 		}
 
 		if metric.ResetAt != nil {
@@ -480,17 +499,17 @@ func (s *Server) buildInsightsPayload(
 
 // insightPrimaryMetric mirrors the trends fallback order: latest snapshot
 // metric first, then the newest raw sample for the primary metric id.
-func insightPrimaryMetric(ctx context.Context, s *Server, credentialID string, snapshot *model.Snapshot, since int64) *model.NormalizedUsageMetric {
+func insightPrimaryMetric(ctx context.Context, workspaceID string, s *Server, credentialID string, snapshot *model.Snapshot, since int64) *model.NormalizedUsageMetric {
 	if snapshot != nil {
 		if metric := analytics.PrimaryMetric(snapshot.Metrics); metric != nil {
 			return metric
 		}
 	}
-	ids, err := s.store.ListSampleMetricIDs(ctx, credentialID, since)
+	ids, err := s.store.ListSampleMetricIDs(ctx, workspaceID, credentialID, since)
 	if err != nil || len(ids) == 0 {
 		return nil
 	}
-	sample, err := s.store.LatestRawSample(ctx, credentialID, ids[0])
+	sample, err := s.store.LatestRawSample(ctx, workspaceID, credentialID, ids[0])
 	if err != nil || sample == nil {
 		return nil
 	}
@@ -634,13 +653,13 @@ func percentDailyConsumption(points []analytics.SeriesPoint, windowDays float64)
 	return &rate
 }
 
-func balanceDailyConsumption(ctx context.Context, s *Server, credentialID, metricID string, from, to int64, windowDays float64) *float64 {
+func balanceDailyConsumption(ctx context.Context, workspaceID string, s *Server, credentialID, metricID string, from, to int64, windowDays float64) *float64 {
 	if windowDays < 1 {
 		// DailyConsumption works in whole local days; scaling a partial day to a
 		// full day would fabricate a rate, so report "insufficient data".
 		return nil
 	}
-	points, err := s.analytics.DailyConsumption(ctx, credentialID, metricID, from, to)
+	points, err := s.analytics.DailyConsumption(ctx, workspaceID, credentialID, metricID, from, to)
 	if err != nil {
 		slog.Warn("insights daily consumption failed", "credential", credentialID, "error", mtcrypto.Scrub(err.Error()))
 		return nil

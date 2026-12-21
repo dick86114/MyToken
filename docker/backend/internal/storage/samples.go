@@ -24,14 +24,30 @@ type UsageSample struct {
 	SampledAt    int64
 }
 
+func credentialInWorkspace(ctx context.Context, q dbtx, workspaceID, credentialID string) error {
+	var exists int
+	err := q.QueryRowContext(ctx,
+		`SELECT 1 FROM credentials WHERE id = ? AND workspace_id = ?`, credentialID, workspaceID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.ErrCredentialNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("check credential workspace: %w", err)
+	}
+	return nil
+}
+
 // InsertUsageSamples appends one raw sample per metric after a successful
 // collection. Failed collections must not call this. The write is atomic so a
 // snapshot either has its full sample set or none.
-func (s *Store) InsertUsageSamples(ctx context.Context, credentialID string, metrics []model.NormalizedUsageMetric, sampledAt int64) error {
+func (s *Store) InsertUsageSamples(ctx context.Context, workspaceID, credentialID string, metrics []model.NormalizedUsageMetric, sampledAt int64) error {
 	if len(metrics) == 0 {
 		return nil
 	}
 	return s.WithTx(ctx, func(tx *Tx) error {
+		if err := credentialInWorkspace(ctx, tx, workspaceID, credentialID); err != nil {
+			return err
+		}
 		for _, metric := range metrics {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_samples_raw (
 				credential_id, metric_id, semantic, used_percent, balance_value,
@@ -54,8 +70,10 @@ func (s *Store) InsertUsageSamples(ctx context.Context, credentialID string, met
 	})
 }
 
-const sampleSelect = `SELECT credential_id, metric_id, semantic, used_percent, balance_value,
-	raw_value, currency, reset_at, sampled_at FROM usage_samples_raw`
+const sampleSelect = `SELECT usage_samples_raw.credential_id, usage_samples_raw.metric_id,
+	usage_samples_raw.semantic, usage_samples_raw.used_percent, usage_samples_raw.balance_value,
+	usage_samples_raw.raw_value, usage_samples_raw.currency, usage_samples_raw.reset_at,
+	usage_samples_raw.sampled_at FROM usage_samples_raw`
 
 func scanUsageSample(row rowScanner) (UsageSample, error) {
 	var sample UsageSample
@@ -84,11 +102,14 @@ func scanUsageSample(row rowScanner) (UsageSample, error) {
 }
 
 // ListRawSamples returns one credential/metric series inside [from, to],
-// oldest first.
-func (s *Store) ListRawSamples(ctx context.Context, credentialID, metricID string, from, to int64) ([]UsageSample, error) {
+// oldest first, scoped to workspaceID.
+func (s *Store) ListRawSamples(ctx context.Context, workspaceID, credentialID, metricID string, from, to int64) ([]UsageSample, error) {
 	rows, err := s.db.QueryContext(ctx, sampleSelect+`
-		WHERE credential_id = ? AND metric_id = ? AND sampled_at >= ? AND sampled_at <= ?
-		ORDER BY sampled_at ASC, id ASC`, credentialID, metricID, from, to)
+		WHERE usage_samples_raw.credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND usage_samples_raw.credential_id = ? AND usage_samples_raw.metric_id = ?
+		  AND usage_samples_raw.sampled_at >= ? AND usage_samples_raw.sampled_at <= ?
+		ORDER BY usage_samples_raw.sampled_at ASC, usage_samples_raw.id ASC`,
+		workspaceID, credentialID, metricID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("list raw samples: %w", err)
 	}
@@ -96,13 +117,16 @@ func (s *Store) ListRawSamples(ctx context.Context, credentialID, metricID strin
 	return scanUsageSamples(rows)
 }
 
-// ListAllRawSamples returns every raw sample before the exclusive upper bound,
-// ordered by credential, metric and time. The daily rollup job uses it to
-// aggregate all metrics in one pass.
-func (s *Store) ListAllRawSamples(ctx context.Context, before int64) ([]UsageSample, error) {
+// ListAllRawSamples returns every raw sample in workspaceID before the
+// exclusive upper bound, ordered by credential, metric and time. The daily
+// rollup job uses it to aggregate all metrics in one pass.
+func (s *Store) ListAllRawSamples(ctx context.Context, workspaceID string, before int64) ([]UsageSample, error) {
 	rows, err := s.db.QueryContext(ctx, sampleSelect+`
-		WHERE sampled_at < ?
-		ORDER BY credential_id ASC, metric_id ASC, sampled_at ASC, id ASC`, before)
+		WHERE usage_samples_raw.credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND usage_samples_raw.sampled_at < ?
+		ORDER BY usage_samples_raw.credential_id ASC, usage_samples_raw.metric_id ASC,
+			usage_samples_raw.sampled_at ASC, usage_samples_raw.id ASC`,
+		workspaceID, before)
 	if err != nil {
 		return nil, fmt.Errorf("list all raw samples: %w", err)
 	}
@@ -125,12 +149,14 @@ func scanUsageSamples(rows *sql.Rows) ([]UsageSample, error) {
 	return samples, nil
 }
 
-// LatestRawSample returns the newest stored sample for one metric, used as a
-// fallback when a snapshot no longer carries the metric.
-func (s *Store) LatestRawSample(ctx context.Context, credentialID, metricID string) (*UsageSample, error) {
+// LatestRawSample returns the newest stored sample for one metric in
+// workspaceID, used as a fallback when a snapshot no longer carries the metric.
+func (s *Store) LatestRawSample(ctx context.Context, workspaceID, credentialID, metricID string) (*UsageSample, error) {
 	row := s.db.QueryRowContext(ctx, sampleSelect+`
-		WHERE credential_id = ? AND metric_id = ?
-		ORDER BY sampled_at DESC, id DESC LIMIT 1`, credentialID, metricID)
+		WHERE usage_samples_raw.credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND usage_samples_raw.credential_id = ? AND usage_samples_raw.metric_id = ?
+		ORDER BY usage_samples_raw.sampled_at DESC, usage_samples_raw.id DESC LIMIT 1`,
+		workspaceID, credentialID, metricID)
 	sample, err := scanUsageSample(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -142,11 +168,12 @@ func (s *Store) LatestRawSample(ctx context.Context, credentialID, metricID stri
 }
 
 // ListSampleMetricIDs returns the distinct metric IDs stored for a credential
-// since the given timestamp, ordered for stable fallback selection.
-func (s *Store) ListSampleMetricIDs(ctx context.Context, credentialID string, since int64) ([]string, error) {
+// in workspaceID since the given timestamp, ordered for stable fallback selection.
+func (s *Store) ListSampleMetricIDs(ctx context.Context, workspaceID, credentialID string, since int64) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT metric_id FROM usage_samples_raw
-		WHERE credential_id = ? AND sampled_at >= ?
-		ORDER BY metric_id ASC`, credentialID, since)
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND credential_id = ? AND sampled_at >= ?
+		ORDER BY metric_id ASC`, workspaceID, credentialID, since)
 	if err != nil {
 		return nil, fmt.Errorf("list sample metric ids: %w", err)
 	}
@@ -166,10 +193,12 @@ func (s *Store) ListSampleMetricIDs(ctx context.Context, credentialID string, si
 	return ids, nil
 }
 
-// OldestRawSampleAt reports the earliest retained raw sample timestamp.
-func (s *Store) OldestRawSampleAt(ctx context.Context) (int64, bool, error) {
+// OldestRawSampleAt reports the earliest retained raw sample timestamp in
+// workspaceID.
+func (s *Store) OldestRawSampleAt(ctx context.Context, workspaceID string) (int64, bool, error) {
 	var oldest sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MIN(sampled_at) FROM usage_samples_raw`).Scan(&oldest); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT MIN(sampled_at) FROM usage_samples_raw
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)`, workspaceID).Scan(&oldest); err != nil {
 		return 0, false, fmt.Errorf("read oldest raw sample: %w", err)
 	}
 	if !oldest.Valid {
@@ -178,11 +207,12 @@ func (s *Store) OldestRawSampleAt(ctx context.Context) (int64, bool, error) {
 	return oldest.Int64, true, nil
 }
 
-// OldestDailyRollupDay reports the earliest retained daily rollup day. Long
-// ranges keep history in rollups after raw samples have been pruned.
-func (s *Store) OldestDailyRollupDay(ctx context.Context) (int64, bool, error) {
+// OldestDailyRollupDay reports the earliest retained daily rollup day in
+// workspaceID. Long ranges keep history in rollups after raw samples are pruned.
+func (s *Store) OldestDailyRollupDay(ctx context.Context, workspaceID string) (int64, bool, error) {
 	var oldest sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MIN(day_start) FROM usage_rollups_daily`).Scan(&oldest); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT MIN(day_start) FROM usage_rollups_daily
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)`, workspaceID).Scan(&oldest); err != nil {
 		return 0, false, fmt.Errorf("read oldest daily rollup: %w", err)
 	}
 	if !oldest.Valid {
@@ -221,13 +251,35 @@ type DailyRollup struct {
 	HitCount       int
 }
 
-// UpsertHourlyRollups writes hour buckets atomically. Re-running the rollup
-// overwrites identical values, so the job is idempotent.
-func (s *Store) UpsertHourlyRollups(ctx context.Context, rollups []HourlyRollup) error {
+func verifyRollupCredentials(ctx context.Context, q dbtx, workspaceID string, credentialIDs []string) error {
+	seen := make(map[string]bool, len(credentialIDs))
+	for _, id := range credentialIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if err := credentialInWorkspace(ctx, q, workspaceID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// UpsertHourlyRollups writes hour buckets for credentials in workspaceID
+// atomically. Re-running the rollup overwrites identical values, so the job is
+// idempotent.
+func (s *Store) UpsertHourlyRollups(ctx context.Context, workspaceID string, rollups []HourlyRollup) error {
 	if len(rollups) == 0 {
 		return nil
 	}
+	ids := make([]string, 0, len(rollups))
+	for _, rollup := range rollups {
+		ids = append(ids, rollup.CredentialID)
+	}
 	return s.WithTx(ctx, func(tx *Tx) error {
+		if err := verifyRollupCredentials(ctx, tx, workspaceID, ids); err != nil {
+			return err
+		}
 		for _, rollup := range rollups {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_rollups_hourly (
 				credential_id, metric_id, bucket_start, min_percent, max_percent, avg_percent,
@@ -261,12 +313,20 @@ func (s *Store) UpsertHourlyRollups(ctx context.Context, rollups []HourlyRollup)
 	})
 }
 
-// UpsertDailyRollups writes day buckets atomically (idempotent).
-func (s *Store) UpsertDailyRollups(ctx context.Context, rollups []DailyRollup) error {
+// UpsertDailyRollups writes day buckets for credentials in workspaceID
+// atomically (idempotent).
+func (s *Store) UpsertDailyRollups(ctx context.Context, workspaceID string, rollups []DailyRollup) error {
 	if len(rollups) == 0 {
 		return nil
 	}
+	ids := make([]string, 0, len(rollups))
+	for _, rollup := range rollups {
+		ids = append(ids, rollup.CredentialID)
+	}
 	return s.WithTx(ctx, func(tx *Tx) error {
+		if err := verifyRollupCredentials(ctx, tx, workspaceID, ids); err != nil {
+			return err
+		}
 		for _, rollup := range rollups {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_rollups_daily (
 				credential_id, metric_id, day_start, min_percent, max_percent, avg_percent,
@@ -304,11 +364,13 @@ const hourlySelect = `SELECT credential_id, metric_id, bucket_start, min_percent
 	avg_percent, min_balance, max_balance, close_balance, hit_count, sample_count
 	FROM usage_rollups_hourly`
 
-// ListHourlyRollups returns hour buckets inside [from, to], oldest first.
-func (s *Store) ListHourlyRollups(ctx context.Context, credentialID, metricID string, from, to int64) ([]HourlyRollup, error) {
+// ListHourlyRollups returns hour buckets inside [from, to] for workspaceID,
+// oldest first.
+func (s *Store) ListHourlyRollups(ctx context.Context, workspaceID, credentialID, metricID string, from, to int64) ([]HourlyRollup, error) {
 	rows, err := s.db.QueryContext(ctx, hourlySelect+`
-		WHERE credential_id = ? AND metric_id = ? AND bucket_start >= ? AND bucket_start <= ?
-		ORDER BY bucket_start ASC`, credentialID, metricID, from, to)
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND credential_id = ? AND metric_id = ? AND bucket_start >= ? AND bucket_start <= ?
+		ORDER BY bucket_start ASC`, workspaceID, credentialID, metricID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("list hourly rollups: %w", err)
 	}
@@ -345,11 +407,13 @@ const dailySelect = `SELECT credential_id, metric_id, day_start, min_percent, ma
 	avg_percent, open_balance, close_balance, recharge_delta, consumed_amount, hit_count
 	FROM usage_rollups_daily`
 
-// ListDailyRollups returns day buckets inside [from, to], oldest first.
-func (s *Store) ListDailyRollups(ctx context.Context, credentialID, metricID string, from, to int64) ([]DailyRollup, error) {
+// ListDailyRollups returns day buckets inside [from, to] for workspaceID,
+// oldest first.
+func (s *Store) ListDailyRollups(ctx context.Context, workspaceID, credentialID, metricID string, from, to int64) ([]DailyRollup, error) {
 	rows, err := s.db.QueryContext(ctx, dailySelect+`
-		WHERE credential_id = ? AND metric_id = ? AND day_start >= ? AND day_start <= ?
-		ORDER BY day_start ASC`, credentialID, metricID, from, to)
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND credential_id = ? AND metric_id = ? AND day_start >= ? AND day_start <= ?
+		ORDER BY day_start ASC`, workspaceID, credentialID, metricID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("list daily rollups: %w", err)
 	}
@@ -381,12 +445,13 @@ func (s *Store) ListDailyRollups(ctx context.Context, credentialID, metricID str
 	return rollups, nil
 }
 
-// DailyRollupWatermarks maps credential+metric to the newest daily bucket, so
-// the rollup job can backfill only missing days without re-aggregating days
-// whose raw samples were already partially pruned.
-func (s *Store) DailyRollupWatermarks(ctx context.Context) (map[string]int64, error) {
+// DailyRollupWatermarks maps credential+metric to the newest daily bucket in
+// workspaceID, so the rollup job can backfill only missing days.
+func (s *Store) DailyRollupWatermarks(ctx context.Context, workspaceID string) (map[string]int64, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT credential_id, metric_id, MAX(day_start) FROM usage_rollups_daily GROUP BY credential_id, metric_id`)
+		`SELECT credential_id, metric_id, MAX(day_start) FROM usage_rollups_daily
+		 WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		 GROUP BY credential_id, metric_id`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("read daily rollup watermarks: %w", err)
 	}
@@ -423,7 +488,9 @@ type RetentionResult struct {
 	SyncAuditLogs int64
 }
 
-// ApplyRetention deletes history older than the layered retention cutoffs.
+// ApplyRetention deletes history older than the layered retention cutoffs. It
+// is instance-wide, time-based maintenance: retention windows are not tenant
+// data access, so no workspace scope applies.
 func (s *Store) ApplyRetention(ctx context.Context, rawBefore, hourlyBefore, dailyBefore, auditBefore int64) (RetentionResult, error) {
 	var result RetentionResult
 	deletions := []struct {

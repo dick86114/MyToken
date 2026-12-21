@@ -401,7 +401,7 @@ func (s *Server) handleMCPGet(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return
 			}
-			if !eventVisibleTo(principal, event) {
+			if !eventVisibleTo(principal, principal.WorkspaceID, event) {
 				continue
 			}
 			notification := map[string]any{

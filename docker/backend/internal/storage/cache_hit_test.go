@@ -30,14 +30,14 @@ func TestCacheHitIncrementAndStats(t *testing.T) {
 	}
 
 	credential := sampleCredential("cred-cache", "Cache", "glm", 0)
-	if err := store.CreateCredential(ctx, &credential); err != nil {
+	if err := store.CreateCredential(ctx, testWorkspaceID, &credential); err != nil {
 		t.Fatalf("create credential: %v", err)
 	}
 	for _, entry := range []SyncAuditLog{
 		{CredentialID: "cred-cache", TriggerType: "scheduled", Status: "ok", DurationMS: 5, CreatedAt: day + 60},
 		{CredentialID: "cred-cache", TriggerType: "manual", Status: "skipped_cooldown", DurationMS: 0, CreatedAt: day + 120},
 	} {
-		if _, err := store.AppendSyncAudit(ctx, entry); err != nil {
+		if _, err := store.AppendSyncAudit(ctx, testWorkspaceID, entry); err != nil {
 			t.Fatalf("append audit: %v", err)
 		}
 	}
@@ -60,7 +60,7 @@ func TestSyncHealthStatsSince(t *testing.T) {
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC).Unix()
 	since := now - 86400
 
-	empty, err := store.SyncHealthStatsSince(ctx, since)
+	empty, err := store.SyncHealthStatsSince(ctx, testWorkspaceID, since)
 	if err != nil {
 		t.Fatalf("empty SyncHealthStatsSince: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestSyncHealthStatsSince(t *testing.T) {
 	}
 
 	credential := sampleCredential("cred-sync-health", "Sync Health", "glm", 0)
-	if err := store.CreateCredential(ctx, &credential); err != nil {
+	if err := store.CreateCredential(ctx, testWorkspaceID, &credential); err != nil {
 		t.Fatalf("create credential: %v", err)
 	}
 
@@ -88,12 +88,12 @@ func TestSyncHealthStatsSince(t *testing.T) {
 		{CredentialID: "cred-sync-health", TriggerType: "scheduled", Status: "error", DurationMS: 40, CreatedAt: now - 15},
 	}
 	for _, entry := range entries {
-		if _, err := store.AppendSyncAudit(ctx, entry); err != nil {
+		if _, err := store.AppendSyncAudit(ctx, testWorkspaceID, entry); err != nil {
 			t.Fatalf("append audit: %v", err)
 		}
 	}
 
-	stat, err := store.SyncHealthStatsSince(ctx, since)
+	stat, err := store.SyncHealthStatsSince(ctx, testWorkspaceID, since)
 	if err != nil {
 		t.Fatalf("SyncHealthStatsSince: %v", err)
 	}

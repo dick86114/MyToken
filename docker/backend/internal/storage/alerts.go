@@ -8,14 +8,15 @@ import (
 	"strings"
 )
 
-// AlertHistoryRetention is the number of newest delivery records kept. The
-// Phase 3 spec asks the Web UI to show the most recent 200 alerts.
+// AlertHistoryRetention is the number of newest delivery records kept per
+// workspace. The Web UI shows the most recent 200 alerts.
 const AlertHistoryRetention = 200
 
 // AlertChannel is one encrypted notification channel row. EncryptedConfig is
 // an AES-256-GCM envelope; the plaintext URL/token never reaches SQLite.
 type AlertChannel struct {
 	ID              string
+	WorkspaceID     string
 	Type            string
 	Name            string
 	EncryptedConfig []byte
@@ -25,9 +26,10 @@ type AlertChannel struct {
 }
 
 // AlertRule is one persisted threshold rule. CredentialID nil means a global
-// rule that applies to every credential.
+// rule that applies to every credential in the same workspace.
 type AlertRule struct {
 	ID             string
+	WorkspaceID    string
 	CredentialID   *string
 	RuleType       string
 	ThresholdJSON  string
@@ -39,6 +41,7 @@ type AlertRule struct {
 // AlertHistoryRecord is one delivery attempt (sent/suppressed/failed).
 type AlertHistoryRecord struct {
 	ID                    int64
+	WorkspaceID           string
 	RuleID                string
 	CredentialID          string
 	MetricID              string
@@ -53,6 +56,7 @@ type AlertHistoryRecord struct {
 // AlertDedupRecord stores durable alert cycle deduplication and recovery state
 // independently from the 200-row alert_history retention limit.
 type AlertDedupRecord struct {
+	WorkspaceID  string
 	CredentialID string
 	MetricID     string
 	CycleKey     string
@@ -71,12 +75,14 @@ type AlertBadgeSummary struct {
 	LatestHistoryID int64
 }
 
-// CreateAlertChannel inserts an encrypted channel.
-func (s *Store) CreateAlertChannel(ctx context.Context, channel *AlertChannel) error {
+// CreateAlertChannel inserts an encrypted channel in workspaceID.
+func (s *Store) CreateAlertChannel(ctx context.Context, workspaceID string, channel *AlertChannel) error {
+	channel.WorkspaceID = workspaceID
 	_, err := s.db.ExecContext(ctx, `INSERT INTO alert_channels (
-		id, type, name, encrypted_config, is_enabled, created_at, updated_at
-	) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, workspace_id, type, name, encrypted_config, is_enabled, created_at, updated_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		channel.ID,
+		workspaceID,
 		channel.Type,
 		channel.Name,
 		channel.EncryptedConfig,
@@ -90,18 +96,19 @@ func (s *Store) CreateAlertChannel(ctx context.Context, channel *AlertChannel) e
 	return nil
 }
 
-// UpdateAlertChannel rewrites a channel. It returns sql.ErrNoRows when the ID
-// is unknown.
-func (s *Store) UpdateAlertChannel(ctx context.Context, channel *AlertChannel) error {
+// UpdateAlertChannel rewrites a channel owned by workspaceID. It returns
+// sql.ErrNoRows when the ID is unknown in that workspace.
+func (s *Store) UpdateAlertChannel(ctx context.Context, workspaceID string, channel *AlertChannel) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE alert_channels SET
 		type = ?, name = ?, encrypted_config = ?, is_enabled = ?, updated_at = ?
-		WHERE id = ?`,
+		WHERE id = ? AND workspace_id = ?`,
 		channel.Type,
 		channel.Name,
 		channel.EncryptedConfig,
 		boolInt(channel.Enabled),
 		channel.UpdatedAt,
 		channel.ID,
+		workspaceID,
 	)
 	if err != nil {
 		return fmt.Errorf("update alert channel: %w", err)
@@ -113,13 +120,13 @@ func (s *Store) UpdateAlertChannel(ctx context.Context, channel *AlertChannel) e
 	if affected == 0 {
 		return sql.ErrNoRows
 	}
+	channel.WorkspaceID = workspaceID
 	return nil
 }
 
-// DeleteAlertChannel removes one channel. It returns sql.ErrNoRows when the ID
-// is unknown.
-func (s *Store) DeleteAlertChannel(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM alert_channels WHERE id = ?`, id)
+// DeleteAlertChannel removes one channel owned by workspaceID.
+func (s *Store) DeleteAlertChannel(ctx context.Context, workspaceID, id string) error {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM alert_channels WHERE id = ? AND workspace_id = ?`, id, workspaceID)
 	if err != nil {
 		return fmt.Errorf("delete alert channel: %w", err)
 	}
@@ -133,7 +140,7 @@ func (s *Store) DeleteAlertChannel(ctx context.Context, id string) error {
 	return nil
 }
 
-const alertChannelSelect = `SELECT id, type, name, encrypted_config, is_enabled, created_at, updated_at
+const alertChannelSelect = `SELECT id, workspace_id, type, name, encrypted_config, is_enabled, created_at, updated_at
 	FROM alert_channels`
 
 func scanAlertChannel(row rowScanner) (*AlertChannel, error) {
@@ -141,6 +148,7 @@ func scanAlertChannel(row rowScanner) (*AlertChannel, error) {
 	var enabled int
 	if err := row.Scan(
 		&channel.ID,
+		&channel.WorkspaceID,
 		&channel.Type,
 		&channel.Name,
 		&channel.EncryptedConfig,
@@ -154,9 +162,9 @@ func scanAlertChannel(row rowScanner) (*AlertChannel, error) {
 	return &channel, nil
 }
 
-// GetAlertChannel loads one channel.
-func (s *Store) GetAlertChannel(ctx context.Context, id string) (*AlertChannel, error) {
-	row := s.db.QueryRowContext(ctx, alertChannelSelect+` WHERE id = ?`, id)
+// GetAlertChannel loads one channel scoped to workspaceID.
+func (s *Store) GetAlertChannel(ctx context.Context, workspaceID, id string) (*AlertChannel, error) {
+	row := s.db.QueryRowContext(ctx, alertChannelSelect+` WHERE id = ? AND workspace_id = ?`, id, workspaceID)
 	channel, err := scanAlertChannel(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -167,9 +175,9 @@ func (s *Store) GetAlertChannel(ctx context.Context, id string) (*AlertChannel, 
 	return channel, nil
 }
 
-// ListAlertChannels loads every channel ordered by creation time.
-func (s *Store) ListAlertChannels(ctx context.Context) ([]AlertChannel, error) {
-	rows, err := s.db.QueryContext(ctx, alertChannelSelect+` ORDER BY created_at ASC, id ASC`)
+// ListAlertChannels loads every channel in workspaceID ordered by creation time.
+func (s *Store) ListAlertChannels(ctx context.Context, workspaceID string) ([]AlertChannel, error) {
+	rows, err := s.db.QueryContext(ctx, alertChannelSelect+` WHERE workspace_id = ? ORDER BY created_at ASC, id ASC`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list alert channels: %w", err)
 	}
@@ -189,12 +197,14 @@ func (s *Store) ListAlertChannels(ctx context.Context) ([]AlertChannel, error) {
 	return channels, nil
 }
 
-// CreateAlertRule inserts a threshold rule.
-func (s *Store) CreateAlertRule(ctx context.Context, rule *AlertRule) error {
+// CreateAlertRule inserts a threshold rule in workspaceID.
+func (s *Store) CreateAlertRule(ctx context.Context, workspaceID string, rule *AlertRule) error {
+	rule.WorkspaceID = workspaceID
 	_, err := s.db.ExecContext(ctx, `INSERT INTO alert_rules (
-		id, credential_id, rule_type, threshold_json, cooldown_sec, quiet_hours_json, is_enabled
-	) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, workspace_id, credential_id, rule_type, threshold_json, cooldown_sec, quiet_hours_json, is_enabled
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		rule.ID,
+		workspaceID,
 		optionalString(rule.CredentialID),
 		rule.RuleType,
 		rule.ThresholdJSON,
@@ -208,13 +218,12 @@ func (s *Store) CreateAlertRule(ctx context.Context, rule *AlertRule) error {
 	return nil
 }
 
-// UpdateAlertRule rewrites a rule. It returns sql.ErrNoRows when the ID is
-// unknown.
-func (s *Store) UpdateAlertRule(ctx context.Context, rule *AlertRule) error {
+// UpdateAlertRule rewrites a rule owned by workspaceID.
+func (s *Store) UpdateAlertRule(ctx context.Context, workspaceID string, rule *AlertRule) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE alert_rules SET
 		credential_id = ?, rule_type = ?, threshold_json = ?, cooldown_sec = ?,
 		quiet_hours_json = ?, is_enabled = ?
-		WHERE id = ?`,
+		WHERE id = ? AND workspace_id = ?`,
 		optionalString(rule.CredentialID),
 		rule.RuleType,
 		rule.ThresholdJSON,
@@ -222,6 +231,7 @@ func (s *Store) UpdateAlertRule(ctx context.Context, rule *AlertRule) error {
 		optionalString(rule.QuietHoursJSON),
 		boolInt(rule.Enabled),
 		rule.ID,
+		workspaceID,
 	)
 	if err != nil {
 		return fmt.Errorf("update alert rule: %w", err)
@@ -233,12 +243,13 @@ func (s *Store) UpdateAlertRule(ctx context.Context, rule *AlertRule) error {
 	if affected == 0 {
 		return sql.ErrNoRows
 	}
+	rule.WorkspaceID = workspaceID
 	return nil
 }
 
-// DeleteAlertRule removes one rule.
-func (s *Store) DeleteAlertRule(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM alert_rules WHERE id = ?`, id)
+// DeleteAlertRule removes one rule owned by workspaceID.
+func (s *Store) DeleteAlertRule(ctx context.Context, workspaceID, id string) error {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM alert_rules WHERE id = ? AND workspace_id = ?`, id, workspaceID)
 	if err != nil {
 		return fmt.Errorf("delete alert rule: %w", err)
 	}
@@ -252,7 +263,7 @@ func (s *Store) DeleteAlertRule(ctx context.Context, id string) error {
 	return nil
 }
 
-const alertRuleSelect = `SELECT id, credential_id, rule_type, threshold_json, cooldown_sec,
+const alertRuleSelect = `SELECT id, workspace_id, credential_id, rule_type, threshold_json, cooldown_sec,
 	quiet_hours_json, is_enabled FROM alert_rules`
 
 func scanAlertRule(row rowScanner) (*AlertRule, error) {
@@ -261,6 +272,7 @@ func scanAlertRule(row rowScanner) (*AlertRule, error) {
 	var enabled int
 	if err := row.Scan(
 		&rule.ID,
+		&rule.WorkspaceID,
 		&credentialID,
 		&rule.RuleType,
 		&rule.ThresholdJSON,
@@ -282,9 +294,9 @@ func scanAlertRule(row rowScanner) (*AlertRule, error) {
 	return &rule, nil
 }
 
-// GetAlertRule loads one rule.
-func (s *Store) GetAlertRule(ctx context.Context, id string) (*AlertRule, error) {
-	row := s.db.QueryRowContext(ctx, alertRuleSelect+` WHERE id = ?`, id)
+// GetAlertRule loads one rule scoped to workspaceID.
+func (s *Store) GetAlertRule(ctx context.Context, workspaceID, id string) (*AlertRule, error) {
+	row := s.db.QueryRowContext(ctx, alertRuleSelect+` WHERE id = ? AND workspace_id = ?`, id, workspaceID)
 	rule, err := scanAlertRule(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -295,9 +307,9 @@ func (s *Store) GetAlertRule(ctx context.Context, id string) (*AlertRule, error)
 	return rule, nil
 }
 
-// ListAlertRules loads every rule ordered by type and creation order.
-func (s *Store) ListAlertRules(ctx context.Context) ([]AlertRule, error) {
-	rows, err := s.db.QueryContext(ctx, alertRuleSelect+` ORDER BY rule_type ASC, rowid ASC`)
+// ListAlertRules loads every rule in workspaceID ordered by type and creation order.
+func (s *Store) ListAlertRules(ctx context.Context, workspaceID string) ([]AlertRule, error) {
+	rows, err := s.db.QueryContext(ctx, alertRuleSelect+` WHERE workspace_id = ? ORDER BY rule_type ASC, rowid ASC`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list alert rules: %w", err)
 	}
@@ -318,10 +330,10 @@ func (s *Store) ListAlertRules(ctx context.Context) ([]AlertRule, error) {
 }
 
 // ListApplicableAlertRules returns enabled global rules plus the credential's
-// own enabled rules.
-func (s *Store) ListApplicableAlertRules(ctx context.Context, credentialID string) ([]AlertRule, error) {
-	rows, err := s.db.QueryContext(ctx, alertRuleSelect+` WHERE is_enabled = 1
-		AND (credential_id IS NULL OR credential_id = ?)`, credentialID)
+// own enabled rules from the same workspace.
+func (s *Store) ListApplicableAlertRules(ctx context.Context, workspaceID, credentialID string) ([]AlertRule, error) {
+	rows, err := s.db.QueryContext(ctx, alertRuleSelect+` WHERE workspace_id = ? AND is_enabled = 1
+		AND (credential_id IS NULL OR credential_id = ?)`, workspaceID, credentialID)
 	if err != nil {
 		return nil, fmt.Errorf("list applicable alert rules: %w", err)
 	}
@@ -343,23 +355,24 @@ func (s *Store) ListApplicableAlertRules(ctx context.Context, credentialID strin
 
 // InsertAlertHistory appends one delivery record (merging repeated suppressed
 // records for the same cycle in place), synchronizes alert_dedup when sent, and
-// trims the table to AlertHistoryRetention rows while preserving sent entries
-// over suppressed/failed entries.
-func (s *Store) InsertAlertHistory(ctx context.Context, record *AlertHistoryRecord) (int64, error) {
+// trims workspaceID's table to AlertHistoryRetention rows while preserving sent
+// entries over suppressed/failed entries.
+func (s *Store) InsertAlertHistory(ctx context.Context, workspaceID string, record *AlertHistoryRecord) (int64, error) {
+	record.WorkspaceID = workspaceID
 	var id int64
 	err := s.WithTx(ctx, func(tx *Tx) error {
 		if record.Status == "suppressed" {
 			var existingID int64
 			findErr := tx.QueryRowContext(ctx, `SELECT id FROM alert_history
-				WHERE rule_id = ? AND credential_id = ? AND metric_id = ? AND cycle_key = ? AND severity = ? AND status = 'suppressed'
+				WHERE workspace_id = ? AND rule_id = ? AND credential_id = ? AND metric_id = ? AND cycle_key = ? AND severity = ? AND status = 'suppressed'
 				ORDER BY id DESC LIMIT 1`,
-				record.RuleID, record.CredentialID, record.MetricID, record.CycleKey, record.Severity,
+				workspaceID, record.RuleID, record.CredentialID, record.MetricID, record.CycleKey, record.Severity,
 			).Scan(&existingID)
 			if findErr == nil {
 				if _, updErr := tx.ExecContext(ctx, `UPDATE alert_history
 					SET message = ?, delivered_channels_json = ?, fired_at = ?
-					WHERE id = ?`,
-					record.Message, record.DeliveredChannelsJSON, record.FiredAt, existingID,
+					WHERE id = ? AND workspace_id = ?`,
+					record.Message, record.DeliveredChannelsJSON, record.FiredAt, existingID, workspaceID,
 				); updErr != nil {
 					return fmt.Errorf("update suppressed alert history: %w", updErr)
 				}
@@ -373,9 +386,10 @@ func (s *Store) InsertAlertHistory(ctx context.Context, record *AlertHistoryReco
 		}
 
 		result, execErr := tx.ExecContext(ctx, `INSERT INTO alert_history (
-			rule_id, credential_id, metric_id, cycle_key, severity, message,
+			workspace_id, rule_id, credential_id, metric_id, cycle_key, severity, message,
 			delivered_channels_json, status, fired_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			workspaceID,
 			record.RuleID,
 			record.CredentialID,
 			record.MetricID,
@@ -402,13 +416,15 @@ func (s *Store) InsertAlertHistory(ctx context.Context, record *AlertHistoryReco
 				recoveredAt = record.FiredAt
 			}
 			if _, dedupErr := tx.ExecContext(ctx, `INSERT INTO alert_dedup (
-					credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+					workspace_id, credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(credential_id, metric_id, cycle_key, severity) DO UPDATE SET
+					workspace_id = excluded.workspace_id,
 					rule_id = excluded.rule_id,
 					message = excluded.message,
 					fired_at = excluded.fired_at,
 					recovered_at = excluded.recovered_at`,
+				workspaceID,
 				record.CredentialID,
 				record.MetricID,
 				record.CycleKey,
@@ -422,10 +438,10 @@ func (s *Store) InsertAlertHistory(ctx context.Context, record *AlertHistoryReco
 			}
 		}
 
-		if _, trimErr := tx.ExecContext(ctx, `DELETE FROM alert_history WHERE id NOT IN (
-			SELECT id FROM alert_history
+		if _, trimErr := tx.ExecContext(ctx, `DELETE FROM alert_history WHERE workspace_id = ? AND id NOT IN (
+			SELECT id FROM alert_history WHERE workspace_id = ?
 			ORDER BY CASE WHEN status = 'sent' THEN 0 ELSE 1 END ASC, id DESC
-			LIMIT ?)`, AlertHistoryRetention); trimErr != nil {
+			LIMIT ?)`, workspaceID, workspaceID, AlertHistoryRetention); trimErr != nil {
 			return fmt.Errorf("trim alert history: %w", trimErr)
 		}
 		return nil
@@ -436,13 +452,14 @@ func (s *Store) InsertAlertHistory(ctx context.Context, record *AlertHistoryReco
 	return id, nil
 }
 
-const alertHistorySelect = `SELECT id, rule_id, credential_id, metric_id, cycle_key,
+const alertHistorySelect = `SELECT id, workspace_id, rule_id, credential_id, metric_id, cycle_key,
 	severity, message, delivered_channels_json, status, fired_at FROM alert_history`
 
 func scanAlertHistory(row rowScanner) (*AlertHistoryRecord, error) {
 	var record AlertHistoryRecord
 	if err := row.Scan(
 		&record.ID,
+		&record.WorkspaceID,
 		&record.RuleID,
 		&record.CredentialID,
 		&record.MetricID,
@@ -458,13 +475,12 @@ func scanAlertHistory(row rowScanner) (*AlertHistoryRecord, error) {
 	return &record, nil
 }
 
-// ListAlertHistory returns newest-first delivery records. limit<=0 uses the
-// full retention window (200); larger values are clamped to it.
-func (s *Store) ListAlertHistory(ctx context.Context, limit int) ([]AlertHistoryRecord, error) {
+// ListAlertHistory returns newest-first delivery records for workspaceID.
+func (s *Store) ListAlertHistory(ctx context.Context, workspaceID string, limit int) ([]AlertHistoryRecord, error) {
 	if limit <= 0 || limit > AlertHistoryRetention {
 		limit = AlertHistoryRetention
 	}
-	rows, err := s.db.QueryContext(ctx, alertHistorySelect+` ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := s.db.QueryContext(ctx, alertHistorySelect+` WHERE workspace_id = ? ORDER BY id DESC LIMIT ?`, workspaceID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list alert history: %w", err)
 	}
@@ -485,12 +501,12 @@ func (s *Store) ListAlertHistory(ctx context.Context, limit int) ([]AlertHistory
 }
 
 // ListAlertHistoryForCredential returns newest-first delivery records for one
-// credential.
-func (s *Store) ListAlertHistoryForCredential(ctx context.Context, credentialID string, limit int) ([]AlertHistoryRecord, error) {
+// credential inside workspaceID.
+func (s *Store) ListAlertHistoryForCredential(ctx context.Context, workspaceID, credentialID string, limit int) ([]AlertHistoryRecord, error) {
 	if limit <= 0 || limit > AlertHistoryRetention {
 		limit = 20
 	}
-	rows, err := s.db.QueryContext(ctx, alertHistorySelect+` WHERE credential_id = ? ORDER BY id DESC LIMIT ?`, credentialID, limit)
+	rows, err := s.db.QueryContext(ctx, alertHistorySelect+` WHERE workspace_id = ? AND credential_id = ? ORDER BY id DESC LIMIT ?`, workspaceID, credentialID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list credential alert history: %w", err)
 	}
@@ -511,14 +527,13 @@ func (s *Store) ListAlertHistoryForCredential(ctx context.Context, credentialID 
 }
 
 // HasDeliveredAlert reports whether an alert with the exact severity was
-// delivered (status sent) for the credential/metric/cycle dedup key. It queries
-// alert_dedup so retention trimming of alert_history never loses dedup state.
-func (s *Store) HasDeliveredAlert(ctx context.Context, credentialID, metricID, cycleKey, severity string) (bool, error) {
+// delivered (status sent) for the credential/metric/cycle dedup key.
+func (s *Store) HasDeliveredAlert(ctx context.Context, workspaceID, credentialID, metricID, cycleKey, severity string) (bool, error) {
 	var exists int
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM alert_dedup
-		WHERE credential_id = ? AND metric_id = ? AND cycle_key = ? AND severity = ?)`,
-		credentialID, metricID, cycleKey, severity).Scan(&exists)
+		WHERE workspace_id = ? AND credential_id = ? AND metric_id = ? AND cycle_key = ? AND severity = ?)`,
+		workspaceID, credentialID, metricID, cycleKey, severity).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("check alert dedup: %w", err)
 	}
@@ -526,14 +541,13 @@ func (s *Store) HasDeliveredAlert(ctx context.Context, credentialID, metricID, c
 }
 
 // HasAnyDeliveredAlert reports whether any severity was delivered for the
-// credential/metric/cycle. Warning upgrades use it to stay quiet after a
-// critical was delivered.
-func (s *Store) HasAnyDeliveredAlert(ctx context.Context, credentialID, metricID, cycleKey string) (bool, error) {
+// credential/metric/cycle.
+func (s *Store) HasAnyDeliveredAlert(ctx context.Context, workspaceID, credentialID, metricID, cycleKey string) (bool, error) {
 	var exists int
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1 FROM alert_dedup
-		WHERE credential_id = ? AND metric_id = ? AND cycle_key = ?)`,
-		credentialID, metricID, cycleKey).Scan(&exists)
+		WHERE workspace_id = ? AND credential_id = ? AND metric_id = ? AND cycle_key = ?)`,
+		workspaceID, credentialID, metricID, cycleKey).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("check alert cycle dedup: %w", err)
 	}
@@ -543,11 +557,11 @@ func (s *Store) HasAnyDeliveredAlert(ctx context.Context, credentialID, metricID
 // LatestUnrecoveredCriticalAlert returns the most recent unrecovered critical
 // alert for one credential and metric regardless of cycle key, enabling
 // recovery notifications across billing/window resets.
-func (s *Store) LatestUnrecoveredCriticalAlert(ctx context.Context, credentialID, metricID string) (*AlertDedupRecord, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at
+func (s *Store) LatestUnrecoveredCriticalAlert(ctx context.Context, workspaceID, credentialID, metricID string) (*AlertDedupRecord, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT workspace_id, credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at
 		FROM alert_dedup
-		WHERE credential_id = ? AND metric_id = ? AND severity = 'critical' AND recovered_at IS NULL
-		ORDER BY fired_at DESC LIMIT 1`, credentialID, metricID)
+		WHERE workspace_id = ? AND credential_id = ? AND metric_id = ? AND severity = 'critical' AND recovered_at IS NULL
+		ORDER BY fired_at DESC LIMIT 1`, workspaceID, credentialID, metricID)
 	record, err := scanAlertDedup(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -559,24 +573,24 @@ func (s *Store) LatestUnrecoveredCriticalAlert(ctx context.Context, credentialID
 }
 
 // MarkAlertsRecovered marks all unrecovered warning/critical dedup rows for
-// (credentialID, metricID) as recovered.
-func (s *Store) MarkAlertsRecovered(ctx context.Context, credentialID, metricID string, recoveredAt int64) error {
+// (credentialID, metricID) in workspaceID as recovered.
+func (s *Store) MarkAlertsRecovered(ctx context.Context, workspaceID, credentialID, metricID string, recoveredAt int64) error {
 	if _, err := s.db.ExecContext(ctx, `UPDATE alert_dedup
 		SET recovered_at = ?
-		WHERE credential_id = ? AND metric_id = ? AND severity IN ('warning', 'critical') AND recovered_at IS NULL`,
-		recoveredAt, credentialID, metricID); err != nil {
+		WHERE workspace_id = ? AND credential_id = ? AND metric_id = ? AND severity IN ('warning', 'critical') AND recovered_at IS NULL`,
+		recoveredAt, workspaceID, credentialID, metricID); err != nil {
 		return fmt.Errorf("mark alerts recovered: %w", err)
 	}
 	return nil
 }
 
 // ListActiveUnrecoveredAlerts returns every unrecovered warning/critical alert
-// record ordered newest first.
-func (s *Store) ListActiveUnrecoveredAlerts(ctx context.Context) ([]AlertDedupRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at
+// record in workspaceID ordered newest first.
+func (s *Store) ListActiveUnrecoveredAlerts(ctx context.Context, workspaceID string) ([]AlertDedupRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT workspace_id, credential_id, metric_id, cycle_key, severity, rule_id, message, fired_at, recovered_at
 		FROM alert_dedup
-		WHERE recovered_at IS NULL AND severity IN ('warning', 'critical')
-		ORDER BY fired_at DESC`)
+		WHERE workspace_id = ? AND recovered_at IS NULL AND severity IN ('warning', 'critical')
+		ORDER BY fired_at DESC`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list active unrecovered alerts: %w", err)
 	}
@@ -600,6 +614,7 @@ func scanAlertDedup(row rowScanner) (*AlertDedupRecord, error) {
 	var record AlertDedupRecord
 	var recoveredAt sql.NullInt64
 	if err := row.Scan(
+		&record.WorkspaceID,
 		&record.CredentialID,
 		&record.MetricID,
 		&record.CycleKey,
@@ -620,11 +635,11 @@ func scanAlertDedup(row rowScanner) (*AlertDedupRecord, error) {
 
 // LatestAlertDeliveryAt returns the newest sent/failed timestamp for one rule
 // and credential (0 when there is none).
-func (s *Store) LatestAlertDeliveryAt(ctx context.Context, credentialID, ruleID string) (int64, error) {
+func (s *Store) LatestAlertDeliveryAt(ctx context.Context, workspaceID, credentialID, ruleID string) (int64, error) {
 	var firedAt sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT MAX(fired_at) FROM alert_history
-		WHERE credential_id = ? AND rule_id = ?
-		AND status IN ('sent', 'failed')`, credentialID, ruleID).Scan(&firedAt)
+		WHERE workspace_id = ? AND credential_id = ? AND rule_id = ?
+		AND status IN ('sent', 'failed')`, workspaceID, credentialID, ruleID).Scan(&firedAt)
 	if err != nil {
 		return 0, fmt.Errorf("read latest rule delivery: %w", err)
 	}
@@ -637,10 +652,10 @@ func (s *Store) LatestAlertDeliveryAt(ctx context.Context, credentialID, ruleID 
 // LatestCredentialAlertAt returns the newest sent/failed timestamp across all
 // rules for a credential (0 when there is none). The engine uses it for the
 // global cooldown.
-func (s *Store) LatestCredentialAlertAt(ctx context.Context, credentialID string) (int64, error) {
+func (s *Store) LatestCredentialAlertAt(ctx context.Context, workspaceID, credentialID string) (int64, error) {
 	var firedAt sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT MAX(fired_at) FROM alert_history
-		WHERE credential_id = ? AND status IN ('sent', 'failed')`, credentialID).Scan(&firedAt)
+		WHERE workspace_id = ? AND credential_id = ? AND status IN ('sent', 'failed')`, workspaceID, credentialID).Scan(&firedAt)
 	if err != nil {
 		return 0, fmt.Errorf("read latest credential delivery: %w", err)
 	}
@@ -658,10 +673,11 @@ func optionalString(value *string) any {
 }
 
 // AlertBadgeSummary counts real persisted unrecovered alerts backed by
-// alert_history (plus recent failed deliveries without a dedup record). When
-// alert_history is empty, ActiveAlerts is strictly 0.
+// alert_history (plus recent failed deliveries without a dedup record) inside
+// workspaceID. When alert_history is empty, ActiveAlerts is strictly 0.
 func (s *Store) AlertBadgeSummary(
 	ctx context.Context,
+	workspaceID string,
 	restricted bool,
 	allowedCredentialIDs []string,
 	failedWindowSince int64,
@@ -681,11 +697,14 @@ func (s *Store) AlertBadgeSummary(
 	}
 
 	var summary AlertBadgeSummary
-	countQuery := `SELECT COUNT(*), COALESCE(MAX(id), 0) FROM alert_history`
+	countArgs := make([]any, 0, 1+len(idArgs))
+	countArgs = append(countArgs, workspaceID)
+	countQuery := `SELECT COUNT(*), COALESCE(MAX(id), 0) FROM alert_history WHERE workspace_id = ?`
 	if restricted {
-		countQuery += ` WHERE credential_id IN (` + inClause + `)`
+		countQuery += ` AND credential_id IN (` + inClause + `)`
+		countArgs = append(countArgs, idArgs...)
 	}
-	if err := s.db.QueryRowContext(ctx, countQuery, idArgs...).Scan(&summary.HistoryCount, &summary.LatestHistoryID); err != nil {
+	if err := s.db.QueryRowContext(ctx, countQuery, countArgs...).Scan(&summary.HistoryCount, &summary.LatestHistoryID); err != nil {
 		return AlertBadgeSummary{}, fmt.Errorf("count alert history: %w", err)
 	}
 	if summary.HistoryCount == 0 {
@@ -694,38 +713,45 @@ func (s *Store) AlertBadgeSummary(
 
 	unrecoveredQuery := `SELECT COUNT(*)
 		FROM alert_dedup d
-		WHERE d.recovered_at IS NULL
+		WHERE d.workspace_id = ?
+		  AND d.recovered_at IS NULL
 		  AND d.severity IN ('warning', 'critical')
 		  AND EXISTS (
 			SELECT 1 FROM alert_history h
-			WHERE h.credential_id = d.credential_id
+			WHERE h.workspace_id = d.workspace_id
+			  AND h.credential_id = d.credential_id
 			  AND h.metric_id = d.metric_id
 			  AND h.cycle_key = d.cycle_key
 			  AND h.severity = d.severity
 		  )`
+	unrecoveredArgs := make([]any, 0, 1+len(idArgs))
+	unrecoveredArgs = append(unrecoveredArgs, workspaceID)
 	if restricted {
 		unrecoveredQuery += ` AND d.credential_id IN (` + inClause + `)`
+		unrecoveredArgs = append(unrecoveredArgs, idArgs...)
 	}
 	var unrecovered int
-	if err := s.db.QueryRowContext(ctx, unrecoveredQuery, idArgs...).Scan(&unrecovered); err != nil {
+	if err := s.db.QueryRowContext(ctx, unrecoveredQuery, unrecoveredArgs...).Scan(&unrecovered); err != nil {
 		return AlertBadgeSummary{}, fmt.Errorf("count active unrecovered alerts: %w", err)
 	}
 
 	failedQuery := `SELECT COUNT(*) FROM (
 		SELECT DISTINCT h.credential_id, h.rule_id, h.cycle_key
 		FROM alert_history h
-		WHERE h.status = 'failed'
+		WHERE h.workspace_id = ?
+		  AND h.status = 'failed'
 		  AND h.severity IN ('warning', 'critical')
 		  AND h.fired_at >= ?
 		  AND NOT EXISTS (
 			SELECT 1 FROM alert_dedup d
-			WHERE d.credential_id = h.credential_id
+			WHERE d.workspace_id = h.workspace_id
+			  AND d.credential_id = h.credential_id
 			  AND d.metric_id = h.metric_id
 			  AND d.cycle_key = h.cycle_key
 			  AND d.severity = h.severity
 		  )`
-	failedArgs := make([]any, 0, 1+len(idArgs))
-	failedArgs = append(failedArgs, failedWindowSince)
+	failedArgs := make([]any, 0, 2+len(idArgs))
+	failedArgs = append(failedArgs, workspaceID, failedWindowSince)
 	if restricted {
 		failedQuery += ` AND h.credential_id IN (` + inClause + `)`
 		failedArgs = append(failedArgs, idArgs...)

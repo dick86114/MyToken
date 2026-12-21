@@ -19,6 +19,8 @@ import (
 	"github.com/mytoken/server/internal/storage"
 )
 
+const testWorkspaceID = "ws-alerts-test"
+
 type alertClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -40,7 +42,7 @@ type fakeETA struct {
 	days int
 }
 
-func (f fakeETA) BalanceETA(context.Context, string, string, string, *float64, time.Time) (*analytics.ETAResult, error) {
+func (f fakeETA) BalanceETA(context.Context, string, string, string, string, *float64, time.Time) (*analytics.ETAResult, error) {
 	days := f.days
 	return &analytics.ETAResult{EstimatedRemainingDays: &days}, nil
 }
@@ -119,6 +121,7 @@ func (h *alertHarness) createCredential(id, name string) model.Credential {
 	now := h.clock.Now().Unix()
 	credential := model.Credential{
 		ID:                 id,
+		WorkspaceID:        testWorkspaceID,
 		Name:               name,
 		ProviderID:         "glm",
 		CredentialKind:     "apiKey",
@@ -130,7 +133,7 @@ func (h *alertHarness) createCredential(id, name string) model.Credential {
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
-	if err := h.store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := h.store.CreateCredential(context.Background(), testWorkspaceID, &credential); err != nil {
 		h.t.Fatalf("CreateCredential: %v", err)
 	}
 	return credential
@@ -138,7 +141,7 @@ func (h *alertHarness) createCredential(id, name string) model.Credential {
 
 func (h *alertHarness) createWebhookChannel() *Channel {
 	h.t.Helper()
-	channel, err := h.engine.CreateChannel(context.Background(), ChannelInput{
+	channel, err := h.engine.CreateChannel(context.Background(), testWorkspaceID, ChannelInput{
 		Type: ChannelWebhook,
 		Name: "测试 Webhook",
 		Config: map[string]any{
@@ -154,7 +157,7 @@ func (h *alertHarness) createWebhookChannel() *Channel {
 
 func (h *alertHarness) createRule(input RuleInput) *Rule {
 	h.t.Helper()
-	rule, err := h.engine.CreateRule(context.Background(), input)
+	rule, err := h.engine.CreateRule(context.Background(), testWorkspaceID, input)
 	if err != nil {
 		h.t.Fatalf("CreateRule: %v", err)
 	}
@@ -207,7 +210,7 @@ func (h *alertHarness) evaluate(credential model.Credential, snapshot model.Snap
 
 func (h *alertHarness) history() []storage.AlertHistoryRecord {
 	h.t.Helper()
-	records, err := h.store.ListAlertHistory(context.Background(), 200)
+	records, err := h.store.ListAlertHistory(context.Background(), testWorkspaceID, 200)
 	if err != nil {
 		h.t.Fatalf("ListAlertHistory: %v", err)
 	}
@@ -541,7 +544,7 @@ func TestDisabledChannelIsNotUsed(t *testing.T) {
 	harness := newAlertHarness(t, 0)
 	credential := harness.createCredential(uuid.NewString(), "停用渠道")
 	disabled := false
-	if _, err := harness.engine.CreateChannel(context.Background(), ChannelInput{
+	if _, err := harness.engine.CreateChannel(context.Background(), testWorkspaceID, ChannelInput{
 		Type:    ChannelWebhook,
 		Name:    "停用",
 		Enabled: &disabled,
@@ -649,14 +652,14 @@ func TestQuietHoursRespectsLocationTimezone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("alerts.New: %v", err)
 	}
-	if _, err := engine.CreateChannel(context.Background(), ChannelInput{
+	if _, err := engine.CreateChannel(context.Background(), testWorkspaceID, ChannelInput{
 		Type:   ChannelWebhook,
 		Name:   "tz",
 		Config: map[string]any{"url": capture.URL},
 	}); err != nil {
 		t.Fatalf("CreateChannel: %v", err)
 	}
-	if _, err := engine.CreateRule(context.Background(), quotaRule()); err != nil {
+	if _, err := engine.CreateRule(context.Background(), testWorkspaceID, quotaRule()); err != nil {
 		t.Fatalf("CreateRule: %v", err)
 	}
 	credCipher, _ := mtcrypto.NewCipher(key)
@@ -665,11 +668,11 @@ func TestQuietHoursRespectsLocationTimezone(t *testing.T) {
 		ID: uuid.NewString(), Name: "时区账号", ProviderID: "glm", CredentialKind: "apiKey",
 		EncryptedSecret: secret, SecretMasked: "sk-****1234", Enabled: true, RefreshIntervalSec: 300,
 	}
-	_ = store.CreateCredential(context.Background(), &cred)
+	_ = store.CreateCredential(context.Background(), testWorkspaceID, &cred)
 	resetAt := clock.Now().Add(2 * time.Hour).Unix()
 	engine.SnapshotEvaluated(context.Background(), cred, quotaSnapshot(cred.ID, map[string]float64{"fiveHour": 85}, resetAt))
 
-	history, _ := store.ListAlertHistory(context.Background(), 10)
+	history, _ := store.ListAlertHistory(context.Background(), testWorkspaceID, 10)
 	if len(history) != 1 || history[0].Status != StatusSuppressed {
 		t.Fatalf("expected quiet_hours suppression at 15:30Z (+08:00 = 23:30), got %+v", history)
 	}

@@ -52,7 +52,7 @@ func TestSummarySyncHealthKPIs(t *testing.T) {
 		CreatedAt:          nowUnix,
 		UpdatedAt:          nowUnix,
 	}
-	if err := env.store.CreateCredential(ctx, &cred); err != nil {
+	if err := env.store.CreateCredential(ctx, env.ws(), &cred); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 
@@ -65,7 +65,7 @@ func TestSummarySyncHealthKPIs(t *testing.T) {
 		{CredentialID: cred.ID, TriggerType: "scheduled", Status: "rate_limited", DurationMS: 15, CreatedAt: nowUnix - 100},
 	}
 	for _, row := range rows {
-		if _, err := env.store.AppendSyncAudit(ctx, row); err != nil {
+		if _, err := env.store.AppendSyncAudit(ctx, env.ws(), row); err != nil {
 			t.Fatalf("AppendSyncAudit: %v", err)
 		}
 	}

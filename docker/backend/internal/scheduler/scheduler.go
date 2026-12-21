@@ -16,6 +16,7 @@ import (
 // RefreshRequest identifies what the caller wants refreshed. An empty
 // CredentialID means a full refresh.
 type RefreshRequest struct {
+	WorkspaceID  string
 	CredentialID string
 	TriggerType  string // manual | mcp | scheduled | validate
 }
@@ -42,7 +43,7 @@ type Scheduler interface {
 	TriggerRefresh(ctx context.Context, request RefreshRequest) RefreshResult
 	// EnqueueImmediate queues non-blocking background fetches for newly added,
 	// re-enabled, or imported credentials without consuming manual cooldown.
-	EnqueueImmediate(ctx context.Context, credentialIDs ...string)
+	EnqueueImmediate(ctx context.Context, workspaceID string, credentialIDs ...string)
 	// SnapshotUpdated returns the SSE event stream. Callers must cancel the
 	// subscription when the client disconnects.
 	SnapshotUpdated() (<-chan Event, func())
@@ -102,22 +103,22 @@ func (n *NoopScheduler) Stop(ctx context.Context) error {
 // TriggerRefresh applies the cooldown gate and emits a sync_status event, but
 // performs no upstream request. Phase B swaps this implementation only.
 func (n *NoopScheduler) TriggerRefresh(ctx context.Context, request RefreshRequest) RefreshResult {
-	remaining, acquired := n.cooldown.Acquire(request.CredentialID, n.now())
+	remaining, acquired := n.cooldown.AcquireWorkspace(request.WorkspaceID, request.CredentialID, n.now())
 	if !acquired {
-		n.hub.PublishSyncStatus(request.CredentialID, "skipped_cooldown", "cooldown_active")
+		n.hub.PublishSyncStatus(request.WorkspaceID, request.CredentialID, "skipped_cooldown", "cooldown_active")
 		return RefreshResult{
 			Accepted:                 false,
 			Reason:                   "cooldown_active",
 			CooldownRemainingSeconds: secondsCeil(remaining),
 		}
 	}
-	n.hub.PublishSyncStatus(request.CredentialID, "accepted", "refresh_accepted")
+	n.hub.PublishSyncStatus(request.WorkspaceID, request.CredentialID, "accepted", "refresh_accepted")
 	return RefreshResult{Accepted: true, Reason: "accepted", CooldownRemainingSeconds: 0}
 }
 
 // EnqueueImmediate records requested IDs on NoopScheduler without contacting
 // any upstream provider.
-func (n *NoopScheduler) EnqueueImmediate(_ context.Context, credentialIDs ...string) {
+func (n *NoopScheduler) EnqueueImmediate(_ context.Context, _ string, credentialIDs ...string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	for _, id := range credentialIDs {

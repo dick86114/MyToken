@@ -69,7 +69,7 @@ func shareDTO(link storage.ShareLink) ShareDTO {
 }
 
 func (s *Server) handleListShares(w http.ResponseWriter, r *http.Request) {
-	links, err := s.store.ListShareLinks(r.Context())
+	links, err := s.store.ListShareLinks(r.Context(), workspaceIDFromContext(r.Context()))
 	if err != nil {
 		slog.Error("list share links failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not list share links")
@@ -102,14 +102,16 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now()
+	workspaceID := workspaceIDFromContext(r.Context())
 	link := storage.ShareLink{
-		ID:        uuid.NewString(),
-		TokenHash: hash,
-		Config:    config,
-		ExpiresAt: expiresAt,
-		CreatedAt: now.Unix(),
+		ID:          uuid.NewString(),
+		WorkspaceID: workspaceID,
+		TokenHash:   hash,
+		Config:      config,
+		ExpiresAt:   expiresAt,
+		CreatedAt:   now.Unix(),
 	}
-	if err := s.store.CreateShareLink(r.Context(), &link); err != nil {
+	if err := s.store.CreateShareLink(r.Context(), workspaceID, &link); err != nil {
 		slog.Error("create share link failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not create share link")
 		return
@@ -123,7 +125,7 @@ func (s *Server) handleCreateShare(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateShare(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	links, err := s.store.ListShareLinks(r.Context())
+	links, err := s.store.ListShareLinks(r.Context(), workspaceIDFromContext(r.Context()))
 	if err != nil {
 		slog.Error("load share link failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not load share link")
@@ -191,7 +193,7 @@ func (s *Server) handleUpdateShare(w http.ResponseWriter, r *http.Request) {
 		HideBalance:   hideBalance,
 		CredentialIDs: credentialIDs,
 	}
-	found, err := s.store.UpdateShareLink(r.Context(), id, config, expiresAt)
+	found, err := s.store.UpdateShareLink(r.Context(), workspaceIDFromContext(r.Context()), id, config, expiresAt)
 	if err != nil {
 		slog.Error("update share link failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not update share link")
@@ -207,7 +209,7 @@ func (s *Server) handleUpdateShare(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRevokeShare(w http.ResponseWriter, r *http.Request) {
-	found, err := s.store.DeleteShareLink(r.Context(), chi.URLParam(r, "id"))
+	found, err := s.store.DeleteShareLink(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id"))
 	if err != nil {
 		slog.Error("revoke share link failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not revoke share link")
@@ -256,7 +258,7 @@ func (s *Server) validateShareConfig(
 }
 
 func (s *Server) normalizeShareTheme(r *http.Request, theme string) (string, string) {
-	settings := s.currentSettings(r.Context())
+	settings := s.currentSettings(r.Context(), workspaceIDFromContext(r.Context()))
 	theme = strings.TrimSpace(theme)
 	if theme == "" {
 		theme = settings.Theme
@@ -287,7 +289,7 @@ func (s *Server) normalizeShareCredentials(r *http.Request, credentialIDs []stri
 		if id == "" || seen[id] {
 			continue
 		}
-		if _, err := s.store.GetCredential(r.Context(), id); err != nil {
+		if _, err := s.store.GetCredential(r.Context(), workspaceIDFromContext(r.Context()), id); err != nil {
 			if errors.Is(err, model.ErrCredentialNotFound) {
 				return nil, "credentialIds contains an unknown account"
 			}

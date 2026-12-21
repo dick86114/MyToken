@@ -21,7 +21,7 @@ type updateSettingsRequest struct {
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.currentSettings(r.Context()))
+	writeJSON(w, http.StatusOK, s.currentSettings(r.Context(), workspaceIDFromContext(r.Context())))
 }
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
@@ -52,24 +52,25 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	workspaceID := workspaceIDFromContext(ctx)
 	err := s.store.WithTx(ctx, func(tx *storage.Tx) error {
 		if request.Theme != nil {
-			if err := tx.SetJSON(ctx, transfer.SettingUITheme, *request.Theme); err != nil {
+			if err := tx.SetWorkspaceJSON(ctx, workspaceID, transfer.SettingUITheme, *request.Theme); err != nil {
 				return err
 			}
 		}
 		if request.Appearance != nil {
-			if err := tx.SetJSON(ctx, transfer.SettingUIAppearance, *request.Appearance); err != nil {
+			if err := tx.SetWorkspaceJSON(ctx, workspaceID, transfer.SettingUIAppearance, *request.Appearance); err != nil {
 				return err
 			}
 		}
 		if request.Density != nil {
-			if err := tx.SetJSON(ctx, transfer.SettingUIDensity, *request.Density); err != nil {
+			if err := tx.SetWorkspaceJSON(ctx, workspaceID, transfer.SettingUIDensity, *request.Density); err != nil {
 				return err
 			}
 		}
 		if request.BackgroundMaterial != nil {
-			if err := tx.SetJSON(ctx, transfer.SettingUIBackgroundMaterial, *request.BackgroundMaterial); err != nil {
+			if err := tx.SetWorkspaceJSON(ctx, workspaceID, transfer.SettingUIBackgroundMaterial, *request.BackgroundMaterial); err != nil {
 				return err
 			}
 		}
@@ -80,5 +81,5 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not save settings")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.currentSettings(ctx))
+	writeJSON(w, http.StatusOK, s.currentSettings(ctx, workspaceID))
 }

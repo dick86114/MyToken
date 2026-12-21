@@ -97,6 +97,134 @@ func TestLLMSettingsEndpointsRequireAdmin(t *testing.T) {
 	}
 }
 
+// TestLLMSettingsWritesRequireInstanceAdmin verifies that instance-level LLM
+// settings can only be written or probed by an instance administrator, while
+// the masked GET remains available to ordinary workspace members. Non-instance
+// administrators include workspace owners of another workspace as well as
+// members/admins of the instance admin's own workspace.
+func TestLLMSettingsWritesRequireInstanceAdmin(t *testing.T) {
+	env := newLLMSettingsEnv(t, llm.Config{})
+	adminCookie := env.setupAdmin()
+	sharedWorkspace := env.workspaceID
+
+	createAccountForTest(t, env, adminCookie, "wsowner", false)
+	createAccountForTest(t, env, adminCookie, "wsadmin", false)
+	createAccountForTest(t, env, adminCookie, "wsmember", false)
+
+	// wsowner is an owner only of their own personal workspace.
+	ownerCookie, ownerSession := loginSuccess(t, env, "wsowner", testPassword)
+	if ownerSession.Workspace == nil || ownerSession.Workspace.Role != "owner" || ownerSession.Workspace.ID == sharedWorkspace {
+		t.Fatalf("wsowner session = %+v", ownerSession)
+	}
+
+	// wsadmin and wsmember are added to the admin's workspace.
+	for _, entry := range []struct {
+		username string
+		role     string
+	}{
+		{"wsadmin", "admin"},
+		{"wsmember", "member"},
+	} {
+		recorder := env.do(http.MethodPost, "/api/v1/workspace/members", []byte(`{"username":"`+entry.username+`","role":"`+entry.role+`"}`), adminCookie)
+		if recorder.Code != http.StatusCreated {
+			t.Fatalf("add %s = %d, %s", entry.username, recorder.Code, recorder.Body.String())
+		}
+	}
+	workspaceAdminCookie, workspaceAdminSession := loginInWorkspace(t, env, "wsadmin", testPassword, sharedWorkspace)
+	workspaceMemberCookie, workspaceMemberSession := loginInWorkspace(t, env, "wsmember", testPassword, sharedWorkspace)
+	if workspaceAdminSession.Workspace.Role != "admin" || workspaceMemberSession.Workspace.Role != "member" {
+		t.Fatalf("workspace roles = %+v / %+v", workspaceAdminSession.Workspace, workspaceMemberSession.Workspace)
+	}
+
+	writeRequests := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPut, "/api/v1/settings/llm", `{"enabled":true,"provider":"deepseek","apiKey":"` + llmSettingsTestKey + `"}`},
+		{http.MethodPost, "/api/v1/settings/llm/test", `{"provider":"deepseek"}`},
+		{http.MethodPost, "/api/v1/settings/llm/models", `{"provider":"deepseek"}`},
+	}
+	for _, caller := range []struct {
+		name   string
+		cookie *http.Cookie
+	}{
+		{"other-workspace owner", ownerCookie},
+		{"workspace admin", workspaceAdminCookie},
+		{"workspace member", workspaceMemberCookie},
+	} {
+		for _, request := range writeRequests {
+			recorder := env.do(request.method, request.path, []byte(request.body), caller.cookie)
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("%s %s %s = %d, %s (want 403)", caller.name, request.method, request.path, recorder.Code, recorder.Body.String())
+			}
+			if payload := decodeResponse[errorPayload](t, recorder); payload.Error.Code != "forbidden" {
+				t.Fatalf("%s %s %s error code = %q", caller.name, request.method, request.path, payload.Error.Code)
+			}
+		}
+		// The masked read remains available to workspace members.
+		recorder := env.do(http.MethodGet, "/api/v1/settings/llm", nil, caller.cookie)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s GET settings/llm = %d, %s", caller.name, recorder.Code, recorder.Body.String())
+		}
+		if view := decodeResponse[llmconfig.View](t, recorder); view.Enabled || view.Source != "none" {
+			t.Fatalf("%s saw unexpected LLM config: %+v", caller.name, view)
+		}
+	}
+
+	// None of the rejected writers persisted a configuration.
+	before := decodeResponse[llmconfig.View](t, env.do(http.MethodGet, "/api/v1/settings/llm", nil, adminCookie))
+	if before.Enabled || before.Source != "none" || before.APIKeyMasked != "" {
+		t.Fatalf("rejected writes persisted LLM config: %+v", before)
+	}
+
+	// The instance administrator can write and probe all three endpoints.
+	saveBody := `{"enabled":true,"provider":"deepseek","apiKey":"` + llmSettingsTestKey + `"}`
+	saveRecorder := env.do(http.MethodPut, "/api/v1/settings/llm", []byte(saveBody), adminCookie)
+	if saveRecorder.Code != http.StatusOK {
+		t.Fatalf("instance admin PUT settings/llm = %d, %s", saveRecorder.Code, saveRecorder.Body.String())
+	}
+	saved := decodeResponse[llmconfig.View](t, saveRecorder)
+	if !saved.Enabled || saved.Source != "db" || saved.Provider != "deepseek" || saved.APIKeyMasked != "sk-****abcd" {
+		t.Fatalf("saved LLM view = %+v", saved)
+	}
+	if strings.Contains(saveRecorder.Body.String(), llmSettingsTestKey) {
+		t.Fatalf("save response leaked the key: %s", saveRecorder.Body.String())
+	}
+
+	// Invalid provider bodies reach the handler (400 validation) instead of the
+	// instance-admin middleware (403), proving the admin passed authorization.
+	for _, path := range []string{"/api/v1/settings/llm/test", "/api/v1/settings/llm/models"} {
+		recorder := env.do(http.MethodPost, path, []byte(`{"provider":"bogus"}`), adminCookie)
+		if recorder.Code != http.StatusBadRequest || decodeResponse[errorPayload](t, recorder).Error.Code != "invalid_llm_settings" {
+			t.Fatalf("instance admin POST %s = %d, %s", path, recorder.Code, recorder.Body.String())
+		}
+	}
+
+	// Non-instance administrators can still read the instance config, but only
+	// in masked form.
+	for _, caller := range []struct {
+		name   string
+		cookie *http.Cookie
+	}{
+		{"other-workspace owner", ownerCookie},
+		{"workspace admin", workspaceAdminCookie},
+		{"workspace member", workspaceMemberCookie},
+	} {
+		recorder := env.do(http.MethodGet, "/api/v1/settings/llm", nil, caller.cookie)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s masked read = %d, %s", caller.name, recorder.Code, recorder.Body.String())
+		}
+		view := decodeResponse[llmconfig.View](t, recorder)
+		if !view.Enabled || view.Source != "db" || view.APIKeyMasked != "sk-****abcd" {
+			t.Fatalf("%s masked view = %+v", caller.name, view)
+		}
+		if strings.Contains(recorder.Body.String(), llmSettingsTestKey) {
+			t.Fatalf("%s masked read leaked the key: %s", caller.name, recorder.Body.String())
+		}
+	}
+}
+
 func TestLLMSettingsSaveGetAndMask(t *testing.T) {
 	env := newLLMSettingsEnv(t, llm.Config{})
 	cookie := env.setupAdmin()
@@ -125,11 +253,11 @@ func TestLLMSettingsSaveGetAndMask(t *testing.T) {
 
 	// Neither settings row may contain the plaintext secret.
 	ctx := context.Background()
-	rawConfig, _, err := env.store.GetSetting(ctx, llmconfig.SettingConfigKey)
+	rawConfig, _, err := env.store.GetSystemSetting(ctx, llmconfig.SettingConfigKey)
 	if err != nil {
 		t.Fatalf("GetSetting config: %v", err)
 	}
-	rawKey, _, err := env.store.GetSetting(ctx, llmconfig.SettingAPIKeyKey)
+	rawKey, _, err := env.store.GetSystemSetting(ctx, llmconfig.SettingAPIKeyKey)
 	if err != nil {
 		t.Fatalf("GetSetting key: %v", err)
 	}
@@ -540,7 +668,7 @@ func TestLLMSettingsStoredKeyIsEncrypted(t *testing.T) {
 	if recorder := env.do(http.MethodPut, "/api/v1/settings/llm", []byte(body), cookie); recorder.Code != http.StatusOK {
 		t.Fatalf("save = %d", recorder.Code)
 	}
-	raw, exists, err := env.store.GetSetting(context.Background(), llmconfig.SettingAPIKeyKey)
+	raw, exists, err := env.store.GetSystemSetting(context.Background(), llmconfig.SettingAPIKeyKey)
 	if err != nil || !exists {
 		t.Fatalf("key row exists=%v err=%v", exists, err)
 	}

@@ -52,8 +52,15 @@ docker compose logs -f mytoken
 
 打开 `http://<NAS-IP>:8080`：
 
-- 设置了 `MYTOKEN_ADMIN_PASSWORD`：直接用该口令登录。
-- 未设置：首次访问进入「初始化管理员密码」流程（`POST /api/auth/setup`）。
+- 设置了 `MYTOKEN_ADMIN_PASSWORD`：启动时会用该口令创建默认实例管理员账号
+  `admin`（个人 workspace「admin 的空间」），直接用用户名 `admin` + 该口令登录；
+  旧版单用户客户端仅发送密码仍可登录只有 1 个账号的实例。
+- 未设置：首次访问进入初始化流程（`POST /api/auth/setup`，可填写用户名，默认
+  `admin`；旧版客户端只发密码同样兼容）。
+- 多账号：实例管理员可在 Web「设置 → 账号」创建/禁用/重置其他用户；owner/admin
+  可在「成员」中按用户名把已有账号加入当前 workspace 并分配 `owner/admin/member/viewer`
+  角色。不同 workspace 的凭证/告警/Token/分享/偏好数据完全隔离；每个账号只看到
+  自己所属 workspace，不能自助注册。
 
 `MYTOKEN_MASTER_KEY` 未设置时，首次启动会在 `/data/master.key` 生成随机密钥
 （权限 `0600`）并在日志中提醒备份；**密钥值永远不会写入日志**。丢失该文件
@@ -81,8 +88,8 @@ sudo chown -R 65532:65532 data
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `MYTOKEN_MASTER_KEY` | 空 | 32 字节主密钥，Hex 或 Base64；空则读取/生成 `/data/master.key` |
-| `MYTOKEN_ADMIN_PASSWORD` | 空 | 管理员密码（至少 8 字符）。仅首次初始化或数据库无密码时生效；容器重启保留库中已改密码 |
-| `MYTOKEN_FORCE_RESET_PASSWORD` | `false` | 设为 `true` 时启动允许用非空 `MYTOKEN_ADMIN_PASSWORD` 覆盖数据库已有密码哈希 |
+| `MYTOKEN_ADMIN_PASSWORD` | 空 | 默认管理员 `admin` 的启动引导密码（至少 8 字符）。仅库中没有任何账号时创建 `admin` + 默认 workspace；已有账号时默认保留库中密码（除非同时设置 `MYTOKEN_FORCE_RESET_PASSWORD=true`） |
+| `MYTOKEN_FORCE_RESET_PASSWORD` | `false` | 设为 `true` 时启动允许用非空 `MYTOKEN_ADMIN_PASSWORD` 覆盖库中 `admin` 账号的密码哈希（并递增 `session_version` 使旧会话失效） |
 | `MYTOKEN_COOKIE_SECURE` | `auto` | 会话 Cookie `Secure` 策略：`auto`（识别直接 TLS 或反代 `X-Forwarded-Proto: https`）、`true`、`false` |
 | `MYTOKEN_EMBED_ENABLED` | `false` | 是否启用公开 `/embed`、`/api/v1/embed/summary` 与 `/badge/*.svg`；关闭时统一返回 `404`（不影响 `/share/{token}`） |
 | `MYTOKEN_EMBED_REQUIRE_TOKEN` | `false` | 开启后嵌入与徽章接口要求具备 `embed` Scope 的 Token 并按白名单过滤 |
@@ -420,7 +427,7 @@ docker compose -f docker-compose.prod.yml up -d
 docker compose -f docker-compose.prod.yml logs -f mytoken
 ```
 
-首次访问 `http://127.0.0.1:8080`（或已配好的域名）完成初始化，并在导入页上传
+首次访问 `http://127.0.0.1:8080`（或已配好的域名）完成初始化（用户名默认 `admin`），并在导入页上传
 Mac 端导出的 `ConfigurationBackupV1` 备份。导入后调度器按各账户的
 `refreshIntervalSec` 开始采集，也可调用 `POST /api/v1/refresh` 立即触发。
 
@@ -473,9 +480,15 @@ docker compose -f docker-compose.prod.yml up -d
   SHA-256，全局日志脱敏；
 - SQLite WAL + `busy_timeout=5000` + `foreign_keys=ON`，规范 §5.2 全部表与
   `schema_migrations`；
-- 管理员初始化/登录/退出/会话与登录后修改密码（`POST /api/v1/auth/password`），
-  bcrypt、5 次失败锁 5 分钟、HMAC Cookie（HttpOnly + SameSite=Lax，改密后旧会话
-  失效、当前会话自动续签）；
+- 多账号与多租户：v4 迁移新增 `users`/`workspaces`/`workspace_members`/`workspace_settings`，
+  旧单管理员库升级时自动把旧数据/偏好/Token/分享/告警归入默认 `admin` 账号与固定
+  workspace「默认空间」；实例管理员账号管理（`/api/v1/admin/users*`）、workspace 成员
+  与角色（`owner/admin/member/viewer`）、按 workspace 隔离的会话与 Bearer Token、公开
+  share/embed/badge 按各自 workspace 解析；
+- 初始化/登录（用户名+密码；单账号实例兼容仅密码）/切换 workspace/退出/修改密码
+  （`POST /api/v1/auth/password`），bcrypt、按用户名+IP 5 次失败锁 5 分钟、HMAC Cookie
+  （HttpOnly + SameSite=Lax，含 `sub/ws/sv/iat/exp`，改密/禁用/重置后旧会话失效、当前
+  会话自动续签）；
 - `ConfigurationBackupV1` 导入预检（added/updated/conflicts）、merge/overwrite、
   7 套主题与密度/阈值/排序/单账户偏好映射、完整与脱敏导出；
 - 只读缓存 API：`/healthz`、`/api/v1/summary`、`/accounts`、`/accounts/:id`、
@@ -547,8 +560,9 @@ docker compose -f docker-compose.prod.yml up -d
 - **容器反复重启 / 健康检查失败**：`docker compose logs mytoken`；健康检查可用
   `docker exec mytoken /mytoken-server -healthcheck` 手动验证。
 - **忘记管理员密码**：同时设置 `MYTOKEN_ADMIN_PASSWORD` 与
-  `MYTOKEN_FORCE_RESET_PASSWORD=true` 后重启容器完成重置（之后记得把
-  `MYTOKEN_FORCE_RESET_PASSWORD` 改回 `false`；默认保留数据库内已改密码）。
+  `MYTOKEN_FORCE_RESET_PASSWORD=true` 后重启容器重置 `admin` 账号密码（之后记得把
+  `MYTOKEN_FORCE_RESET_PASSWORD` 改回 `false`；默认保留数据库内已改密码）；其他账号
+  由任意实例管理员在「账号」页或 `POST /api/v1/admin/users/{id}/reset-password` 重置。
 - **导入备份后看不到数据**：新增、重新启用或通过备份/LAN 导入的已启用凭证会自动
   入队执行一次非阻塞后台采集（通常数秒内更新，不消耗手动刷新冷却）；也可手动
   调用 `POST /api/v1/refresh` 触发（受 30 秒冷却限制）。

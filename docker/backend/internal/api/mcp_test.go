@@ -384,7 +384,7 @@ func TestMCPUsageTrendAndResources(t *testing.T) {
 	for offset := int64(0); offset < 6; offset++ {
 		value := 97 - float64(offset)*8
 		metrics[0].UsedPercent = &value
-		if err := env.store.InsertUsageSamples(context.Background(), "cred-glm", metrics, env.now.Unix()-offset*1800); err != nil {
+		if err := env.store.InsertUsageSamples(context.Background(), env.ws(), "cred-glm", metrics, env.now.Unix()-offset*1800); err != nil {
 			t.Fatalf("insert samples: %v", err)
 		}
 	}
@@ -769,7 +769,7 @@ func TestMCPRequiredSchemasAndDisabledRoutingExclusion(t *testing.T) {
 			{ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(20)},
 		},
 	})
-	if err := env.store.CreateCredential(context.Background(), &model.Credential{
+	if err := env.store.CreateCredential(context.Background(), env.ws(), &model.Credential{
 		ID:                 "cred-off",
 		Name:               "Disabled",
 		ProviderID:         "glm",
@@ -844,7 +844,7 @@ func TestMCPListAlertsHistoryActiveMergingAndHighestMetric(t *testing.T) {
 			{ID: "fiveHour", Label: "5 小时", Semantic: model.SemanticUsedQuota, UsedPercent: floatPtr(97)},
 		},
 	})
-	if _, err := env.store.InsertAlertHistory(ctx, &storage.AlertHistoryRecord{
+	if _, err := env.store.InsertAlertHistory(ctx, env.ws(), &storage.AlertHistoryRecord{
 		RuleID:                "rule-1",
 		CredentialID:          "cred-hist",
 		MetricID:              "fiveHour",
@@ -858,7 +858,7 @@ func TestMCPListAlertsHistoryActiveMergingAndHighestMetric(t *testing.T) {
 		t.Fatalf("InsertAlertHistory: %v", err)
 	}
 
-	if err := env.store.CreateCredential(ctx, &model.Credential{
+	if err := env.store.CreateCredential(ctx, env.ws(), &model.Credential{
 		ID:                 "cred-off",
 		Name:               "Off",
 		ProviderID:         "glm",

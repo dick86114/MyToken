@@ -38,10 +38,11 @@ type LANReceiver struct {
 }
 
 type lanPendingPull struct {
-	uri        *LANTransferURI
-	candidates []lanImportCandidate
-	createdAt  time.Time
-	expiresAt  time.Time
+	workspaceID string
+	uri         *LANTransferURI
+	candidates  []lanImportCandidate
+	createdAt   time.Time
+	expiresAt   time.Time
 }
 
 // NewLANReceiver wires the LAN receiver to storage and the credential cipher.
@@ -64,7 +65,7 @@ func (r *LANReceiver) SetClock(now func() time.Time) {
 // Pull validates the pasted URI, connects to the Mac exactly once, performs
 // hello → ack → handshake → encrypted payload, and returns the six-digit code
 // plus a preview. It never writes credentials.
-func (r *LANReceiver) Pull(ctx context.Context, rawURI string) (*LANPullPreview, error) {
+func (r *LANReceiver) Pull(ctx context.Context, workspaceID, rawURI string) (*LANPullPreview, error) {
 	uri, err := ParseLANTransferURI(rawURI)
 	if err != nil {
 		return nil, err
@@ -82,7 +83,7 @@ func (r *LANReceiver) Pull(ctx context.Context, rawURI string) (*LANPullPreview,
 		return nil, err
 	}
 
-	existingCredentials, err := r.store.ListCredentials(ctx)
+	existingCredentials, err := r.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list credentials for preview: %w", err)
 	}
@@ -98,10 +99,11 @@ func (r *LANReceiver) Pull(ctx context.Context, rawURI string) (*LANPullPreview,
 		expiresAt = cap
 	}
 	r.storePending(&lanPendingPull{
-		uri:        uri,
-		candidates: candidates,
-		createdAt:  now,
-		expiresAt:  expiresAt,
+		workspaceID: workspaceID,
+		uri:         uri,
+		candidates:  candidates,
+		createdAt:   now,
+		expiresAt:   expiresAt,
 	})
 	return &LANPullPreview{
 		SessionID:   uri.SessionID,
@@ -112,7 +114,7 @@ func (r *LANReceiver) Pull(ctx context.Context, rawURI string) (*LANPullPreview,
 }
 
 // Confirm checks the user-entered code and imports the held package once.
-func (r *LANReceiver) Confirm(ctx context.Context, rawURI string, confirmCode string) (*LANPullResult, error) {
+func (r *LANReceiver) Confirm(ctx context.Context, workspaceID, rawURI string, confirmCode string) (*LANPullResult, error) {
 	uri, err := ParseLANTransferURI(rawURI)
 	if err != nil {
 		return nil, err
@@ -131,7 +133,10 @@ func (r *LANReceiver) Confirm(ctx context.Context, rawURI string, confirmCode st
 	if pending.uri.Host != uri.Host || pending.uri.Port != uri.Port || !bytes.Equal(pending.uri.PublicKey, uri.PublicKey) {
 		return nil, lanErrorf(LANErrorInvalidURI, "transfer URI does not match the pending session")
 	}
-	return r.importLANCandidates(ctx, pending.candidates)
+	if pending.workspaceID != workspaceID {
+		return nil, lanErrorf(LANErrorInvalidURI, "transfer URI does not belong to this workspace")
+	}
+	return r.importLANCandidates(ctx, pending.workspaceID, pending.candidates)
 }
 
 // receivePackage performs the wire handshake and returns the decrypted,

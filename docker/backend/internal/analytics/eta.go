@@ -84,10 +84,10 @@ func localDays(fromDay, toDay int64, loc *time.Location) []int64 {
 
 // BalanceETA computes the weighted seven-day daily burn and remaining days.
 // Recent three days carry 0.65 of the rate, the earlier four days 0.35.
-func (s *Service) BalanceETA(ctx context.Context, credentialID, metricID, currency string, currentBalance *float64, now time.Time) (*ETAResult, error) {
+func (s *Service) BalanceETA(ctx context.Context, workspaceID, credentialID, metricID, currency string, currentBalance *float64, now time.Time) (*ETAResult, error) {
 	todayStart := LocalDayStart(now.Unix(), s.loc)
 	startDay := time.Unix(todayStart, 0).In(s.loc).AddDate(0, 0, -6).Unix()
-	samples, err := s.store.ListRawSamples(ctx, credentialID, metricID, startDay, now.Unix())
+	samples, err := s.store.ListRawSamples(ctx, workspaceID, credentialID, metricID, startDay, now.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func latestBalance(samples []storage.UsageSample) *float64 {
 // DailyConsumption returns one net-consumption bar per local day in the range.
 // Completed days come from the daily rollups; the retained raw window
 // overrides them with more precise values and covers today.
-func (s *Service) DailyConsumption(ctx context.Context, credentialID, metricID string, from, to int64) ([]DailyBurnPoint, error) {
+func (s *Service) DailyConsumption(ctx context.Context, workspaceID, credentialID, metricID string, from, to int64) ([]DailyBurnPoint, error) {
 	if to < from {
 		from, to = to, from
 	}
@@ -159,7 +159,7 @@ func (s *Service) DailyConsumption(ctx context.Context, credentialID, metricID s
 	toDay := LocalDayStart(to, s.loc)
 
 	flows := make(map[int64]dailyFlow)
-	rollups, err := s.store.ListDailyRollups(ctx, credentialID, metricID, fromDay, toDay)
+	rollups, err := s.store.ListDailyRollups(ctx, workspaceID, credentialID, metricID, fromDay, toDay)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +172,7 @@ func (s *Service) DailyConsumption(ctx context.Context, credentialID, metricID s
 	}
 
 	rawWindowStart := time.Unix(LocalDayStart(s.now().Unix(), s.loc), 0).In(s.loc).AddDate(0, 0, -6).Unix()
-	rawSamples, err := s.store.ListRawSamples(ctx, credentialID, metricID, rawWindowStart, to)
+	rawSamples, err := s.store.ListRawSamples(ctx, workspaceID, credentialID, metricID, rawWindowStart, to)
 	if err != nil {
 		return nil, err
 	}

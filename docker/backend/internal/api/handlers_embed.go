@@ -48,13 +48,13 @@ func defaultEmbedPolicy() EmbedPolicy {
 	}
 }
 
-func (s *Server) loadEmbedPolicy(ctx context.Context) EmbedPolicy {
+func (s *Server) loadEmbedPolicy(ctx context.Context, workspaceID string) EmbedPolicy {
 	policy := s.embedDefaults
 	if strings.TrimSpace(policy.FrameAncestors) == "" {
 		policy.FrameAncestors = config.DefaultEmbedFrameAncestors
 	}
 	var stored EmbedPolicy
-	if exists, err := s.store.GetJSON(ctx, SettingEmbedPolicy, &stored); err == nil && exists {
+	if exists, err := s.store.GetWorkspaceJSON(ctx, workspaceID, SettingEmbedPolicy, &stored); err == nil && exists {
 		if normalized, valErr := config.ValidateFrameAncestors(stored.FrameAncestors); valErr == nil {
 			stored.FrameAncestors = normalized
 		} else {
@@ -66,7 +66,7 @@ func (s *Server) loadEmbedPolicy(ctx context.Context) EmbedPolicy {
 }
 
 func (s *Server) handleGetEmbedPolicy(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.loadEmbedPolicy(r.Context()))
+	writeJSON(w, http.StatusOK, s.loadEmbedPolicy(r.Context(), workspaceIDFromContext(r.Context())))
 }
 
 func (s *Server) handlePutEmbedPolicy(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +75,8 @@ func (s *Server) handlePutEmbedPolicy(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_json", "request body must be JSON")
 		return
 	}
-	policy := s.loadEmbedPolicy(r.Context())
+	workspaceID := workspaceIDFromContext(r.Context())
+	policy := s.loadEmbedPolicy(r.Context(), workspaceID)
 	if request.Enabled != nil {
 		policy.Enabled = *request.Enabled
 	}
@@ -93,7 +94,7 @@ func (s *Server) handlePutEmbedPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		policy.FrameAncestors = normalized
 	}
-	if err := s.store.SetJSON(r.Context(), SettingEmbedPolicy, policy); err != nil {
+	if err := s.store.SetWorkspaceJSON(r.Context(), workspaceID, SettingEmbedPolicy, policy); err != nil {
 		slog.Error("save embed policy failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not persist embed policy")
 		return
@@ -101,42 +102,94 @@ func (s *Server) handlePutEmbedPolicy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, policy)
 }
 
-func (s *Server) authenticateEmbedRequest(w http.ResponseWriter, r *http.Request, policy EmbedPolicy, jsonErrors bool) (*TokenPrincipal, bool) {
+// resolveEmbedAccess authenticates an optional embed bearer token first and
+// then loads the EmbedPolicy of that token's workspace. Without a token it
+// falls back to the default workspace (or the sole workspace of a
+// single-tenant instance) and applies that workspace's policy.
+func (s *Server) resolveEmbedAccess(w http.ResponseWriter, r *http.Request, jsonErrors bool) (string, *TokenPrincipal, EmbedPolicy, bool) {
+	ctx := r.Context()
 	rawToken := bearerToken(r)
 	if rawToken == "" {
 		rawToken = strings.TrimSpace(r.URL.Query().Get("token"))
 	}
-	if rawToken == "" {
-		if !policy.RequireToken {
-			return nil, true
+	deny := func(status int, code, jsonMessage, plainMessage string, wwwAuth bool) (string, *TokenPrincipal, EmbedPolicy, bool) {
+		if wwwAuth {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="mytoken-embed"`)
 		}
-		w.Header().Set("WWW-Authenticate", `Bearer realm="mytoken-embed"`)
 		if jsonErrors {
-			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "embed token is required")
+			writeAPIError(w, status, code, jsonMessage)
 		} else {
-			http.Error(w, "embed token is required", http.StatusUnauthorized)
+			http.Error(w, plainMessage, status)
 		}
-		return nil, false
+		return "", nil, EmbedPolicy{}, false
 	}
-	principal, err := s.auth.AuthenticateToken(r.Context(), rawToken)
+	denyDisabled := func() (string, *TokenPrincipal, EmbedPolicy, bool) {
+		if jsonErrors {
+			writeAPIError(w, http.StatusNotFound, "embed_disabled", "public embed endpoints are disabled")
+		} else {
+			http.NotFound(w, r)
+		}
+		return "", nil, EmbedPolicy{}, false
+	}
+	if rawToken != "" {
+		principal, err := s.auth.AuthenticateToken(ctx, rawToken)
+		if err != nil {
+			return deny(http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired", "invalid embed token", true)
+		}
+		policy := s.loadEmbedPolicy(ctx, principal.WorkspaceID)
+		if !policy.Enabled {
+			return denyDisabled()
+		}
+		if !principal.HasScope(ScopeEmbed) {
+			return deny(http.StatusForbidden, "insufficient_scope", "embed scope is required", "insufficient scope: embed required", false)
+		}
+		return principal.WorkspaceID, principal, policy, true
+	}
+	workspaceID, err := s.anonymousEmbedWorkspace(ctx)
 	if err != nil {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="mytoken-embed"`)
+		slog.Error("resolve anonymous embed workspace failed", "error", mtcrypto.Scrub(err.Error()))
 		if jsonErrors {
-			writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not resolve embed workspace")
 		} else {
-			http.Error(w, "invalid embed token", http.StatusUnauthorized)
+			http.Error(w, "could not resolve embed workspace", http.StatusInternalServerError)
 		}
-		return nil, false
+		return "", nil, EmbedPolicy{}, false
 	}
-	if !principal.HasScope(ScopeEmbed) {
-		if jsonErrors {
-			writeAPIError(w, http.StatusForbidden, "insufficient_scope", "embed scope is required")
-		} else {
-			http.Error(w, "insufficient scope: embed required", http.StatusForbidden)
+	policy := s.loadEmbedPolicy(ctx, workspaceID)
+	if !policy.Enabled {
+		return denyDisabled()
+	}
+	if policy.RequireToken {
+		return deny(http.StatusUnauthorized, "unauthorized", "embed token is required", "embed token is required", true)
+	}
+	return workspaceID, nil, policy, true
+}
+
+// anonymousEmbedWorkspace picks the tenant for an unauthenticated embed/badge
+// request: the legacy default workspace when it exists, the sole workspace of
+// a single-tenant instance, or the default workspace placeholder (no data).
+func (s *Server) anonymousEmbedWorkspace(ctx context.Context) (string, error) {
+	workspace, err := s.store.GetWorkspace(ctx, storage.DefaultWorkspaceID)
+	if err != nil {
+		return "", err
+	}
+	if workspace != nil {
+		return workspace.ID, nil
+	}
+	count, err := s.store.CountWorkspaces(ctx)
+	if err != nil {
+		return "", err
+	}
+	if count == 1 {
+		workspaces, err := s.store.ListWorkspaces(ctx)
+		if err != nil {
+			return "", err
 		}
-		return nil, false
+		if len(workspaces) == 1 {
+			return workspaces[0].ID, nil
+		}
 	}
-	return principal, true
+	return storage.DefaultWorkspaceID, nil
 }
 
 // EmbedOptions is the normalized /embed query. Invalid values fall back to the
@@ -206,9 +259,9 @@ type PublicSummary struct {
 
 // embedOptions resolves the query against the stored admin preferences and
 // active embed security policy.
-func (s *Server) embedOptions(r *http.Request, policy EmbedPolicy) EmbedOptions {
+func (s *Server) embedOptions(r *http.Request, policy EmbedPolicy, workspaceID string) EmbedOptions {
 	query := r.URL.Query()
-	settings := s.currentSettings(r.Context())
+	settings := s.currentSettings(r.Context(), workspaceID)
 
 	options := EmbedOptions{
 		Theme:   settings.Theme,
@@ -303,12 +356,12 @@ func parseEmbedIDs(raw string) []string {
 // scheduler or a provider. hideBalance removes every metric that carries a
 // monetary amount, including the value metrics some providers use for balances,
 // as well as currency codes.
-func (s *Server) buildPublicSummary(ctx context.Context, allowedIDs []string, hideBalance bool, principal *TokenPrincipal, includeDisabled bool) (*PublicSummary, error) {
-	credentials, err := s.store.ListCredentials(ctx)
+func (s *Server) buildPublicSummary(ctx context.Context, workspaceID string, allowedIDs []string, hideBalance bool, principal *TokenPrincipal, includeDisabled bool) (*PublicSummary, error) {
+	credentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	snapshots, err := s.store.ListLatestSnapshots(ctx)
+	snapshots, err := s.store.ListLatestSnapshots(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -429,18 +482,14 @@ func metricRevealsBalance(metric model.NormalizedUsageMetric) bool {
 // handleEmbedPage serves the SPA shell with the normalized options injected as
 // window.__MYTOKEN_EMBED__. The frontend renders a chrome-less board from it.
 func (s *Server) handleEmbedPage(w http.ResponseWriter, r *http.Request) {
-	policy := s.loadEmbedPolicy(r.Context())
-	if !policy.Enabled {
-		http.NotFound(w, r)
+	workspaceID, _, policy, ok := s.resolveEmbedAccess(w, r, false)
+	if !ok {
 		return
 	}
 	if !s.checkAnonymousLimit(w, r, "embed-page", "") {
 		return
 	}
-	if _, ok := s.authenticateEmbedRequest(w, r, policy, false); !ok {
-		return
-	}
-	options := s.embedOptions(r, policy)
+	options := s.embedOptions(r, policy, workspaceID)
 	s.serveInjectedIndex(w, r, "__MYTOKEN_EMBED__", struct {
 		Options EmbedOptions `json:"options"`
 	}{Options: options}, func(header http.Header) {
@@ -449,20 +498,15 @@ func (s *Server) handleEmbedPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEmbedSummary(w http.ResponseWriter, r *http.Request) {
-	policy := s.loadEmbedPolicy(r.Context())
-	if !policy.Enabled {
-		writeAPIError(w, http.StatusNotFound, "embed_disabled", "public embed endpoints are disabled")
+	workspaceID, principal, policy, ok := s.resolveEmbedAccess(w, r, true)
+	if !ok {
 		return
 	}
 	if !s.checkAnonymousLimit(w, r, "embed-data", "") {
 		return
 	}
-	principal, ok := s.authenticateEmbedRequest(w, r, policy, true)
-	if !ok {
-		return
-	}
-	options := s.embedOptions(r, policy)
-	summary, err := s.buildPublicSummary(r.Context(), options.IDs, options.HideBalance, principal, false)
+	options := s.embedOptions(r, policy, workspaceID)
+	summary, err := s.buildPublicSummary(r.Context(), workspaceID, options.IDs, options.HideBalance, principal, false)
 	if err != nil {
 		slog.Error("build embed summary failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached summary")
@@ -555,7 +599,7 @@ func (s *Server) handleShareSummary(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "share link not found")
 		return
 	}
-	summary, err := s.buildPublicSummary(r.Context(), link.Config.CredentialIDs, link.Config.HideBalance, nil, true)
+	summary, err := s.buildPublicSummary(r.Context(), link.WorkspaceID, link.Config.CredentialIDs, link.Config.HideBalance, nil, true)
 	if err != nil {
 		slog.Error("build share summary failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached summary")

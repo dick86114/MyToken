@@ -21,13 +21,13 @@ import (
 
 // Publisher receives alert_fired SSE events. scheduler.Hub satisfies it.
 type Publisher interface {
-	PublishAlertFired(payload any)
+	PublishAlertFired(workspaceID string, payload any)
 }
 
 // ETAService is the recharge-aware balance forecast used by balance rules with
 // an etaDays threshold. analytics.Service satisfies it.
 type ETAService interface {
-	BalanceETA(ctx context.Context, credentialID, metricID, currency string, currentBalance *float64, now time.Time) (*analytics.ETAResult, error)
+	BalanceETA(ctx context.Context, workspaceID, credentialID, metricID, currency string, currentBalance *float64, now time.Time) (*analytics.ETAResult, error)
 }
 
 // Options assembles the alert engine. Store and Cipher are required.
@@ -99,7 +99,7 @@ type ChannelInput struct {
 }
 
 // CreateChannel validates, encrypts and stores a channel.
-func (e *Engine) CreateChannel(ctx context.Context, input ChannelInput) (*Channel, error) {
+func (e *Engine) CreateChannel(ctx context.Context, workspaceID string, input ChannelInput) (*Channel, error) {
 	channelType := strings.ToLower(strings.TrimSpace(input.Type))
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
@@ -124,6 +124,7 @@ func (e *Engine) CreateChannel(ctx context.Context, input ChannelInput) (*Channe
 	now := e.now().Unix()
 	record := storage.AlertChannel{
 		ID:              uuid.NewString(),
+		WorkspaceID:     workspaceID,
 		Type:            channelType,
 		Name:            name,
 		EncryptedConfig: encrypted,
@@ -131,16 +132,16 @@ func (e *Engine) CreateChannel(ctx context.Context, input ChannelInput) (*Channe
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
-	if err := e.store.CreateAlertChannel(ctx, &record); err != nil {
+	if err := e.store.CreateAlertChannel(ctx, workspaceID, &record); err != nil {
 		return nil, err
 	}
-	return e.channelView(ctx, record)
+	return e.channelView(record)
 }
 
 // UpdateChannel merges non-empty config values (so secrets never have to be
 // resent) and updates the channel.
-func (e *Engine) UpdateChannel(ctx context.Context, id string, input ChannelInput) (*Channel, error) {
-	existing, err := e.store.GetAlertChannel(ctx, id)
+func (e *Engine) UpdateChannel(ctx context.Context, workspaceID, id string, input ChannelInput) (*Channel, error) {
+	existing, err := e.store.GetAlertChannel(ctx, workspaceID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -187,18 +188,18 @@ func (e *Engine) UpdateChannel(ctx context.Context, id string, input ChannelInpu
 	existing.Type = channelType
 	existing.EncryptedConfig = encrypted
 	existing.UpdatedAt = e.now().Unix()
-	if err := e.store.UpdateAlertChannel(ctx, existing); err != nil {
+	if err := e.store.UpdateAlertChannel(ctx, workspaceID, existing); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
-	return e.channelView(ctx, *existing)
+	return e.channelView(*existing)
 }
 
 // DeleteChannel removes a channel.
-func (e *Engine) DeleteChannel(ctx context.Context, id string) error {
-	if err := e.store.DeleteAlertChannel(ctx, id); err != nil {
+func (e *Engine) DeleteChannel(ctx context.Context, workspaceID, id string) error {
+	if err := e.store.DeleteAlertChannel(ctx, workspaceID, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -208,26 +209,26 @@ func (e *Engine) DeleteChannel(ctx context.Context, id string) error {
 }
 
 // GetChannel returns one redacted channel.
-func (e *Engine) GetChannel(ctx context.Context, id string) (*Channel, error) {
-	record, err := e.store.GetAlertChannel(ctx, id)
+func (e *Engine) GetChannel(ctx context.Context, workspaceID, id string) (*Channel, error) {
+	record, err := e.store.GetAlertChannel(ctx, workspaceID, id)
 	if err != nil {
 		return nil, err
 	}
 	if record == nil {
 		return nil, ErrNotFound
 	}
-	return e.channelView(ctx, *record)
+	return e.channelView(*record)
 }
 
 // ListChannels returns every redacted channel.
-func (e *Engine) ListChannels(ctx context.Context) ([]Channel, error) {
-	records, err := e.store.ListAlertChannels(ctx)
+func (e *Engine) ListChannels(ctx context.Context, workspaceID string) ([]Channel, error) {
+	records, err := e.store.ListAlertChannels(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
 	channels := make([]Channel, 0, len(records))
 	for _, record := range records {
-		view, err := e.channelView(ctx, record)
+		view, err := e.channelView(record)
 		if err != nil {
 			return nil, err
 		}
@@ -237,8 +238,8 @@ func (e *Engine) ListChannels(ctx context.Context) ([]Channel, error) {
 }
 
 // TestChannel delivers a test notification to one channel.
-func (e *Engine) TestChannel(ctx context.Context, id string) error {
-	record, err := e.store.GetAlertChannel(ctx, id)
+func (e *Engine) TestChannel(ctx context.Context, workspaceID, id string) error {
+	record, err := e.store.GetAlertChannel(ctx, workspaceID, id)
 	if err != nil {
 		return err
 	}
@@ -269,7 +270,7 @@ func (e *Engine) TestChannel(ctx context.Context, id string) error {
 	return nil
 }
 
-func (e *Engine) channelView(ctx context.Context, record storage.AlertChannel) (*Channel, error) {
+func (e *Engine) channelView(record storage.AlertChannel) (*Channel, error) {
 	config, err := e.decryptConfig(record.EncryptedConfig)
 	if err != nil {
 		return nil, err
@@ -383,8 +384,8 @@ type RuleInput struct {
 }
 
 // CreateRule validates and stores a rule.
-func (e *Engine) CreateRule(ctx context.Context, input RuleInput) (*Rule, error) {
-	credentialID, err := e.validateRuleScope(ctx, input.CredentialID)
+func (e *Engine) CreateRule(ctx context.Context, workspaceID string, input RuleInput) (*Rule, error) {
+	credentialID, err := e.validateRuleScope(ctx, workspaceID, input.CredentialID)
 	if err != nil {
 		return nil, err
 	}
@@ -426,6 +427,7 @@ func (e *Engine) CreateRule(ctx context.Context, input RuleInput) (*Rule, error)
 	quietText := string(quietJSON)
 	record := storage.AlertRule{
 		ID:             uuid.NewString(),
+		WorkspaceID:    workspaceID,
 		CredentialID:   credentialID,
 		RuleType:       ruleType,
 		ThresholdJSON:  string(thresholdJSON),
@@ -433,22 +435,22 @@ func (e *Engine) CreateRule(ctx context.Context, input RuleInput) (*Rule, error)
 		QuietHoursJSON: &quietText,
 		Enabled:        enabled,
 	}
-	if err := e.store.CreateAlertRule(ctx, &record); err != nil {
+	if err := e.store.CreateAlertRule(ctx, workspaceID, &record); err != nil {
 		return nil, err
 	}
-	return e.ruleView(ctx, record)
+	return e.ruleView(ctx, workspaceID, record)
 }
 
 // UpdateRule replaces every mutable field of a rule.
-func (e *Engine) UpdateRule(ctx context.Context, id string, input RuleInput) (*Rule, error) {
-	existing, err := e.store.GetAlertRule(ctx, id)
+func (e *Engine) UpdateRule(ctx context.Context, workspaceID, id string, input RuleInput) (*Rule, error) {
+	existing, err := e.store.GetAlertRule(ctx, workspaceID, id)
 	if err != nil {
 		return nil, err
 	}
 	if existing == nil {
 		return nil, ErrNotFound
 	}
-	credentialID, err := e.validateRuleScope(ctx, input.CredentialID)
+	credentialID, err := e.validateRuleScope(ctx, workspaceID, input.CredentialID)
 	if err != nil {
 		return nil, err
 	}
@@ -494,18 +496,18 @@ func (e *Engine) UpdateRule(ctx context.Context, id string, input RuleInput) (*R
 	existing.CooldownSec = cooldown
 	existing.QuietHoursJSON = &quietText
 	existing.Enabled = enabled
-	if err := e.store.UpdateAlertRule(ctx, existing); err != nil {
+	if err := e.store.UpdateAlertRule(ctx, workspaceID, existing); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
-	return e.ruleView(ctx, *existing)
+	return e.ruleView(ctx, workspaceID, *existing)
 }
 
 // DeleteRule removes a rule.
-func (e *Engine) DeleteRule(ctx context.Context, id string) error {
-	if err := e.store.DeleteAlertRule(ctx, id); err != nil {
+func (e *Engine) DeleteRule(ctx context.Context, workspaceID, id string) error {
+	if err := e.store.DeleteAlertRule(ctx, workspaceID, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -515,12 +517,12 @@ func (e *Engine) DeleteRule(ctx context.Context, id string) error {
 }
 
 // ListRules returns every rule with its credential name.
-func (e *Engine) ListRules(ctx context.Context) ([]Rule, error) {
-	records, err := e.store.ListAlertRules(ctx)
+func (e *Engine) ListRules(ctx context.Context, workspaceID string) ([]Rule, error) {
+	records, err := e.store.ListAlertRules(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	names, err := e.credentialNames(ctx)
+	names, err := e.credentialNames(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -538,13 +540,13 @@ func (e *Engine) ListRules(ctx context.Context) ([]Rule, error) {
 	return rules, nil
 }
 
-func (e *Engine) ruleView(ctx context.Context, record storage.AlertRule) (*Rule, error) {
+func (e *Engine) ruleView(ctx context.Context, workspaceID string, record storage.AlertRule) (*Rule, error) {
 	view, err := ruleView(record)
 	if err != nil {
 		return nil, err
 	}
 	if view.CredentialID != nil {
-		if credential, err := e.store.GetCredential(ctx, *view.CredentialID); err == nil {
+		if credential, err := e.store.GetCredential(ctx, workspaceID, *view.CredentialID); err == nil {
 			view.CredentialName = credential.Name
 		} else if !errors.Is(err, model.ErrCredentialNotFound) {
 			return nil, err
@@ -581,7 +583,7 @@ func ruleView(record storage.AlertRule) (*Rule, error) {
 	}, nil
 }
 
-func (e *Engine) validateRuleScope(ctx context.Context, raw *string) (*string, error) {
+func (e *Engine) validateRuleScope(ctx context.Context, workspaceID string, raw *string) (*string, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -589,7 +591,7 @@ func (e *Engine) validateRuleScope(ctx context.Context, raw *string) (*string, e
 	if trimmed == "" {
 		return nil, nil
 	}
-	credential, err := e.store.GetCredential(ctx, trimmed)
+	credential, err := e.store.GetCredential(ctx, workspaceID, trimmed)
 	if errors.Is(err, model.ErrCredentialNotFound) {
 		return nil, invalid("credentialId does not exist")
 	}
@@ -600,8 +602,8 @@ func (e *Engine) validateRuleScope(ctx context.Context, raw *string) (*string, e
 	return &value, nil
 }
 
-func (e *Engine) credentialNames(ctx context.Context) (map[string]string, error) {
-	credentials, err := e.store.ListCredentials(ctx)
+func (e *Engine) credentialNames(ctx context.Context, workspaceID string) (map[string]string, error) {
+	credentials, err := e.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -613,12 +615,12 @@ func (e *Engine) credentialNames(ctx context.Context) (map[string]string, error)
 }
 
 // History returns newest-first delivery records with parsed channel results.
-func (e *Engine) History(ctx context.Context, limit int) ([]HistoryEntry, error) {
-	records, err := e.store.ListAlertHistory(ctx, limit)
+func (e *Engine) History(ctx context.Context, workspaceID string, limit int) ([]HistoryEntry, error) {
+	records, err := e.store.ListAlertHistory(ctx, workspaceID, limit)
 	if err != nil {
 		return nil, err
 	}
-	rules, err := e.store.ListAlertRules(ctx)
+	rules, err := e.store.ListAlertRules(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -626,7 +628,7 @@ func (e *Engine) History(ctx context.Context, limit int) ([]HistoryEntry, error)
 	for _, rule := range rules {
 		ruleTypes[rule.ID] = rule.RuleType
 	}
-	names, err := e.credentialNames(ctx)
+	names, err := e.credentialNames(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
