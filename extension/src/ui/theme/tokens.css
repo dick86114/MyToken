@@ -789,6 +789,18 @@
     background: linear-gradient(0deg, var(--mt-accent-tint), var(--mt-accent-tint)), var(--mt-card);
   }
 
+  .mt-popup-card-drag {
+    flex-shrink: 0;
+  }
+
+  .mt-popup-card-drag[data-dragging='true'] {
+    opacity: 0.5;
+  }
+
+  .mt-popup-card-drag[data-drop='true'] .mt-cred-card {
+    border-color: var(--mt-accent);
+  }
+
   .mt-cred-head {
     display: flex;
     align-items: center;
