@@ -66,6 +66,9 @@ enum UsageCardDensityPolicy {
                 metricIDs: ["five-hour", "weekly"],
                 showsResetTime: true
             )
+        case .grsai:
+            // 纯余额模式：简洁/极简卡只显示账户剩余积分，本 Key 剩余积分留给完整卡明细。
+            return UsageCardCompactSpec(metricIDs: ["balance"], showsResetTime: true)
         }
     }
 

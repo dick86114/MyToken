@@ -26,10 +26,16 @@ type fixtureFile struct {
 }
 
 type fixtureCase struct {
-	Name       string             `json:"name"`
-	Credential fixtureCredential  `json:"credential"`
-	Responses  []fixtureResponse  `json:"responses"`
-	Expected   fixtureExpectation `json:"expected"`
+	Name          string                `json:"name"`
+	Credential    fixtureCredential     `json:"credential"`
+	Responses     []fixtureResponse     `json:"responses"`
+	Expected      fixtureExpectation    `json:"expected"`
+	ExpectedError *fixtureExpectedError `json:"expectedError"`
+}
+
+type fixtureExpectedError struct {
+	Kind            string `json:"kind"`
+	MessageContains string `json:"messageContains"`
 }
 
 type fixtureCredential struct {
@@ -271,6 +277,8 @@ func newProviderWithDependencies(t *testing.T, providerID string, dependencies D
 		return NewMiniMax(dependencies)
 	case "opendesign":
 		return NewOpenDesign(dependencies)
+	case "grsai":
+		return NewGrsai(dependencies)
 	default:
 		t.Fatalf("unknown provider %q", providerID)
 		return nil
@@ -279,7 +287,7 @@ func newProviderWithDependencies(t *testing.T, providerID string, dependencies D
 
 func TestProviderFixtures(t *testing.T) {
 	files := loadFixtureFiles(t)
-	wantProviders := []string{"routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun", "minimax", "opendesign"}
+	wantProviders := []string{"routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun", "minimax", "opendesign", "grsai"}
 	for _, providerID := range wantProviders {
 		fixture, ok := files[providerID]
 		if !ok {
@@ -309,10 +317,14 @@ func TestProviderFixtures(t *testing.T) {
 					}
 
 					snapshot, err := provider.Fetch(context.Background(), credential, testCase.Credential.Secret)
-					if err != nil {
-						t.Fatalf("Fetch: %v", err)
+					if testCase.ExpectedError != nil {
+						assertFixtureError(t, err, testCase.ExpectedError, testCase.Credential.Secret)
+					} else {
+						if err != nil {
+							t.Fatalf("Fetch: %v", err)
+						}
+						assertSnapshotMatches(t, snapshot, testCase.Expected)
 					}
-					assertSnapshotMatches(t, snapshot, testCase.Expected)
 
 					for index, response := range testCase.Responses {
 						if seen[index] == 0 {
@@ -365,6 +377,49 @@ func matchRecordedResponse(request recordedRequest, responses []fixtureResponse)
 		}
 	}
 	return 0, false
+}
+
+func assertFixtureError(
+	t *testing.T,
+	err error,
+	expected *fixtureExpectedError,
+	secret string,
+) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("Fetch succeeded, want error")
+	}
+	if secret != "" && strings.Contains(err.Error(), secret) {
+		t.Fatalf("error leaked the secret: %v", err)
+	}
+	kind, typed := model.KindOf(err)
+	switch expected.Kind {
+	case "unauthorized":
+		if !typed || kind != model.ErrorUnauthorized {
+			t.Fatalf("error = %v (kind %q, typed %v), want unauthorized", err, kind, typed)
+		}
+	case "rate_limited":
+		if !typed || kind != model.ErrorRateLimited {
+			t.Fatalf("error = %v (kind %q, typed %v), want rate_limited", err, kind, typed)
+		}
+	case "provider_unavailable":
+		if !typed || kind != model.ErrorProviderUnavailable {
+			t.Fatalf("error = %v (kind %q, typed %v), want provider_unavailable", err, kind, typed)
+		}
+	case "provider_message":
+		if typed {
+			t.Fatalf("error = %v (kind %q), want untyped provider message", err, kind)
+		}
+	case "invalid_response":
+		if typed {
+			t.Fatalf("error = %v (kind %q), want untyped invalid response", err, kind)
+		}
+	default:
+		t.Fatalf("unknown expectedError kind %q", expected.Kind)
+	}
+	if expected.MessageContains != "" && !strings.Contains(err.Error(), expected.MessageContains) {
+		t.Fatalf("error = %v, want message containing %q", err, expected.MessageContains)
+	}
 }
 
 func assertSnapshotMatches(t *testing.T, snapshot model.Snapshot, expected fixtureExpectation) {

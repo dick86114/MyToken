@@ -550,7 +550,8 @@ enum UsageRowPresentation {
                 || configuration.providerID == .xiaomi
                 || configuration.providerID == .stepfun
                 || configuration.providerID == .minimax
-                || configuration.providerID == .opendesign,
+                || configuration.providerID == .opendesign
+                || configuration.providerID == .grsai,
                let currencyCode = snapshot.normalizedMetrics
                 .first(where: { $0.presentation == .balance })?
                 .currencyCode,
@@ -590,7 +591,7 @@ enum UsageRowPresentation {
         case .stepfun where configuration.metadata["usageKind"] == "plan":
             guard let end else { return nil }
             return "订阅至 \(cycleDateText(end))"
-        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi, .stepfun, .minimax, .opendesign:
+        case .commandCode, .deepseek, .glm, .newAPI, .routin, .xiaomi, .stepfun, .minimax, .opendesign, .grsai:
             return nil
         }
     }
@@ -613,6 +614,8 @@ enum UsageRowPresentation {
             return configuration.metadata["usageKind"] == "api" ? "按量余额" : "M Plan 套餐"
         case .opendesign:
             return "Coding Plan"
+        case .grsai:
+            return "积分余额"
         case .glm, .commandCode, .opencode:
             return nil
         }
@@ -624,7 +627,7 @@ enum UsageRowPresentation {
             return true
         case .xiaomi:
             return configuration.metadata["usageKind"] == "plan"
-        case .routin, .deepseek, .glm, .newAPI, .commandCode, .minimax, .opendesign:
+        case .routin, .deepseek, .glm, .newAPI, .commandCode, .minimax, .opendesign, .grsai:
             return false
         }
     }
@@ -695,7 +698,7 @@ private extension UsageRowView {
         case .stepfun:
             return state.configuration.metadata["usageKind"] == "plan"
                 && metrics.contains { $0.id == "plan-status" }
-        case .routin, .deepseek, .volcengine, .commandCode, .opencode, .minimax, .opendesign:
+        case .routin, .deepseek, .volcengine, .commandCode, .opencode, .minimax, .opendesign, .grsai:
             return false
         }
     }
@@ -939,6 +942,15 @@ private extension UsageRowView {
                 DeepSeekMetricsView(
                     metrics: snapshot.normalizedMetrics,
                     allowedModels: snapshot.allowedModels,
+                    visualStyle: .popover
+                )
+            )
+        }
+
+        if state.configuration.providerID == .grsai {
+            return AnyView(
+                GrsaiMetricsView(
+                    metrics: snapshot.normalizedMetrics,
                     visualStyle: .popover
                 )
             )

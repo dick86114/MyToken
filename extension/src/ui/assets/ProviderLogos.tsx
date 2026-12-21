@@ -12,6 +12,7 @@ export type CanonicalProviderLogoId =
   | 'stepfun'
   | 'minimax'
   | 'opendesign'
+  | 'grsai'
 
 const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   glm: 'glm',
@@ -30,6 +31,7 @@ const PROVIDER_ID_ALIASES: Record<string, CanonicalProviderLogoId> = {
   minimax: 'minimax',
   minimaxi: 'minimax',
   opendesign: 'opendesign',
+  grsai: 'grsai',
 }
 
 export function normalizeProviderLogoKey(providerId: string): CanonicalProviderLogoId | null {
@@ -331,6 +333,16 @@ function OpenDesignLogo() {
   return <image href={OPENDESIGN_LOGO_SRC} x="0" y="0" width="32" height="32" />
 }
 
+
+// 官方 Logo（来源：https://grsai.com/images/logo.png，2026-12-21 留档）以 data URI 内嵌；
+// 源为透明背景黑色标志，缩放至 128px PNG 以控制包体。
+const GRSAI_LOGO_SRC =
+  'data:image/png;base64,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'
+
+function GrsaiLogo() {
+  return <image href={GRSAI_LOGO_SRC} x="0" y="0" width="32" height="32" />
+}
+
 function FallbackProviderLogo() {
   return (
     <g fill="none" stroke="#475569" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
@@ -379,6 +391,8 @@ export function ProviderLogoSvg({
         <MiniMaxLogo />
       ) : canonical === 'opendesign' ? (
         <OpenDesignLogo />
+      ) : canonical === 'grsai' ? (
+        <GrsaiLogo />
       ) : (
         <FallbackProviderLogo />
       )}

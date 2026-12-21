@@ -29,6 +29,7 @@ func RegisterDefaultsWithDependencies(registry *model.Registry, dependencies Dep
 		NewStepFun(dependencies),
 		NewMiniMax(dependencies),
 		NewOpenDesign(dependencies),
+		NewGrsai(dependencies),
 	}
 	for _, adapter := range adapters {
 		if err := registry.Register(adapter); err != nil {

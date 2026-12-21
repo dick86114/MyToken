@@ -33,7 +33,8 @@
     "https://token-plan-cn.xiaomimimo.com/*",
     "https://opencode.ai/*",
     "https://api.minimax.cn/*",
-    "https://amr-api.open-design.ai/*"
+    "https://amr-api.open-design.ai/*",
+    "https://api.grsai.com/*"
   ],
   "optional_host_permissions": ["http://*/*", "https://*/*"]
 }

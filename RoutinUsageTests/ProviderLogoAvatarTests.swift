@@ -20,6 +20,7 @@ final class ProviderLogoAvatarTests: XCTestCase {
             (.stepfun, "ProviderStepFunLogo"),
             (.minimax, "ProviderMiniMaxLogo"),
             (.opendesign, "ProviderOpenDesignLogo"),
+            (.grsai, "ProviderGrsaiLogo"),
         ]
 
         XCTAssertEqual(Set(expected.map(\.0)), Set(ProviderID.allCases))

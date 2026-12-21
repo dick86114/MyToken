@@ -13,7 +13,7 @@ import (
 )
 
 func TestProviderHTTPStatusMapping(t *testing.T) {
-	providers := []string{"routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode"}
+	providers := []string{"routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "grsai"}
 	type statusCase struct {
 		name           string
 		status         int

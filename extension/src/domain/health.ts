@@ -269,10 +269,13 @@ export function displayPercent(snapshot: AccountSnapshot): number {
 }
 
 export function formatCurrency(value: number, currency: string): string {
-  const symbol =
-    currency === 'CNY' || currency === '¥' ? '¥' : currency === 'USD' || currency === '$' ? '$' : currency === '单位' ? '单位' : currency
   const digits = Math.abs(value) >= 1000 ? 0 : 2
-  return `${symbol}${value.toFixed(digits)}`
+  const amount = value.toFixed(digits)
+  if (currency === 'CNY' || currency === '¥') return `¥${amount}`
+  if (currency === 'USD' || currency === '$') return `$${amount}`
+  if (currency === '单位') return `单位${amount}`
+  if (!currency) return amount
+  return `${currency} ${amount}`
 }
 
 export function formatResetRelative(resetAt: number, now = Date.now()): string {

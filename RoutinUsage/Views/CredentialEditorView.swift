@@ -223,6 +223,24 @@ enum CredentialEditorValidation {
                 secret: secret,
                 metadata: metadata.merging(websiteMetadata) { current, _ in current }
             )
+        case .grsai:
+            let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
+            var metadata: [String: String] = [:]
+            let threshold = balanceWarningThreshold.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !threshold.isEmpty {
+                guard let parsed = Decimal(string: threshold), parsed >= 0 else {
+                    throw UsageStoreError.invalidSecret
+                }
+                metadata["balanceWarningThreshold"] = threshold
+            }
+            return ValidatedCredentialInput(
+                providerID: .grsai,
+                credentialKind: .apiKey,
+                name: normalizedName,
+                secret: secret,
+                metadata: metadata.merging(websiteMetadata) { current, _ in current }
+            )
         case .xiaomi:
             let secret = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !secret.isEmpty else { throw UsageStoreError.invalidSecret }
@@ -266,7 +284,7 @@ enum CredentialEditorValidation {
         xiaomiUsageKind: String = "api"
     ) -> Bool {
         switch providerID {
-        case .deepseek, .newAPI, .opendesign:
+        case .deepseek, .newAPI, .opendesign, .grsai:
             return true
         case .xiaomi, .stepfun, .minimax:
             return xiaomiUsageKind
@@ -845,6 +863,30 @@ struct CredentialEditorView: View {
                 accentColor: providerAccent
             )
             .id(Field.balanceWarningThreshold)
+        } else if providerID == .grsai {
+            SettingsLabeledTextField(
+                label: "API Key",
+                text: $apiKey,
+                prompt: apiKeyPrompt,
+                isSecret: true,
+                visibility: $isSecretVisible,
+                canReveal: CredentialVisibility.canToggle(secret: apiKey),
+                errorText: fieldErrors[.apiKey],
+                accentColor: providerAccent
+            )
+            .id(Field.apiKey)
+
+            SettingsHintText(text: "在 Grsai 控制台 API Keys 页面（https://grsai.com/dashboard/api-keys）创建并复制 API Key；账户剩余积分与限额 Key 的本 Key 剩余积分将在此显示。")
+
+            SettingsLabeledTextField(
+                label: "低余额预警值（可选）",
+                text: $balanceWarningThreshold,
+                prompt: "例如：1000",
+                suffix: "积分",
+                errorText: fieldErrors[.balanceWarningThreshold],
+                accentColor: providerAccent
+            )
+            .id(Field.balanceWarningThreshold)
         } else {
             SettingsLabeledTextField(
                 label: apiKeyLabel,
@@ -938,7 +980,7 @@ struct CredentialEditorView: View {
                 || !KeyCredentialPolicy.hasSufficientSecretPayload(key) {
                 errors[.apiKey] = "plan Key 必须以 plan- 开头并包含完整密钥"
             }
-        case .deepseek, .glm, .commandCode, .opencode, .stepfun:
+        case .deepseek, .glm, .commandCode, .opencode, .stepfun, .grsai:
             if apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 errors[.apiKey] = "请输入 API Key"
             }
@@ -1071,6 +1113,8 @@ struct CredentialEditorView: View {
             return minimaxAPIKeyPrompt
         case .opendesign:
             return "粘贴 vela_ctrl_ 开头的 Control Key"
+        case .grsai:
+            return "粘贴 Grsai API Key"
         }
     }
 
@@ -1090,7 +1134,7 @@ struct CredentialEditorView: View {
         switch providerID {
         case .routin, .newAPI, .commandCode, .opencode:
             return "Bearer Token"
-        case .deepseek, .glm:
+        case .deepseek, .glm, .grsai:
             return "API Key"
         case .volcengine:
             return planType == "coding" ? "Coding Plan / AK-SK" : "Agent Plan / AK-SK"

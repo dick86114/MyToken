@@ -466,7 +466,7 @@ struct CredentialDetailsView: View {
         switch state.configuration.providerID {
         case .routin, .volcengine, .commandCode, .xiaomi, .stepfun:
             return true
-        case .deepseek, .glm, .newAPI, .opencode, .minimax, .opendesign:
+        case .deepseek, .glm, .newAPI, .opencode, .minimax, .opendesign, .grsai:
             return false
         }
     }
@@ -612,6 +612,9 @@ struct CredentialDetailsView: View {
         }
         if state.configuration.providerID == .opendesign {
             return "Coding Plan"
+        }
+        if state.configuration.providerID == .grsai {
+            return "Grsai"
         }
         return state.configuration.credentialKind == .bearerAPIKey
             ? (state.configuration.providerID == .routin ? "Plan Key" : "Bearer Token")

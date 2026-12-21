@@ -95,6 +95,39 @@ final class WidgetMetricRankerTests: XCTestCase {
             ["balance-CNY", "balance-USD", "availability"]
         )
     }
+
+    func test_ranker_orders_grsai_balance_before_key_remaining() {
+        let keyRemaining = WidgetSnapshotMetric(
+            id: "key-remaining",
+            label: "本 Key 剩余积分",
+            value: Decimal(1200),
+            unit: .currency,
+            presentation: .value,
+            semantic: .value,
+            currencyCode: "积分",
+            healthState: .normal
+        )
+        let balance = WidgetSnapshotMetric(
+            id: "balance",
+            label: "剩余积分",
+            value: Decimal(50000),
+            unit: .currency,
+            presentation: .balance,
+            semantic: .balance,
+            currencyCode: "积分",
+            healthState: .normal
+        )
+
+        let selection = WidgetMetricRanker.rank(
+            providerID: "grsai",
+            metrics: [keyRemaining, balance],
+            fixedMetricID: nil,
+            capacity: 3
+        )
+
+        XCTAssertEqual(selection.primary?.id, "balance")
+        XCTAssertEqual(selection.orderedMetrics.map(\.id), ["balance", "key-remaining"])
+    }
 }
 
 struct WidgetContractFixture: Decodable {

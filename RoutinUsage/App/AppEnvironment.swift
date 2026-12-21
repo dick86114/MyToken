@@ -174,7 +174,8 @@ final class AppEnvironment {
             OpenCodeUsageProvider(session: .shared),
             StepFunUsageProvider(session: .shared),
             MiniMaxUsageProvider(session: .shared),
-            OpenDesignUsageProvider(session: .shared)
+            OpenDesignUsageProvider(session: .shared),
+            GrsaiUsageProvider(session: .shared)
         ])
         let widgetSnapshotSynchronizer: WidgetSnapshotSynchronizer?
         let widgetDirectory = WidgetSnapshotAvailability.validateDirectory(

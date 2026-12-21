@@ -397,9 +397,25 @@ enum UsageFormatter {
         return symbol + text
     }
 
-    /// 将接口返回的 ISO 货币代码统一映射为前置符号。
+    /// 将接口返回的 ISO 货币代码统一映射为前置符号；未知币种（如「积分」）在符号后补空格。
     static func currencyText(_ value: Decimal?, currencyCode: String?) -> String {
-        currencyText(value, symbol: currencySymbol(for: currencyCode))
+        let code = currencyCode?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let symbol = currencySymbol(for: currencyCode)
+        let text = currencyText(value, symbol: symbol)
+        guard !code.isEmpty, isUnknownCurrencyCode(code), text.hasPrefix(symbol) else {
+            return text
+        }
+        return symbol + " " + String(text.dropFirst(symbol.count))
+    }
+
+    private static func isUnknownCurrencyCode(_ code: String) -> Bool {
+        switch code.uppercased() {
+        case "CNY", "RMB", "¥", "￥", "人民币", "USD", "$", "US$", "EUR", "€", "单位":
+            return false
+        default:
+            return true
+        }
     }
 
     static func currencySymbol(for currencyCode: String?) -> String {

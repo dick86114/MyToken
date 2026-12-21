@@ -80,6 +80,11 @@ enum UsageMetricGridPolicy {
                 metrics: metrics,
                 columns: metrics.count == 1 ? 1 : 2
             )
+        case .grsai:
+            return UsageMetricGridLayout(
+                metrics: metrics,
+                columns: metrics.count == 1 ? 1 : 2
+            )
         }
     }
 }

@@ -246,6 +246,9 @@ enum ProviderTheme {
         case .opendesign:
             // OpenDesign 官方品牌色 #26251E（取自 docs/brand/opendesign.png 主导色）。
             return Color(red: 38.0 / 255.0, green: 37.0 / 255.0, blue: 30.0 / 255.0)
+        case .grsai:
+            // Grsai 黑色标志配暖棕金主题色，和其余供应商色保持可辨识间距。
+            return Color(red: 0.72, green: 0.42, blue: 0.12)
         }
     }
 
