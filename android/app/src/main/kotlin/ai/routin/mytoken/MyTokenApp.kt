@@ -517,6 +517,7 @@ fun MyTokenApp(
                 onReturnToForm = serverSyncViewModel::returnToForm,
                 onModeChange = serverSyncViewModel::onModeChange,
                 onApply = serverSyncViewModel::apply,
+                onDirectionChange = serverSyncViewModel::onDirectionChange,
                 onDone = {
                     serverSyncViewModel.cancel()
                     goBack()

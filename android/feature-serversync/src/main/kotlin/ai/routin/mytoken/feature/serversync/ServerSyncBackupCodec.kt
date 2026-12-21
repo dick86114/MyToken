@@ -2,10 +2,25 @@ package ai.routin.mytoken.feature.serversync
 
 import ai.routin.mytoken.domain.model.CredentialKind
 import ai.routin.mytoken.domain.model.CredentialMetadataKey
+import ai.routin.mytoken.domain.model.CredentialSecret
 import ai.routin.mytoken.domain.model.ProviderId
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** 服务端导出包及其原始 `settings` JSON（保留未知字段，推送时原样回填）。 */
+data class ServerSyncExportedBackup(
+    val backup: ServerSyncBackup,
+    val rawSettings: JsonObject?,
+)
 
 /**
  * 严格解码 Docker 服务端 `GET /api/v1/backup/export?mode=full` 返回的
@@ -31,9 +46,16 @@ object ServerSyncBackupCodec {
         isLenient = false
     }
 
-    fun decode(data: ByteArray): ServerSyncBackup {
+    fun decode(data: ByteArray): ServerSyncBackup = decodeExport(data).backup
+
+    /**
+     * 与 [decode] 相同的严格校验，同时原样保留根文档中的 `settings` 对象
+     * （含未知字段），供推送方向回填服务端自己的偏好设置。
+     */
+    fun decodeExport(data: ByteArray): ServerSyncExportedBackup {
+        val text = String(data, Charsets.UTF_8)
         val wire = try {
-            json.decodeFromString(BackupWire.serializer(), String(data, Charsets.UTF_8))
+            json.decodeFromString(BackupWire.serializer(), text)
         } catch (_: Exception) {
             throw ServerSyncFailure.InvalidResponse
         }
@@ -46,7 +68,104 @@ object ServerSyncBackupCodec {
         val credentials = wireCredentials.map { credential ->
             decodeCredential(credential, seenIds)
         }
-        return ServerSyncBackup(schemaVersion = schemaVersion, credentials = credentials)
+        val rawSettings = try {
+            (json.parseToJsonElement(text) as? JsonObject)?.get("settings") as? JsonObject
+        } catch (_: Exception) {
+            null
+        }
+        return ServerSyncExportedBackup(
+            backup = ServerSyncBackup(schemaVersion = schemaVersion, credentials = credentials),
+            rawSettings = rawSettings,
+        )
+    }
+
+    /**
+     * 编码推送到服务端的 `ConfigurationBackupV1` 上传文档：
+     * - `schemaVersion=1`，`exportedAt` 为 ISO-8601；
+     * - `settings` 原样嵌入服务端导出包的原始 JSON 对象（保留未知字段）；
+     * - `credentials` 按传入顺序输出，`sortOrder` 从 0 递增；
+     * - secret 反向映射：bearerAPIKey/apiKey → `secret`；accessKeyPair →
+     *   `secret=secretAccessKey` 且 `metadata.accessKeyID=accessKeyID`；
+     * - `metadata` 只输出白名单键；`name`/`isEnabled` 原样，provider/kind 用 rawValue。
+     *
+     * 本机密钥缺失、为空或与凭证类型不一致时抛出 [ServerSyncFailure.LocalCredentialUnavailable]，
+     * 错误文案不包含任何密钥内容。
+     */
+    fun encodePushDocument(
+        rawSettings: JsonObject,
+        localCredentials: List<ServerSyncLocalCredential>,
+        exportedAt: Instant = Instant.now(),
+    ): ByteArray {
+        val root = buildJsonObject {
+            put("schemaVersion", SUPPORTED_SCHEMA_VERSION)
+            put(
+                "exportedAt",
+                DateTimeFormatter.ISO_INSTANT.format(exportedAt.truncatedTo(ChronoUnit.SECONDS)),
+            )
+            put("settings", rawSettings)
+            put(
+                "credentials",
+                buildJsonArray {
+                    localCredentials.forEachIndexed { index, local ->
+                        add(encodeCredential(local, index))
+                    }
+                },
+            )
+        }
+        return root.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private fun encodeCredential(local: ServerSyncLocalCredential, index: Int): JsonObject {
+        val credential = local.credential
+        val secret = local.secret ?: throw ServerSyncFailure.LocalCredentialUnavailable
+        if (secret.kind != credential.credentialKind) {
+            throw ServerSyncFailure.LocalCredentialUnavailable
+        }
+        val rawSecret: String
+        val accessKeyId: String?
+        when (secret) {
+            is CredentialSecret.BearerToken -> {
+                rawSecret = secret.token
+                accessKeyId = null
+            }
+            is CredentialSecret.ApiKey -> {
+                rawSecret = secret.key
+                accessKeyId = null
+            }
+            is CredentialSecret.AccessKeyPair -> {
+                rawSecret = secret.secretAccessKey
+                accessKeyId = secret.accessKeyID
+            }
+        }
+        if (rawSecret.isBlank()) throw ServerSyncFailure.LocalCredentialUnavailable
+        if (credential.credentialKind == CredentialKind.AccessKeyPair && accessKeyId.isNullOrBlank()) {
+            throw ServerSyncFailure.LocalCredentialUnavailable
+        }
+        val metadata = buildMap {
+            credential.metadata.forEach { (key, value) ->
+                if (key.rawValue in metadataAllowlist) {
+                    put(key.rawValue, value)
+                }
+            }
+            if (credential.credentialKind == CredentialKind.AccessKeyPair) {
+                put("accessKeyID", accessKeyId!!)
+            }
+        }
+        return buildJsonObject {
+            put("id", credential.id.toString().uppercase(Locale.US))
+            put("name", credential.name)
+            put("secret", rawSecret)
+            put("sortOrder", index)
+            put("isEnabled", credential.isEnabled)
+            put("providerID", credential.providerId.rawValue)
+            put("credentialKind", credential.credentialKind.rawValue)
+            put(
+                "metadata",
+                buildJsonObject {
+                    metadata.toSortedMap().forEach { (key, value) -> put(key, value) }
+                },
+            )
+        }
     }
 
     private fun decodeCredential(

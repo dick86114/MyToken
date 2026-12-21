@@ -7,15 +7,33 @@ import ai.routin.mytoken.domain.model.CredentialSecret
 import ai.routin.mytoken.domain.model.ProviderId
 import java.util.UUID
 
-/** 同步方式，规则与文案对齐 macOS `ServerSyncMode`。 */
-enum class ServerSyncMode(val title: String, val subtitle: String) {
+/** 同步方向：默认从服务器拉取，推送方向把本机凭证写入服务端。 */
+enum class ServerSyncDirection(val title: String) {
+    PULL("从服务器拉取"),
+    PUSH("推送到服务器"),
+}
+
+/** 同步方式，规则与文案对齐 macOS `ServerSyncMode`；推送方向使用 push* 文案。 */
+enum class ServerSyncMode(
+    val wireValue: String,
+    val title: String,
+    val subtitle: String,
+    val pushTitle: String,
+    val pushSubtitle: String,
+) {
     MERGE(
+        wireValue = "merge",
         title = "增量合并",
         subtitle = "按凭证 ID 更新或新增，保留本地独有凭证",
+        pushTitle = "增量合并",
+        pushSubtitle = "按凭证 ID 新增或更新服务端凭证，保留服务端独有凭证",
     ),
     OVERWRITE(
+        wireValue = "overwrite",
         title = "覆盖本地",
         subtitle = "以服务端凭证集合整体替换本地，删除本地独有凭证",
+        pushTitle = "覆盖服务端",
+        pushSubtitle = "以本机凭证集合整体替换服务端，删除服务端独有凭证",
     ),
 }
 
@@ -158,6 +176,7 @@ enum class ServerSyncProgress(val message: String) {
     CheckingServer("正在连接服务端…"),
     SigningIn("正在登录服务端…"),
     DownloadingCredentials("正在拉取服务端凭证…"),
+    PreparingPush("正在生成推送预览…"),
 }
 
 /**
@@ -209,6 +228,18 @@ sealed class ServerSyncFailure(val userMessage: String) : Exception(userMessage)
         "服务端返回的数据超过大小限制，已中止同步"
     )
 
+    data object BackupTooLarge : ServerSyncFailure(
+        "推送的凭证数据超过服务端 10 MB 大小限制，请减少凭证数量后重试"
+    )
+
+    data object PushRejected : ServerSyncFailure(
+        "服务端拒绝了推送的凭证数据；若凭证配置有效仍被拒绝，可能是服务端版本不支持该供应商或新字段，请先升级 MyToken Docker 服务端"
+    )
+
+    data object LocalCredentialUnavailable : ServerSyncFailure(
+        "读取本机凭证密钥失败，请重新保存凭证后再试"
+    )
+
     companion object {
         internal fun lockedMessage(retryAfterSeconds: Int?): String {
             if (retryAfterSeconds != null && retryAfterSeconds > 0) {
@@ -229,6 +260,10 @@ sealed class ServerSyncFailure(val userMessage: String) : Exception(userMessage)
 
 /** 供应商显示名，与设置/凭证页保持同一份中文口径。 */
 object ServerSyncProviderNames {
+    /** 服务端预览返回的是 providerId 原始字符串；未知供应商回退显示原值。 */
+    fun displayName(rawValue: String): String =
+        ProviderId.fromRawValue(rawValue)?.let(::displayName) ?: rawValue
+
     fun displayName(providerId: ProviderId): String = when (providerId) {
         ProviderId.Routin -> "Routin"
         ProviderId.DeepSeek -> "DeepSeek"
