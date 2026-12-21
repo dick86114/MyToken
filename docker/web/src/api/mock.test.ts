@@ -111,3 +111,45 @@ describe('mock OpenDesign fixtures', () => {
     expect(opendesign[0].secret).toBe('')
   })
 })
+
+
+describe('mock Grsai fixtures', () => {
+  it('shows the pure balance Grsai account in credits with a key-remaining detail', () => {
+    const accounts = mockSummary().accounts.filter((account) => account.providerId === 'grsai')
+    expect(accounts).toHaveLength(1)
+    const [account] = accounts
+    expect(account.kind).toBe('balance')
+    expect(account.balance).toMatchObject({ amount: 3800, currency: '积分' })
+    expect(account.statusText).toBeNull()
+    expect(account.allowedModels).toEqual([])
+    expect(account.metadata?.balanceWarningThreshold).toBe('500')
+    expect(account.metrics.map((metric) => metric.id)).toEqual(['balance', 'key-remaining'])
+    expect(account.metrics[0]).toMatchObject({
+      label: '剩余积分',
+      semantic: 'balance',
+      balance: 3800,
+      currency: '积分',
+    })
+    expect(account.metrics[1]).toMatchObject({
+      label: '本 Key 剩余积分',
+      semantic: 'value',
+      value: 1200,
+    })
+    expect(account.metrics.some((metric) => metric.percent != null)).toBe(false)
+  })
+
+  it('keeps the balanceWarningThreshold metadata in a masked backup export without secrets', async () => {
+    const blob = mockBackupBlob('masked')
+    const payload = JSON.parse(await blob.text()) as {
+      credentials: Array<{
+        providerID: string
+        secret: string
+        metadata: Record<string, string>
+      }>
+    }
+    const grsai = payload.credentials.filter((credential) => credential.providerID === 'grsai')
+    expect(grsai).toHaveLength(1)
+    expect(grsai[0].metadata.balanceWarningThreshold).toBe('500')
+    expect(grsai[0].secret).toBe('')
+  })
+})

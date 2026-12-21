@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Credential } from '../../api/types'
 import {
   MINIMAX_API_SECRET_HINT,
+  GRSAI_API_KEY_HINT,
   MINIMAX_PLAN_SECRET_HINT,
   OPENDESIGN_CONTROL_KEY_HINT,
   NEWAPI_ACCESS_TOKEN_HINT,
@@ -14,6 +15,7 @@ import {
   defaultRefreshSec,
   emptyCredentialForm,
   metadataFieldsFor,
+  providerOptions,
   secretHint,
   secretLabel,
   secretPlaceholder,
@@ -459,5 +461,114 @@ describe('credential form OpenDesign wiring', () => {
       metadata: {},
     })
     expect(switched.metadata).toEqual({ balanceWarningThreshold: '1' })
+  })
+})
+
+
+describe('credential form Grsai wiring', () => {
+  it('wires Grsai to a single apiKey credential with the balance-plan interval', () => {
+    expect(credentialKindForProvider('grsai')).toBe('apiKey')
+    expect(defaultRefreshSec('grsai')).toBe(900)
+    expect(emptyCredentialForm('grsai').refreshMinutes).toBe('15')
+    expect(emptyCredentialForm('grsai').metadata).toEqual({})
+    expect(providerOptions()).toContainEqual({ value: 'grsai', label: 'Grsai' })
+
+    const fields = metadataFieldsFor('grsai')
+    expect(fields.map((field) => field.key)).toEqual(['balanceWarningThreshold'])
+    expect(fields[0].label).toBe('余额预警阈值（积分，可选）')
+    expect(fields[0].type).toBe('number')
+    expect(fields[0].required).toBeFalsy()
+    expect(fields[0].placeholder).toBe('例如：500')
+    expect(fields[0].hint).toContain('积分')
+  })
+
+  it('labels the Grsai secret as API Key and points help at the console API Keys page', () => {
+    expect(secretLabel('grsai')).toBe('API Key')
+    expect(secretPlaceholder('grsai', null)).toBe('粘贴 Grsai API Key')
+    expect(secretHint('grsai')).toBe(GRSAI_API_KEY_HINT)
+    expect(GRSAI_API_KEY_HINT).toContain('grsai.com/api-keys')
+    expect(GRSAI_API_KEY_HINT).toContain('Grsai 控制台')
+    expect(GRSAI_API_KEY_HINT).toContain('积分')
+  })
+
+  it('validates the optional balanceWarningThreshold as a non-negative number without key-prefix rules', () => {
+    expect(
+      validateCredentialForm(form('grsai', { name: 'Grsai', secret: 'any-key-without-prefix' }), 'create'),
+    ).toEqual({})
+    expect(
+      validateCredentialForm(
+        form('grsai', {
+          name: 'Grsai',
+          secret: 'any-key-without-prefix',
+          metadata: { balanceWarningThreshold: '500' },
+        }),
+        'create',
+      ),
+    ).toEqual({})
+    expect(
+      validateCredentialForm(
+        form('grsai', {
+          name: 'Grsai',
+          secret: 'any-key-without-prefix',
+          metadata: { balanceWarningThreshold: '12.5' },
+        }),
+        'create',
+      ),
+    ).toEqual({})
+    expect(
+      validateCredentialForm(
+        form('grsai', { name: 'Grsai', secret: 'key', metadata: { balanceWarningThreshold: '-1' } }),
+        'create',
+      )['metadata.balanceWarningThreshold'],
+    ).toBe('需为不小于 0 的数字')
+    expect(
+      validateCredentialForm(
+        form('grsai', { name: 'Grsai', secret: 'key', metadata: { balanceWarningThreshold: 'abc' } }),
+        'create',
+      )['metadata.balanceWarningThreshold'],
+    ).toBe('需为不小于 0 的数字')
+    expect(validateCredentialForm(form('grsai', { name: 'Grsai', secret: '' }), 'create').secret).toBe(
+      '必填',
+    )
+  })
+
+  it('round-trips balanceWarningThreshold through create and update and clears it when blank', () => {
+    const created = buildCredentialCreate(
+      form('grsai', {
+        name: ' Grsai 主力 ',
+        secret: ' sk-grsai-demo ',
+        metadata: { balanceWarningThreshold: ' 500 ' },
+      }),
+    )
+    expect(created).toMatchObject({
+      providerId: 'grsai',
+      credentialKind: 'apiKey',
+      secret: 'sk-grsai-demo',
+      refreshIntervalSec: 900,
+      metadata: { balanceWarningThreshold: '500' },
+    })
+    expect(created.metadata).not.toHaveProperty('usageKind')
+
+    const credential: Credential = {
+      ...CREDENTIAL,
+      id: 'cred-grsai',
+      name: 'Grsai 主力',
+      providerId: 'grsai',
+      credentialKind: 'apiKey',
+      maskedSecret: 'sk-****8d3e',
+      metadata: { balanceWarningThreshold: '500' },
+      refreshIntervalSec: 900,
+    }
+    const state = credentialFormFrom(credential)
+    expect(state.metadata).toEqual({ balanceWarningThreshold: '500' })
+    const updated = buildCredentialUpdate(credential, state)
+    expect('secret' in updated).toBe(false)
+    expect(updated.metadata).toEqual({ balanceWarningThreshold: '500' })
+
+    const cleared = buildCredentialUpdate(credential, {
+      ...state,
+      metadata: { balanceWarningThreshold: '  ' },
+    })
+    expect(cleared.metadata).toEqual({})
   })
 })

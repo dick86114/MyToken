@@ -26,8 +26,9 @@ export function formatMoney(
   const rawCode = (currency ?? 'CNY').trim()
   const code = rawCode.toUpperCase()
   const symbol = CURRENCY_SYMBOLS[rawCode] ?? CURRENCY_SYMBOLS[code]
+  // 未知币种（如 GRSai 的「积分」）按「单位 数值」显示，整数不补 .00；CNY/USD 等仍保留两位小数。
   const formatted = new Intl.NumberFormat('zh-CN', {
-    minimumFractionDigits: options.trimZero ? 0 : 2,
+    minimumFractionDigits: symbol ? (options.trimZero ? 0 : 2) : 0,
     maximumFractionDigits: 2,
   }).format(numeric)
   return symbol ? `${symbol}${formatted}` : `${code} ${formatted}`

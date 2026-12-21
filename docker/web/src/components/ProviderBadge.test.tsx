@@ -8,7 +8,7 @@ import { ProviderBadge, providerBadgeTone, type ProviderBadgeSize } from './Prov
 import { normalizeProviderLogoKey, ProviderLogoSvg } from './ProviderLogos'
 
 describe('ProviderBadge & real SVG provider logos', () => {
-  it('normalizes provider IDs case-insensitively across all 11 providers', () => {
+  it('normalizes provider IDs case-insensitively across all 12 providers', () => {
     expect(normalizeProviderLogoKey('glm')).toBe('glm')
     expect(normalizeProviderLogoKey('newapi')).toBe('newAPI')
     expect(normalizeProviderLogoKey('newAPI')).toBe('newAPI')
@@ -20,10 +20,12 @@ describe('ProviderBadge & real SVG provider logos', () => {
     expect(normalizeProviderLogoKey('MiniMax')).toBe('minimax')
     expect(normalizeProviderLogoKey('opendesign')).toBe('opendesign')
     expect(normalizeProviderLogoKey('OpenDesign')).toBe('opendesign')
+    expect(normalizeProviderLogoKey('grsai')).toBe('grsai')
+    expect(normalizeProviderLogoKey('GRSAI')).toBe('grsai')
     expect(normalizeProviderLogoKey('unknown-provider')).toBeNull()
   })
 
-  it('renders distinct vector SVG graphics for all 11 providers across 20px, 28px and 34px', () => {
+  it('renders distinct provider SVG graphics for all 12 providers across 20px, 28px and 34px', () => {
     const sizes: ProviderBadgeSize[] = [20, 28, 34]
     const seen = new Set<string>()
     for (const providerId of PROVIDER_ORDER) {
@@ -41,7 +43,7 @@ describe('ProviderBadge & real SVG provider logos', () => {
         }
       }
     }
-    expect(seen.size).toBe(11)
+    expect(seen.size).toBe(12)
   })
 
   it('embeds the official OpenDesign PNG byte-identical to the archived source', () => {
@@ -68,6 +70,19 @@ describe('ProviderBadge & real SVG provider logos', () => {
     )
     expect(darkHtml).toContain('rgba(255, 255, 255, 0.94)')
     expect(darkHtml).toContain('data-provider-logo="xiaomi"')
+  })
+
+  it('embeds the official Grsai logo PNG with brand metadata and badge tones', () => {
+    const html = renderToStaticMarkup(<ProviderLogoSvg providerId="grsai" />)
+    expect(html).toContain('data-provider-logo="grsai"')
+    expect(html).toContain('data:image/png;base64,iVBORw0KGgo')
+    expect(html).toContain('width="32"')
+    expect(html).not.toContain('#475569')
+    expect(PROVIDERS.grsai.name).toBe('Grsai')
+    expect(PROVIDERS.grsai.website).toBe('https://grsai.com')
+    expect(PROVIDERS.grsai.color).toBe('#111111')
+    expect(providerBadgeTone('grsai', 'light').fg).toBe('#111111')
+    expect(providerBadgeTone('grsai', 'dark').fg).toBe('#E5E5E5')
   })
 
   it('draws the official MiniMax mark with its brand colors', () => {
