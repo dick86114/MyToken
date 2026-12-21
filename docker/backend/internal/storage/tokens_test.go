@@ -24,7 +24,7 @@ func TestAPITokenCRUD(t *testing.T) {
 		AllowedCredentialIDs: []string{"cred-a"},
 		CreatedAt:            1_700_000_000,
 	}
-	if err := store.CreateAPIToken(ctx, &record); err != nil {
+	if err := store.CreateAPIToken(ctx, testWorkspaceID, &record); err != nil {
 		t.Fatalf("CreateAPIToken: %v", err)
 	}
 
@@ -56,7 +56,7 @@ func TestAPITokenCRUD(t *testing.T) {
 		t.Fatalf("last used = %+v, %v", got, err)
 	}
 
-	list, err := store.ListAPITokens(ctx)
+	list, err := store.ListAPITokens(ctx, testWorkspaceID)
 	if err != nil {
 		t.Fatalf("ListAPITokens: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestAPITokenCRUD(t *testing.T) {
 		t.Fatalf("list = %+v", list)
 	}
 
-	found, err := store.RevokeAPIToken(ctx, "tok-1")
+	found, err := store.RevokeAPIToken(ctx, testWorkspaceID, "tok-1")
 	if err != nil || !found {
 		t.Fatalf("RevokeAPIToken found=%v err=%v", found, err)
 	}
@@ -73,7 +73,7 @@ func TestAPITokenCRUD(t *testing.T) {
 		t.Fatalf("revoked token = %+v, %v", got, err)
 	}
 
-	found, err = store.RevokeAPIToken(ctx, "missing")
+	found, err = store.RevokeAPIToken(ctx, testWorkspaceID, "missing")
 	if err != nil || found {
 		t.Fatalf("missing revoke found=%v err=%v", found, err)
 	}
@@ -101,22 +101,22 @@ func TestAPITokenPermanentDeletion(t *testing.T) {
 		TokenHash: "hash-rev-b", Scopes: []string{"mcp"}, Revoked: true, CreatedAt: 1_700_000_002,
 	}
 	for _, token := range []*APIToken{&active, &revokedA, &revokedB} {
-		if err := store.CreateAPIToken(ctx, token); err != nil {
+		if err := store.CreateAPIToken(ctx, testWorkspaceID, token); err != nil {
 			t.Fatalf("CreateAPIToken %s: %v", token.ID, err)
 		}
 	}
 
-	deleted, err := store.DeleteRevokedAPIToken(ctx, active.ID)
+	deleted, err := store.DeleteRevokedAPIToken(ctx, testWorkspaceID, active.ID)
 	if !errors.Is(err, ErrAPITokenActive) || deleted {
 		t.Fatalf("delete active token = (%v, %v), want (false, ErrAPITokenActive)", deleted, err)
 	}
 
-	deleted, err = store.DeleteRevokedAPIToken(ctx, "missing")
+	deleted, err = store.DeleteRevokedAPIToken(ctx, testWorkspaceID, "missing")
 	if err != nil || deleted {
 		t.Fatalf("delete missing token = (%v, %v), want (false, nil)", deleted, err)
 	}
 
-	deleted, err = store.DeleteRevokedAPIToken(ctx, revokedA.ID)
+	deleted, err = store.DeleteRevokedAPIToken(ctx, testWorkspaceID, revokedA.ID)
 	if err != nil || !deleted {
 		t.Fatalf("delete revokedA = (%v, %v), want (true, nil)", deleted, err)
 	}
@@ -125,11 +125,11 @@ func TestAPITokenPermanentDeletion(t *testing.T) {
 		t.Fatalf("revokedA still present: %+v, %v", gone, err)
 	}
 
-	count, err := store.DeleteAllRevokedAPITokens(ctx)
+	count, err := store.DeleteAllRevokedAPITokens(ctx, testWorkspaceID)
 	if err != nil || count != 1 {
 		t.Fatalf("DeleteAllRevokedAPITokens = (%d, %v), want (1, nil)", count, err)
 	}
-	list, err := store.ListAPITokens(ctx)
+	list, err := store.ListAPITokens(ctx, testWorkspaceID)
 	if err != nil {
 		t.Fatalf("ListAPITokens: %v", err)
 	}
@@ -138,13 +138,13 @@ func TestAPITokenPermanentDeletion(t *testing.T) {
 	}
 
 	// DeleteAPIToken removes an active token as well.
-	if deleted, err := store.DeleteAPIToken(ctx, "missing"); err != nil || deleted {
+	if deleted, err := store.DeleteAPIToken(ctx, testWorkspaceID, "missing"); err != nil || deleted {
 		t.Fatalf("DeleteAPIToken missing = (%v, %v), want (false, nil)", deleted, err)
 	}
-	if deleted, err := store.DeleteAPIToken(ctx, active.ID); err != nil || !deleted {
+	if deleted, err := store.DeleteAPIToken(ctx, testWorkspaceID, active.ID); err != nil || !deleted {
 		t.Fatalf("DeleteAPIToken active = (%v, %v), want (true, nil)", deleted, err)
 	}
-	if list, err := store.ListAPITokens(ctx); err != nil || len(list) != 0 {
+	if list, err := store.ListAPITokens(ctx, testWorkspaceID); err != nil || len(list) != 0 {
 		t.Fatalf("tokens after DeleteAPIToken = %+v, %v", list, err)
 	}
 }
@@ -196,7 +196,7 @@ func TestAPITokenMigrationUpgradesV1Database(t *testing.T) {
 		ID: "tok-upgrade", Name: "Upgraded", TokenPrefix: "mt_upgrade",
 		TokenHash: "hash-upgrade", Scopes: []string{"metrics"}, CreatedAt: 1,
 	}
-	if err := store.CreateAPIToken(ctx, &record); err != nil {
+	if err := store.CreateAPIToken(ctx, testWorkspaceID, &record); err != nil {
 		t.Fatalf("create token on upgraded database: %v", err)
 	}
 }

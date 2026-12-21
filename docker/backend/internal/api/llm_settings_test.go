@@ -125,11 +125,11 @@ func TestLLMSettingsSaveGetAndMask(t *testing.T) {
 
 	// Neither settings row may contain the plaintext secret.
 	ctx := context.Background()
-	rawConfig, _, err := env.store.GetSetting(ctx, llmconfig.SettingConfigKey)
+	rawConfig, _, err := env.store.GetSystemSetting(ctx, llmconfig.SettingConfigKey)
 	if err != nil {
 		t.Fatalf("GetSetting config: %v", err)
 	}
-	rawKey, _, err := env.store.GetSetting(ctx, llmconfig.SettingAPIKeyKey)
+	rawKey, _, err := env.store.GetSystemSetting(ctx, llmconfig.SettingAPIKeyKey)
 	if err != nil {
 		t.Fatalf("GetSetting key: %v", err)
 	}
@@ -540,7 +540,7 @@ func TestLLMSettingsStoredKeyIsEncrypted(t *testing.T) {
 	if recorder := env.do(http.MethodPut, "/api/v1/settings/llm", []byte(body), cookie); recorder.Code != http.StatusOK {
 		t.Fatalf("save = %d", recorder.Code)
 	}
-	raw, exists, err := env.store.GetSetting(context.Background(), llmconfig.SettingAPIKeyKey)
+	raw, exists, err := env.store.GetSystemSetting(context.Background(), llmconfig.SettingAPIKeyKey)
 	if err != nil || !exists {
 		t.Fatalf("key row exists=%v err=%v", exists, err)
 	}

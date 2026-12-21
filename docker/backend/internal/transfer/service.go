@@ -385,7 +385,7 @@ func validateProviderMetadata(providerID string, metadata map[string]string) err
 }
 
 // Import previews and (unless DryRun) applies a parsed backup atomically.
-func (s *Service) Import(ctx context.Context, parsed *ParsedBackup, options ImportOptions) (*ImportPreview, error) {
+func (s *Service) Import(ctx context.Context, workspaceID string, parsed *ParsedBackup, options ImportOptions) (*ImportPreview, error) {
 	mode := options.Mode
 	if mode == "" {
 		mode = "merge"
@@ -394,7 +394,7 @@ func (s *Service) Import(ctx context.Context, parsed *ParsedBackup, options Impo
 		return nil, importErrorf("invalid_mode", "mode must be merge or overwrite")
 	}
 
-	existingCredentials, err := s.store.ListCredentials(ctx)
+	existingCredentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +446,7 @@ func (s *Service) Import(ctx context.Context, parsed *ParsedBackup, options Impo
 	appliedIDs := make(map[string]bool, len(parsed.Credentials))
 	err = s.store.WithTx(ctx, func(tx *storage.Tx) error {
 		if mode == "overwrite" {
-			if err := tx.DeleteAllCredentials(ctx); err != nil {
+			if err := tx.DeleteAllCredentials(ctx, workspaceID); err != nil {
 				return err
 			}
 		}
@@ -485,7 +485,7 @@ func (s *Service) Import(ctx context.Context, parsed *ParsedBackup, options Impo
 					record.CreatedAt = current.CreatedAt
 				}
 			}
-			if _, err := tx.UpsertCredential(ctx, &record); err != nil {
+			if _, err := tx.UpsertCredential(ctx, workspaceID, &record); err != nil {
 				if errors.Is(err, storage.ErrProviderConflict) {
 					continue
 				}
@@ -493,7 +493,7 @@ func (s *Service) Import(ctx context.Context, parsed *ParsedBackup, options Impo
 			}
 			appliedIDs[credential.ID] = true
 		}
-		return s.applySettings(ctx, tx, parsed, appliedIDs, mode)
+		return s.applySettings(ctx, workspaceID, tx, parsed, appliedIDs, mode)
 	})
 	if err != nil {
 		return nil, err
@@ -508,24 +508,24 @@ func refreshMinutes(parsed *ParsedBackup) int {
 	return 5
 }
 
-func (s *Service) applySettings(ctx context.Context, tx *storage.Tx, parsed *ParsedBackup, appliedIDs map[string]bool, mode string) error {
+func (s *Service) applySettings(ctx context.Context, workspaceID string, tx *storage.Tx, parsed *ParsedBackup, appliedIDs map[string]bool, mode string) error {
 	raw, err := json.Marshal(parsed.SettingsRaw)
 	if err != nil {
 		return fmt.Errorf("encode backup settings: %w", err)
 	}
-	if err := tx.SetSetting(ctx, SettingMacOSBackupSettings, string(raw)); err != nil {
+	if err := tx.SetWorkspaceSetting(ctx, workspaceID, SettingMacOSBackupSettings, string(raw)); err != nil {
 		return err
 	}
-	if err := tx.SetJSON(ctx, SettingUITheme, parsed.Theme()); err != nil {
+	if err := tx.SetWorkspaceJSON(ctx, workspaceID, SettingUITheme, parsed.Theme()); err != nil {
 		return err
 	}
-	if err := tx.SetJSON(ctx, SettingUIAppearance, parsed.Appearance()); err != nil {
+	if err := tx.SetWorkspaceJSON(ctx, workspaceID, SettingUIAppearance, parsed.Appearance()); err != nil {
 		return err
 	}
-	if err := tx.SetJSON(ctx, SettingUIDensity, parsed.Density()); err != nil {
+	if err := tx.SetWorkspaceJSON(ctx, workspaceID, SettingUIDensity, parsed.Density()); err != nil {
 		return err
 	}
-	if err := tx.SetJSON(ctx, SettingAlertThresholds, parsed.EffectiveThresholds()); err != nil {
+	if err := tx.SetWorkspaceJSON(ctx, workspaceID, SettingAlertThresholds, parsed.EffectiveThresholds()); err != nil {
 		return err
 	}
 
@@ -542,20 +542,20 @@ func (s *Service) applySettings(ctx context.Context, tx *storage.Tx, parsed *Par
 	preferences := filterPreferences(parsed.Settings.CredentialUsagePreferences, appliedIDs)
 	if mode == "merge" {
 		var currentOrder DisplayOrder
-		if _, err := tx.GetJSON(ctx, SettingDisplayOrder, &currentOrder); err != nil {
+		if _, err := tx.GetWorkspaceJSON(ctx, workspaceID, SettingDisplayOrder, &currentOrder); err != nil {
 			return err
 		}
 		var currentPreferences map[string]json.RawMessage
-		if _, err := tx.GetJSON(ctx, SettingCredentialUsagePreferences, &currentPreferences); err != nil {
+		if _, err := tx.GetWorkspaceJSON(ctx, workspaceID, SettingCredentialUsagePreferences, &currentPreferences); err != nil {
 			return err
 		}
 		order = mergedDisplayOrder(parsed, appliedIDs, currentOrder)
 		preferences = mergedPreferences(parsed.Settings.CredentialUsagePreferences, currentPreferences, appliedIDs)
 	}
-	if err := tx.SetJSON(ctx, SettingDisplayOrder, order); err != nil {
+	if err := tx.SetWorkspaceJSON(ctx, workspaceID, SettingDisplayOrder, order); err != nil {
 		return err
 	}
-	if err := tx.SetJSON(ctx, SettingCredentialUsagePreferences, preferences); err != nil {
+	if err := tx.SetWorkspaceJSON(ctx, workspaceID, SettingCredentialUsagePreferences, preferences); err != nil {
 		return err
 	}
 	return nil

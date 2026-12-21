@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -42,16 +43,11 @@ var providerDisplayNames = map[string]string{
 // provider display name, one reading and the health colour are emitted; no
 // account name, key suffix or interface address is included.
 func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
-	policy := s.loadEmbedPolicy(r.Context())
-	if !policy.Enabled {
-		http.NotFound(w, r)
+	workspaceID, principal, policy, ok := s.resolveEmbedAccess(w, r, false)
+	if !ok {
 		return
 	}
 	if !s.checkAnonymousLimit(w, r, "badge", "") {
-		return
-	}
-	principal, ok := s.authenticateEmbedRequest(w, r, policy, false)
-	if !ok {
 		return
 	}
 	name := strings.TrimSpace(chi.URLParam(r, "name"))
@@ -72,14 +68,15 @@ func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var label, value, color string
+	ctx := r.Context()
 	if strings.EqualFold(name, "summary") {
-		label, value, color = s.summaryBadge(r, principal)
+		label, value, color = s.summaryBadge(ctx, workspaceID, principal)
 	} else {
 		if principal != nil && !principal.AllowsCredential(name) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		credential, err := s.store.GetCredential(r.Context(), name)
+		credential, err := s.store.GetCredential(ctx, workspaceID, name)
 		if errors.Is(err, model.ErrCredentialNotFound) {
 			slog.Debug("badge credential not found", "credentialId", name)
 			http.NotFound(w, r)
@@ -96,7 +93,7 @@ func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
 		if !credential.Enabled {
 			value, color = "已停用", badgeStaleColor
 		} else {
-			snapshot, err := s.store.GetLatestSnapshot(r.Context(), credential.ID)
+			snapshot, err := s.store.GetLatestSnapshot(ctx, workspaceID, credential.ID)
 			if err != nil {
 				slog.Error("load badge snapshot failed", "error", mtcrypto.Scrub(err.Error()))
 				http.NotFound(w, r)
@@ -120,13 +117,13 @@ func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(renderBadgeSVG(label, value, color)))
 }
 
-func (s *Server) summaryBadge(r *http.Request, principal *TokenPrincipal) (label, value, color string) {
-	credentials, err := s.store.ListCredentials(r.Context())
+func (s *Server) summaryBadge(ctx context.Context, workspaceID string, principal *TokenPrincipal) (label, value, color string) {
+	credentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		slog.Error("load badge summary failed", "error", mtcrypto.Scrub(err.Error()))
 		return "MyToken", "无数据", badgeStaleColor
 	}
-	snapshots, err := s.store.ListLatestSnapshots(r.Context())
+	snapshots, err := s.store.ListLatestSnapshots(ctx, workspaceID)
 	if err != nil {
 		slog.Error("load badge snapshots failed", "error", mtcrypto.Scrub(err.Error()))
 		return "MyToken", "无数据", badgeStaleColor

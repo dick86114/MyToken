@@ -56,13 +56,44 @@ type dailyAccumulator struct {
 // upserted and days already rolled up are skipped via their watermark.
 func (s *Service) RunMaintenance(ctx context.Context, now time.Time) (MaintenanceResult, error) {
 	var result MaintenanceResult
-	todayStart := LocalDayStart(now.Unix(), s.loc)
-
-	samples, err := s.store.ListAllRawSamples(ctx, todayStart)
+	workspaces, err := s.store.ListCredentialWorkspaceIDs(ctx)
 	if err != nil {
 		return result, err
 	}
-	watermarks, err := s.store.DailyRollupWatermarks(ctx)
+	for _, workspaceID := range workspaces {
+		workspaceResult, err := s.runMaintenanceForWorkspace(ctx, workspaceID, now)
+		if err != nil {
+			return result, err
+		}
+		result.HourlyRollups += workspaceResult.HourlyRollups
+		result.DailyRollups += workspaceResult.DailyRollups
+	}
+
+	retention, err := s.store.ApplyRetention(ctx,
+		now.Add(-rawRetention).Unix(),
+		now.Add(-hourlyRetention).Unix(),
+		now.Add(-dailyRetention).Unix(),
+		now.Add(-auditRetention).Unix(),
+	)
+	if err != nil {
+		return result, err
+	}
+	result.Retention = retention
+	if err := s.store.CheckpointWAL(ctx); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func (s *Service) runMaintenanceForWorkspace(ctx context.Context, workspaceID string, now time.Time) (MaintenanceResult, error) {
+	var result MaintenanceResult
+	todayStart := LocalDayStart(now.Unix(), s.loc)
+
+	samples, err := s.store.ListAllRawSamples(ctx, workspaceID, todayStart)
+	if err != nil {
+		return result, err
+	}
+	watermarks, err := s.store.DailyRollupWatermarks(ctx, workspaceID)
 	if err != nil {
 		return result, err
 	}
@@ -85,28 +116,14 @@ func (s *Service) RunMaintenance(ctx context.Context, now time.Time) (Maintenanc
 		dailyRollups = append(dailyRollups, days...)
 	}
 
-	if err := s.store.UpsertHourlyRollups(ctx, hourlyRollups); err != nil {
+	if err := s.store.UpsertHourlyRollups(ctx, workspaceID, hourlyRollups); err != nil {
 		return result, err
 	}
-	if err := s.store.UpsertDailyRollups(ctx, dailyRollups); err != nil {
+	if err := s.store.UpsertDailyRollups(ctx, workspaceID, dailyRollups); err != nil {
 		return result, err
 	}
 	result.HourlyRollups = len(hourlyRollups)
 	result.DailyRollups = len(dailyRollups)
-
-	retention, err := s.store.ApplyRetention(ctx,
-		now.Add(-rawRetention).Unix(),
-		now.Add(-hourlyRetention).Unix(),
-		now.Add(-dailyRetention).Unix(),
-		now.Add(-auditRetention).Unix(),
-	)
-	if err != nil {
-		return result, err
-	}
-	result.Retention = retention
-	if err := s.store.CheckpointWAL(ctx); err != nil {
-		return result, err
-	}
 	return result, nil
 }
 

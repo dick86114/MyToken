@@ -47,8 +47,8 @@ func hitTimestamps(samples []storage.UsageSample) []int64 {
 
 // Last7DayHits returns the deduplicated cycle-limit hits of the trailing seven
 // days for one credential metric.
-func (s *Service) Last7DayHits(ctx context.Context, credentialID, metricID string, now time.Time) (int, error) {
-	samples, err := s.store.ListRawSamples(ctx, credentialID, metricID,
+func (s *Service) Last7DayHits(ctx context.Context, workspaceID, credentialID, metricID string, now time.Time) (int, error) {
+	samples, err := s.store.ListRawSamples(ctx, workspaceID, credentialID, metricID,
 		now.Add(-7*24*time.Hour).Unix(), now.Unix())
 	if err != nil {
 		return 0, err

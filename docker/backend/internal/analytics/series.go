@@ -43,7 +43,7 @@ type SeriesResult struct {
 // Series builds the trend series for one credential metric. Short ranges read
 // the raw samples; long ranges use hourly/daily rollups for closed days and
 // append today from raw so the right edge is never empty.
-func (s *Service) Series(ctx context.Context, credentialID, metricID string, from, to, bucketSec int64) (SeriesResult, error) {
+func (s *Service) Series(ctx context.Context, workspaceID, credentialID, metricID string, from, to, bucketSec int64) (SeriesResult, error) {
 	if to < from {
 		from, to = to, from
 	}
@@ -52,7 +52,7 @@ func (s *Service) Series(ctx context.Context, credentialID, metricID string, fro
 	}
 
 	if bucketSec <= 3600 {
-		samples, err := s.store.ListRawSamples(ctx, credentialID, metricID, from, to)
+		samples, err := s.store.ListRawSamples(ctx, workspaceID, credentialID, metricID, from, to)
 		if err != nil {
 			return SeriesResult{}, err
 		}
@@ -73,7 +73,7 @@ func (s *Service) Series(ctx context.Context, credentialID, metricID string, fro
 	rawFrom := from
 	if from <= rollupEnd {
 		if bucketSec < 86400 {
-			hours, err := s.store.ListHourlyRollups(ctx, credentialID, metricID, from, rollupEnd)
+			hours, err := s.store.ListHourlyRollups(ctx, workspaceID, credentialID, metricID, from, rollupEnd)
 			if err != nil {
 				return SeriesResult{}, err
 			}
@@ -86,7 +86,7 @@ func (s *Service) Series(ctx context.Context, credentialID, metricID string, fro
 				}
 			}
 		} else {
-			days, err := s.store.ListDailyRollups(ctx, credentialID, metricID, from, rollupEnd)
+			days, err := s.store.ListDailyRollups(ctx, workspaceID, credentialID, metricID, from, rollupEnd)
 			if err != nil {
 				return SeriesResult{}, err
 			}
@@ -103,7 +103,7 @@ func (s *Service) Series(ctx context.Context, credentialID, metricID string, fro
 	}
 
 	if rawFrom <= to {
-		samples, err := s.store.ListRawSamples(ctx, credentialID, metricID, rawFrom, to)
+		samples, err := s.store.ListRawSamples(ctx, workspaceID, credentialID, metricID, rawFrom, to)
 		if err != nil {
 			return SeriesResult{}, err
 		}
@@ -122,7 +122,7 @@ func (s *Service) Series(ctx context.Context, credentialID, metricID string, fro
 	// A fresh install may have raw data but no rollups yet; never hide the
 	// retained history behind an empty rollup table.
 	if len(points) == 0 {
-		samples, err := s.store.ListRawSamples(ctx, credentialID, metricID, from, to)
+		samples, err := s.store.ListRawSamples(ctx, workspaceID, credentialID, metricID, from, to)
 		if err != nil {
 			return SeriesResult{}, err
 		}
@@ -143,7 +143,7 @@ func (s *Service) Series(ctx context.Context, credentialID, metricID string, fro
 // samples seamlessly.
 func (s *Service) SeriesForWindow(
 	ctx context.Context,
-	credentialID, metricID string,
+	workspaceID, credentialID, metricID string,
 	from, to int64,
 	windowMinutes, maxPoints int,
 ) (SeriesResult, error) {
@@ -155,7 +155,7 @@ func (s *Service) SeriesForWindow(
 	}
 
 	if windowMinutes <= RawWindowMaxMinutes {
-		samples, err := s.store.ListRawSamples(ctx, credentialID, metricID, from, to)
+		samples, err := s.store.ListRawSamples(ctx, workspaceID, credentialID, metricID, from, to)
 		if err != nil {
 			return SeriesResult{}, err
 		}
@@ -181,12 +181,12 @@ func (s *Service) SeriesForWindow(
 	rawFrom := from
 
 	if from <= rollupEnd {
-		hours, err := s.store.ListHourlyRollups(ctx, credentialID, metricID, from, rollupEnd)
+		hours, err := s.store.ListHourlyRollups(ctx, workspaceID, credentialID, metricID, from, rollupEnd)
 		if err != nil {
 			return SeriesResult{}, err
 		}
 		if len(hours) == 0 {
-			days, err := s.store.ListDailyRollups(ctx, credentialID, metricID, from, rollupEnd)
+			days, err := s.store.ListDailyRollups(ctx, workspaceID, credentialID, metricID, from, rollupEnd)
 			if err != nil {
 				return SeriesResult{}, err
 			}
@@ -201,7 +201,7 @@ func (s *Service) SeriesForWindow(
 			}
 		} else {
 			if hours[0].BucketStart > from+3600 {
-				days, err := s.store.ListDailyRollups(ctx, credentialID, metricID, from, hours[0].BucketStart-1)
+				days, err := s.store.ListDailyRollups(ctx, workspaceID, credentialID, metricID, from, hours[0].BucketStart-1)
 				if err != nil {
 					return SeriesResult{}, err
 				}
@@ -227,7 +227,7 @@ func (s *Service) SeriesForWindow(
 	}
 
 	if rawFrom <= to {
-		samples, err := s.store.ListRawSamples(ctx, credentialID, metricID, rawFrom, to)
+		samples, err := s.store.ListRawSamples(ctx, workspaceID, credentialID, metricID, rawFrom, to)
 		if err != nil {
 			return SeriesResult{}, err
 		}
@@ -243,7 +243,7 @@ func (s *Service) SeriesForWindow(
 	}
 
 	if len(points) == 0 {
-		samples, err := s.store.ListRawSamples(ctx, credentialID, metricID, from, to)
+		samples, err := s.store.ListRawSamples(ctx, workspaceID, credentialID, metricID, from, to)
 		if err != nil {
 			return SeriesResult{}, err
 		}

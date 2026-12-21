@@ -15,7 +15,7 @@ func (e *testEnv) createSnapshot(t *testing.T, credentialID string, snapshot mod
 	t.Helper()
 	snapshot.CredentialID = credentialID
 	snapshot.Normalize()
-	if err := e.store.UpsertLatestSnapshot(context.Background(), snapshot); err != nil {
+	if err := e.store.UpsertLatestSnapshot(context.Background(), e.ws(), snapshot); err != nil {
 		t.Fatalf("upsert snapshot for %s: %v", credentialID, err)
 	}
 }
@@ -170,7 +170,7 @@ func TestMetricsTokenAllowlistDisambiguationAndDisabledStatus(t *testing.T) {
 		CreatedAt:          env.now.Unix(),
 		UpdatedAt:          env.now.Unix(),
 	}
-	if err := env.store.CreateCredential(context.Background(), &disabledCred); err != nil {
+	if err := env.store.CreateCredential(context.Background(), env.ws(), &disabledCred); err != nil {
 		t.Fatalf("create disabled credential: %v", err)
 	}
 

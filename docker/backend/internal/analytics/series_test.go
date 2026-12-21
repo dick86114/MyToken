@@ -103,12 +103,12 @@ func TestSeriesIncludesUnrolledYesterdayBeforeDailyMaintenance(t *testing.T) {
 		ID: "cred-gap", Name: "Gap", ProviderID: "glm", CredentialKind: "apiKey",
 		EncryptedSecret: []byte("sec"), SecretMasked: "sk-****", Enabled: true, RefreshIntervalSec: 300,
 	}
-	if err := store.CreateCredential(context.Background(), &cred); err != nil {
+	if err := store.CreateCredential(context.Background(), testWorkspaceID, &cred); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	// Day 1 is in daily rollup; Day 2 (yesterday) is ONLY in raw samples; Day 3 (today 00:02) has a raw sample.
 	avg1 := 35.0
-	if err := store.UpsertDailyRollups(context.Background(), []storage.DailyRollup{{
+	if err := store.UpsertDailyRollups(context.Background(), testWorkspaceID, []storage.DailyRollup{{
 		CredentialID: cred.ID,
 		MetricID:     "fiveHour",
 		DayStart:     day1.Unix(),
@@ -118,12 +118,12 @@ func TestSeriesIncludesUnrolledYesterdayBeforeDailyMaintenance(t *testing.T) {
 	}
 	p2 := 55.0
 	p3 := 10.0
-	if err := store.InsertUsageSamples(context.Background(), cred.ID, []model.NormalizedUsageMetric{{
+	if err := store.InsertUsageSamples(context.Background(), testWorkspaceID, cred.ID, []model.NormalizedUsageMetric{{
 		ID: "fiveHour", Semantic: model.SemanticUsedQuota, UsedPercent: &p2,
 	}}, day2.Add(14*time.Hour).Unix()); err != nil {
 		t.Fatalf("InsertUsageSamples day2: %v", err)
 	}
-	if err := store.InsertUsageSamples(context.Background(), cred.ID, []model.NormalizedUsageMetric{{
+	if err := store.InsertUsageSamples(context.Background(), testWorkspaceID, cred.ID, []model.NormalizedUsageMetric{{
 		ID: "fiveHour", Semantic: model.SemanticUsedQuota, UsedPercent: &p3,
 	}}, day3.Add(2*time.Minute).Unix()); err != nil {
 		t.Fatalf("InsertUsageSamples day3: %v", err)
@@ -133,7 +133,7 @@ func TestSeriesIncludesUnrolledYesterdayBeforeDailyMaintenance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("analytics.New: %v", err)
 	}
-	res, err := svc.Series(context.Background(), cred.ID, "fiveHour", day1.Unix(), now.Unix(), 86400)
+	res, err := svc.Series(context.Background(), testWorkspaceID, cred.ID, "fiveHour", day1.Unix(), now.Unix(), 86400)
 	if err != nil {
 		t.Fatalf("Series: %v", err)
 	}
@@ -206,7 +206,7 @@ func TestSeriesForWindowShortRawAndLongStitched(t *testing.T) {
 		ID: "cred-win", Name: "Win", ProviderID: "glm", CredentialKind: "apiKey",
 		EncryptedSecret: []byte("sec"), SecretMasked: "sk-****", Enabled: true, RefreshIntervalSec: 300,
 	}
-	if err := store.CreateCredential(context.Background(), &cred); err != nil {
+	if err := store.CreateCredential(context.Background(), testWorkspaceID, &cred); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 
@@ -214,7 +214,7 @@ func TestSeriesForWindowShortRawAndLongStitched(t *testing.T) {
 	for i := 0; i < 15; i++ {
 		p := float64(10 + i*2)
 		at := now.Add(-time.Duration(28-i*2) * time.Minute).Unix()
-		if err := store.InsertUsageSamples(context.Background(), cred.ID, []model.NormalizedUsageMetric{{
+		if err := store.InsertUsageSamples(context.Background(), testWorkspaceID, cred.ID, []model.NormalizedUsageMetric{{
 			ID: "fiveHour", Semantic: model.SemanticUsedQuota, UsedPercent: &p,
 		}}, at); err != nil {
 			t.Fatalf("InsertUsageSamples: %v", err)
@@ -224,14 +224,14 @@ func TestSeriesForWindowShortRawAndLongStitched(t *testing.T) {
 	// Older daily rollup (-25d), recent hourly rollup (-3d), plus today raw
 	dayOld := time.Date(2026, 12, 6, 0, 0, 0, 0, loc).Unix()
 	avgOld := 40.0
-	if err := store.UpsertDailyRollups(context.Background(), []storage.DailyRollup{{
+	if err := store.UpsertDailyRollups(context.Background(), testWorkspaceID, []storage.DailyRollup{{
 		CredentialID: cred.ID, MetricID: "fiveHour", DayStart: dayOld, AvgPercent: &avgOld,
 	}}); err != nil {
 		t.Fatalf("UpsertDailyRollups: %v", err)
 	}
 	hourMid := time.Date(2026, 12, 28, 10, 0, 0, 0, loc).Unix()
 	avgMid := 65.0
-	if err := store.UpsertHourlyRollups(context.Background(), []storage.HourlyRollup{{
+	if err := store.UpsertHourlyRollups(context.Background(), testWorkspaceID, []storage.HourlyRollup{{
 		CredentialID: cred.ID, MetricID: "fiveHour", BucketStart: hourMid, AvgPercent: &avgMid, SampleCount: 12,
 	}}); err != nil {
 		t.Fatalf("UpsertHourlyRollups: %v", err)
@@ -242,7 +242,7 @@ func TestSeriesForWindowShortRawAndLongStitched(t *testing.T) {
 		t.Fatalf("analytics.New: %v", err)
 	}
 
-	shortRes, err := svc.SeriesForWindow(context.Background(), cred.ID, "fiveHour", now.Add(-30*time.Minute).Unix(), now.Unix(), 30, 180)
+	shortRes, err := svc.SeriesForWindow(context.Background(), testWorkspaceID, cred.ID, "fiveHour", now.Add(-30*time.Minute).Unix(), now.Unix(), 30, 180)
 	if err != nil {
 		t.Fatalf("SeriesForWindow 30m: %v", err)
 	}
@@ -250,7 +250,7 @@ func TestSeriesForWindowShortRawAndLongStitched(t *testing.T) {
 		t.Fatalf("30m series = source=%q len=%d, want raw/15", shortRes.Source, len(shortRes.Points))
 	}
 
-	longRes, err := svc.SeriesForWindow(context.Background(), cred.ID, "fiveHour", now.Add(-30*24*time.Hour).Unix(), now.Unix(), 43200, 180)
+	longRes, err := svc.SeriesForWindow(context.Background(), testWorkspaceID, cred.ID, "fiveHour", now.Add(-30*24*time.Hour).Unix(), now.Unix(), 43200, 180)
 	if err != nil {
 		t.Fatalf("SeriesForWindow 30d: %v", err)
 	}

@@ -191,7 +191,7 @@ func (h *schedulerHarness) insertCredential(id string, intervalSec int) model.Cr
 		CreatedAt:          h.clock.Now().Unix(),
 		UpdatedAt:          h.clock.Now().Unix(),
 	}
-	if err := h.store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := h.store.CreateCredential(context.Background(), testWorkspaceID, &credential); err != nil {
 		h.t.Fatalf("CreateCredential: %v", err)
 	}
 	return credential
@@ -208,7 +208,7 @@ func (h *schedulerHarness) waitIdle() {
 
 func (h *schedulerHarness) loadCredential(id string) model.Credential {
 	h.t.Helper()
-	credential, err := h.store.GetCredential(context.Background(), id)
+	credential, err := h.store.GetCredential(context.Background(), testWorkspaceID, id)
 	if err != nil {
 		h.t.Fatalf("GetCredential: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestSingleflightCoalescesConcurrentTriggers(t *testing.T) {
 		waitGroup.Add(1)
 		go func() {
 			defer waitGroup.Done()
-			result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+			result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 				CredentialID: credential.ID,
 				TriggerType:  "manual",
 			})
@@ -279,7 +279,7 @@ func TestSingleflightCoalescesConcurrentTriggers(t *testing.T) {
 	if calls := harness.provider.CallCount(); calls != 1 {
 		t.Fatalf("upstream calls = %d, want 1", calls)
 	}
-	audits, err := harness.store.ListSyncAuditLogs(context.Background(), credential.ID, 10)
+	audits, err := harness.store.ListSyncAuditLogs(context.Background(), testWorkspaceID, credential.ID, 10)
 	if err != nil {
 		t.Fatalf("ListSyncAuditLogs: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestManualCooldownBlocksWithoutUpstream(t *testing.T) {
 	harness := newSchedulerHarness(t, 30*time.Second, 4)
 	credential := harness.insertCredential("acct-cooldown", 300)
 
-	first := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	first := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: credential.ID,
 		TriggerType:  "manual",
 	})
@@ -301,7 +301,7 @@ func TestManualCooldownBlocksWithoutUpstream(t *testing.T) {
 	}
 	harness.waitIdle()
 
-	second := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	second := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: credential.ID,
 		TriggerType:  "manual",
 	})
@@ -312,7 +312,7 @@ func TestManualCooldownBlocksWithoutUpstream(t *testing.T) {
 		t.Fatalf("upstream calls = %d, want 1", calls)
 	}
 	harness.clock.Advance(31 * time.Second)
-	third := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	third := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: credential.ID,
 		TriggerType:  "manual",
 	})
@@ -330,7 +330,7 @@ func TestFullRefreshCooldownBlocksFullAndAccountTriggers(t *testing.T) {
 	first := harness.insertCredential("acct-full-1", 300)
 	harness.insertCredential("acct-full-2", 300)
 
-	accepted := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{TriggerType: "manual"})
+	accepted := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID, TriggerType: "manual"})
 	if !accepted.Accepted {
 		t.Fatalf("full refresh = %+v", accepted)
 	}
@@ -339,11 +339,11 @@ func TestFullRefreshCooldownBlocksFullAndAccountTriggers(t *testing.T) {
 		t.Fatalf("full refresh calls = %d, want 2", calls)
 	}
 
-	second := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{TriggerType: "manual"})
+	second := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID, TriggerType: "manual"})
 	if second.Accepted || second.Reason != "cooldown_active" || second.CooldownRemainingSeconds != 30 {
 		t.Fatalf("second full refresh = %+v", second)
 	}
-	account := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	account := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: first.ID,
 		TriggerType:  "manual",
 	})
@@ -354,7 +354,7 @@ func TestFullRefreshCooldownBlocksFullAndAccountTriggers(t *testing.T) {
 		t.Fatalf("cooldown pierced to upstream: %d calls", calls)
 	}
 	harness.clock.Advance(31 * time.Second)
-	after := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	after := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: first.ID,
 		TriggerType:  "manual",
 	})
@@ -384,7 +384,7 @@ func TestRateLimitHonorsRetryAfterAndKeepsSnapshot(t *testing.T) {
 		}},
 		FetchedAt: harness.clock.Now().Add(-time.Minute).Unix(),
 	}
-	if err := harness.store.UpsertLatestSnapshot(context.Background(), previous); err != nil {
+	if err := harness.store.UpsertLatestSnapshot(context.Background(), testWorkspaceID, previous); err != nil {
 		t.Fatalf("UpsertLatestSnapshot: %v", err)
 	}
 	harness.provider.behavior = func(call int) (model.Snapshot, error) {
@@ -394,7 +394,7 @@ func TestRateLimitHonorsRetryAfterAndKeepsSnapshot(t *testing.T) {
 		return fakeSnapshot(), nil
 	}
 
-	result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: credential.ID,
 		TriggerType:  "manual",
 	})
@@ -414,7 +414,7 @@ func TestRateLimitHonorsRetryAfterAndKeepsSnapshot(t *testing.T) {
 	if remaining < 44*time.Second || remaining > 45*time.Second {
 		t.Fatalf("cooldown remaining = %v, want ~45s", remaining)
 	}
-	snapshot, err := harness.store.GetLatestSnapshot(context.Background(), credential.ID)
+	snapshot, err := harness.store.GetLatestSnapshot(context.Background(), testWorkspaceID, credential.ID)
 	if err != nil || snapshot == nil {
 		t.Fatalf("GetLatestSnapshot: %v", err)
 	}
@@ -427,7 +427,7 @@ func TestRateLimitHonorsRetryAfterAndKeepsSnapshot(t *testing.T) {
 	if snapshot.LastError == "" {
 		t.Fatal("lastError was not recorded")
 	}
-	audits, err := harness.store.ListSyncAuditLogs(context.Background(), credential.ID, 10)
+	audits, err := harness.store.ListSyncAuditLogs(context.Background(), testWorkspaceID, credential.ID, 10)
 	if err != nil || len(audits) == 0 {
 		t.Fatalf("audits: %v %+v", err, audits)
 	}
@@ -435,7 +435,7 @@ func TestRateLimitHonorsRetryAfterAndKeepsSnapshot(t *testing.T) {
 		t.Fatalf("audit status = %q", audits[0].Status)
 	}
 
-	blocked := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	blocked := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: credential.ID,
 		TriggerType:  "manual",
 	})
@@ -447,7 +447,7 @@ func TestRateLimitHonorsRetryAfterAndKeepsSnapshot(t *testing.T) {
 	}
 
 	harness.clock.Advance(46 * time.Second)
-	recovered := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	recovered := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: credential.ID,
 		TriggerType:  "manual",
 	})
@@ -470,7 +470,7 @@ func TestRateLimitWithoutRetryAfterUsesExponentialBackoff(t *testing.T) {
 	want := []time.Duration{2 * time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, 30 * time.Minute}
 	for index, expected := range want {
 		stored := harness.loadCredential(credential.ID)
-		err := harness.engine.fetchAndStore(context.Background(), stored, "scheduled")
+		err := harness.engine.fetchAndStore(context.Background(), testWorkspaceID, stored, "scheduled")
 		if err == nil {
 			t.Fatalf("attempt %d succeeded", index+1)
 		}
@@ -493,7 +493,7 @@ func TestUnauthorizedPausesAndStopsScheduling(t *testing.T) {
 	harness := newSchedulerHarness(t, 0, 4)
 	credential := harness.insertCredential("acct-401", 300)
 	percent := 12.0
-	if err := harness.store.UpsertLatestSnapshot(context.Background(), model.Snapshot{
+	if err := harness.store.UpsertLatestSnapshot(context.Background(), testWorkspaceID, model.Snapshot{
 		CredentialID: credential.ID,
 		HealthStatus: model.HealthNormal,
 		Kind:         model.KindPeriodic,
@@ -520,7 +520,7 @@ func TestUnauthorizedPausesAndStopsScheduling(t *testing.T) {
 	if !stored.AutoPaused || stored.PauseReason == "" {
 		t.Fatalf("credential was not auto-paused: %+v", stored)
 	}
-	snapshot, _ := harness.store.GetLatestSnapshot(context.Background(), credential.ID)
+	snapshot, _ := harness.store.GetLatestSnapshot(context.Background(), testWorkspaceID, credential.ID)
 	if snapshot == nil || snapshot.HealthStatus != model.HealthAuthFailed {
 		t.Fatalf("snapshot health = %+v", snapshot)
 	}
@@ -534,7 +534,7 @@ func TestUnauthorizedPausesAndStopsScheduling(t *testing.T) {
 	if calls := harness.provider.CallCount(); calls != 1 {
 		t.Fatalf("paused credential was scheduled: %d calls", calls)
 	}
-	manual := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	manual := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: credential.ID,
 		TriggerType:  "manual",
 	})
@@ -571,11 +571,11 @@ func TestScheduledRefreshHonorsPerCredentialInterval(t *testing.T) {
 	if calls := harness.provider.CallCount(); calls != 1 {
 		t.Fatalf("60s runDue fetched %d accounts, want 1", calls)
 	}
-	audits, err := harness.store.ListSyncAuditLogs(context.Background(), short.ID, 10)
+	audits, err := harness.store.ListSyncAuditLogs(context.Background(), testWorkspaceID, short.ID, 10)
 	if err != nil || len(audits) != 1 || audits[0].TriggerType != "scheduled" {
 		t.Fatalf("short audit = %+v (%v)", audits, err)
 	}
-	if audits, _ := harness.store.ListSyncAuditLogs(context.Background(), long.ID, 10); len(audits) != 0 {
+	if audits, _ := harness.store.ListSyncAuditLogs(context.Background(), testWorkspaceID, long.ID, 10); len(audits) != 0 {
 		t.Fatalf("long account fetched early: %+v", audits)
 	}
 
@@ -593,7 +593,7 @@ func TestFullRefreshUsesGlobalWorkerLimit(t *testing.T) {
 	for index := 0; index < 8; index++ {
 		harness.insertCredential(fmt.Sprintf("acct-worker-%d", index), 300)
 	}
-	result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{TriggerType: "manual"})
+	result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID, TriggerType: "manual"})
 	if !result.Accepted {
 		t.Fatalf("full refresh = %+v", result)
 	}
@@ -612,7 +612,7 @@ func TestSchedulerPublishesSnapshotAndSyncEvents(t *testing.T) {
 	events, cancel := harness.engine.SnapshotUpdated()
 	defer cancel()
 
-	result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: credential.ID,
 		TriggerType:  "manual",
 	})
@@ -648,7 +648,7 @@ func TestSchedulerPublishesSnapshotAndSyncEvents(t *testing.T) {
 func TestSchedulerWritesAuditAndLatestSnapshot(t *testing.T) {
 	harness := newSchedulerHarness(t, 0, 4)
 	credential := harness.insertCredential("acct-persist", 300)
-	if result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{
+	if result := harness.engine.TriggerRefresh(context.Background(), RefreshRequest{WorkspaceID: testWorkspaceID,
 		CredentialID: credential.ID,
 		TriggerType:  "manual",
 	}); !result.Accepted {
@@ -656,7 +656,7 @@ func TestSchedulerWritesAuditAndLatestSnapshot(t *testing.T) {
 	}
 	harness.waitIdle()
 
-	snapshot, err := harness.store.GetLatestSnapshot(context.Background(), credential.ID)
+	snapshot, err := harness.store.GetLatestSnapshot(context.Background(), testWorkspaceID, credential.ID)
 	if err != nil || snapshot == nil {
 		t.Fatalf("GetLatestSnapshot: %v %+v", err, snapshot)
 	}
@@ -666,7 +666,7 @@ func TestSchedulerWritesAuditAndLatestSnapshot(t *testing.T) {
 	if snapshot.FetchedAt == 0 {
 		t.Fatal("fetchedAt was not set")
 	}
-	audits, err := harness.store.ListSyncAuditLogs(context.Background(), credential.ID, 10)
+	audits, err := harness.store.ListSyncAuditLogs(context.Background(), testWorkspaceID, credential.ID, 10)
 	if err != nil || len(audits) != 1 {
 		t.Fatalf("audits = %+v (%v)", audits, err)
 	}
@@ -679,7 +679,7 @@ func TestScheduledSkipsCredentialDuringBackoff(t *testing.T) {
 	harness := newSchedulerHarness(t, 0, 4)
 	credential := harness.insertCredential("acct-backoff-skip", 60)
 	until := harness.clock.Now().Add(10 * time.Minute).Unix()
-	if err := harness.store.SetCredentialCooldown(context.Background(), credential.ID, until, 1, harness.clock.Now().Unix()); err != nil {
+	if err := harness.store.SetCredentialCooldown(context.Background(), testWorkspaceID, credential.ID, until, 1, harness.clock.Now().Unix()); err != nil {
 		t.Fatalf("SetCredentialCooldown: %v", err)
 	}
 
@@ -703,13 +703,13 @@ func TestSuccessfulRefreshPersistsUsageSamples(t *testing.T) {
 	credential := harness.insertCredential("acct-samples-ok", 300)
 	ctx := context.Background()
 
-	result := harness.engine.TriggerRefresh(ctx, RefreshRequest{CredentialID: credential.ID, TriggerType: "manual"})
+	result := harness.engine.TriggerRefresh(ctx, RefreshRequest{WorkspaceID: testWorkspaceID, CredentialID: credential.ID, TriggerType: "manual"})
 	if !result.Accepted {
 		t.Fatalf("TriggerRefresh = %+v, want accepted", result)
 	}
 	harness.waitIdle()
 
-	samples, err := harness.store.ListRawSamples(ctx, credential.ID, "fiveHour", 0, harness.clock.Now().Unix()+60)
+	samples, err := harness.store.ListRawSamples(ctx, testWorkspaceID, credential.ID, "fiveHour", 0, harness.clock.Now().Unix()+60)
 	if err != nil {
 		t.Fatalf("ListRawSamples: %v", err)
 	}
@@ -733,13 +733,13 @@ func TestFailedRefreshDoesNotPersistUsageSamples(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	result := harness.engine.TriggerRefresh(ctx, RefreshRequest{CredentialID: credential.ID, TriggerType: "manual"})
+	result := harness.engine.TriggerRefresh(ctx, RefreshRequest{WorkspaceID: testWorkspaceID, CredentialID: credential.ID, TriggerType: "manual"})
 	if !result.Accepted {
 		t.Fatalf("TriggerRefresh = %+v, want accepted", result)
 	}
 	harness.waitIdle()
 
-	samples, err := harness.store.ListRawSamples(ctx, credential.ID, "fiveHour", 0, harness.clock.Now().Unix()+60)
+	samples, err := harness.store.ListRawSamples(ctx, testWorkspaceID, credential.ID, "fiveHour", 0, harness.clock.Now().Unix()+60)
 	if err != nil {
 		t.Fatalf("ListRawSamples: %v", err)
 	}

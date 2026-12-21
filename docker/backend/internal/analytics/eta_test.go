@@ -10,6 +10,8 @@ import (
 	"github.com/mytoken/server/internal/storage"
 )
 
+const testWorkspaceID = "ws-analytics-test"
+
 func newTestService(t *testing.T, now time.Time) (*Service, *storage.Store) {
 	t.Helper()
 	store, err := storage.Open(context.Background(), filepath.Join(t.TempDir(), "analytics-test.db"))
@@ -43,7 +45,7 @@ func createTestCredential(t *testing.T, store *storage.Store, id string) model.C
 		CreatedAt:          1,
 		UpdatedAt:          1,
 	}
-	if err := store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := store.CreateCredential(context.Background(), testWorkspaceID, &credential); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 	return credential
@@ -61,7 +63,7 @@ func balanceMetric(amount float64) model.NormalizedUsageMetric {
 
 func insertBalanceSample(t *testing.T, store *storage.Store, credentialID string, at int64, amount float64) {
 	t.Helper()
-	if err := store.InsertUsageSamples(context.Background(), credentialID, []model.NormalizedUsageMetric{balanceMetric(amount)}, at); err != nil {
+	if err := store.InsertUsageSamples(context.Background(), testWorkspaceID, credentialID, []model.NormalizedUsageMetric{balanceMetric(amount)}, at); err != nil {
 		t.Fatalf("InsertUsageSamples: %v", err)
 	}
 }
@@ -116,7 +118,7 @@ func TestBalanceETARechargeStepIsNotConsumption(t *testing.T) {
 	startDay := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	finalBalance := buildSevenDayBalanceSeries(t, store, credential.ID, startDay)
 
-	eta, err := service.BalanceETA(context.Background(), credential.ID, "balance", "CNY", &finalBalance, now)
+	eta, err := service.BalanceETA(context.Background(), testWorkspaceID, credential.ID, "balance", "CNY", &finalBalance, now)
 	if err != nil {
 		t.Fatalf("BalanceETA: %v", err)
 	}
@@ -148,7 +150,7 @@ func TestBalanceETANoData(t *testing.T) {
 	service, store := newTestService(t, now)
 	credential := createTestCredential(t, store, "etA-empty")
 	current := 50.0
-	eta, err := service.BalanceETA(context.Background(), credential.ID, "balance", "CNY", &current, now)
+	eta, err := service.BalanceETA(context.Background(), testWorkspaceID, credential.ID, "balance", "CNY", &current, now)
 	if err != nil {
 		t.Fatalf("BalanceETA: %v", err)
 	}
@@ -170,7 +172,7 @@ func TestBalanceETAAllRechargeHasNoETA(t *testing.T) {
 		insertBalanceSample(t, store, credential.ID, startDay.AddDate(0, 0, index).Add(12*time.Hour).Unix(), balance)
 	}
 	final := balances[len(balances)-1]
-	eta, err := service.BalanceETA(context.Background(), credential.ID, "balance", "CNY", &final, now)
+	eta, err := service.BalanceETA(context.Background(), testWorkspaceID, credential.ID, "balance", "CNY", &final, now)
 	if err != nil {
 		t.Fatalf("BalanceETA: %v", err)
 	}

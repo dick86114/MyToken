@@ -15,7 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // Store wraps the SQLite pool. The driver is pure Go (modernc.org/sqlite), so
 // the server builds with CGO_ENABLED=0.

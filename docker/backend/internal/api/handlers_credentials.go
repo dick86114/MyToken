@@ -43,7 +43,7 @@ type credentialUpdateRequest struct {
 }
 
 func (s *Server) handleListCredentials(w http.ResponseWriter, r *http.Request) {
-	credentials, err := s.store.ListCredentials(r.Context())
+	credentials, err := s.store.ListCredentials(r.Context(), workspaceIDFromContext(r.Context()))
 	if err != nil {
 		slog.Error("list credentials failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not list credentials")
@@ -57,7 +57,7 @@ func (s *Server) handleListCredentials(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetCredential(w http.ResponseWriter, r *http.Request) {
-	credential, err := s.store.GetCredential(r.Context(), chi.URLParam(r, "id"))
+	credential, err := s.store.GetCredential(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id"))
 	if errors.Is(err, model.ErrCredentialNotFound) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "credential not found")
 		return
@@ -90,7 +90,7 @@ func (s *Server) handleCreateCredential(w http.ResponseWriter, r *http.Request) 
 		writeAPIError(w, http.StatusBadRequest, "invalid_credential", err.Error())
 		return
 	}
-	existing, err := s.store.ListCredentials(r.Context())
+	existing, err := s.store.ListCredentials(r.Context(), workspaceIDFromContext(r.Context()))
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not load credentials")
 		return
@@ -124,13 +124,13 @@ func (s *Server) handleCreateCredential(w http.ResponseWriter, r *http.Request) 
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
-	if err := s.store.CreateCredential(r.Context(), &credential); err != nil {
+	if err := s.store.CreateCredential(r.Context(), workspaceIDFromContext(r.Context()), &credential); err != nil {
 		slog.Error("create credential failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not create credential")
 		return
 	}
 	if credential.Enabled {
-		s.scheduler.EnqueueImmediate(r.Context(), credential.ID)
+		s.scheduler.EnqueueImmediate(r.Context(), workspaceIDFromContext(r.Context()), credential.ID)
 	}
 	writeJSON(w, http.StatusCreated, credentialDTO(credential))
 }
@@ -153,7 +153,7 @@ func (s *Server) handleReorderCredentials(w http.ResponseWriter, r *http.Request
 	for i, id := range request.IDs {
 		cleaned[i] = strings.TrimSpace(id)
 	}
-	reordered, err := s.store.ReorderCredentials(r.Context(), cleaned, s.now().Unix())
+	reordered, err := s.store.ReorderCredentials(r.Context(), workspaceIDFromContext(r.Context()), cleaned, s.now().Unix())
 	if errors.Is(err, storage.ErrInvalidReorder) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_reorder", "ids must be a complete permutation of existing credential IDs")
 		return
@@ -171,7 +171,7 @@ func (s *Server) handleReorderCredentials(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleUpdateCredential(w http.ResponseWriter, r *http.Request) {
-	credential, err := s.store.GetCredential(r.Context(), chi.URLParam(r, "id"))
+	credential, err := s.store.GetCredential(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id"))
 	if errors.Is(err, model.ErrCredentialNotFound) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "credential not found")
 		return
@@ -251,19 +251,19 @@ func (s *Server) handleUpdateCredential(w http.ResponseWriter, r *http.Request) 
 		credential.ConsecutiveRateLimits = 0
 	}
 	credential.UpdatedAt = time.Now().Unix()
-	if err := s.store.UpdateCredential(r.Context(), credential); err != nil {
+	if err := s.store.UpdateCredential(r.Context(), workspaceIDFromContext(r.Context()), credential); err != nil {
 		slog.Error("update credential failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not update credential")
 		return
 	}
 	if credential.Enabled && (!wasEnabled || secretChanged || metadataChanged || providerOrKindChanged) {
-		s.scheduler.EnqueueImmediate(r.Context(), credential.ID)
+		s.scheduler.EnqueueImmediate(r.Context(), workspaceIDFromContext(r.Context()), credential.ID)
 	}
 	writeJSON(w, http.StatusOK, credentialDTO(*credential))
 }
 
 func (s *Server) handleDeleteCredential(w http.ResponseWriter, r *http.Request) {
-	err := s.store.DeleteCredential(r.Context(), chi.URLParam(r, "id"))
+	err := s.store.DeleteCredential(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id"))
 	if errors.Is(err, model.ErrCredentialNotFound) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "credential not found")
 		return
@@ -279,7 +279,7 @@ func (s *Server) handleDeleteCredential(w http.ResponseWriter, r *http.Request) 
 // handleTestCredential calls the registry adapter, or returns an explicit
 // not_configured result when Phase B has not registered that provider yet.
 func (s *Server) handleTestCredential(w http.ResponseWriter, r *http.Request) {
-	credential, err := s.store.GetCredential(r.Context(), chi.URLParam(r, "id"))
+	credential, err := s.store.GetCredential(r.Context(), workspaceIDFromContext(r.Context()), chi.URLParam(r, "id"))
 	if errors.Is(err, model.ErrCredentialNotFound) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "credential not found")
 		return
@@ -327,26 +327,26 @@ func (s *Server) handleTestCredential(w http.ResponseWriter, r *http.Request) {
 		if snapshot.HealthStatus == "" {
 			snapshot.HealthStatus = model.HealthNormal
 		}
-		if err := s.store.UpsertLatestSnapshot(r.Context(), snapshot); err != nil {
+		if err := s.store.UpsertLatestSnapshot(r.Context(), workspaceIDFromContext(r.Context()), snapshot); err != nil {
 			slog.Error("store test snapshot failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not store snapshot")
 			return
 		}
-		if err := s.store.InsertUsageSamples(r.Context(), credential.ID, snapshot.Metrics, snapshot.FetchedAt); err != nil {
+		if err := s.store.InsertUsageSamples(r.Context(), workspaceIDFromContext(r.Context()), credential.ID, snapshot.Metrics, snapshot.FetchedAt); err != nil {
 			slog.Warn("store test usage samples failed", "error", mtcrypto.Scrub(err.Error()))
 		}
 		// A successful manual verification is the documented recovery path for
 		// the 401/403 circuit breaker and any stale 429 backoff.
 		now := time.Now().Unix()
-		if err := s.store.SetCredentialPaused(r.Context(), credential.ID, false, "", now); err != nil {
+		if err := s.store.SetCredentialPaused(r.Context(), workspaceIDFromContext(r.Context()), credential.ID, false, "", now); err != nil {
 			slog.Warn("clear credential pause failed", "error", mtcrypto.Scrub(err.Error()))
 		}
-		if err := s.store.ClearCredentialCooldown(r.Context(), credential.ID, now); err != nil {
+		if err := s.store.ClearCredentialCooldown(r.Context(), workspaceIDFromContext(r.Context()), credential.ID, now); err != nil {
 			slog.Warn("clear credential backoff failed", "error", mtcrypto.Scrub(err.Error()))
 		}
 		audit.Status = "ok"
-		s.appendAudit(r.Context(), audit)
-		s.hub.PublishSnapshotUpdated(snapshot)
+		s.appendAudit(r.Context(), workspaceIDFromContext(r.Context()), audit)
+		s.hub.PublishSnapshotUpdated(workspaceIDFromContext(r.Context()), snapshot)
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "snapshot": snapshot})
 		return
 	}
@@ -369,7 +369,7 @@ func (s *Server) handleTestCredential(w http.ResponseWriter, r *http.Request) {
 	case model.ErrorUnauthorized:
 		status = "unauthorized"
 		audit.Status = "unauthorized"
-		if err := s.store.SetCredentialPaused(r.Context(), credential.ID, true, "credential test returned unauthorized", time.Now().Unix()); err != nil {
+		if err := s.store.SetCredentialPaused(r.Context(), workspaceIDFromContext(r.Context()), credential.ID, true, "credential test returned unauthorized", time.Now().Unix()); err != nil {
 			slog.Warn("pause credential failed", "error", mtcrypto.Scrub(err.Error()))
 		}
 	case model.ErrorRateLimited:
@@ -382,12 +382,12 @@ func (s *Server) handleTestCredential(w http.ResponseWriter, r *http.Request) {
 		audit.Status = "error"
 	}
 	response["status"] = status
-	s.appendAudit(r.Context(), audit)
+	s.appendAudit(r.Context(), workspaceIDFromContext(r.Context()), audit)
 	writeJSON(w, http.StatusOK, response)
 }
 
-func (s *Server) appendAudit(ctx context.Context, entry storage.SyncAuditLog) {
-	if _, err := s.store.AppendSyncAudit(ctx, entry); err != nil {
+func (s *Server) appendAudit(ctx context.Context, workspaceID string, entry storage.SyncAuditLog) {
+	if _, err := s.store.AppendSyncAudit(ctx, workspaceID, entry); err != nil {
 		slog.Warn("append sync audit failed", "error", mtcrypto.Scrub(err.Error()))
 	}
 }

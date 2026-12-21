@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/mytoken/server/internal/model"
 )
 
 // SyncAuditLog is one scheduler/connection-test attempt. Status values:
@@ -18,18 +20,28 @@ type SyncAuditLog struct {
 	CreatedAt    int64
 }
 
-// AppendSyncAudit writes one audit row and returns its ID.
-func (s *Store) AppendSyncAudit(ctx context.Context, entry SyncAuditLog) (int64, error) {
+// AppendSyncAudit writes one audit row for a credential in workspaceID and
+// returns its ID.
+func (s *Store) AppendSyncAudit(ctx context.Context, workspaceID string, entry SyncAuditLog) (int64, error) {
 	var httpStatus any
 	if entry.HTTPStatus != nil {
 		httpStatus = *entry.HTTPStatus
 	}
 	result, err := s.db.ExecContext(ctx, `INSERT INTO sync_audit_logs
 		(credential_id, trigger_type, status, http_status, duration_ms, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		entry.CredentialID, entry.TriggerType, entry.Status, httpStatus, entry.DurationMS, entry.CreatedAt)
+		SELECT ?, ?, ?, ?, ?, ?
+		WHERE EXISTS (SELECT 1 FROM credentials WHERE id = ? AND workspace_id = ?)`,
+		entry.CredentialID, entry.TriggerType, entry.Status, httpStatus, entry.DurationMS, entry.CreatedAt,
+		entry.CredentialID, workspaceID)
 	if err != nil {
 		return 0, fmt.Errorf("append sync audit: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("append sync audit rows: %w", err)
+	}
+	if affected == 0 {
+		return 0, model.ErrCredentialNotFound
 	}
 	id, err := result.LastInsertId()
 	if err != nil {
@@ -39,7 +51,7 @@ func (s *Store) AppendSyncAudit(ctx context.Context, entry SyncAuditLog) (int64,
 }
 
 // IncrementCacheHit records one read served from the local cache. The
-// cache_hit_daily table feeds the dashboard cache-hit ratio.
+// cache_hit_daily table is instance-level and feeds the dashboard cache-hit ratio.
 func (s *Store) IncrementCacheHit(ctx context.Context, source string, dayStart int64) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO cache_hit_daily (day_start, source, hit_count)
 		VALUES (?, ?, 1)
@@ -51,10 +63,8 @@ func (s *Store) IncrementCacheHit(ctx context.Context, source string, dayStart i
 	return nil
 }
 
-// CacheHitStats returns the cache hits recorded for the given UTC day and the
-// upstream sync attempts since that day started. Cooldown-skipped audits are
-// excluded because they never contacted an upstream. A zero total means the
-// dashboard should render no cache-hit ratio rather than a fabricated one.
+// CacheHitStats returns the instance-level cache hits recorded for the given
+// UTC day and the upstream sync attempts since that day started.
 func (s *Store) CacheHitStats(ctx context.Context, dayStart int64) (hits, upstreamCalls int64, err error) {
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(hit_count), 0) FROM cache_hit_daily WHERE day_start = ?`,
@@ -113,29 +123,32 @@ func (u UptimeStat) Ratio() *float64 {
 }
 
 // UptimeStats returns the 24h availability numerator/denominator for one
-// credential.
-func (s *Store) UptimeStats(ctx context.Context, credentialID string, since int64) (UptimeStat, error) {
+// credential in workspaceID.
+func (s *Store) UptimeStats(ctx context.Context, workspaceID, credentialID string, since int64) (UptimeStat, error) {
 	var stat UptimeStat
 	if err := s.db.QueryRowContext(ctx, `SELECT
 		COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
 		COUNT(*)
 		FROM sync_audit_logs
-		WHERE credential_id = ? AND created_at >= ? AND status <> 'skipped_cooldown'`,
-		credentialID, since,
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND credential_id = ? AND created_at >= ? AND status <> 'skipped_cooldown'`,
+		workspaceID, credentialID, since,
 	).Scan(&stat.Successes, &stat.Attempts); err != nil {
 		return UptimeStat{}, fmt.Errorf("read uptime stats: %w", err)
 	}
 	return stat, nil
 }
 
-// ListUptimeStats returns availability for every credential with attempts.
-func (s *Store) ListUptimeStats(ctx context.Context, since int64) (map[string]UptimeStat, error) {
+// ListUptimeStats returns availability for every credential with attempts in
+// workspaceID.
+func (s *Store) ListUptimeStats(ctx context.Context, workspaceID string, since int64) (map[string]UptimeStat, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT credential_id,
 		COALESCE(SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END), 0),
 		COUNT(*)
 		FROM sync_audit_logs
-		WHERE created_at >= ? AND status <> 'skipped_cooldown'
-		GROUP BY credential_id`, since)
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND created_at >= ? AND status <> 'skipped_cooldown'
+		GROUP BY credential_id`, workspaceID, since)
 	if err != nil {
 		return nil, fmt.Errorf("list uptime stats: %w", err)
 	}
@@ -157,7 +170,6 @@ func (s *Store) ListUptimeStats(ctx context.Context, since int64) (map[string]Up
 }
 
 // SyncHealthStats aggregates real upstream sync outcomes over a trailing window.
-// Cooldown-skipped rows are excluded because they never contacted an upstream.
 type SyncHealthStats struct {
 	Total  int64
 	Failed int64
@@ -173,32 +185,35 @@ func (s SyncHealthStats) SuccessRate() *float64 {
 	return &rate
 }
 
-// SyncHealthStatsSince counts non-skipped sync attempts and failures since the
-// given Unix timestamp (inclusive).
-func (s *Store) SyncHealthStatsSince(ctx context.Context, since int64) (SyncHealthStats, error) {
+// SyncHealthStatsSince counts non-skipped sync attempts and failures in
+// workspaceID since the given Unix timestamp (inclusive).
+func (s *Store) SyncHealthStatsSince(ctx context.Context, workspaceID string, since int64) (SyncHealthStats, error) {
 	var stat SyncHealthStats
 	if err := s.db.QueryRowContext(ctx, `SELECT
 		COUNT(*),
 		COALESCE(SUM(CASE WHEN status <> 'ok' THEN 1 ELSE 0 END), 0)
 		FROM sync_audit_logs
-		WHERE created_at >= ? AND status <> 'skipped_cooldown'`,
-		since,
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND created_at >= ? AND status <> 'skipped_cooldown'`,
+		workspaceID, since,
 	).Scan(&stat.Total, &stat.Failed); err != nil {
 		return SyncHealthStats{}, fmt.Errorf("read sync health stats: %w", err)
 	}
 	return stat, nil
 }
 
-// RecentAnomalies returns recent non-ok attempts, newest first.
-func (s *Store) RecentAnomalies(ctx context.Context, credentialID string, since int64, limit int) ([]SyncAuditLog, error) {
+// RecentAnomalies returns recent non-ok attempts, newest first, for a
+// credential inside workspaceID.
+func (s *Store) RecentAnomalies(ctx context.Context, workspaceID, credentialID string, since int64, limit int) ([]SyncAuditLog, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 5
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, credential_id, trigger_type, status, http_status, duration_ms, created_at
 		FROM sync_audit_logs
-		WHERE credential_id = ? AND created_at >= ?
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)
+		  AND credential_id = ? AND created_at >= ?
 			AND status <> 'ok' AND status <> 'skipped_cooldown'
-		ORDER BY created_at DESC, id DESC LIMIT ?`, credentialID, since, limit)
+		ORDER BY created_at DESC, id DESC LIMIT ?`, workspaceID, credentialID, since, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list recent anomalies: %w", err)
 	}
@@ -231,17 +246,18 @@ func (s *Store) RecentAnomalies(ctx context.Context, credentialID string, since 
 	return anomalies, nil
 }
 
-// ListSyncAuditLogs returns recent audit rows, optionally filtered by
-// credential, newest first.
-func (s *Store) ListSyncAuditLogs(ctx context.Context, credentialID string, limit int) ([]SyncAuditLog, error) {
+// ListSyncAuditLogs returns recent audit rows in workspaceID, optionally
+// filtered by credential, newest first.
+func (s *Store) ListSyncAuditLogs(ctx context.Context, workspaceID, credentialID string, limit int) ([]SyncAuditLog, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
 	query := `SELECT id, credential_id, trigger_type, status, http_status, duration_ms, created_at
-		FROM sync_audit_logs`
-	args := []any{}
+		FROM sync_audit_logs
+		WHERE credential_id IN (SELECT id FROM credentials WHERE workspace_id = ?)`
+	args := []any{workspaceID}
 	if credentialID != "" {
-		query += ` WHERE credential_id = ?`
+		query += ` AND credential_id = ?`
 		args = append(args, credentialID)
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`

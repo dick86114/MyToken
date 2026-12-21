@@ -38,10 +38,10 @@ func seedPublicAccount(
 		CreatedAt:          env.now.Unix(),
 		UpdatedAt:          env.now.Unix(),
 	}
-	if err := env.store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := env.store.CreateCredential(context.Background(), env.ws(), &credential); err != nil {
 		t.Fatalf("create credential %s: %v", id, err)
 	}
-	if err := env.store.UpsertLatestSnapshot(context.Background(), model.Snapshot{
+	if err := env.store.UpsertLatestSnapshot(context.Background(), env.ws(), model.Snapshot{
 		CredentialID: id,
 		HealthStatus: health,
 		Kind:         model.KindPeriodic,
@@ -343,7 +343,7 @@ func TestShareLinksCRUDPublicAccessExpiryAndRevocation(t *testing.T) {
 
 	past := env.now.Add(-time.Minute).Unix()
 	expiredToken := "ms_expired_token"
-	if err := env.store.CreateShareLink(context.Background(), &storage.ShareLink{
+	if err := env.store.CreateShareLink(context.Background(), env.ws(), &storage.ShareLink{
 		ID:        "share-expired",
 		TokenHash: mtcrypto.TokenHash(expiredToken),
 		Config: storage.ShareConfig{
@@ -441,7 +441,7 @@ func TestBadgeSVGContentHeadersHideBalanceAndEscaping(t *testing.T) {
 		CreatedAt:          env.now.Unix(),
 		UpdatedAt:          env.now.Unix(),
 	}
-	if err := env.store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := env.store.CreateCredential(context.Background(), env.ws(), &credential); err != nil {
 		t.Fatalf("create xss credential: %v", err)
 	}
 	escaped := env.do(http.MethodGet, "/badge/cred-xss.svg", nil, nil)
@@ -462,6 +462,7 @@ func TestAnonymousRateLimitAppliesPerIPAndShareToken(t *testing.T) {
 			FrameAncestors:   "'self'",
 		}
 	})
+	cookie := env.setupAdmin()
 	seedPublicAccount(t, env, "cred-percent", "GLM", "glm", model.HealthNormal, "",
 		publicPercentMetric("fiveHour", "5 小时", 32))
 
@@ -498,7 +499,6 @@ func TestAnonymousRateLimitAppliesPerIPAndShareToken(t *testing.T) {
 		t.Fatalf("limited badge = %d", recorder.Code)
 	}
 
-	cookie := env.setupAdmin()
 	create := env.do(http.MethodPost, "/api/v1/shares", []byte(`{"theme":"default","mode":"auto","hideBalance":false,"credentialIds":["cred-percent"]}`), cookie)
 	if create.Code != http.StatusCreated {
 		t.Fatalf("create share for limit = %d, body = %s", create.Code, create.Body.String())
@@ -608,7 +608,7 @@ func TestEmbedForceHideBalanceAndDisabledIsolation(t *testing.T) {
 		CreatedAt:          env.now.Unix(),
 		UpdatedAt:          env.now.Unix(),
 	}
-	if err := env.store.CreateCredential(context.Background(), &disabledCred); err != nil {
+	if err := env.store.CreateCredential(context.Background(), env.ws(), &disabledCred); err != nil {
 		t.Fatalf("create disabled cred: %v", err)
 	}
 

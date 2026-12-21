@@ -42,7 +42,7 @@ type decision struct {
 // SnapshotEvaluated runs every snapshot rule after a successful refresh. The
 // scheduler calls it synchronously; delivery failures never fail collection.
 func (e *Engine) SnapshotEvaluated(ctx context.Context, credential model.Credential, snapshot model.Snapshot) {
-	if err := e.evaluate(ctx, credential, &snapshot, "", 0, 0); err != nil {
+	if err := e.evaluate(ctx, credential.WorkspaceID, credential, &snapshot, "", 0, 0); err != nil {
 		LogError("alert evaluation failed", err)
 	}
 }
@@ -50,20 +50,24 @@ func (e *Engine) SnapshotEvaluated(ctx context.Context, credential model.Credent
 // RefreshFailed runs failure rules after a 401/403 circuit break, a 429
 // backoff or a generic refresh error.
 func (e *Engine) RefreshFailed(ctx context.Context, credential model.Credential, kind string, consecutiveRateLimits, httpStatus int) {
-	if err := e.evaluate(ctx, credential, nil, kind, consecutiveRateLimits, httpStatus); err != nil {
+	if err := e.evaluate(ctx, credential.WorkspaceID, credential, nil, kind, consecutiveRateLimits, httpStatus); err != nil {
 		LogError("alert failure evaluation failed", err)
 	}
 }
 
 func (e *Engine) evaluate(
 	ctx context.Context,
+	workspaceID string,
 	credential model.Credential,
 	snapshot *model.Snapshot,
 	failureKind string,
 	consecutiveRateLimits int,
 	httpStatus int,
 ) error {
-	channels, err := e.enabledChannels(ctx)
+	if workspaceID == "" {
+		workspaceID = credential.WorkspaceID
+	}
+	channels, err := e.enabledChannels(ctx, workspaceID)
 	if err != nil {
 		return err
 	}
@@ -72,7 +76,7 @@ func (e *Engine) evaluate(
 		// channel later can still alert for the current cycle.
 		return nil
 	}
-	rules, err := e.loadRules(ctx, credential.ID)
+	rules, err := e.loadRules(ctx, workspaceID, credential.ID)
 	if err != nil {
 		return err
 	}
@@ -93,12 +97,12 @@ func (e *Engine) evaluate(
 
 	allowed := make([]pendingAlert, 0, len(items))
 	for _, item := range items {
-		decision := e.decide(ctx, credential.ID, item, now)
+		decision := e.decide(ctx, workspaceID, credential.ID, item, now)
 		if decision.silent {
 			continue
 		}
 		if decision.suppressReason != "" {
-			recordSuppressed(ctx, e, credential.ID, item, decision.suppressReason, now)
+			recordSuppressed(ctx, e, workspaceID, credential.ID, item, decision.suppressReason, now)
 			continue
 		}
 		if decision.deliver {
@@ -108,11 +112,11 @@ func (e *Engine) evaluate(
 	if len(allowed) == 0 {
 		return nil
 	}
-	return e.deliver(ctx, credential, allowed, channels, now)
+	return e.deliver(ctx, workspaceID, credential, allowed, channels, now)
 }
 
-func (e *Engine) loadRules(ctx context.Context, credentialID string) ([]parsedRule, error) {
-	records, err := e.store.ListApplicableAlertRules(ctx, credentialID)
+func (e *Engine) loadRules(ctx context.Context, workspaceID, credentialID string) ([]parsedRule, error) {
+	records, err := e.store.ListApplicableAlertRules(ctx, workspaceID, credentialID)
 	if err != nil {
 		return nil, err
 	}
@@ -245,10 +249,10 @@ func (e *Engine) quotaItems(
 		if severity == "" {
 			recoveryEnqueued := false
 			if percent <= RecoveryPercent && rule.threshold.NotifyRecovery {
-				prev, prevErr := e.store.LatestUnrecoveredCriticalAlert(ctx, credential.ID, metric.ID)
+				prev, prevErr := e.store.LatestUnrecoveredCriticalAlert(ctx, credential.WorkspaceID, credential.ID, metric.ID)
 				if prevErr == nil && prev != nil {
 					recoveryCycle := "recovery:" + prev.CycleKey
-					already, dupErr := e.store.HasDeliveredAlert(ctx, credential.ID, metric.ID, recoveryCycle, string(SeverityInfo))
+					already, dupErr := e.store.HasDeliveredAlert(ctx, credential.WorkspaceID, credential.ID, metric.ID, recoveryCycle, string(SeverityInfo))
 					if dupErr == nil && !already {
 						recoveryEnqueued = true
 						items = append(items, pendingAlert{
@@ -264,7 +268,7 @@ func (e *Engine) quotaItems(
 				}
 			}
 			if !recoveryEnqueued && (!rule.threshold.NotifyRecovery || percent <= RecoveryPercent) {
-				_ = e.store.MarkAlertsRecovered(ctx, credential.ID, metric.ID, now.Unix())
+				_ = e.store.MarkAlertsRecovered(ctx, credential.WorkspaceID, credential.ID, metric.ID, now.Unix())
 			}
 		}
 	}
@@ -298,7 +302,7 @@ func (e *Engine) balanceItems(
 			reasons = append(reasons, fmt.Sprintf("%s%s 低于 %s", amountText(balance), currencySuffix, amountText(*rule.threshold.MinBalance)))
 		}
 		if rule.threshold.ETADays != nil && e.eta != nil {
-			eta, err := e.eta.BalanceETA(ctx, credential.ID, metric.ID, metric.Currency, metric.BalanceValue, now)
+			eta, err := e.eta.BalanceETA(ctx, credential.WorkspaceID, credential.ID, metric.ID, metric.Currency, metric.BalanceValue, now)
 			if err == nil && eta != nil && eta.EstimatedRemainingDays != nil && *eta.EstimatedRemainingDays <= *rule.threshold.ETADays {
 				reasons = append(reasons, fmt.Sprintf("预计 %d 天耗尽", *eta.EstimatedRemainingDays))
 			}
@@ -454,8 +458,8 @@ func dedupeItems(items []pendingAlert) []pendingAlert {
 	return result
 }
 
-func (e *Engine) decide(ctx context.Context, credentialID string, item pendingAlert, now time.Time) decision {
-	delivered, err := e.store.HasDeliveredAlert(ctx, credentialID, item.metricID, item.cycleKey, string(item.severity))
+func (e *Engine) decide(ctx context.Context, workspaceID, credentialID string, item pendingAlert, now time.Time) decision {
+	delivered, err := e.store.HasDeliveredAlert(ctx, workspaceID, credentialID, item.metricID, item.cycleKey, string(item.severity))
 	if err != nil {
 		LogError("alert dedup query failed", err)
 		return decision{silent: true}
@@ -467,7 +471,7 @@ func (e *Engine) decide(ctx context.Context, credentialID string, item pendingAl
 	case SeverityWarning:
 		// Never downgrade: a cycle that already delivered a critical must not
 		// also emit a warning.
-		anyDelivered, err := e.store.HasAnyDeliveredAlert(ctx, credentialID, item.metricID, item.cycleKey)
+		anyDelivered, err := e.store.HasAnyDeliveredAlert(ctx, workspaceID, credentialID, item.metricID, item.cycleKey)
 		if err != nil {
 			LogError("alert cycle dedup query failed", err)
 			return decision{silent: true}
@@ -479,7 +483,7 @@ func (e *Engine) decide(ctx context.Context, credentialID string, item pendingAl
 			return decision{suppressReason: "quiet_hours"}
 		}
 		if item.rule.CooldownSec > 0 {
-			last, err := e.store.LatestAlertDeliveryAt(ctx, credentialID, item.rule.ID)
+			last, err := e.store.LatestAlertDeliveryAt(ctx, workspaceID, credentialID, item.rule.ID)
 			if err != nil {
 				LogError("alert cooldown query failed", err)
 				return decision{silent: true}
@@ -489,7 +493,7 @@ func (e *Engine) decide(ctx context.Context, credentialID string, item pendingAl
 			}
 		}
 		if e.globalCooldown > 0 {
-			last, err := e.store.LatestCredentialAlertAt(ctx, credentialID)
+			last, err := e.store.LatestCredentialAlertAt(ctx, workspaceID, credentialID)
 			if err != nil {
 				LogError("alert global cooldown query failed", err)
 				return decision{silent: true}
@@ -512,8 +516,8 @@ type channelRuntime struct {
 	notifier Notifier
 }
 
-func (e *Engine) enabledChannels(ctx context.Context) ([]channelRuntime, error) {
-	records, err := e.store.ListAlertChannels(ctx)
+func (e *Engine) enabledChannels(ctx context.Context, workspaceID string) ([]channelRuntime, error) {
+	records, err := e.store.ListAlertChannels(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -538,6 +542,7 @@ func (e *Engine) enabledChannels(ctx context.Context) ([]channelRuntime, error) 
 
 func (e *Engine) deliver(
 	ctx context.Context,
+	workspaceID string,
 	credential model.Credential,
 	items []pendingAlert,
 	channels []channelRuntime,
@@ -595,22 +600,22 @@ func (e *Engine) deliver(
 			Status:                status,
 			FiredAt:               now.Unix(),
 		}
-		id, err := e.store.InsertAlertHistory(ctx, &record)
+		id, err := e.store.InsertAlertHistory(ctx, workspaceID, &record)
 		if err != nil {
 			LogError("alert history insert failed", err)
 			continue
 		}
 		if status == StatusSent && item.severity == SeverityInfo {
-			if recErr := e.store.MarkAlertsRecovered(ctx, credential.ID, item.metricID, now.Unix()); recErr != nil {
+			if recErr := e.store.MarkAlertsRecovered(ctx, workspaceID, credential.ID, item.metricID, now.Unix()); recErr != nil {
 				LogError("alert recovery update failed", recErr)
 			}
 		}
-		e.publish(alertEvent(id, record))
+		e.publish(workspaceID, alertEvent(id, record))
 	}
 	return nil
 }
 
-func recordSuppressed(ctx context.Context, e *Engine, credentialID string, item pendingAlert, reason string, now time.Time) {
+func recordSuppressed(ctx context.Context, e *Engine, workspaceID, credentialID string, item pendingAlert, reason string, now time.Time) {
 	channelsJSON, _ := json.Marshal([]ChannelDelivery{{Type: "policy", Status: StatusSuppressed, Error: reason}})
 	record := storage.AlertHistoryRecord{
 		RuleID:                item.rule.ID,
@@ -623,12 +628,12 @@ func recordSuppressed(ctx context.Context, e *Engine, credentialID string, item 
 		Status:                StatusSuppressed,
 		FiredAt:               now.Unix(),
 	}
-	id, err := e.store.InsertAlertHistory(ctx, &record)
+	id, err := e.store.InsertAlertHistory(ctx, workspaceID, &record)
 	if err != nil {
 		LogError("alert suppression history insert failed", err)
 		return
 	}
-	e.publish(alertEvent(id, record))
+	e.publish(workspaceID, alertEvent(id, record))
 }
 
 func alertEvent(id int64, record storage.AlertHistoryRecord) map[string]any {
@@ -644,9 +649,9 @@ func alertEvent(id int64, record storage.AlertHistoryRecord) map[string]any {
 	}
 }
 
-func (e *Engine) publish(payload any) {
+func (e *Engine) publish(workspaceID string, payload any) {
 	if e.publisher != nil {
-		e.publisher.PublishAlertFired(payload)
+		e.publisher.PublishAlertFired(workspaceID, payload)
 	}
 }
 

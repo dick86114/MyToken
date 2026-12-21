@@ -496,7 +496,7 @@ func TestInsightsMapsProviderErrors(t *testing.T) {
 
 func seedInsightSnapshot(t *testing.T, env *testEnv, credentialID string, health model.HealthStatus, metrics []model.NormalizedUsageMetric) {
 	t.Helper()
-	if err := env.store.UpsertLatestSnapshot(context.Background(), model.Snapshot{
+	if err := env.store.UpsertLatestSnapshot(context.Background(), env.ws(), model.Snapshot{
 		CredentialID: credentialID,
 		HealthStatus: health,
 		Kind:         model.KindPeriodic,
@@ -546,7 +546,7 @@ func TestInsightsKPIsMatchAccountHealthAndSeparateSkipped(t *testing.T) {
 	// not contribute to criticalAccounts.
 	disabledCritical := seedTrendCredential(t, env, "停用严重账户", "deepseek")
 	disabledCritical.Enabled = false
-	if err := env.store.UpdateCredential(context.Background(), &disabledCritical); err != nil {
+	if err := env.store.UpdateCredential(context.Background(), env.ws(), &disabledCritical); err != nil {
 		t.Fatalf("UpdateCredential: %v", err)
 	}
 	seedInsightSnapshot(t, env, disabledCritical.ID, model.HealthCritical, []model.NormalizedUsageMetric{percentTrendMetric(97, resetAt)})
@@ -621,7 +621,7 @@ func TestInsightsKPIsMatchSummaryWhenAllAccountsAreAnalyzed(t *testing.T) {
 	seedTrendSample(t, env, stale.ID, percentTrendMetric(50, resetAt), env.now.Add(-time.Hour).Unix())
 	disabledCritical := seedTrendCredential(t, env, "停用严重账户", "deepseek")
 	disabledCritical.Enabled = false
-	if err := env.store.UpdateCredential(context.Background(), &disabledCritical); err != nil {
+	if err := env.store.UpdateCredential(context.Background(), env.ws(), &disabledCritical); err != nil {
 		t.Fatalf("UpdateCredential: %v", err)
 	}
 	seedInsightSnapshot(t, env, disabledCritical.ID, model.HealthCritical, []model.NormalizedUsageMetric{percentTrendMetric(97, resetAt)})

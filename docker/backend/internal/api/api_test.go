@@ -45,6 +45,31 @@ type testEnv struct {
 	handler     http.Handler
 	now         time.Time
 	cookie      *http.Cookie
+	workspaceID string
+	userID      string
+}
+
+// ws returns the active session workspace, or the legacy default workspace
+// before any admin setup ran (anonymous public-route tests).
+func (e *testEnv) ws() string {
+	if e.workspaceID != "" {
+		return e.workspaceID
+	}
+	return storage.DefaultWorkspaceID
+}
+
+func (e *testEnv) captureWorkspace(recorder *httptest.ResponseRecorder) {
+	e.t.Helper()
+	var session sessionResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &session); err != nil {
+		return
+	}
+	if session.Workspace != nil {
+		e.workspaceID = session.Workspace.ID
+	}
+	if session.User != nil {
+		e.userID = session.User.ID
+	}
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -159,6 +184,7 @@ func (e *testEnv) setupAdmin() *http.Cookie {
 		e.t.Fatalf("setup status = %d, body = %s", recorder.Code, recorder.Body.String())
 	}
 	e.cookie = sessionCookieFrom(e.t, recorder)
+	e.captureWorkspace(recorder)
 	return e.cookie
 }
 
@@ -612,9 +638,9 @@ func TestAPITokenScopes(t *testing.T) {
 	env.setupAdmin()
 	rawToken := "mt_readtoken1234567890"
 	if _, err := env.store.DB().Exec(
-		`INSERT INTO api_tokens (id, name, token_prefix, token_hash, scopes_json, is_revoked, created_at)
-		 VALUES (?, ?, ?, ?, ?, 0, ?)`,
-		uuid.NewString(), "test", "mt_read", mtcrypto.TokenHash(rawToken), `["read"]`, time.Now().Unix(),
+		`INSERT INTO api_tokens (id, workspace_id, name, token_prefix, token_hash, scopes_json, is_revoked, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+		uuid.NewString(), env.ws(), "test", "mt_read", mtcrypto.TokenHash(rawToken), `["read"]`, time.Now().Unix(),
 	); err != nil {
 		t.Fatalf("insert token: %v", err)
 	}
@@ -660,7 +686,7 @@ func TestBackupImportDryRunApplyAndExport(t *testing.T) {
 	if !preview.DryRun || len(preview.Added) != 2 || len(preview.Updated) != 0 {
 		t.Fatalf("preview = %+v", preview)
 	}
-	if credentials, _ := env.store.ListCredentials(context.Background()); len(credentials) != 0 {
+	if credentials, _ := env.store.ListCredentials(context.Background(), env.ws()); len(credentials) != 0 {
 		t.Fatalf("dry run wrote %d credentials", len(credentials))
 	}
 
@@ -876,14 +902,14 @@ func TestAccountDetailUptimeEventsAndSummaryBackoffFields(t *testing.T) {
 	cred := decodeResponse[CredentialDTO](t, resp)
 
 	futureCooldown := env.now.Add(5 * time.Minute).Unix()
-	if err := env.store.SetCredentialPaused(ctx, cred.ID, true, "HTTP 401 unauthorized bearer sk-secret-value-9f2a", env.now.Unix()); err != nil {
+	if err := env.store.SetCredentialPaused(ctx, env.ws(), cred.ID, true, "HTTP 401 unauthorized bearer sk-secret-value-9f2a", env.now.Unix()); err != nil {
 		t.Fatalf("SetCredentialPaused: %v", err)
 	}
-	if err := env.store.SetCredentialCooldown(ctx, cred.ID, futureCooldown, 2, env.now.Unix()); err != nil {
+	if err := env.store.SetCredentialCooldown(ctx, env.ws(), cred.ID, futureCooldown, 2, env.now.Unix()); err != nil {
 		t.Fatalf("SetCredentialCooldown: %v", err)
 	}
 	http429 := 429
-	if _, err := env.store.AppendSyncAudit(ctx, storage.SyncAuditLog{
+	if _, err := env.store.AppendSyncAudit(ctx, env.ws(), storage.SyncAuditLog{
 		CredentialID: cred.ID,
 		TriggerType:  "scheduled",
 		Status:       "ok",
@@ -892,7 +918,7 @@ func TestAccountDetailUptimeEventsAndSummaryBackoffFields(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AppendSyncAudit ok: %v", err)
 	}
-	if _, err := env.store.AppendSyncAudit(ctx, storage.SyncAuditLog{
+	if _, err := env.store.AppendSyncAudit(ctx, env.ws(), storage.SyncAuditLog{
 		CredentialID: cred.ID,
 		TriggerType:  "scheduled",
 		Status:       "rate_limited",
@@ -902,7 +928,7 @@ func TestAccountDetailUptimeEventsAndSummaryBackoffFields(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AppendSyncAudit 429: %v", err)
 	}
-	if _, err := env.store.InsertAlertHistory(ctx, &storage.AlertHistoryRecord{
+	if _, err := env.store.InsertAlertHistory(ctx, env.ws(), &storage.AlertHistoryRecord{
 		RuleID:                "rule-1",
 		CredentialID:          cred.ID,
 		MetricID:              "fiveHour",
@@ -957,7 +983,7 @@ func TestDiagnosticsExportAdminAndScrubbed(t *testing.T) {
 
 	secret := "sk-live-supersecret-9f2a"
 	encrypted, _ := env.cipher.EncryptString(secret)
-	if err := env.store.CreateCredential(ctx, &model.Credential{
+	if err := env.store.CreateCredential(ctx, env.ws(), &model.Credential{
 		ID:                 "cred-diag",
 		Name:               "Diag Account",
 		ProviderID:         "glm",
@@ -971,7 +997,7 @@ func TestDiagnosticsExportAdminAndScrubbed(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if err := env.store.UpsertLatestSnapshot(ctx, model.Snapshot{
+	if err := env.store.UpsertLatestSnapshot(ctx, env.ws(), model.Snapshot{
 		CredentialID: "cred-diag",
 		HealthStatus: model.HealthAuthFailed,
 		Kind:         model.KindPeriodic,
@@ -980,7 +1006,7 @@ func TestDiagnosticsExportAdminAndScrubbed(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpsertLatestSnapshot: %v", err)
 	}
-	if _, err := env.store.InsertAlertHistory(ctx, &storage.AlertHistoryRecord{
+	if _, err := env.store.InsertAlertHistory(ctx, env.ws(), &storage.AlertHistoryRecord{
 		RuleID:                "r1",
 		CredentialID:          "cred-diag",
 		MetricID:              "fiveHour",

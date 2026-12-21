@@ -28,7 +28,7 @@ func TestShareLinkStorageRoundTrip(t *testing.T) {
 		ExpiresAt: &expires,
 		CreatedAt: 1_700_000_000,
 	}
-	if err := store.CreateShareLink(ctx, &link); err != nil {
+	if err := store.CreateShareLink(ctx, testWorkspaceID, &link); err != nil {
 		t.Fatalf("CreateShareLink: %v", err)
 	}
 
@@ -55,12 +55,12 @@ func TestShareLinkStorageRoundTrip(t *testing.T) {
 		t.Fatalf("loaded expiry = %v", loaded.ExpiresAt)
 	}
 
-	list, err := store.ListShareLinks(ctx)
+	list, err := store.ListShareLinks(ctx, testWorkspaceID)
 	if err != nil || len(list) != 1 || list[0].ID != "share-1" {
 		t.Fatalf("ListShareLinks = %+v, %v", list, err)
 	}
 
-	updated, err := store.UpdateShareLink(ctx, "share-1", ShareConfig{
+	updated, err := store.UpdateShareLink(ctx, testWorkspaceID, "share-1", ShareConfig{
 		Theme:         "sand",
 		Mode:          "light",
 		HideBalance:   false,
@@ -77,14 +77,14 @@ func TestShareLinkStorageRoundTrip(t *testing.T) {
 		t.Fatalf("updated share = %+v", loaded)
 	}
 
-	deleted, err := store.DeleteShareLink(ctx, "share-1")
+	deleted, err := store.DeleteShareLink(ctx, testWorkspaceID, "share-1")
 	if err != nil || !deleted {
 		t.Fatalf("DeleteShareLink = %v, %v", deleted, err)
 	}
 	if remaining, err := store.GetShareLinkByHash(ctx, "hash-only"); err != nil || remaining != nil {
 		t.Fatalf("share survived delete: %+v, %v", remaining, err)
 	}
-	deleted, err = store.DeleteShareLink(ctx, "share-1")
+	deleted, err = store.DeleteShareLink(ctx, testWorkspaceID, "share-1")
 	if err != nil || deleted {
 		t.Fatalf("second DeleteShareLink = %v, %v", deleted, err)
 	}

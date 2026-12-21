@@ -12,22 +12,27 @@ import (
 	"github.com/mytoken/server/internal/model"
 )
 
-// handleMetrics renders the locked Prometheus text exposition. It reads only
+// handleMetrics renders the locked Prometheus text exposition. Sessions and
+// public metrics see the instance-level view across workspaces; a bearer token
+// is restricted to its own workspace (and allowedCredentialIds). It reads only
 // latest_snapshots and cache_hit_daily; no scheduler or provider is involved.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if !s.metricsEnabled {
 		writeAPIError(w, http.StatusNotFound, "not_found", "metrics are disabled; set MYTOKEN_METRICS_ENABLED=true")
 		return
 	}
+	ctx := r.Context()
 	var principal *TokenPrincipal
-	if !s.metricsPublic && !s.auth.SessionFromRequest(r) {
+	session, sessionErr := s.auth.SessionFromRequest(ctx, r)
+	sessionAuthenticated := sessionErr == nil && session != nil
+	if !s.metricsPublic && !sessionAuthenticated {
 		token := bearerToken(r)
 		if token == "" {
 			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login, metrics token or MYTOKEN_METRICS_PUBLIC=true required")
 			return
 		}
 		var err error
-		principal, err = s.auth.AuthenticateToken(r.Context(), token)
+		principal, err = s.auth.AuthenticateToken(ctx, token)
 		if err != nil {
 			writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
 			return
@@ -38,11 +43,37 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	credentials, err := s.store.ListCredentials(r.Context())
-	if err != nil {
-		slog.Error("metrics list credentials failed", "error", mtcrypto.Scrub(err.Error()))
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached metrics")
-		return
+	workspaceIDs := []string{}
+	if principal != nil {
+		workspaceIDs = []string{principal.WorkspaceID}
+	} else {
+		var err error
+		workspaceIDs, err = s.store.ListCredentialWorkspaceIDs(ctx)
+		if err != nil {
+			slog.Error("metrics list workspaces failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached metrics")
+			return
+		}
+	}
+	credentials := make([]model.Credential, 0)
+	snapshots := make(map[string]model.Snapshot)
+	for _, workspaceID := range workspaceIDs {
+		workspaceCredentials, err := s.store.ListCredentials(ctx, workspaceID)
+		if err != nil {
+			slog.Error("metrics list credentials failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached metrics")
+			return
+		}
+		credentials = append(credentials, workspaceCredentials...)
+		workspaceSnapshots, err := s.store.ListLatestSnapshots(ctx, workspaceID)
+		if err != nil {
+			slog.Error("metrics list snapshots failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached metrics")
+			return
+		}
+		for id, snapshot := range workspaceSnapshots {
+			snapshots[id] = snapshot
+		}
 	}
 	if principal != nil {
 		filtered := credentials[:0]
@@ -53,16 +84,11 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		credentials = filtered
 	}
-	snapshots, err := s.store.ListLatestSnapshots(r.Context())
-	if err != nil {
-		slog.Error("metrics list snapshots failed", "error", mtcrypto.Scrub(err.Error()))
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not read cached metrics")
-		return
-	}
-	s.recordCacheHitSource(r.Context(), "metrics")
+	s.recordCacheHitSource(ctx, "metrics")
 	var hits map[string]int64
 	if principal == nil || !principal.Restricted() {
-		hits, err = s.store.CacheHitTotalsBySource(r.Context(), utcDayStart(s.now()))
+		var err error
+		hits, err = s.store.CacheHitTotalsBySource(ctx, utcDayStart(s.now()))
 		if err != nil {
 			slog.Warn("metrics read cache hits failed", "error", mtcrypto.Scrub(err.Error()))
 			hits = map[string]int64{}

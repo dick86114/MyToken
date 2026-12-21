@@ -84,7 +84,7 @@ func tokenDTO(token storage.APIToken) TokenDTO {
 }
 
 func (s *Server) handleListTokens(w http.ResponseWriter, r *http.Request) {
-	tokens, err := s.store.ListAPITokens(r.Context())
+	tokens, err := s.store.ListAPITokens(r.Context(), workspaceIDFromContext(r.Context()))
 	if err != nil {
 		slog.Error("list api tokens failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not list tokens")
@@ -155,7 +155,7 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		if id == "" || allowedSeen[id] {
 			continue
 		}
-		if _, err := s.store.GetCredential(r.Context(), id); err != nil {
+		if _, err := s.store.GetCredential(r.Context(), workspaceIDFromContext(r.Context()), id); err != nil {
 			if errors.Is(err, model.ErrCredentialNotFound) {
 				writeAPIError(w, http.StatusBadRequest, "invalid_token", "allowedCredentialIds contains an unknown account")
 				return
@@ -175,8 +175,10 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not generate token")
 		return
 	}
+	workspaceID := workspaceIDFromContext(r.Context())
 	record := storage.APIToken{
 		ID:                   uuid.NewString(),
+		WorkspaceID:          workspaceID,
 		Name:                 name,
 		TokenPrefix:          prefix,
 		TokenHash:            hash,
@@ -185,7 +187,7 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt:            expiresAt,
 		CreatedAt:            now.Unix(),
 	}
-	if err := s.store.CreateAPIToken(r.Context(), &record); err != nil {
+	if err := s.store.CreateAPIToken(r.Context(), workspaceID, &record); err != nil {
 		slog.Error("create api token failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not create token")
 		return
@@ -204,14 +206,14 @@ func (s *Server) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 	permanentParam := strings.TrimSpace(r.URL.Query().Get("permanent"))
 	switch {
 	case permanentParam == "" || strings.EqualFold(permanentParam, "false") || permanentParam == "0":
-		deleted, err := s.store.DeleteRevokedAPIToken(r.Context(), id)
+		deleted, err := s.store.DeleteRevokedAPIToken(r.Context(), workspaceIDFromContext(r.Context()), id)
 		if err != nil && !errors.Is(err, storage.ErrAPITokenActive) {
 			slog.Error("delete revoked api token failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not delete token")
 			return
 		}
 		if errors.Is(err, storage.ErrAPITokenActive) {
-			found, revokeErr := s.store.RevokeAPIToken(r.Context(), id)
+			found, revokeErr := s.store.RevokeAPIToken(r.Context(), workspaceIDFromContext(r.Context()), id)
 			if revokeErr != nil {
 				slog.Error("revoke api token failed", "error", mtcrypto.Scrub(revokeErr.Error()))
 				writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not revoke token")
@@ -227,7 +229,7 @@ func (s *Server) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case strings.EqualFold(permanentParam, "true") || permanentParam == "1":
-		deleted, err := s.store.DeleteAPIToken(r.Context(), id)
+		deleted, err := s.store.DeleteAPIToken(r.Context(), workspaceIDFromContext(r.Context()), id)
 		if err != nil {
 			slog.Error("permanently delete api token failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not delete token")
@@ -244,7 +246,7 @@ func (s *Server) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleClearRevokedTokens(w http.ResponseWriter, r *http.Request) {
-	deleted, err := s.store.DeleteAllRevokedAPITokens(r.Context())
+	deleted, err := s.store.DeleteAllRevokedAPITokens(r.Context(), workspaceIDFromContext(r.Context()))
 	if err != nil {
 		slog.Error("clear revoked api tokens failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not delete revoked tokens")

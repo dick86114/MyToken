@@ -17,7 +17,7 @@ import (
 func TestChannelConfigIsEncryptedAndRedacted(t *testing.T) {
 	harness := newAlertHarness(t, 0)
 	rawURL := "https://hooks.example.com/services/T000/B000/super-secret-token"
-	channel, err := harness.engine.CreateChannel(context.Background(), ChannelInput{
+	channel, err := harness.engine.CreateChannel(context.Background(), testWorkspaceID, ChannelInput{
 		Type: ChannelWebhook,
 		Name: "生产 Webhook",
 		Config: map[string]any{
@@ -38,7 +38,7 @@ func TestChannelConfigIsEncryptedAndRedacted(t *testing.T) {
 		t.Fatalf("target leaked the webhook token: %q", channel.Target)
 	}
 
-	records, err := harness.store.ListAlertChannels(context.Background())
+	records, err := harness.store.ListAlertChannels(context.Background(), testWorkspaceID)
 	if err != nil || len(records) != 1 {
 		t.Fatalf("ListAlertChannels: %v %+v", err, records)
 	}
@@ -54,7 +54,7 @@ func TestChannelConfigIsEncryptedAndRedacted(t *testing.T) {
 		t.Fatalf("decrypted url = %v", decrypted["url"])
 	}
 
-	view, err := harness.engine.GetChannel(context.Background(), channel.ID)
+	view, err := harness.engine.GetChannel(context.Background(), testWorkspaceID, channel.ID)
 	if err != nil || view == nil {
 		t.Fatalf("GetChannel: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestChannelConfigIsEncryptedAndRedacted(t *testing.T) {
 
 func TestChannelUpdateMergesWithoutResendingSecrets(t *testing.T) {
 	harness := newAlertHarness(t, 0)
-	channel, err := harness.engine.CreateChannel(context.Background(), ChannelInput{
+	channel, err := harness.engine.CreateChannel(context.Background(), testWorkspaceID, ChannelInput{
 		Type: ChannelWebhook,
 		Name: "旧名称",
 		Config: map[string]any{
@@ -79,7 +79,7 @@ func TestChannelUpdateMergesWithoutResendingSecrets(t *testing.T) {
 	}
 	// Send back exactly what the list endpoint exposed: redacted values plus a
 	// name change. Empty and masked values must keep the stored configuration.
-	updated, err := harness.engine.UpdateChannel(context.Background(), channel.ID, ChannelInput{
+	updated, err := harness.engine.UpdateChannel(context.Background(), testWorkspaceID, channel.ID, ChannelInput{
 		Name:    "新名称",
 		Enabled: boolPointer(false),
 		Config: map[string]any{
@@ -93,7 +93,7 @@ func TestChannelUpdateMergesWithoutResendingSecrets(t *testing.T) {
 	if updated.Name != "新名称" || updated.Enabled {
 		t.Fatalf("updated view = %+v", updated)
 	}
-	records, _ := harness.store.ListAlertChannels(context.Background())
+	records, _ := harness.store.ListAlertChannels(context.Background(), testWorkspaceID)
 	decrypted, err := harness.engine.decryptConfig(records[0].EncryptedConfig)
 	if err != nil {
 		t.Fatalf("decryptConfig: %v", err)
@@ -109,7 +109,7 @@ func TestRuleDefaultsAndValidation(t *testing.T) {
 	harness := newAlertHarness(t, 0)
 	credential := harness.createCredential(uuid.NewString(), "校验账号")
 
-	rule, err := harness.engine.CreateRule(context.Background(), RuleInput{Type: RuleQuotaPercent})
+	rule, err := harness.engine.CreateRule(context.Background(), testWorkspaceID, RuleInput{Type: RuleQuotaPercent})
 	if err != nil {
 		t.Fatalf("CreateRule: %v", err)
 	}
@@ -136,12 +136,12 @@ func TestRuleDefaultsAndValidation(t *testing.T) {
 		{Type: RuleAuthFailed, CredentialID: stringPointer("missing-credential")},
 	}
 	for index, input := range invalidCases {
-		if _, err := harness.engine.CreateRule(context.Background(), input); err == nil || !IsValidationError(err) {
+		if _, err := harness.engine.CreateRule(context.Background(), testWorkspaceID, input); err == nil || !IsValidationError(err) {
 			t.Fatalf("case %d error = %v, want validation error", index, err)
 		}
 	}
 
-	scoped, err := harness.engine.CreateRule(context.Background(), RuleInput{
+	scoped, err := harness.engine.CreateRule(context.Background(), testWorkspaceID, RuleInput{
 		Type:         RuleBalanceBelow,
 		CredentialID: &credential.ID,
 	})
@@ -171,7 +171,7 @@ func TestChannelValidation(t *testing.T) {
 		{Type: ChannelWebhook, Name: "", Config: map[string]any{"url": "https://example.com"}},
 	}
 	for index, input := range cases {
-		if _, err := harness.engine.CreateChannel(context.Background(), input); err == nil || !IsValidationError(err) {
+		if _, err := harness.engine.CreateChannel(context.Background(), testWorkspaceID, input); err == nil || !IsValidationError(err) {
 			t.Fatalf("case %d error = %v, want validation error", index, err)
 		}
 	}
@@ -180,7 +180,7 @@ func TestChannelValidation(t *testing.T) {
 func TestTestChannelDeliversAndReportsFailure(t *testing.T) {
 	harness := newAlertHarness(t, 0)
 	channel := harness.createWebhookChannel()
-	if err := harness.engine.TestChannel(context.Background(), channel.ID); err != nil {
+	if err := harness.engine.TestChannel(context.Background(), testWorkspaceID, channel.ID); err != nil {
 		t.Fatalf("TestChannel: %v", err)
 	}
 	if deliveries := harness.deliveryCount(); deliveries != 1 {
@@ -191,7 +191,7 @@ func TestTestChannelDeliversAndReportsFailure(t *testing.T) {
 	}
 
 	failing := newCaptureServer(t, http.StatusInternalServerError, "")
-	failingChannel, err := harness.engine.CreateChannel(context.Background(), ChannelInput{
+	failingChannel, err := harness.engine.CreateChannel(context.Background(), testWorkspaceID, ChannelInput{
 		Type:   ChannelWebhook,
 		Name:   "失败渠道",
 		Config: map[string]any{"url": failing.server.URL},
@@ -199,23 +199,23 @@ func TestTestChannelDeliversAndReportsFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateChannel: %v", err)
 	}
-	err = harness.engine.TestChannel(context.Background(), failingChannel.ID)
+	err = harness.engine.TestChannel(context.Background(), testWorkspaceID, failingChannel.ID)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 		t.Fatalf("TestChannel error = %v", err)
 	}
-	if err := harness.engine.TestChannel(context.Background(), "missing"); err != ErrNotFound {
+	if err := harness.engine.TestChannel(context.Background(), testWorkspaceID, "missing"); err != ErrNotFound {
 		t.Fatalf("missing channel error = %v", err)
 	}
 }
 
 func TestRuleUpdateReplacesFields(t *testing.T) {
 	harness := newAlertHarness(t, 0)
-	rule, err := harness.engine.CreateRule(context.Background(), RuleInput{Type: RuleQuotaPercent})
+	rule, err := harness.engine.CreateRule(context.Background(), testWorkspaceID, RuleInput{Type: RuleQuotaPercent})
 	if err != nil {
 		t.Fatalf("CreateRule: %v", err)
 	}
 	disabled := false
-	updated, err := harness.engine.UpdateRule(context.Background(), rule.ID, RuleInput{
+	updated, err := harness.engine.UpdateRule(context.Background(), testWorkspaceID, rule.ID, RuleInput{
 		Type:        RulePlanExpiry,
 		Threshold:   &Threshold{WarningDays: intPointer(7), CriticalHours: intPointer(12)},
 		CooldownSec: intPointer(120),
@@ -234,17 +234,17 @@ func TestRuleUpdateReplacesFields(t *testing.T) {
 	if updated.QuietHours.Enabled {
 		t.Fatalf("quiet hours = %+v", updated.QuietHours)
 	}
-	if err := harness.engine.DeleteRule(context.Background(), rule.ID); err != nil {
+	if err := harness.engine.DeleteRule(context.Background(), testWorkspaceID, rule.ID); err != nil {
 		t.Fatalf("DeleteRule: %v", err)
 	}
-	if err := harness.engine.DeleteRule(context.Background(), rule.ID); err != ErrNotFound {
+	if err := harness.engine.DeleteRule(context.Background(), testWorkspaceID, rule.ID); err != ErrNotFound {
 		t.Fatalf("second delete = %v", err)
 	}
 }
 
 func TestChannelUpdatePreservesNestedHeadersRedactedValues(t *testing.T) {
 	harness := newAlertHarness(t, 0)
-	created, err := harness.engine.CreateChannel(context.Background(), ChannelInput{
+	created, err := harness.engine.CreateChannel(context.Background(), testWorkspaceID, ChannelInput{
 		Type: ChannelWebhook,
 		Name: "Headers Hook",
 		Config: map[string]any{
@@ -261,7 +261,7 @@ func TestChannelUpdatePreservesNestedHeadersRedactedValues(t *testing.T) {
 	}
 
 	// Browser submits back redacted "••••••" for Authorization alongside an updated header.
-	_, err = harness.engine.UpdateChannel(context.Background(), created.ID, ChannelInput{
+	_, err = harness.engine.UpdateChannel(context.Background(), testWorkspaceID, created.ID, ChannelInput{
 		Config: map[string]any{
 			"headers": map[string]any{
 				"Authorization": created.Config["headers"].(map[string]string)["Authorization"],
@@ -274,7 +274,7 @@ func TestChannelUpdatePreservesNestedHeadersRedactedValues(t *testing.T) {
 		t.Fatalf("UpdateChannel: %v", err)
 	}
 
-	records, _ := harness.store.ListAlertChannels(context.Background())
+	records, _ := harness.store.ListAlertChannels(context.Background(), testWorkspaceID)
 	decrypted, err := harness.engine.decryptConfig(records[0].EncryptedConfig)
 	if err != nil {
 		t.Fatalf("decryptConfig: %v", err)
@@ -306,7 +306,7 @@ func TestStrictSSRFBlocksLoopbackWebhookWhenAllowPrivateFalse(t *testing.T) {
 		"http://169.254.169.254/latest/meta-data",
 		"http://100.100.100.200/latest/meta-data",
 	} {
-		if _, err := engine.CreateChannel(context.Background(), ChannelInput{
+		if _, err := engine.CreateChannel(context.Background(), testWorkspaceID, ChannelInput{
 			Type:   ChannelWebhook,
 			Name:   "ssrf",
 			Config: map[string]any{"url": target},

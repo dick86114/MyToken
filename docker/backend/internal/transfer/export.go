@@ -30,7 +30,7 @@ type exportCredential struct {
 // Export produces a ConfigurationBackupV1 document. Mode "full" decrypts every
 // secret so the file can be imported by the macOS app; mode "masked" keeps the
 // same shape with empty secrets for safe inspection and issue reports.
-func (s *Service) Export(ctx context.Context, mode string) ([]byte, error) {
+func (s *Service) Export(ctx context.Context, workspaceID, mode string) ([]byte, error) {
 	if mode == "" {
 		mode = "full"
 	}
@@ -38,7 +38,7 @@ func (s *Service) Export(ctx context.Context, mode string) ([]byte, error) {
 		return nil, importErrorf("invalid_mode", "mode must be full or masked")
 	}
 
-	credentials, err := s.store.ListCredentials(ctx)
+	credentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (s *Service) Export(ctx context.Context, mode string) ([]byte, error) {
 		orderedIDs = append(orderedIDs, canonicalID)
 	}
 
-	settings, err := s.buildExportSettings(ctx, ids, orderedIDs)
+	settings, err := s.buildExportSettings(ctx, workspaceID, ids, orderedIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -92,9 +92,9 @@ func filterMetadataOnly(metadata map[string]string) map[string]string {
 	return filtered
 }
 
-func (s *Service) buildExportSettings(ctx context.Context, ids map[string]bool, orderedIDs []string) (map[string]any, error) {
+func (s *Service) buildExportSettings(ctx context.Context, workspaceID string, ids map[string]bool, orderedIDs []string) (map[string]any, error) {
 	settings := map[string]any{}
-	if raw, exists, err := s.store.GetSetting(ctx, SettingMacOSBackupSettings); err != nil {
+	if raw, exists, err := s.store.GetWorkspaceSetting(ctx, workspaceID, SettingMacOSBackupSettings); err != nil {
 		return nil, err
 	} else if exists {
 		if err := json.Unmarshal([]byte(raw), &settings); err != nil || settings == nil {
@@ -102,10 +102,10 @@ func (s *Service) buildExportSettings(ctx context.Context, ids map[string]bool, 
 		}
 	}
 
-	theme := s.exportUIString(ctx, SettingUITheme, settings["appTheme"], ValidThemes, "default")
-	appearance := s.exportUIString(ctx, SettingUIAppearance, settings["appearance"], ValidAppearances, "system")
-	density := s.exportUIString(ctx, SettingUIDensity, settings["usageCardDensity"], ValidDensities, "full")
-	thresholds := s.exportThresholds(ctx, settings["thresholds"])
+	theme := s.exportUIString(ctx, workspaceID, SettingUITheme, settings["appTheme"], ValidThemes, "default")
+	appearance := s.exportUIString(ctx, workspaceID, SettingUIAppearance, settings["appearance"], ValidAppearances, "system")
+	density := s.exportUIString(ctx, workspaceID, SettingUIDensity, settings["usageCardDensity"], ValidDensities, "full")
+	thresholds := s.exportThresholds(ctx, workspaceID, settings["thresholds"])
 
 	settings["refreshMinutes"] = pickInt(settings["refreshMinutes"], 1, 1440, 5)
 	settings["displayDimension"] = pickString(settings["displayDimension"], "fiveHour", "weekly")
@@ -123,12 +123,12 @@ func (s *Service) buildExportSettings(ctx context.Context, ids map[string]bool, 
 	settings["thresholds"] = thresholds
 	settings["menuBarColorRules"] = pickColorRules(settings["menuBarColorRules"])
 
-	order, err := s.exportDisplayOrder(ctx, settings["displayOrder"], ids, orderedIDs)
+	order, err := s.exportDisplayOrder(ctx, workspaceID, settings["displayOrder"], ids, orderedIDs)
 	if err != nil {
 		return nil, err
 	}
 	settings["displayOrder"] = order
-	preferences, err := s.exportPreferences(ctx, settings["credentialUsagePreferences"], ids)
+	preferences, err := s.exportPreferences(ctx, workspaceID, settings["credentialUsagePreferences"], ids)
 	if err != nil {
 		return nil, err
 	}
@@ -136,9 +136,9 @@ func (s *Service) buildExportSettings(ctx context.Context, ids map[string]bool, 
 	return settings, nil
 }
 
-func (s *Service) exportUIString(ctx context.Context, key string, fallbackValue any, allowed []string, fallback string) string {
+func (s *Service) exportUIString(ctx context.Context, workspaceID, key string, fallbackValue any, allowed []string, fallback string) string {
 	var value string
-	if exists, err := s.store.GetJSON(ctx, key, &value); err == nil && exists && slices.Contains(allowed, value) {
+	if exists, err := s.store.GetWorkspaceJSON(ctx, workspaceID, key, &value); err == nil && exists && slices.Contains(allowed, value) {
 		return value
 	}
 	if candidate, ok := fallbackValue.(string); ok && slices.Contains(allowed, candidate) {
@@ -147,9 +147,9 @@ func (s *Service) exportUIString(ctx context.Context, key string, fallbackValue 
 	return fallback
 }
 
-func (s *Service) exportThresholds(ctx context.Context, fallbackValue any) Thresholds {
+func (s *Service) exportThresholds(ctx context.Context, workspaceID string, fallbackValue any) Thresholds {
 	var stored Thresholds
-	if exists, err := s.store.GetJSON(ctx, SettingAlertThresholds, &stored); err == nil && exists && validateThresholds(stored) == nil {
+	if exists, err := s.store.GetWorkspaceJSON(ctx, workspaceID, SettingAlertThresholds, &stored); err == nil && exists && validateThresholds(stored) == nil {
 		return stored
 	}
 	if thresholds, ok := thresholdsFromAny(fallbackValue); ok {
@@ -175,10 +175,10 @@ func thresholdsFromAny(value any) (Thresholds, bool) {
 	return thresholds, true
 }
 
-func (s *Service) exportDisplayOrder(ctx context.Context, fallbackValue any, ids map[string]bool, orderedIDs []string) (DisplayOrder, error) {
+func (s *Service) exportDisplayOrder(ctx context.Context, workspaceID string, fallbackValue any, ids map[string]bool, orderedIDs []string) (DisplayOrder, error) {
 	var stored DisplayOrder
 	order := DisplayOrder{}
-	if exists, err := s.store.GetJSON(ctx, SettingDisplayOrder, &stored); err == nil && exists {
+	if exists, err := s.store.GetWorkspaceJSON(ctx, workspaceID, SettingDisplayOrder, &stored); err == nil && exists {
 		order = stored
 	} else if fallbackValue != nil {
 		raw, err := json.Marshal(fallbackValue)
@@ -200,9 +200,9 @@ func (s *Service) exportDisplayOrder(ctx context.Context, fallbackValue any, ids
 	}, nil
 }
 
-func (s *Service) exportPreferences(ctx context.Context, fallbackValue any, ids map[string]bool) (map[string]any, error) {
+func (s *Service) exportPreferences(ctx context.Context, workspaceID string, fallbackValue any, ids map[string]bool) (map[string]any, error) {
 	preferences := map[string]json.RawMessage{}
-	if exists, err := s.store.GetJSON(ctx, SettingCredentialUsagePreferences, &preferences); err != nil {
+	if exists, err := s.store.GetWorkspaceJSON(ctx, workspaceID, SettingCredentialUsagePreferences, &preferences); err != nil {
 		return nil, err
 	} else if !exists && fallbackValue != nil {
 		raw, err := json.Marshal(fallbackValue)

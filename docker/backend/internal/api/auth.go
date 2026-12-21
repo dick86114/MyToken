@@ -9,10 +9,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 
 	mtcrypto "github.com/mytoken/server/internal/crypto"
@@ -20,14 +22,15 @@ import (
 )
 
 const (
-	sessionCookieName       = "mytoken_session"
-	sessionLifetime         = 7 * 24 * time.Hour
-	adminPasswordHashKey    = "admin_password_hash"
-	adminPasswordVersionKey = "admin_password_updated_at"
-	maxLoginFailures        = 5
-	loginLockoutDuration    = 5 * time.Minute
-	minPasswordLength       = 8
-	maxPasswordBytes        = 72 // bcrypt limit
+	sessionCookieName    = "mytoken_session"
+	sessionLifetime      = 7 * 24 * time.Hour
+	maxLoginFailures     = 5
+	loginLockoutDuration = 5 * time.Minute
+	minPasswordLength    = 8
+	maxPasswordBytes     = 72 // bcrypt limit
+	minUsernameLength    = 3
+	maxUsernameLength    = 32
+	adminPasswordHashKey = "admin_password_hash"
 )
 
 var (
@@ -39,9 +42,36 @@ var (
 	ErrPasswordTooShort = errors.New("password must be at least 8 characters")
 	// ErrPasswordTooLong is returned above bcrypt's 72-byte limit.
 	ErrPasswordTooLong = errors.New("password must be at most 72 bytes")
+	// ErrInvalidUsername is returned when a username breaks the 3-32 char rule.
+	ErrInvalidUsername = errors.New("username must be 3-32 characters of letters, digits, dot, underscore or hyphen")
+	// ErrInvalidCredentials covers both unknown users and wrong passwords so
+	// login never reveals whether an account exists.
+	ErrInvalidCredentials = errors.New("invalid username or password")
+	// ErrAccountDisabled is returned when the password matched a disabled account.
+	ErrAccountDisabled = errors.New("account is disabled")
+	// ErrUsernameRequired is returned when login omits username on an instance
+	// with more than one account.
+	ErrUsernameRequired = errors.New("username is required")
+	// ErrNotInitialized is returned before first-run setup.
+	ErrNotInitialized = errors.New("setup is required")
+	// ErrInvalidSession is returned for unknown, expired, tampered or revoked sessions.
+	ErrInvalidSession = errors.New("invalid session")
+	// ErrNoWorkspace is returned when a user has no workspace membership.
+	ErrNoWorkspace = errors.New("account has no workspace")
 )
 
-// ValidatePassword enforces the shared admin password policy (8–72 bytes).
+var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{3,32}$`)
+
+// ValidateUsername enforces the account naming policy: 3-32 characters from
+// [A-Za-z0-9._-]. Uniqueness is case-insensitive and enforced by SQLite.
+func ValidateUsername(username string) error {
+	if len(username) < minUsernameLength || len(username) > maxUsernameLength || !usernamePattern.MatchString(username) {
+		return ErrInvalidUsername
+	}
+	return nil
+}
+
+// ValidatePassword enforces the shared password policy (8-72 bytes).
 func ValidatePassword(password string) error {
 	if len(password) < minPasswordLength {
 		return ErrPasswordTooShort
@@ -59,20 +89,32 @@ type LockedError struct {
 
 func (e *LockedError) Error() string { return "too many failed login attempts" }
 
-// Auth owns the admin password hash, brute-force lockout and signed sessions.
+type loginFailure struct {
+	failures    int
+	lockedUntil time.Time
+	lastFailure time.Time
+}
+
+// Session is the authenticated cookie identity resolved on every request.
+type Session struct {
+	User       storage.User
+	Workspace  storage.Workspace
+	Role       string
+	SessionVer int64
+}
+
+// Auth owns accounts, password verification, brute-force lockout and signed
+// sessions. Passwords are bcrypt-only and never logged.
 type Auth struct {
 	store      *storage.Store
 	sessionKey []byte
 	bcryptCost int
 	forceReset bool
 	now        func() time.Time
+	dummyHash  []byte
 
-	mu                sync.Mutex
-	passwordHash      []byte
-	passwordUpdatedAt int64
-	loaded            bool
-	failures          int
-	lockedUntil       time.Time
+	lockMu        sync.Mutex
+	loginFailures map[string]*loginFailure
 
 	tokenUseMu sync.Mutex
 	tokenUse   map[string]int64
@@ -84,8 +126,11 @@ const tokenUseTouchInterval = 60 // seconds per token between last_used_at write
 var ErrInvalidAPIToken = errors.New("api token is invalid")
 
 // TokenPrincipal is the authenticated identity behind an mt_ bearer token.
+// WorkspaceID is the tenant that owns the token; every request using the token
+// is restricted to that workspace.
 type TokenPrincipal struct {
 	ID                   string
+	WorkspaceID          string
 	Name                 string
 	Scopes               []string
 	AllowedCredentialIDs []string
@@ -105,7 +150,7 @@ func (p *TokenPrincipal) HasScope(scope string) bool {
 }
 
 // AllowsCredential reports whether the token may read or refresh credentialID.
-// An empty allowlist grants every credential.
+// An empty allowlist grants every credential in the token's workspace.
 func (p *TokenPrincipal) AllowsCredential(credentialID string) bool {
 	if p == nil || len(p.AllowedCredentialIDs) == 0 {
 		return true
@@ -128,6 +173,9 @@ func (p *TokenPrincipal) Restricted() bool {
 // updated at most once per minute per token so high-frequency read loops do not
 // serialize on SQLite writes.
 func (a *Auth) AuthenticateToken(ctx context.Context, raw string) (*TokenPrincipal, error) {
+	// Auth lookups must complete even if the request context was already
+	// canceled (e.g. SSE clients that disconnect right after connecting).
+	ctx = context.WithoutCancel(ctx)
 	if !strings.HasPrefix(raw, "mt_") {
 		return nil, ErrInvalidAPIToken
 	}
@@ -146,6 +194,7 @@ func (a *Auth) AuthenticateToken(ctx context.Context, raw string) (*TokenPrincip
 	a.markTokenUsed(token.ID, hash, now)
 	return &TokenPrincipal{
 		ID:                   token.ID,
+		WorkspaceID:          token.WorkspaceID,
 		Name:                 token.Name,
 		Scopes:               token.Scopes,
 		AllowedCredentialIDs: token.AllowedCredentialIDs,
@@ -196,28 +245,33 @@ func WithBcryptCost(cost int) AuthOption {
 }
 
 // WithForceResetPassword controls whether MYTOKEN_ADMIN_PASSWORD overwrites
-// an already-initialized database password hash on startup.
+// an already-initialized database password on startup.
 func WithForceResetPassword(force bool) AuthOption {
 	return func(auth *Auth) { auth.forceReset = force }
 }
 
-// NewAuth loads (or bootstraps) the admin credential. When a password hash is
-// already stored in SQLite, envPassword only overwrites it if forceReset is
-// enabled; otherwise the database password (such as an online rotation) wins.
+// NewAuth derives the session key and applies the optional environment admin
+// password bootstrap. It never stores plaintext passwords.
 func NewAuth(store *storage.Store, masterKey []byte, envPassword string, options ...AuthOption) (*Auth, error) {
 	sessionKey, err := mtcrypto.DeriveKey(masterKey, mtcrypto.SessionKeyInfo)
 	if err != nil {
 		return nil, err
 	}
 	auth := &Auth{
-		store:      store,
-		sessionKey: sessionKey,
-		bcryptCost: bcrypt.DefaultCost,
-		now:        time.Now,
+		store:         store,
+		sessionKey:    sessionKey,
+		bcryptCost:    bcrypt.DefaultCost,
+		now:           time.Now,
+		loginFailures: make(map[string]*loginFailure),
 	}
 	for _, option := range options {
 		option(auth)
 	}
+	dummy, err := bcrypt.GenerateFromPassword([]byte("mytoken-dummy-password-value"), auth.bcryptCost)
+	if err != nil {
+		return nil, err
+	}
+	auth.dummyHash = dummy
 	if err := auth.bootstrap(context.Background(), envPassword); err != nil {
 		return nil, err
 	}
@@ -225,133 +279,273 @@ func NewAuth(store *storage.Store, masterKey []byte, envPassword string, options
 }
 
 func (a *Auth) bootstrap(ctx context.Context, envPassword string) error {
-	var hash string
-	exists, err := a.store.GetJSON(ctx, adminPasswordHashKey, &hash)
+	if envPassword == "" {
+		return nil
+	}
+	count, err := a.store.CountUsers(ctx)
 	if err != nil {
 		return err
 	}
-	var version int64
-	if _, err := a.store.GetJSON(ctx, adminPasswordVersionKey, &version); err != nil {
+	if count == 0 {
+		if err := ValidatePassword(envPassword); err != nil {
+			return err
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(envPassword), a.bcryptCost)
+		if err != nil {
+			return err
+		}
+		now := a.now().Unix()
+		user := &storage.User{
+			ID:              uuid.NewString(),
+			Username:        storage.DefaultAdminUsername,
+			PasswordHash:    hash,
+			IsInstanceAdmin: true,
+			SessionVersion:  1,
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		workspace := &storage.Workspace{
+			ID:          uuid.NewString(),
+			Name:        user.Username + " 的空间",
+			OwnerUserID: user.ID,
+			CreatedAt:   now,
+			UpdatedAt:   now,
+		}
+		return a.store.BootstrapFirstAdmin(ctx, user, workspace, now)
+	}
+
+	admin, err := a.store.GetUserByUsername(ctx, storage.DefaultAdminUsername)
+	if err != nil {
 		return err
 	}
-
-	if envPassword != "" {
-		if !exists {
-			return a.SetPassword(ctx, envPassword)
+	if admin == nil && count == 1 {
+		users, listErr := a.store.ListUsers(ctx)
+		if listErr != nil {
+			return listErr
 		}
-		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(envPassword)) != nil {
-			if a.forceReset {
-				slog.Warn("admin password overwritten from MYTOKEN_ADMIN_PASSWORD because MYTOKEN_FORCE_RESET_PASSWORD=true")
-				return a.SetPassword(ctx, envPassword)
-			}
-			slog.Warn("stored admin password differs from MYTOKEN_ADMIN_PASSWORD; keeping database password (set MYTOKEN_FORCE_RESET_PASSWORD=true to override)")
+		if len(users) == 1 {
+			admin = &users[0]
 		}
 	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if exists {
-		a.passwordHash = []byte(hash)
-		a.passwordUpdatedAt = version
+	if admin == nil {
+		slog.Warn("MYTOKEN_ADMIN_PASSWORD ignored: no admin account to apply it to")
+		return nil
 	}
-	a.loaded = true
+	if bcrypt.CompareHashAndPassword(admin.PasswordHash, []byte(envPassword)) == nil {
+		return nil
+	}
+	if !a.forceReset {
+		slog.Warn("stored admin password differs from MYTOKEN_ADMIN_PASSWORD; keeping database password (set MYTOKEN_FORCE_RESET_PASSWORD=true to override)")
+		return nil
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(envPassword), a.bcryptCost)
+	if err != nil {
+		return err
+	}
+	admin.PasswordHash = hash
+	admin.SessionVersion++
+	admin.UpdatedAt = a.now().Unix()
+	if err := a.store.UpdateUser(ctx, admin); err != nil {
+		return err
+	}
+	slog.Warn("admin password overwritten from MYTOKEN_ADMIN_PASSWORD because MYTOKEN_FORCE_RESET_PASSWORD=true")
 	return nil
 }
 
-// SetPassword hashes and stores a new admin password, invalidating sessions.
-func (a *Auth) SetPassword(ctx context.Context, password string) error {
+// NeedsSetup reports whether the instance has no users yet.
+func (a *Auth) NeedsSetup(ctx context.Context) (bool, error) {
+	count, err := a.store.CountUsers(ctx)
+	if err != nil {
+		return false, err
+	}
+	return count == 0, nil
+}
+
+// HashPassword validates the policy and returns a bcrypt digest.
+func (a *Auth) HashPassword(password string) ([]byte, error) {
 	if err := ValidatePassword(password); err != nil {
-		return err
+		return nil, err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), a.bcryptCost)
-	if err != nil {
-		return err
+	return bcrypt.GenerateFromPassword([]byte(password), a.bcryptCost)
+}
+
+// ComparePassword checks a plaintext password against a bcrypt digest.
+func ComparePassword(hash []byte, password string) bool {
+	return bcrypt.CompareHashAndPassword(hash, []byte(password)) == nil
+}
+
+func loginLockKey(username, ip string) string {
+	return strings.ToLower(strings.TrimSpace(username)) + "|" + ip
+}
+
+func (a *Auth) checkLoginLock(key string, now time.Time) error {
+	a.lockMu.Lock()
+	defer a.lockMu.Unlock()
+	entry := a.loginFailures[key]
+	if entry == nil {
+		return nil
 	}
-	version := a.now().Unix()
-	a.mu.Lock()
-	// Session payloads carry this version (seconds); force it to advance so two
-	// changes in the same second still invalidate every previously issued cookie.
-	if version <= a.passwordUpdatedAt {
-		version = a.passwordUpdatedAt + 1
+	if now.Before(entry.lockedUntil) {
+		return &LockedError{Remaining: entry.lockedUntil.Sub(now)}
 	}
-	a.mu.Unlock()
-	if err := a.store.SetJSON(ctx, adminPasswordHashKey, string(hash)); err != nil {
-		return err
-	}
-	if err := a.store.SetJSON(ctx, adminPasswordVersionKey, version); err != nil {
-		return err
-	}
-	a.mu.Lock()
-	a.passwordHash = hash
-	a.passwordUpdatedAt = version
-	a.loaded = true
-	a.failures = 0
-	a.lockedUntil = time.Time{}
-	a.mu.Unlock()
 	return nil
 }
 
-// HasPassword reports whether first-run setup is complete.
-func (a *Auth) HasPassword() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return len(a.passwordHash) > 0
+func (a *Auth) recordLoginFailure(key string, now time.Time) {
+	a.lockMu.Lock()
+	defer a.lockMu.Unlock()
+	if a.loginFailures == nil {
+		a.loginFailures = make(map[string]*loginFailure)
+	}
+	entry := a.loginFailures[key]
+	if entry == nil {
+		entry = &loginFailure{}
+		a.loginFailures[key] = entry
+	}
+	if !entry.lockedUntil.IsZero() && !now.Before(entry.lockedUntil) {
+		// Previous lockout expired; start a fresh window.
+		entry.failures = 0
+		entry.lockedUntil = time.Time{}
+	}
+	entry.failures++
+	if entry.failures >= maxLoginFailures {
+		entry.lockedUntil = now.Add(loginLockoutDuration)
+		entry.failures = 0
+	}
+	entry.lastFailure = now
+	if len(a.loginFailures) > 4096 {
+		for id, existing := range a.loginFailures {
+			lockedExpired := existing.lockedUntil.IsZero() || now.After(existing.lockedUntil)
+			stale := now.Sub(existing.lastFailure) > loginLockoutDuration
+			if lockedExpired && stale {
+				delete(a.loginFailures, id)
+			}
+		}
+	}
 }
 
-// Login verifies the password and applies the 5-failure / 5-minute lockout.
-func (a *Auth) Login(password string) error {
-	now := a.now()
-	a.mu.Lock()
-	if len(a.passwordHash) == 0 {
-		a.mu.Unlock()
-		return ErrPasswordNotConfigured
-	}
-	if now.Before(a.lockedUntil) {
-		remaining := a.lockedUntil.Sub(now)
-		a.mu.Unlock()
-		return &LockedError{Remaining: remaining}
-	}
-	hash := append([]byte(nil), a.passwordHash...)
-	a.mu.Unlock()
+func (a *Auth) clearLoginFailures(key string) {
+	a.lockMu.Lock()
+	defer a.lockMu.Unlock()
+	delete(a.loginFailures, key)
+}
 
-	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
-		a.mu.Lock()
-		a.failures++
-		if a.failures >= maxLoginFailures {
-			a.lockedUntil = now.Add(loginLockoutDuration)
-			a.failures = 0
+// Login verifies username/password and applies the per-username+IP lockout.
+// When username is empty it maps to the sole account on a single-user instance
+// (legacy client compatibility) and returns ErrUsernameRequired on multi-user
+// instances. Unknown users and wrong passwords share ErrInvalidCredentials.
+func (a *Auth) Login(ctx context.Context, username, password, ip string) (*Session, error) {
+	count, err := a.store.CountUsers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		return nil, ErrNotInitialized
+	}
+	trimmed := strings.TrimSpace(username)
+	var user *storage.User
+	if trimmed == "" {
+		if count != 1 {
+			return nil, ErrUsernameRequired
 		}
-		a.mu.Unlock()
-		return ErrInvalidPassword
+		users, listErr := a.store.ListUsers(ctx)
+		if listErr != nil {
+			return nil, listErr
+		}
+		if len(users) != 1 {
+			return nil, ErrUsernameRequired
+		}
+		user = &users[0]
+	} else {
+		found, lookupErr := a.store.GetUserByUsername(ctx, trimmed)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		user = found
 	}
 
-	a.mu.Lock()
-	a.failures = 0
-	a.lockedUntil = time.Time{}
-	a.mu.Unlock()
+	keyUsername := trimmed
+	if user != nil {
+		keyUsername = user.Username
+	}
+	key := loginLockKey(keyUsername, ip)
+	now := a.now()
+	if err := a.checkLoginLock(key, now); err != nil {
+		return nil, err
+	}
+	if user == nil {
+		// Equalize timing so unknown usernames are indistinguishable from wrong
+		// passwords.
+		_ = bcrypt.CompareHashAndPassword(a.dummyHash, []byte(password))
+		a.recordLoginFailure(key, now)
+		return nil, ErrInvalidCredentials
+	}
+	if !ComparePassword(user.PasswordHash, password) {
+		a.recordLoginFailure(key, now)
+		return nil, ErrInvalidCredentials
+	}
+	a.clearLoginFailures(key)
+	if user.IsDisabled {
+		return nil, ErrAccountDisabled
+	}
+	workspaces, err := a.store.ListUserWorkspaces(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(workspaces) == 0 {
+		return nil, ErrNoWorkspace
+	}
+	workspace := workspaces[0]
+	loginAt := now.Unix()
+	if err := a.store.TouchUserLastLogin(ctx, user.ID, loginAt); err != nil {
+		slog.Warn("record user last login failed", "error", mtcrypto.Scrub(err.Error()))
+	}
+	user.LastLoginAt = &loginAt
+	return &Session{
+		User:       *user,
+		Workspace:  workspace.Workspace,
+		Role:       workspace.Role,
+		SessionVer: user.SessionVersion,
+	}, nil
+}
+
+// VerifyPassword checks the current password of an already signed-in user
+// (password change) with the same per-username+IP lockout as login.
+func (a *Auth) VerifyPassword(ctx context.Context, user *storage.User, password, ip string) error {
+	key := loginLockKey(user.Username, ip)
+	now := a.now()
+	if err := a.checkLoginLock(key, now); err != nil {
+		return err
+	}
+	if !ComparePassword(user.PasswordHash, password) {
+		a.recordLoginFailure(key, now)
+		return ErrInvalidCredentials
+	}
+	a.clearLoginFailures(key)
 	return nil
 }
 
 type sessionPayload struct {
-	IssuedAt int64 `json:"iat"`
-	Expires  int64 `json:"exp"`
-	Version  int64 `json:"pv"`
+	Subject   string `json:"sub"`
+	Workspace string `json:"ws"`
+	Version   int64  `json:"sv"`
+	IssuedAt  int64  `json:"iat"`
+	Expires   int64  `json:"exp"`
 }
 
-// NewSession returns a signed, stateless session cookie value.
-func (a *Auth) NewSession() (string, error) {
-	a.mu.Lock()
-	version := a.passwordUpdatedAt
-	hasPassword := len(a.passwordHash) > 0
-	a.mu.Unlock()
-	if !hasPassword {
-		return "", ErrPasswordNotConfigured
+// NewSession returns a signed, stateless session cookie value binding userID,
+// workspaceID and the user's current session_version.
+func (a *Auth) NewSession(userID, workspaceID string, version int64) (string, error) {
+	if userID == "" || workspaceID == "" {
+		return "", ErrInvalidSession
 	}
 	now := a.now()
 	payload, err := json.Marshal(sessionPayload{
-		IssuedAt: now.Unix(),
-		Expires:  now.Add(sessionLifetime).Unix(),
-		Version:  version,
+		Subject:   userID,
+		Workspace: workspaceID,
+		Version:   version,
+		IssuedAt:  now.Unix(),
+		Expires:   now.Add(sessionLifetime).Unix(),
 	})
 	if err != nil {
 		return "", err
@@ -366,47 +560,70 @@ func (a *Auth) sign(payload string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// ValidateSession checks the signature, expiry and password version.
-func (a *Auth) ValidateSession(value string) bool {
+// AuthenticateSession validates the HMAC signature, expiry, user disabled flag,
+// session_version and workspace membership on every request.
+func (a *Auth) AuthenticateSession(ctx context.Context, value string) (*Session, error) {
+	ctx = context.WithoutCancel(ctx)
 	parts := strings.Split(value, ".")
 	if len(parts) != 2 {
-		return false
+		return nil, ErrInvalidSession
 	}
 	expected := a.sign(parts[0])
 	if !hmac.Equal([]byte(expected), []byte(parts[1])) {
-		return false
+		return nil, ErrInvalidSession
 	}
 	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return false
+		return nil, ErrInvalidSession
 	}
 	var payload sessionPayload
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
-		return false
+		return nil, ErrInvalidSession
 	}
 	now := a.now().Unix()
-	if payload.Expires <= now || payload.IssuedAt > now+300 {
-		return false
+	if payload.Expires <= now || payload.IssuedAt > now+300 || payload.Subject == "" || payload.Workspace == "" {
+		return nil, ErrInvalidSession
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if len(a.passwordHash) == 0 || payload.Version != a.passwordUpdatedAt {
-		return false
+	user, err := a.store.GetUserByID(ctx, payload.Subject)
+	if err != nil {
+		return nil, err
 	}
-	return true
+	if user == nil || user.IsDisabled || user.SessionVersion != payload.Version {
+		return nil, ErrInvalidSession
+	}
+	workspace, err := a.store.GetWorkspace(ctx, payload.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	if workspace == nil {
+		return nil, ErrInvalidSession
+	}
+	member, err := a.store.GetWorkspaceMember(ctx, payload.Workspace, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	if member == nil || storage.RoleRank(member.Role) == 0 {
+		return nil, ErrInvalidSession
+	}
+	return &Session{
+		User:       *user,
+		Workspace:  *workspace,
+		Role:       member.Role,
+		SessionVer: payload.Version,
+	}, nil
 }
 
-// SessionFromRequest validates the session cookie.
-func (a *Auth) SessionFromRequest(r *http.Request) bool {
+// SessionFromRequest validates the session cookie and resolves the full session.
+func (a *Auth) SessionFromRequest(ctx context.Context, r *http.Request) (*Session, error) {
 	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		return false
+		return nil, ErrInvalidSession
 	}
-	return a.ValidateSession(cookie.Value)
+	return a.AuthenticateSession(ctx, cookie.Value)
 }
 
-func setSessionCookie(w http.ResponseWriter, auth *Auth, secure bool) error {
-	token, err := auth.NewSession()
+func setSessionCookie(w http.ResponseWriter, auth *Auth, secure bool, userID, workspaceID string, version int64) error {
+	token, err := auth.NewSession(userID, workspaceID, version)
 	if err != nil {
 		return err
 	}

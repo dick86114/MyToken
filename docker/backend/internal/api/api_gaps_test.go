@@ -69,10 +69,10 @@ func TestSettingsReadWriteValidationAndPersistence(t *testing.T) {
 	}
 
 	var theme, material string
-	if exists, err := env.store.GetJSON(ctx, transfer.SettingUITheme, &theme); err != nil || !exists || theme != "sand" {
+	if exists, err := env.store.GetWorkspaceJSON(ctx, env.ws(), transfer.SettingUITheme, &theme); err != nil || !exists || theme != "sand" {
 		t.Fatalf("stored theme = %q exists=%v err=%v", theme, exists, err)
 	}
-	if exists, err := env.store.GetJSON(ctx, transfer.SettingUIBackgroundMaterial, &material); err != nil || !exists || material != "liquidGlass" {
+	if exists, err := env.store.GetWorkspaceJSON(ctx, env.ws(), transfer.SettingUIBackgroundMaterial, &material); err != nil || !exists || material != "liquidGlass" {
 		t.Fatalf("stored backgroundMaterial = %q exists=%v err=%v", material, exists, err)
 	}
 
@@ -82,7 +82,7 @@ func TestSettingsReadWriteValidationAndPersistence(t *testing.T) {
 	}
 
 	// Corrupt or legacy DB values fall back safely to "solid".
-	if err := env.store.SetJSON(ctx, transfer.SettingUIBackgroundMaterial, "legacyPaper"); err != nil {
+	if err := env.store.SetWorkspaceJSON(ctx, env.ws(), transfer.SettingUIBackgroundMaterial, "legacyPaper"); err != nil {
 		t.Fatalf("seed legacy material: %v", err)
 	}
 	fallbackSettings := decodeResponse[SummarySettings](t, env.do(http.MethodGet, "/api/v1/settings", nil, cookie))
@@ -143,7 +143,7 @@ func TestSummaryExtendedAccountFieldsAndKPIs(t *testing.T) {
 		Currency:     "CNY",
 	}}
 	for _, credentialID := range []string{newAPI.ID, disabled.ID} {
-		if err := env.store.UpsertLatestSnapshot(ctx, model.Snapshot{
+		if err := env.store.UpsertLatestSnapshot(ctx, env.ws(), model.Snapshot{
 			CredentialID: credentialID,
 			HealthStatus: model.HealthNormal,
 			Kind:         model.KindPeriodic,
@@ -157,7 +157,7 @@ func TestSummaryExtendedAccountFieldsAndKPIs(t *testing.T) {
 
 	// One upstream attempt today makes the cache-hit ratio 1/2 for the first
 	// summary read (which records its own cache hit).
-	if _, err := env.store.AppendSyncAudit(ctx, storage.SyncAuditLog{
+	if _, err := env.store.AppendSyncAudit(ctx, env.ws(), storage.SyncAuditLog{
 		CredentialID: newAPI.ID,
 		TriggerType:  "scheduled",
 		Status:       "ok",
@@ -229,7 +229,7 @@ func TestNextRefreshAtIgnoresPausedAndSnapshotlessAccounts(t *testing.T) {
 		t.Fatalf("create = %d", create.Code)
 	}
 	credential := decodeResponse[CredentialDTO](t, create)
-	if err := env.store.UpsertLatestSnapshot(ctx, model.Snapshot{
+	if err := env.store.UpsertLatestSnapshot(ctx, env.ws(), model.Snapshot{
 		CredentialID: credential.ID,
 		HealthStatus: model.HealthNormal,
 		Kind:         model.KindPeriodic,
@@ -237,7 +237,7 @@ func TestNextRefreshAtIgnoresPausedAndSnapshotlessAccounts(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed snapshot: %v", err)
 	}
-	if err := env.store.SetCredentialPaused(ctx, credential.ID, true, "auth rejected", env.now.Unix()); err != nil {
+	if err := env.store.SetCredentialPaused(ctx, env.ws(), credential.ID, true, "auth rejected", env.now.Unix()); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 

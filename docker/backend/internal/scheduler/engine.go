@@ -38,6 +38,7 @@ type Options struct {
 }
 
 type engineJob struct {
+	workspaceID  string
 	credentialID string
 	triggerType  string
 }
@@ -197,7 +198,7 @@ func (e *Engine) worker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case job := <-e.jobs:
-			_ = e.syncOne(ctx, job.credentialID, job.triggerType)
+			_ = e.syncOne(ctx, job.workspaceID, job.credentialID, job.triggerType)
 			e.clearQueued(job.credentialID)
 			e.pending.Add(-1)
 		}
@@ -222,6 +223,7 @@ func (e *Engine) loop(ctx context.Context) {
 // refresh. It never contacts an upstream provider itself.
 func (e *Engine) TriggerRefresh(ctx context.Context, request RefreshRequest) RefreshResult {
 	now := e.now()
+	workspaceID := request.WorkspaceID
 	credentialID := request.CredentialID
 	triggerType := request.TriggerType
 	if triggerType == "" {
@@ -229,22 +231,22 @@ func (e *Engine) TriggerRefresh(ctx context.Context, request RefreshRequest) Ref
 	}
 
 	if credentialID != "" {
-		credential, err := e.store.GetCredential(ctx, credentialID)
+		credential, err := e.store.GetCredential(ctx, workspaceID, credentialID)
 		if err != nil {
 			if errors.Is(err, model.ErrCredentialNotFound) {
-				e.hub.PublishSyncStatus(credentialID, "skipped", "not_found")
+				e.hub.PublishSyncStatus(workspaceID, credentialID, "skipped", "not_found")
 				return RefreshResult{Accepted: false, Reason: "not_found"}
 			}
 			slog.Warn("scheduler credential lookup failed", "error", mtcrypto.Scrub(err.Error()))
 			return RefreshResult{Accepted: false, Reason: "error"}
 		}
 		if credential.AutoPaused {
-			e.hub.PublishSyncStatus(credentialID, "skipped_auto_paused", "auto_paused")
+			e.hub.PublishSyncStatus(workspaceID, credentialID, "skipped_auto_paused", "auto_paused")
 			return RefreshResult{Accepted: false, Reason: "auto_paused"}
 		}
 		if credential.CooldownUntil != nil && now.Unix() < *credential.CooldownUntil {
 			remaining := time.Unix(*credential.CooldownUntil, 0).Sub(now)
-			e.hub.PublishSyncStatus(credentialID, "skipped_cooldown", "backoff_active")
+			e.hub.PublishSyncStatus(workspaceID, credentialID, "skipped_cooldown", "backoff_active")
 			return RefreshResult{
 				Accepted:                 false,
 				Reason:                   "cooldown_active",
@@ -253,9 +255,9 @@ func (e *Engine) TriggerRefresh(ctx context.Context, request RefreshRequest) Ref
 		}
 	}
 
-	remaining, acquired := e.cooldown.Acquire(credentialID, now)
+	remaining, acquired := e.cooldown.AcquireWorkspace(workspaceID, credentialID, now)
 	if !acquired {
-		e.hub.PublishSyncStatus(credentialID, "skipped_cooldown", "cooldown_active")
+		e.hub.PublishSyncStatus(workspaceID, credentialID, "skipped_cooldown", "cooldown_active")
 		return RefreshResult{
 			Accepted:                 false,
 			Reason:                   "cooldown_active",
@@ -264,7 +266,7 @@ func (e *Engine) TriggerRefresh(ctx context.Context, request RefreshRequest) Ref
 	}
 
 	if credentialID == "" {
-		credentials, err := e.store.ListCredentials(ctx)
+		credentials, err := e.store.ListCredentials(ctx, workspaceID)
 		if err != nil {
 			slog.Warn("scheduler list credentials failed", "error", mtcrypto.Scrub(err.Error()))
 			return RefreshResult{Accepted: false, Reason: "error"}
@@ -276,19 +278,19 @@ func (e *Engine) TriggerRefresh(ctx context.Context, request RefreshRequest) Ref
 			if credential.CooldownUntil != nil && now.Unix() < *credential.CooldownUntil {
 				continue
 			}
-			e.enqueue(ctx, credential.ID, triggerType)
+			e.enqueue(ctx, workspaceID, credential.ID, triggerType)
 		}
 	} else {
-		e.enqueue(ctx, credentialID, triggerType)
+		e.enqueue(ctx, workspaceID, credentialID, triggerType)
 	}
-	e.hub.PublishSyncStatus(credentialID, "accepted", "refresh_accepted")
+	e.hub.PublishSyncStatus(workspaceID, credentialID, "accepted", "refresh_accepted")
 	return RefreshResult{Accepted: true, Reason: "accepted"}
 }
 
 // EnqueueImmediate queues non-blocking background fetches for newly added,
 // re-enabled, or imported credentials without touching the manual cooldown.
 // It is a safe no-op when the scheduler engine has not been started.
-func (e *Engine) EnqueueImmediate(_ context.Context, credentialIDs ...string) {
+func (e *Engine) EnqueueImmediate(_ context.Context, workspaceID string, credentialIDs ...string) {
 	if !e.running.Load() {
 		return
 	}
@@ -301,15 +303,15 @@ func (e *Engine) EnqueueImmediate(_ context.Context, credentialIDs ...string) {
 			continue
 		}
 		seen[id] = struct{}{}
-		e.enqueueNonBlocking(id, "immediate")
+		e.enqueueNonBlocking(workspaceID, id, "immediate")
 	}
 }
 
-func (e *Engine) enqueueNonBlocking(credentialID, triggerType string) bool {
+func (e *Engine) enqueueNonBlocking(workspaceID, credentialID, triggerType string) bool {
 	e.queuedMu.Lock()
 	if e.queued[credentialID] {
 		e.queuedMu.Unlock()
-		e.hub.PublishSyncStatus(credentialID, "coalesced", "singleflight")
+		e.hub.PublishSyncStatus(workspaceID, credentialID, "coalesced", "singleflight")
 		return false
 	}
 	e.queued[credentialID] = true
@@ -317,7 +319,7 @@ func (e *Engine) enqueueNonBlocking(credentialID, triggerType string) bool {
 
 	e.pending.Add(1)
 	select {
-	case e.jobs <- engineJob{credentialID: credentialID, triggerType: triggerType}:
+	case e.jobs <- engineJob{workspaceID: workspaceID, credentialID: credentialID, triggerType: triggerType}:
 		return true
 	default:
 		e.clearQueued(credentialID)
@@ -326,11 +328,11 @@ func (e *Engine) enqueueNonBlocking(credentialID, triggerType string) bool {
 	}
 }
 
-func (e *Engine) enqueue(ctx context.Context, credentialID, triggerType string) bool {
+func (e *Engine) enqueue(ctx context.Context, workspaceID, credentialID, triggerType string) bool {
 	e.queuedMu.Lock()
 	if e.queued[credentialID] {
 		e.queuedMu.Unlock()
-		e.hub.PublishSyncStatus(credentialID, "coalesced", "singleflight")
+		e.hub.PublishSyncStatus(workspaceID, credentialID, "coalesced", "singleflight")
 		return false
 	}
 	e.queued[credentialID] = true
@@ -338,7 +340,7 @@ func (e *Engine) enqueue(ctx context.Context, credentialID, triggerType string) 
 
 	e.pending.Add(1)
 	select {
-	case e.jobs <- engineJob{credentialID: credentialID, triggerType: triggerType}:
+	case e.jobs <- engineJob{workspaceID: workspaceID, credentialID: credentialID, triggerType: triggerType}:
 		return true
 	case <-ctx.Done():
 		e.clearQueued(credentialID)
@@ -368,8 +370,8 @@ func (e *Engine) WaitIdle(ctx context.Context) error {
 	}
 }
 
-func (e *Engine) syncOne(ctx context.Context, credentialID, triggerType string) error {
-	credential, err := e.store.GetCredential(ctx, credentialID)
+func (e *Engine) syncOne(ctx context.Context, workspaceID, credentialID, triggerType string) error {
+	credential, err := e.store.GetCredential(ctx, workspaceID, credentialID)
 	if err != nil {
 		return err
 	}
@@ -377,46 +379,46 @@ func (e *Engine) syncOne(ctx context.Context, credentialID, triggerType string) 
 		return nil
 	}
 	if credential.AutoPaused {
-		e.hub.PublishSyncStatus(credentialID, "skipped_auto_paused", "auto_paused")
+		e.hub.PublishSyncStatus(workspaceID, credentialID, "skipped_auto_paused", "auto_paused")
 		return nil
 	}
 	if credential.CooldownUntil != nil && e.now().Unix() < *credential.CooldownUntil {
-		e.hub.PublishSyncStatus(credentialID, "skipped_cooldown", "backoff_active")
+		e.hub.PublishSyncStatus(workspaceID, credentialID, "skipped_cooldown", "backoff_active")
 		return nil
 	}
 
 	shared, err := e.flight.Do(credentialID, func() error {
-		return e.fetchAndStore(ctx, *credential, triggerType)
+		return e.fetchAndStore(ctx, workspaceID, *credential, triggerType)
 	})
 	if shared {
-		e.hub.PublishSyncStatus(credentialID, "coalesced", "singleflight")
+		e.hub.PublishSyncStatus(workspaceID, credentialID, "coalesced", "singleflight")
 	}
 	return err
 }
 
-func (e *Engine) fetchAndStore(ctx context.Context, credential model.Credential, triggerType string) error {
+func (e *Engine) fetchAndStore(ctx context.Context, workspaceID string, credential model.Credential, triggerType string) error {
 	if triggerType == "" {
 		triggerType = "scheduled"
 	}
-	e.hub.PublishSyncStatus(credential.ID, "running", triggerType)
+	e.hub.PublishSyncStatus(workspaceID, credential.ID, "running", triggerType)
 
 	started := time.Now()
 	secret, err := e.decrypt(credential.EncryptedSecret)
 	if err != nil {
-		e.recordFailure(ctx, credential, triggerType, 0, errors.New("stored credential could not be decrypted"))
+		e.recordFailure(ctx, workspaceID, credential, triggerType, 0, errors.New("stored credential could not be decrypted"))
 		return err
 	}
 	adapter, ok := e.registry.Get(credential.ProviderID)
 	if !ok {
 		unavailable := fmt.Errorf("provider adapter %q is not registered", credential.ProviderID)
-		e.recordFailure(ctx, credential, triggerType, 0, unavailable)
+		e.recordFailure(ctx, workspaceID, credential, triggerType, 0, unavailable)
 		return unavailable
 	}
 
 	snapshot, fetchErr := adapter.Fetch(ctx, credential, secret)
 	duration := time.Since(started).Milliseconds()
 	if fetchErr != nil {
-		e.recordFailure(ctx, credential, triggerType, duration, fetchErr)
+		e.recordFailure(ctx, workspaceID, credential, triggerType, duration, fetchErr)
 		return fetchErr
 	}
 
@@ -431,32 +433,32 @@ func (e *Engine) fetchAndStore(ctx context.Context, credential model.Credential,
 	if !snapshot.HealthStatus.Valid() {
 		snapshot.HealthStatus = healthFromMetrics(snapshot.Metrics)
 	}
-	if err := e.store.UpsertLatestSnapshot(ctx, snapshot); err != nil {
-		e.appendAudit(storage.SyncAuditLog{
+	if err := e.store.UpsertLatestSnapshot(ctx, workspaceID, snapshot); err != nil {
+		e.appendAudit(workspaceID, storage.SyncAuditLog{
 			CredentialID: credential.ID,
 			TriggerType:  triggerType,
 			Status:       "error",
 			DurationMS:   duration,
 			CreatedAt:    e.now().Unix(),
 		})
-		e.hub.PublishSyncStatus(credential.ID, "error", "snapshot_store_failed")
+		e.hub.PublishSyncStatus(workspaceID, credential.ID, "error", "snapshot_store_failed")
 		return err
 	}
-	if err := e.store.InsertUsageSamples(ctx, credential.ID, snapshot.Metrics, snapshot.FetchedAt); err != nil {
+	if err := e.store.InsertUsageSamples(ctx, workspaceID, credential.ID, snapshot.Metrics, snapshot.FetchedAt); err != nil {
 		slog.Warn("scheduler persist usage samples failed", "error", mtcrypto.Scrub(err.Error()))
 	}
-	if err := e.store.ClearCredentialCooldown(ctx, credential.ID, e.now().Unix()); err != nil && !errors.Is(err, model.ErrCredentialNotFound) {
+	if err := e.store.ClearCredentialCooldown(ctx, workspaceID, credential.ID, e.now().Unix()); err != nil && !errors.Is(err, model.ErrCredentialNotFound) {
 		slog.Warn("scheduler clear cooldown failed", "error", mtcrypto.Scrub(err.Error()))
 	}
-	e.appendAudit(storage.SyncAuditLog{
+	e.appendAudit(workspaceID, storage.SyncAuditLog{
 		CredentialID: credential.ID,
 		TriggerType:  triggerType,
 		Status:       "ok",
 		DurationMS:   duration,
 		CreatedAt:    e.now().Unix(),
 	})
-	e.hub.PublishSnapshotUpdated(snapshot)
-	e.hub.PublishSyncStatus(credential.ID, "ok", "refresh_completed")
+	e.hub.PublishSnapshotUpdated(workspaceID, snapshot)
+	e.hub.PublishSyncStatus(workspaceID, credential.ID, "ok", "refresh_completed")
 	e.notifySnapshot(ctx, credential, snapshot)
 	return nil
 }
@@ -491,6 +493,7 @@ func (e *Engine) notifyFailure(ctx context.Context, credential model.Credential,
 
 func (e *Engine) recordFailure(
 	ctx context.Context,
+	workspaceID string,
 	credential model.Credential,
 	triggerType string,
 	durationMS int64,
@@ -516,32 +519,32 @@ func (e *Engine) recordFailure(
 	switch {
 	case typed && kind == model.ErrorUnauthorized:
 		audit.Status = "unauthorized"
-		e.appendAudit(audit)
-		if err := e.store.SetCredentialPaused(ctx, credential.ID, true, "provider rejected the credential (401/403)", e.now().Unix()); err != nil {
+		e.appendAudit(workspaceID, audit)
+		if err := e.store.SetCredentialPaused(ctx, workspaceID, credential.ID, true, "provider rejected the credential (401/403)", e.now().Unix()); err != nil {
 			slog.Warn("scheduler pause credential failed", "error", mtcrypto.Scrub(err.Error()))
 		}
-		e.markSnapshot(ctx, credential.ID, model.HealthAuthFailed, message)
-		e.hub.PublishSyncStatus(credential.ID, "unauthorized", "credential_rejected")
+		e.markSnapshot(ctx, workspaceID, credential.ID, model.HealthAuthFailed, message)
+		e.hub.PublishSyncStatus(workspaceID, credential.ID, "unauthorized", "credential_rejected")
 		e.notifyFailure(ctx, credential, "unauthorized", 0, auditHTTPStatus(audit))
 	case typed && kind == model.ErrorRateLimited:
 		audit.Status = "rate_limited"
-		e.appendAudit(audit)
+		e.appendAudit(workspaceID, audit)
 		consecutive := credential.ConsecutiveRateLimits + 1
 		delay := backoffFor(consecutive)
 		if providerErr != nil && providerErr.RetryAfter > 0 {
 			delay = providerErr.RetryAfter
 		}
 		until := e.now().Add(delay).Unix()
-		if err := e.store.SetCredentialCooldown(ctx, credential.ID, until, consecutive, e.now().Unix()); err != nil {
+		if err := e.store.SetCredentialCooldown(ctx, workspaceID, credential.ID, until, consecutive, e.now().Unix()); err != nil {
 			slog.Warn("scheduler persist backoff failed", "error", mtcrypto.Scrub(err.Error()))
 		}
-		e.markSnapshot(ctx, credential.ID, model.HealthStale, message)
-		e.hub.PublishSyncStatus(credential.ID, "rate_limited", "backoff")
+		e.markSnapshot(ctx, workspaceID, credential.ID, model.HealthStale, message)
+		e.hub.PublishSyncStatus(workspaceID, credential.ID, "rate_limited", "backoff")
 		e.notifyFailure(ctx, credential, "rate_limited", consecutive, auditHTTPStatus(audit))
 	default:
-		e.appendAudit(audit)
-		e.markSnapshot(ctx, credential.ID, model.HealthStale, message)
-		e.hub.PublishSyncStatus(credential.ID, "error", "refresh_failed")
+		e.appendAudit(workspaceID, audit)
+		e.markSnapshot(ctx, workspaceID, credential.ID, model.HealthStale, message)
+		e.hub.PublishSyncStatus(workspaceID, credential.ID, "error", "refresh_failed")
 		e.notifyFailure(ctx, credential, "error", 0, auditHTTPStatus(audit))
 	}
 }
@@ -553,52 +556,60 @@ func auditHTTPStatus(entry storage.SyncAuditLog) int {
 	return *entry.HTTPStatus
 }
 
-func (e *Engine) markSnapshot(ctx context.Context, credentialID string, health model.HealthStatus, message string) {
-	if err := e.store.MarkSnapshotHealth(ctx, credentialID, health, message); err != nil {
+func (e *Engine) markSnapshot(ctx context.Context, workspaceID, credentialID string, health model.HealthStatus, message string) {
+	if err := e.store.MarkSnapshotHealth(ctx, workspaceID, credentialID, health, message); err != nil {
 		slog.Warn("scheduler mark snapshot failed", "error", mtcrypto.Scrub(err.Error()))
 	}
-	snapshot, err := e.store.GetLatestSnapshot(ctx, credentialID)
+	snapshot, err := e.store.GetLatestSnapshot(ctx, workspaceID, credentialID)
 	if err == nil && snapshot != nil {
-		e.hub.PublishSnapshotUpdated(*snapshot)
+		e.hub.PublishSnapshotUpdated(workspaceID, *snapshot)
 	}
 }
 
-func (e *Engine) appendAudit(entry storage.SyncAuditLog) {
-	if _, err := e.store.AppendSyncAudit(context.Background(), entry); err != nil {
+func (e *Engine) appendAudit(workspaceID string, entry storage.SyncAuditLog) {
+	if _, err := e.store.AppendSyncAudit(context.Background(), workspaceID, entry); err != nil {
 		slog.Warn("scheduler append audit failed", "error", mtcrypto.Scrub(err.Error()))
 	}
 }
 
-// runDue enqueues every enabled credential whose jittered interval elapsed.
+// runDue enqueues every enabled credential across all workspaces whose jittered
+// interval elapsed. Each workspace is scanned with workspace-scoped queries.
 func (e *Engine) runDue(ctx context.Context, now time.Time) {
-	credentials, err := e.store.ListCredentials(ctx)
+	workspaces, err := e.store.ListCredentialWorkspaceIDs(ctx)
 	if err != nil {
 		slog.Warn("scheduler scheduled scan failed", "error", mtcrypto.Scrub(err.Error()))
 		return
 	}
 	e.nextMu.Lock()
 	defer e.nextMu.Unlock()
-	current := make(map[string]bool, len(credentials))
-	for _, credential := range credentials {
-		current[credential.ID] = true
-		if !credential.Enabled || credential.AutoPaused {
-			delete(e.nextRun, credential.ID)
+	current := make(map[string]bool)
+	for _, workspaceID := range workspaces {
+		credentials, err := e.store.ListCredentials(ctx, workspaceID)
+		if err != nil {
+			slog.Warn("scheduler scheduled scan failed", "workspace", workspaceID, "error", mtcrypto.Scrub(err.Error()))
 			continue
 		}
-		if credential.CooldownUntil != nil && now.Unix() < *credential.CooldownUntil {
-			e.nextRun[credential.ID] = time.Unix(*credential.CooldownUntil, 0)
-			continue
-		}
-		next, scheduled := e.nextRun[credential.ID]
-		if !scheduled {
+		for _, credential := range credentials {
+			current[credential.ID] = true
+			if !credential.Enabled || credential.AutoPaused {
+				delete(e.nextRun, credential.ID)
+				continue
+			}
+			if credential.CooldownUntil != nil && now.Unix() < *credential.CooldownUntil {
+				e.nextRun[credential.ID] = time.Unix(*credential.CooldownUntil, 0)
+				continue
+			}
+			next, scheduled := e.nextRun[credential.ID]
+			if !scheduled {
+				e.nextRun[credential.ID] = now.Add(e.jitter(intervalFor(credential)))
+				continue
+			}
+			if now.Before(next) {
+				continue
+			}
 			e.nextRun[credential.ID] = now.Add(e.jitter(intervalFor(credential)))
-			continue
+			e.enqueue(ctx, workspaceID, credential.ID, "scheduled")
 		}
-		if now.Before(next) {
-			continue
-		}
-		e.nextRun[credential.ID] = now.Add(e.jitter(intervalFor(credential)))
-		e.enqueue(ctx, credential.ID, "scheduled")
 	}
 	for id := range e.nextRun {
 		if !current[id] {

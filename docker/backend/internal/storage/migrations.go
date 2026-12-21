@@ -3,9 +3,13 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // schemaStatements is the locked DDL from docs/docker/mytoken-docker-spec.md
@@ -178,6 +182,181 @@ var migrationV3Statements = []string{
 	GROUP BY credential_id, metric_id, cycle_key, severity`,
 }
 
+// migrationV4Statements introduces multi-tenant accounts, workspaces and
+// workspace-scoped data. Existing business tables gain a workspace_id column
+// (default 'default' until the legacy-data backfill assigns DefaultWorkspaceID).
+var migrationV4Statements = []string{
+	`CREATE TABLE IF NOT EXISTS users (
+		id TEXT PRIMARY KEY,
+		username TEXT NOT NULL COLLATE NOCASE UNIQUE,
+		display_name TEXT NOT NULL DEFAULT '',
+		password_hash BLOB NOT NULL,
+		is_instance_admin INTEGER NOT NULL DEFAULT 0,
+		is_disabled INTEGER NOT NULL DEFAULT 0,
+		session_version INTEGER NOT NULL DEFAULT 1,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		last_login_at INTEGER
+	)`,
+	`CREATE TABLE IF NOT EXISTS workspaces (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		owner_user_id TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS workspace_members (
+		workspace_id TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		role TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (workspace_id, user_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_workspace_members_user ON workspace_members(user_id)`,
+	`CREATE TABLE IF NOT EXISTS workspace_settings (
+		workspace_id TEXT NOT NULL,
+		key TEXT NOT NULL,
+		value_json TEXT NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (workspace_id, key)
+	)`,
+	`ALTER TABLE credentials ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'`,
+	`ALTER TABLE alert_channels ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'`,
+	`ALTER TABLE alert_rules ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'`,
+	`ALTER TABLE alert_history ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'`,
+	`ALTER TABLE alert_dedup ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'`,
+	`ALTER TABLE api_tokens ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'`,
+	`ALTER TABLE share_links ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'`,
+	`CREATE INDEX IF NOT EXISTS idx_credentials_workspace ON credentials(workspace_id, sort_order, created_at)`,
+	`CREATE INDEX IF NOT EXISTS idx_alert_channels_workspace ON alert_channels(workspace_id, created_at)`,
+	`CREATE INDEX IF NOT EXISTS idx_alert_rules_workspace ON alert_rules(workspace_id, rule_type)`,
+	`CREATE INDEX IF NOT EXISTS idx_alert_history_workspace ON alert_history(workspace_id, id DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_alert_dedup_workspace ON alert_dedup(workspace_id, credential_id, metric_id, severity, recovered_at, fired_at DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_api_tokens_workspace ON api_tokens(workspace_id, created_at DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_share_links_workspace ON share_links(workspace_id, created_at DESC)`,
+}
+
+// legacyWorkspaceSettingKeys are the system_settings keys that become
+// workspace-scoped in v4. llm.config and llm.api_key stay instance-level.
+var legacyWorkspaceSettingKeys = []string{
+	"macos_backup_settings",
+	"ui.theme",
+	"ui.appearance",
+	"ui.density",
+	"ui.backgroundMaterial",
+	"alert_thresholds",
+	"display_order",
+	"credential_usage_preferences",
+	"embed.policy",
+}
+
+// legacyWorkspaceTables are the business tables backfilled to the default
+// workspace during the v4 upgrade.
+var legacyWorkspaceTables = []string{
+	"credentials",
+	"alert_channels",
+	"alert_rules",
+	"alert_history",
+	"alert_dedup",
+	"api_tokens",
+	"share_links",
+}
+
+// migrateV4LegacyData moves a pre-multi-tenant deployment onto the default
+// admin account and default workspace. Fresh instances (no admin_password_hash)
+// keep zero users so POST /api/auth/setup is required.
+func migrateV4LegacyData(ctx context.Context, tx *Tx, now int64) error {
+	var rawHash string
+	err := tx.QueryRowContext(ctx,
+		`SELECT value_json FROM system_settings WHERE key = ?`,
+		adminPasswordHashKeyName,
+	).Scan(&rawHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read legacy admin password hash: %w", err)
+	}
+	var hash string
+	if jsonErr := json.Unmarshal([]byte(rawHash), &hash); jsonErr != nil {
+		hash = rawHash
+	}
+	hash = strings.TrimSpace(hash)
+	if hash == "" {
+		// An empty legacy hash never authenticated anyone; treat it like a
+		// fresh instance and drop only the stale keys.
+		_, err := tx.ExecContext(ctx,
+			`DELETE FROM system_settings WHERE key IN ('admin_password_hash', 'admin_password_updated_at')`)
+		if err != nil {
+			return fmt.Errorf("drop empty legacy admin password keys: %w", err)
+		}
+		return nil
+	}
+
+	userID := uuid.NewString()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO users (
+		id, username, display_name, password_hash, is_instance_admin, is_disabled,
+		session_version, created_at, updated_at, last_login_at
+	) VALUES (?, ?, ?, ?, 1, 0, 1, ?, ?, NULL)`,
+		userID,
+		DefaultAdminUsername,
+		"",
+		[]byte(hash),
+		now,
+		now,
+	); err != nil {
+		return fmt.Errorf("create legacy default admin user: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO workspaces (id, name, owner_user_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)`,
+		DefaultWorkspaceID,
+		DefaultWorkspaceName,
+		userID,
+		now,
+		now,
+	); err != nil {
+		return fmt.Errorf("create legacy default workspace: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO workspace_members (workspace_id, user_id, role, created_at)
+		VALUES (?, ?, ?, ?)`,
+		DefaultWorkspaceID,
+		userID,
+		RoleOwner,
+		now,
+	); err != nil {
+		return fmt.Errorf("create legacy default membership: %w", err)
+	}
+
+	for _, table := range legacyWorkspaceTables {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE `+table+` SET workspace_id = ?`, DefaultWorkspaceID); err != nil {
+			return fmt.Errorf("backfill %s workspace: %w", table, err)
+		}
+	}
+
+	for _, key := range legacyWorkspaceSettingKeys {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO workspace_settings
+			(workspace_id, key, value_json, updated_at)
+			SELECT ?, key, value_json, updated_at FROM system_settings WHERE key = ?`,
+			DefaultWorkspaceID, key,
+		); err != nil {
+			return fmt.Errorf("copy legacy setting %q to workspace: %w", key, err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM system_settings WHERE key = ?`, key); err != nil {
+			return fmt.Errorf("remove migrated legacy setting %q: %w", key, err)
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM system_settings WHERE key IN ('admin_password_hash', 'admin_password_updated_at')`); err != nil {
+		return fmt.Errorf("delete legacy admin password settings: %w", err)
+	}
+	return nil
+}
+
+// adminPasswordHashKeyName mirrors the legacy key used before v4.
+const adminPasswordHashKeyName = "admin_password_hash"
+
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -232,6 +411,22 @@ func (s *Store) migrate(ctx context.Context) error {
 				3, "phase3_alert_dedup", time.Now().Unix(),
 			); err != nil {
 				return fmt.Errorf("record schema version 3: %w", err)
+			}
+		}
+		if current < 4 {
+			for _, statement := range migrationV4Statements {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("apply schema v4: %w", err)
+				}
+			}
+			if err := migrateV4LegacyData(ctx, tx, time.Now().Unix()); err != nil {
+				return fmt.Errorf("apply schema v4 legacy data: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+				4, "phase4_multi_tenant", time.Now().Unix(),
+			); err != nil {
+				return fmt.Errorf("record schema version 4: %w", err)
 			}
 		}
 		return nil

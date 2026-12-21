@@ -161,7 +161,7 @@ func storedCacheTTL(stored storedConfig) int {
 
 func (s *Service) loadStored(ctx context.Context) (storedConfig, bool, error) {
 	var stored storedConfig
-	exists, err := s.store.GetJSON(ctx, SettingConfigKey, &stored)
+	exists, err := s.store.GetSystemJSON(ctx, SettingConfigKey, &stored)
 	if err != nil {
 		return storedConfig{}, false, err
 	}
@@ -169,7 +169,7 @@ func (s *Service) loadStored(ctx context.Context) (storedConfig, bool, error) {
 }
 
 func (s *Service) loadKeyEnvelope(ctx context.Context) (string, bool, error) {
-	raw, exists, err := s.store.GetSetting(ctx, SettingAPIKeyKey)
+	raw, exists, err := s.store.GetSystemSetting(ctx, SettingAPIKeyKey)
 	if err != nil || !exists {
 		return "", false, err
 	}
@@ -352,11 +352,11 @@ func (s *Service) Save(ctx context.Context, input Input) (View, error) {
 	}
 
 	err = s.store.WithTx(ctx, func(tx *storage.Tx) error {
-		if err := tx.SetJSON(ctx, SettingConfigKey, stored); err != nil {
+		if err := tx.SetSystemJSON(ctx, SettingConfigKey, stored); err != nil {
 			return err
 		}
 		if newEnvelope != "" {
-			return tx.SetSetting(ctx, SettingAPIKeyKey, newEnvelope)
+			return tx.SetSystemSetting(ctx, SettingAPIKeyKey, newEnvelope)
 		}
 		return nil
 	})

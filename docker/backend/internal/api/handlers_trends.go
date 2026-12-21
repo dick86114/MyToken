@@ -150,11 +150,11 @@ func newTrendsResponse(window trendWindow, from, to int64) TrendsResponse {
 	}
 }
 
-func (s *Server) queryTrendSeries(ctx context.Context, accountID, metricID string, window trendWindow, from, to int64) (analytics.SeriesResult, error) {
+func (s *Server) queryTrendSeries(ctx context.Context, workspaceID, accountID, metricID string, window trendWindow, from, to int64) (analytics.SeriesResult, error) {
 	if window.continuous {
-		return s.analytics.SeriesForWindow(ctx, accountID, metricID, from, to, window.windowMinutes, analytics.DefaultMaxSeriesPoints)
+		return s.analytics.SeriesForWindow(ctx, workspaceID, accountID, metricID, from, to, window.windowMinutes, analytics.DefaultMaxSeriesPoints)
 	}
-	return s.analytics.Series(ctx, accountID, metricID, from, to, window.bucket)
+	return s.analytics.Series(ctx, workspaceID, accountID, metricID, from, to, window.bucket)
 }
 
 func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
@@ -170,15 +170,26 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
 	compare := trendFlag(r.URL.Query().Get("compare"))
 	principal := tokenPrincipalFrom(r.Context())
-	if accountID != "" && !principal.AllowsCredential(accountID) {
-		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
-		return
+	workspaceID := workspaceIDFromContext(r.Context())
+	if accountID != "" {
+		if _, err := s.store.GetCredential(r.Context(), workspaceID, accountID); errors.Is(err, model.ErrCredentialNotFound) {
+			writeAPIError(w, http.StatusNotFound, "not_found", "account not found")
+			return
+		} else if err != nil {
+			slog.Error("trends account lookup failed", "error", mtcrypto.Scrub(err.Error()))
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not load account")
+			return
+		}
+		if !principal.AllowsCredential(accountID) {
+			writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
+			return
+		}
 	}
 
 	response := newTrendsResponse(window, from, to)
 
 	if accountID == "" || scope == "all" {
-		accounts, hasQuotaSeries, err := s.buildActiveTrendAccounts(r.Context(), window, from, to, now, principal)
+		accounts, hasQuotaSeries, err := s.buildActiveTrendAccounts(r.Context(), workspaceID, window, from, to, now, principal)
 		if err != nil {
 			slog.Error("build active trend series failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not build trend series")
@@ -191,7 +202,7 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 				{Value: model.DefaultCriticalUsedPercent, Label: "95%"},
 			}
 		}
-		rows, err := s.buildTrendCompareRows(r.Context(), now, principal)
+		rows, err := s.buildTrendCompareRows(r.Context(), workspaceID, now, principal)
 		if err != nil {
 			slog.Error("build trend comparison failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not build trend comparison")
@@ -203,17 +214,17 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	credential, snapshot, metric, failure := s.resolveTrendTarget(r.Context(), accountID, metricID)
+	credential, snapshot, metric, failure := s.resolveTrendTarget(r.Context(), workspaceID, accountID, metricID)
 	if failure != nil {
 		writeAPIError(w, failure.status, failure.code, failure.message)
 		return
 	}
 	response.Account = trendAccountDTO(*credential, snapshot)
-	s.fillTrendUptime(r.Context(), &response, accountID, now)
+	s.fillTrendUptime(r.Context(), workspaceID, &response, accountID, now)
 
 	if metric == nil {
 		if compare {
-			rows, err := s.buildTrendCompareRows(r.Context(), now, principal)
+			rows, err := s.buildTrendCompareRows(r.Context(), workspaceID, now, principal)
 			if err != nil {
 				slog.Error("build trend comparison failed", "error", mtcrypto.Scrub(err.Error()))
 			} else {
@@ -227,7 +238,7 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 
 	response.Metric = trendMetricDTO(metric)
 
-	series, err := s.queryTrendSeries(r.Context(), accountID, metric.ID, window, from, to)
+	series, err := s.queryTrendSeries(r.Context(), workspaceID, accountID, metric.ID, window, from, to)
 	if err != nil {
 		slog.Error("build trend series failed", "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not build trend series")
@@ -242,20 +253,20 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 			{Value: model.DefaultWarningUsedPercent, Label: "80%"},
 			{Value: model.DefaultCriticalUsedPercent, Label: "95%"},
 		}
-		hits, err := s.analytics.Last7DayHits(r.Context(), accountID, metric.ID, now)
+		hits, err := s.analytics.Last7DayHits(r.Context(), workspaceID, accountID, metric.ID, now)
 		if err != nil {
 			slog.Warn("count trend hits failed", "error", mtcrypto.Scrub(err.Error()))
 		} else {
 			response.HitCount = hits
 		}
 	case model.SemanticBalance:
-		eta, err := s.analytics.BalanceETA(r.Context(), accountID, metric.ID, metric.Currency, metric.BalanceValue, now)
+		eta, err := s.analytics.BalanceETA(r.Context(), workspaceID, accountID, metric.ID, metric.Currency, metric.BalanceValue, now)
 		if err != nil {
 			slog.Warn("compute trend eta failed", "error", mtcrypto.Scrub(err.Error()))
 		} else {
 			response.ETA = eta
 		}
-		burn, err := s.analytics.DailyConsumption(r.Context(), accountID, metric.ID, from, to)
+		burn, err := s.analytics.DailyConsumption(r.Context(), workspaceID, accountID, metric.ID, from, to)
 		if err != nil {
 			slog.Warn("compute daily consumption failed", "error", mtcrypto.Scrub(err.Error()))
 		} else {
@@ -264,7 +275,7 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if compare {
-		rows, err := s.buildTrendCompareRows(r.Context(), now, principal)
+		rows, err := s.buildTrendCompareRows(r.Context(), workspaceID, now, principal)
 		if err != nil {
 			slog.Error("build trend comparison failed", "error", mtcrypto.Scrub(err.Error()))
 		} else {
@@ -276,8 +287,8 @@ func (s *Server) handleTrends(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
-func (s *Server) resolveTrendTarget(ctx context.Context, accountID, metricID string) (*model.Credential, *model.Snapshot, *model.NormalizedUsageMetric, *trendFailure) {
-	credential, err := s.store.GetCredential(ctx, accountID)
+func (s *Server) resolveTrendTarget(ctx context.Context, workspaceID, accountID, metricID string) (*model.Credential, *model.Snapshot, *model.NormalizedUsageMetric, *trendFailure) {
+	credential, err := s.store.GetCredential(ctx, workspaceID, accountID)
 	if errors.Is(err, model.ErrCredentialNotFound) {
 		return nil, nil, nil, &trendFailure{status: http.StatusNotFound, code: "not_found", message: "account not found"}
 	}
@@ -285,7 +296,7 @@ func (s *Server) resolveTrendTarget(ctx context.Context, accountID, metricID str
 		slog.Error("load trend account failed", "error", mtcrypto.Scrub(err.Error()))
 		return nil, nil, nil, &trendFailure{status: http.StatusInternalServerError, code: "internal_error", message: "could not load account"}
 	}
-	snapshot, err := s.store.GetLatestSnapshot(ctx, accountID)
+	snapshot, err := s.store.GetLatestSnapshot(ctx, workspaceID, accountID)
 	if err != nil {
 		slog.Error("load trend snapshot failed", "error", mtcrypto.Scrub(err.Error()))
 		return nil, nil, nil, &trendFailure{status: http.StatusInternalServerError, code: "internal_error", message: "could not load account snapshot"}
@@ -300,13 +311,13 @@ func (s *Server) resolveTrendTarget(ctx context.Context, accountID, metricID str
 		if metric := analytics.PrimaryMetric(metrics); metric != nil {
 			return credential, snapshot, metric, nil
 		}
-		ids, err := s.store.ListSampleMetricIDs(ctx, accountID, 0)
+		ids, err := s.store.ListSampleMetricIDs(ctx, workspaceID, accountID, 0)
 		if err != nil {
 			slog.Error("list trend metrics failed", "error", mtcrypto.Scrub(err.Error()))
 			return nil, nil, nil, &trendFailure{status: http.StatusInternalServerError, code: "internal_error", message: "could not load trend metrics"}
 		}
 		if len(ids) > 0 {
-			sample, err := s.store.LatestRawSample(ctx, accountID, ids[0])
+			sample, err := s.store.LatestRawSample(ctx, workspaceID, accountID, ids[0])
 			if err != nil {
 				slog.Error("load trend sample failed", "error", mtcrypto.Scrub(err.Error()))
 				return nil, nil, nil, &trendFailure{status: http.StatusInternalServerError, code: "internal_error", message: "could not load trend sample"}
@@ -324,7 +335,7 @@ func (s *Server) resolveTrendTarget(ctx context.Context, accountID, metricID str
 			return credential, snapshot, &metric, nil
 		}
 	}
-	sample, err := s.store.LatestRawSample(ctx, accountID, metricID)
+	sample, err := s.store.LatestRawSample(ctx, workspaceID, accountID, metricID)
 	if err != nil {
 		slog.Error("load trend metric sample failed", "error", mtcrypto.Scrub(err.Error()))
 		return nil, nil, nil, &trendFailure{status: http.StatusInternalServerError, code: "internal_error", message: "could not load trend metric"}
@@ -383,9 +394,9 @@ func trendMetricDTO(metric *model.NormalizedUsageMetric) *TrendMetric {
 	}
 }
 
-func (s *Server) fillTrendUptime(ctx context.Context, response *TrendsResponse, accountID string, now time.Time) {
+func (s *Server) fillTrendUptime(ctx context.Context, workspaceID string, response *TrendsResponse, accountID string, now time.Time) {
 	since := now.Add(-24 * time.Hour).Unix()
-	stat, err := s.store.UptimeStats(ctx, accountID, since)
+	stat, err := s.store.UptimeStats(ctx, workspaceID, accountID, since)
 	if err != nil {
 		slog.Warn("read trend uptime failed", "error", mtcrypto.Scrub(err.Error()))
 	} else {
@@ -396,7 +407,7 @@ func (s *Server) fillTrendUptime(ctx context.Context, response *TrendsResponse, 
 			WindowHours: 24,
 		}
 	}
-	anomalies, err := s.store.RecentAnomalies(ctx, accountID, since, 5)
+	anomalies, err := s.store.RecentAnomalies(ctx, workspaceID, accountID, since, 5)
 	if err != nil {
 		slog.Warn("read trend anomalies failed", "error", mtcrypto.Scrub(err.Error()))
 		return
@@ -411,16 +422,16 @@ func (s *Server) fillTrendUptime(ctx context.Context, response *TrendsResponse, 
 	}
 }
 
-func (s *Server) buildTrendCompareRows(ctx context.Context, now time.Time, principal *TokenPrincipal) ([]TrendCompareRow, error) {
-	credentials, err := s.store.ListCredentials(ctx)
+func (s *Server) buildTrendCompareRows(ctx context.Context, workspaceID string, now time.Time, principal *TokenPrincipal) ([]TrendCompareRow, error) {
+	credentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	snapshots, err := s.store.ListLatestSnapshots(ctx)
+	snapshots, err := s.store.ListLatestSnapshots(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	uptimes, err := s.store.ListUptimeStats(ctx, now.Add(-24*time.Hour).Unix())
+	uptimes, err := s.store.ListUptimeStats(ctx, workspaceID, now.Add(-24*time.Hour).Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -470,20 +481,21 @@ func (s *Server) buildTrendCompareRows(ctx context.Context, now time.Time, princ
 
 func (s *Server) buildActiveTrendAccounts(
 	ctx context.Context,
+	workspaceID string,
 	window trendWindow,
 	from, to int64,
 	now time.Time,
 	principal *TokenPrincipal,
 ) ([]TrendAccountSeries, bool, error) {
-	credentials, err := s.store.ListCredentials(ctx)
+	credentials, err := s.store.ListCredentials(ctx, workspaceID)
 	if err != nil {
 		return nil, false, err
 	}
-	snapshots, err := s.store.ListLatestSnapshots(ctx)
+	snapshots, err := s.store.ListLatestSnapshots(ctx, workspaceID)
 	if err != nil {
 		return nil, false, err
 	}
-	uptimes, err := s.store.ListUptimeStats(ctx, now.Add(-24*time.Hour).Unix())
+	uptimes, err := s.store.ListUptimeStats(ctx, workspaceID, now.Add(-24*time.Hour).Unix())
 	if err != nil {
 		return nil, false, err
 	}
@@ -505,12 +517,12 @@ func (s *Server) buildActiveTrendAccounts(
 			metric = analytics.PrimaryMetric(snapshotPtr.Metrics)
 		}
 		if metric == nil {
-			ids, err := s.store.ListSampleMetricIDs(ctx, credential.ID, from)
+			ids, err := s.store.ListSampleMetricIDs(ctx, workspaceID, credential.ID, from)
 			if err != nil {
 				return nil, false, err
 			}
 			if len(ids) > 0 {
-				sample, err := s.store.LatestRawSample(ctx, credential.ID, ids[0])
+				sample, err := s.store.LatestRawSample(ctx, workspaceID, credential.ID, ids[0])
 				if err != nil {
 					return nil, false, err
 				}
@@ -523,7 +535,7 @@ func (s *Server) buildActiveTrendAccounts(
 			continue
 		}
 
-		series, err := s.queryTrendSeries(ctx, credential.ID, metric.ID, window, from, to)
+		series, err := s.queryTrendSeries(ctx, workspaceID, credential.ID, metric.ID, window, from, to)
 		if err != nil {
 			return nil, false, err
 		}
@@ -591,6 +603,7 @@ var trendCSVHeader = []string{
 
 func (s *Server) handleTrendsExportCSV(w http.ResponseWriter, r *http.Request) {
 	s.recordCacheHit(r.Context())
+	workspaceID := workspaceIDFromContext(r.Context())
 	window, from, to, errMsg, ok := parseTrendWindow(r, s.now())
 	if !ok {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", errMsg)
@@ -601,21 +614,21 @@ func (s *Server) handleTrendsExportCSV(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "account_id is required")
 		return
 	}
-	if !tokenPrincipalFrom(r.Context()).AllowsCredential(accountID) {
-		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
-		return
-	}
 	metricID := trendQueryValue(r, "metric_id", "metricId")
 
-	credential, _, metric, failure := s.resolveTrendTarget(r.Context(), accountID, metricID)
+	credential, _, metric, failure := s.resolveTrendTarget(r.Context(), workspaceID, accountID, metricID)
 	if failure != nil {
 		writeAPIError(w, failure.status, failure.code, failure.message)
+		return
+	}
+	if !tokenPrincipalFrom(r.Context()).AllowsCredential(accountID) {
+		writeAPIError(w, http.StatusForbidden, "account_forbidden", "token is not allowed to read this account")
 		return
 	}
 
 	points := []analytics.SeriesPoint{}
 	if metric != nil {
-		series, err := s.queryTrendSeries(r.Context(), accountID, metric.ID, window, from, to)
+		series, err := s.queryTrendSeries(r.Context(), workspaceID, accountID, metric.ID, window, from, to)
 		if err != nil {
 			slog.Error("build trend csv series failed", "error", mtcrypto.Scrub(err.Error()))
 			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not build trend export")

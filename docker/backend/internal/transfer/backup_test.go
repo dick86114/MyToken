@@ -31,6 +31,8 @@ const (
 	serverOnly5     = "b1b2c3d4-7777-4000-8000-000000000007"
 )
 
+const testWorkspaceID = "ws-transfer-test"
+
 func fixtureBytes(t *testing.T) []byte {
 	t.Helper()
 	data, err := os.ReadFile(fixturePath)
@@ -201,7 +203,7 @@ func TestAllThemesMap(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Parse: %v", err)
 			}
-			preview, err := service.Import(context.Background(), parsed, ImportOptions{DryRun: true})
+			preview, err := service.Import(context.Background(), testWorkspaceID, parsed, ImportOptions{DryRun: true})
 			if err != nil {
 				t.Fatalf("Import: %v", err)
 			}
@@ -218,7 +220,7 @@ func TestDryRunDoesNotWrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	preview, err := service.Import(context.Background(), parsed, ImportOptions{DryRun: true, Mode: "merge"})
+	preview, err := service.Import(context.Background(), testWorkspaceID, parsed, ImportOptions{DryRun: true, Mode: "merge"})
 	if err != nil {
 		t.Fatalf("Import: %v", err)
 	}
@@ -237,11 +239,11 @@ func TestDryRunDoesNotWrite(t *testing.T) {
 	if preview.Settings.Thresholds != (Thresholds{Low: 75, High: 90}) {
 		t.Fatalf("preview thresholds = %+v", preview.Settings.Thresholds)
 	}
-	credentials, err := store.ListCredentials(context.Background())
+	credentials, err := store.ListCredentials(context.Background(), testWorkspaceID)
 	if err != nil || len(credentials) != 0 {
 		t.Fatalf("dry run wrote credentials: %d, %v", len(credentials), err)
 	}
-	if _, exists, _ := store.GetSetting(context.Background(), SettingUITheme); exists {
+	if _, exists, _ := store.GetWorkspaceSetting(context.Background(), testWorkspaceID, SettingUITheme); exists {
 		t.Fatal("dry run wrote settings")
 	}
 	encoded, _ := json.Marshal(preview)
@@ -270,7 +272,7 @@ func TestMergeImportSettingsAndSecrets(t *testing.T) {
 		CreatedAt:          1_700_000_000,
 		UpdatedAt:          1_700_000_000,
 	}
-	if err := store.CreateCredential(ctx, &dockerOnly); err != nil {
+	if err := store.CreateCredential(ctx, testWorkspaceID, &dockerOnly); err != nil {
 		t.Fatalf("seed docker-only: %v", err)
 	}
 
@@ -278,7 +280,7 @@ func TestMergeImportSettingsAndSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	preview, err := service.Import(ctx, parsed, ImportOptions{Mode: "merge"})
+	preview, err := service.Import(ctx, testWorkspaceID, parsed, ImportOptions{Mode: "merge"})
 	if err != nil {
 		t.Fatalf("Import: %v", err)
 	}
@@ -286,7 +288,7 @@ func TestMergeImportSettingsAndSecrets(t *testing.T) {
 		t.Fatalf("preview = %+v", preview)
 	}
 
-	credentials, err := store.ListCredentials(ctx)
+	credentials, err := store.ListCredentials(ctx, testWorkspaceID)
 	if err != nil || len(credentials) != 3 {
 		t.Fatalf("credentials = %d, %v", len(credentials), err)
 	}
@@ -319,34 +321,34 @@ func TestMergeImportSettingsAndSecrets(t *testing.T) {
 	}
 
 	var theme, appearance, density string
-	if exists, err := store.GetJSON(ctx, SettingUITheme, &theme); err != nil || !exists || theme != "fjord" {
+	if exists, err := store.GetWorkspaceJSON(ctx, testWorkspaceID, SettingUITheme, &theme); err != nil || !exists || theme != "fjord" {
 		t.Fatalf("theme = %q, %v, %v", theme, exists, err)
 	}
-	if exists, err := store.GetJSON(ctx, SettingUIAppearance, &appearance); err != nil || !exists || appearance != "dark" {
+	if exists, err := store.GetWorkspaceJSON(ctx, testWorkspaceID, SettingUIAppearance, &appearance); err != nil || !exists || appearance != "dark" {
 		t.Fatalf("appearance = %q, %v, %v", appearance, exists, err)
 	}
-	if exists, err := store.GetJSON(ctx, SettingUIDensity, &density); err != nil || !exists || density != "compact" {
+	if exists, err := store.GetWorkspaceJSON(ctx, testWorkspaceID, SettingUIDensity, &density); err != nil || !exists || density != "compact" {
 		t.Fatalf("density = %q, %v, %v", density, exists, err)
 	}
 	var thresholds Thresholds
-	if exists, err := store.GetJSON(ctx, SettingAlertThresholds, &thresholds); err != nil || !exists || thresholds != (Thresholds{Low: 75, High: 90}) {
+	if exists, err := store.GetWorkspaceJSON(ctx, testWorkspaceID, SettingAlertThresholds, &thresholds); err != nil || !exists || thresholds != (Thresholds{Low: 75, High: 90}) {
 		t.Fatalf("thresholds = %+v, %v, %v", thresholds, exists, err)
 	}
 	var order DisplayOrder
-	if exists, err := store.GetJSON(ctx, SettingDisplayOrder, &order); err != nil || !exists {
+	if exists, err := store.GetWorkspaceJSON(ctx, testWorkspaceID, SettingDisplayOrder, &order); err != nil || !exists {
 		t.Fatalf("display order: %v, %v", exists, err)
 	}
 	if len(order.MenuBarCredentialIDs) != 1 || len(order.PopoverCredentialIDs) != 2 {
 		t.Fatalf("display order = %+v", order)
 	}
 	var preferences map[string]json.RawMessage
-	if exists, err := store.GetJSON(ctx, SettingCredentialUsagePreferences, &preferences); err != nil || !exists || len(preferences) != 1 {
+	if exists, err := store.GetWorkspaceJSON(ctx, testWorkspaceID, SettingCredentialUsagePreferences, &preferences); err != nil || !exists || len(preferences) != 1 {
 		t.Fatalf("preferences = %+v, %v, %v", preferences, exists, err)
 	}
 	if _, err := os.Stat(fixturePath); err != nil {
 		t.Fatalf("fixture missing: %v", err)
 	}
-	if _, exists, _ := store.GetSetting(ctx, SettingMacOSBackupSettings); !exists {
+	if _, exists, _ := store.GetWorkspaceSetting(ctx, testWorkspaceID, SettingMacOSBackupSettings); !exists {
 		t.Fatal("raw macOS settings were not preserved")
 	}
 
@@ -355,7 +357,7 @@ func TestMergeImportSettingsAndSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse again: %v", err)
 	}
-	previewAgain, err := service.Import(ctx, parsedAgain, ImportOptions{DryRun: true})
+	previewAgain, err := service.Import(ctx, testWorkspaceID, parsedAgain, ImportOptions{DryRun: true})
 	if err != nil {
 		t.Fatalf("Import dry run again: %v", err)
 	}
@@ -373,10 +375,10 @@ func TestMergeImportSettingsAndSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse updated: %v", err)
 	}
-	if _, err := service.Import(ctx, parsedUpdated, ImportOptions{Mode: "merge"}); err != nil {
+	if _, err := service.Import(ctx, testWorkspaceID, parsedUpdated, ImportOptions{Mode: "merge"}); err != nil {
 		t.Fatalf("Import updated: %v", err)
 	}
-	credentials, _ = store.ListCredentials(ctx)
+	credentials, _ = store.ListCredentials(ctx, testWorkspaceID)
 	glm = findCredential(t, credentials, "a1b2c3d4-1111-4000-8000-000000000001")
 	if glm.Name != "GLM 改名" {
 		t.Fatalf("name not updated: %q", glm.Name)
@@ -394,7 +396,7 @@ func TestMergeConflictAndOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "merge"}); err != nil {
+	if _, err := service.Import(ctx, testWorkspaceID, parsed, ImportOptions{Mode: "merge"}); err != nil {
 		t.Fatalf("Import: %v", err)
 	}
 
@@ -408,17 +410,17 @@ func TestMergeConflictAndOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse conflict: %v", err)
 	}
-	preview, err := service.Import(ctx, conflictParsed, ImportOptions{DryRun: true, Mode: "merge"})
+	preview, err := service.Import(ctx, testWorkspaceID, conflictParsed, ImportOptions{DryRun: true, Mode: "merge"})
 	if err != nil {
 		t.Fatalf("Import dry run: %v", err)
 	}
 	if len(preview.Conflicts) != 1 || len(preview.Updated) != 1 {
 		t.Fatalf("conflict preview = %+v", preview)
 	}
-	if _, err := service.Import(ctx, conflictParsed, ImportOptions{Mode: "merge"}); err != nil {
+	if _, err := service.Import(ctx, testWorkspaceID, conflictParsed, ImportOptions{Mode: "merge"}); err != nil {
 		t.Fatalf("Import merge conflict: %v", err)
 	}
-	credentials, _ := store.ListCredentials(ctx)
+	credentials, _ := store.ListCredentials(ctx, testWorkspaceID)
 	unchanged := findCredential(t, credentials, "a1b2c3d4-1111-4000-8000-000000000001")
 	if unchanged.ProviderID != "glm" {
 		t.Fatalf("merge overwrote a conflicting provider: %s", unchanged.ProviderID)
@@ -441,13 +443,13 @@ func TestMergeConflictAndOverwrite(t *testing.T) {
 		CreatedAt:          1_700_000_000,
 		UpdatedAt:          1_700_000_000,
 	}
-	if err := store.CreateCredential(ctx, &dockerOnly); err != nil {
+	if err := store.CreateCredential(ctx, testWorkspaceID, &dockerOnly); err != nil {
 		t.Fatalf("seed docker-only: %v", err)
 	}
-	if _, err := service.Import(ctx, conflictParsed, ImportOptions{Mode: "overwrite"}); err != nil {
+	if _, err := service.Import(ctx, testWorkspaceID, conflictParsed, ImportOptions{Mode: "overwrite"}); err != nil {
 		t.Fatalf("Import overwrite: %v", err)
 	}
-	credentials, _ = store.ListCredentials(ctx)
+	credentials, _ = store.ListCredentials(ctx, testWorkspaceID)
 	if len(credentials) != 2 {
 		t.Fatalf("overwrite left %d credentials", len(credentials))
 	}
@@ -481,7 +483,7 @@ func seedCredential(t *testing.T, store *storage.Store, id, providerID string) {
 		CreatedAt:          1_700_000_000,
 		UpdatedAt:          1_700_000_000,
 	}
-	if err := store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := store.CreateCredential(context.Background(), testWorkspaceID, &credential); err != nil {
 		t.Fatalf("seed credential %s: %v", id, err)
 	}
 }
@@ -508,7 +510,7 @@ func rawPreference(t *testing.T, metricID string) json.RawMessage {
 func storedDisplayOrder(t *testing.T, store *storage.Store) DisplayOrder {
 	t.Helper()
 	var order DisplayOrder
-	if exists, err := store.GetJSON(context.Background(), SettingDisplayOrder, &order); err != nil || !exists {
+	if exists, err := store.GetWorkspaceJSON(context.Background(), testWorkspaceID, SettingDisplayOrder, &order); err != nil || !exists {
 		t.Fatalf("display order: exists=%v err=%v", exists, err)
 	}
 	return order
@@ -517,7 +519,7 @@ func storedDisplayOrder(t *testing.T, store *storage.Store) DisplayOrder {
 func storedPreferences(t *testing.T, store *storage.Store) map[string]json.RawMessage {
 	t.Helper()
 	var preferences map[string]json.RawMessage
-	if exists, err := store.GetJSON(context.Background(), SettingCredentialUsagePreferences, &preferences); err != nil || !exists {
+	if exists, err := store.GetWorkspaceJSON(context.Background(), testWorkspaceID, SettingCredentialUsagePreferences, &preferences); err != nil || !exists {
 		t.Fatalf("preferences: exists=%v err=%v", exists, err)
 	}
 	return preferences
@@ -550,7 +552,7 @@ func TestMergeImportPreservesUntouchedCredentialsSettings(t *testing.T) {
 		MenuBarCredentialIDs: []string{serverOnly1, fixtureGLMID, serverOnly2, serverOnly3, serverOnly4},
 		PopoverCredentialIDs: []string{serverOnly2, fixtureGLMID, serverOnly1, serverOnly3},
 	}
-	if err := store.SetJSON(ctx, SettingDisplayOrder, currentOrder); err != nil {
+	if err := store.SetWorkspaceJSON(ctx, testWorkspaceID, SettingDisplayOrder, currentOrder); err != nil {
 		t.Fatalf("seed display order: %v", err)
 	}
 	currentPreferences := map[string]json.RawMessage{
@@ -559,7 +561,7 @@ func TestMergeImportPreservesUntouchedCredentialsSettings(t *testing.T) {
 		serverOnly3:  rawPreference(t, "s3-metric"),
 		fixtureGLMID: rawPreference(t, "stale-glm"),
 	}
-	if err := store.SetJSON(ctx, SettingCredentialUsagePreferences, currentPreferences); err != nil {
+	if err := store.SetWorkspaceJSON(ctx, testWorkspaceID, SettingCredentialUsagePreferences, currentPreferences); err != nil {
 		t.Fatalf("seed preferences: %v", err)
 	}
 
@@ -577,7 +579,7 @@ func TestMergeImportPreservesUntouchedCredentialsSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "merge"}); err != nil {
+	if _, err := service.Import(ctx, testWorkspaceID, parsed, ImportOptions{Mode: "merge"}); err != nil {
 		t.Fatalf("Import: %v", err)
 	}
 
@@ -608,7 +610,7 @@ func TestMergeImportPreservesUntouchedCredentialsSettings(t *testing.T) {
 		}
 	}
 
-	credentials, err := store.ListCredentials(ctx)
+	credentials, err := store.ListCredentials(ctx, testWorkspaceID)
 	if err != nil || len(credentials) != 7 {
 		t.Fatalf("credentials = %d, %v", len(credentials), err)
 	}
@@ -624,13 +626,13 @@ func TestOverwriteImportReplacesDisplayOrderAndPreferences(t *testing.T) {
 	seedCredential(t, store, fixtureGLMID, "glm")
 	seedCredential(t, store, serverOnly1, "deepseek")
 	seedCredential(t, store, serverOnly2, "deepseek")
-	if err := store.SetJSON(ctx, SettingDisplayOrder, DisplayOrder{
+	if err := store.SetWorkspaceJSON(ctx, testWorkspaceID, SettingDisplayOrder, DisplayOrder{
 		MenuBarCredentialIDs: []string{serverOnly1, fixtureGLMID, serverOnly2},
 		PopoverCredentialIDs: []string{serverOnly2, fixtureGLMID, serverOnly1},
 	}); err != nil {
 		t.Fatalf("seed display order: %v", err)
 	}
-	if err := store.SetJSON(ctx, SettingCredentialUsagePreferences, map[string]json.RawMessage{
+	if err := store.SetWorkspaceJSON(ctx, testWorkspaceID, SettingCredentialUsagePreferences, map[string]json.RawMessage{
 		serverOnly1:  rawPreference(t, "s1-metric"),
 		serverOnly2:  rawPreference(t, "s2-metric"),
 		fixtureGLMID: rawPreference(t, "stale-glm"),
@@ -652,7 +654,7 @@ func TestOverwriteImportReplacesDisplayOrderAndPreferences(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "overwrite"}); err != nil {
+	if _, err := service.Import(ctx, testWorkspaceID, parsed, ImportOptions{Mode: "overwrite"}); err != nil {
 		t.Fatalf("Import overwrite: %v", err)
 	}
 
@@ -676,7 +678,7 @@ func TestOverwriteImportReplacesDisplayOrderAndPreferences(t *testing.T) {
 			t.Fatalf("overwrite kept server-only preference %s", id)
 		}
 	}
-	credentials, err := store.ListCredentials(ctx)
+	credentials, err := store.ListCredentials(ctx, testWorkspaceID)
 	if err != nil || len(credentials) != 2 {
 		t.Fatalf("overwrite credentials = %d, %v", len(credentials), err)
 	}
@@ -703,7 +705,7 @@ func TestMergeImportEmptyDisplayOrderFallsBackAndRetainsServerOrder(t *testing.T
 			ctx := context.Background()
 			seedCredential(t, store, serverOnly1, "deepseek")
 			seedCredential(t, store, serverOnly2, "deepseek")
-			if err := store.SetJSON(ctx, SettingDisplayOrder, DisplayOrder{
+			if err := store.SetWorkspaceJSON(ctx, testWorkspaceID, SettingDisplayOrder, DisplayOrder{
 				MenuBarCredentialIDs: []string{serverOnly2, serverOnly1},
 				PopoverCredentialIDs: []string{serverOnly2, serverOnly1},
 			}); err != nil {
@@ -714,7 +716,7 @@ func TestMergeImportEmptyDisplayOrderFallsBackAndRetainsServerOrder(t *testing.T
 			if err != nil {
 				t.Fatalf("Parse: %v", err)
 			}
-			if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "merge"}); err != nil {
+			if _, err := service.Import(ctx, testWorkspaceID, parsed, ImportOptions{Mode: "merge"}); err != nil {
 				t.Fatalf("Import: %v", err)
 			}
 
@@ -746,10 +748,10 @@ func TestMergeImportKeepsServerOrderWhenDocumentMatchesServer(t *testing.T) {
 		MenuBarCredentialIDs: []string{serverOnly1, fixtureGLMID, serverOnly2},
 		PopoverCredentialIDs: []string{serverOnly2, fixtureGLMID, serverOnly1},
 	}
-	if err := store.SetJSON(ctx, SettingDisplayOrder, currentOrder); err != nil {
+	if err := store.SetWorkspaceJSON(ctx, testWorkspaceID, SettingDisplayOrder, currentOrder); err != nil {
 		t.Fatalf("seed display order: %v", err)
 	}
-	if err := store.SetJSON(ctx, SettingCredentialUsagePreferences, map[string]json.RawMessage{
+	if err := store.SetWorkspaceJSON(ctx, testWorkspaceID, SettingCredentialUsagePreferences, map[string]json.RawMessage{
 		fixtureGLMID: rawPreference(t, "fiveHour"),
 		serverOnly1:  rawPreference(t, "s1-metric"),
 		serverOnly2:  rawPreference(t, "s2-metric"),
@@ -780,7 +782,7 @@ func TestMergeImportKeepsServerOrderWhenDocumentMatchesServer(t *testing.T) {
 	if len(parsed.Credentials) != 1 {
 		t.Fatalf("parsed credentials = %d", len(parsed.Credentials))
 	}
-	if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "merge"}); err != nil {
+	if _, err := service.Import(ctx, testWorkspaceID, parsed, ImportOptions{Mode: "merge"}); err != nil {
 		t.Fatalf("Import: %v", err)
 	}
 
@@ -804,7 +806,7 @@ func TestMergeImportKeepsServerOrderWhenDocumentMatchesServer(t *testing.T) {
 			t.Fatalf("preference[%s] metric = %q, want %q", id, got, want)
 		}
 	}
-	credentials, err := store.ListCredentials(ctx)
+	credentials, err := store.ListCredentials(ctx, testWorkspaceID)
 	if err != nil || len(credentials) != 3 {
 		t.Fatalf("credentials = %d, %v", len(credentials), err)
 	}
@@ -817,11 +819,11 @@ func TestExportFullSwiftCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if _, err := service.Import(ctx, parsed, ImportOptions{Mode: "merge"}); err != nil {
+	if _, err := service.Import(ctx, testWorkspaceID, parsed, ImportOptions{Mode: "merge"}); err != nil {
 		t.Fatalf("Import: %v", err)
 	}
 
-	exported, err := service.Export(ctx, "full")
+	exported, err := service.Export(ctx, testWorkspaceID, "full")
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}
@@ -913,7 +915,7 @@ func TestExportFullSwiftCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("export is not re-importable: %v", err)
 	}
-	preview, err := service.Import(ctx, roundTripped, ImportOptions{DryRun: true})
+	preview, err := service.Import(ctx, testWorkspaceID, roundTripped, ImportOptions{DryRun: true})
 	if err != nil {
 		t.Fatalf("round-trip import: %v", err)
 	}
@@ -921,7 +923,7 @@ func TestExportFullSwiftCompatibility(t *testing.T) {
 		t.Fatalf("round-trip preview = %+v", preview)
 	}
 
-	masked, err := service.Export(ctx, "masked")
+	masked, err := service.Export(ctx, testWorkspaceID, "masked")
 	if err != nil {
 		t.Fatalf("Export masked: %v", err)
 	}
@@ -941,7 +943,7 @@ func TestExportFullSwiftCompatibility(t *testing.T) {
 
 func TestExportDefaultsWithoutImport(t *testing.T) {
 	service, _ := newTestService(t)
-	exported, err := service.Export(context.Background(), "full")
+	exported, err := service.Export(context.Background(), testWorkspaceID, "full")
 	if err != nil {
 		t.Fatalf("Export: %v", err)
 	}
@@ -978,13 +980,13 @@ func TestExportFailsWhenSecretCannotBeDecrypted(t *testing.T) {
 		CreatedAt:          1_700_000_000,
 		UpdatedAt:          1_700_000_000,
 	}
-	if err := store.CreateCredential(context.Background(), &credential); err != nil {
+	if err := store.CreateCredential(context.Background(), testWorkspaceID, &credential); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := service.Export(context.Background(), "full"); err == nil {
+	if _, err := service.Export(context.Background(), testWorkspaceID, "full"); err == nil {
 		t.Fatal("full export succeeded with an undecryptable secret")
 	}
-	exported, err := service.Export(context.Background(), "masked")
+	exported, err := service.Export(context.Background(), testWorkspaceID, "masked")
 	if err != nil {
 		t.Fatalf("masked export: %v", err)
 	}
@@ -999,7 +1001,7 @@ func TestImportRejectsInvalidMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if _, err := service.Import(context.Background(), parsed, ImportOptions{DryRun: true, Mode: "replace"}); err == nil {
+	if _, err := service.Import(context.Background(), testWorkspaceID, parsed, ImportOptions{DryRun: true, Mode: "replace"}); err == nil {
 		t.Fatal("invalid mode accepted")
 	} else {
 		expectImportError(t, err, "invalid_mode")
@@ -1180,19 +1182,19 @@ func TestLegacyHeaderDecorationAndDefaultRefreshMinutes(t *testing.T) {
 			if parsed.Settings.HeaderDecoration == nil || *parsed.Settings.HeaderDecoration != "paper" {
 				t.Fatalf("headerDecoration = %v, want paper", parsed.Settings.HeaderDecoration)
 			}
-			if _, err := service.Import(context.Background(), parsed, ImportOptions{Mode: "merge"}); err != nil {
+			if _, err := service.Import(context.Background(), testWorkspaceID, parsed, ImportOptions{Mode: "merge"}); err != nil {
 				t.Fatalf("Import(%s): %v", legacy, err)
 			}
 
 			// Verify omitted refreshMinutes fell back to provider defaults (deepseek=900, routin=300).
-			creds, _ := store.ListCredentials(context.Background())
+			creds, _ := store.ListCredentials(context.Background(), testWorkspaceID)
 			ds := findCredential(t, creds, "a1b2c3d4-1111-4000-8000-000000000001")
 			rt := findCredential(t, creds, "a1b2c3d4-2222-4000-8000-000000000002")
 			if ds.RefreshIntervalSec != 900 || rt.RefreshIntervalSec != 300 {
 				t.Fatalf("default refresh intervals = ds:%d rt:%d, want 900/300", ds.RefreshIntervalSec, rt.RefreshIntervalSec)
 			}
 
-			exported, err := service.Export(context.Background(), "full")
+			exported, err := service.Export(context.Background(), testWorkspaceID, "full")
 			if err != nil {
 				t.Fatalf("Export: %v", err)
 			}

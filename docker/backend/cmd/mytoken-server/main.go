@@ -89,8 +89,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if !auth.HasPassword() {
-		slog.Warn("admin password is not configured; the first browser visit will request setup")
+	if needsSetup, err := auth.NeedsSetup(context.Background()); err == nil && needsSetup {
+		slog.Warn("no accounts exist yet; the first browser visit will request setup")
 	}
 
 	registry := providers.NewRegistry()

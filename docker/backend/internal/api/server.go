@@ -1,4 +1,4 @@
-// Package api exposes the REST surface, admin session auth and SSE stream.
+// Package api exposes the REST surface, session auth and SSE stream.
 package api
 
 import (
@@ -116,6 +116,29 @@ func tokenPrincipalFrom(ctx context.Context) *TokenPrincipal {
 	return principal
 }
 
+type sessionContextKey struct{}
+
+func withSession(ctx context.Context, session *Session) context.Context {
+	return context.WithValue(ctx, sessionContextKey{}, session)
+}
+
+func sessionFromContext(ctx context.Context) *Session {
+	session, _ := ctx.Value(sessionContextKey{}).(*Session)
+	return session
+}
+
+// workspaceIDFromContext returns the tenant that owns the current request:
+// the session's active workspace or the bearer token's workspace.
+func workspaceIDFromContext(ctx context.Context) string {
+	if session := sessionFromContext(ctx); session != nil {
+		return session.Workspace.ID
+	}
+	if principal := tokenPrincipalFrom(ctx); principal != nil {
+		return principal.WorkspaceID
+	}
+	return ""
+}
+
 // New validates and stores dependencies.
 func New(deps Deps) (*Server, error) {
 	switch {
@@ -214,7 +237,8 @@ func (s *Server) Router() http.Handler {
 	router.Get("/metrics", s.handleMetrics)
 
 	// Anonymous, cache-only public surfaces: chrome-less embed board, read-only
-	// share page and README badge. Each handler applies its own rate limit.
+	// share page and README badge. Each handler applies its own rate limit and
+	// resolves its workspace from the share link or embed token.
 	router.Get("/embed", s.handleEmbedPage)
 	router.Get("/share/{token}", s.handleSharePage)
 	router.Get("/badge/{name}", s.handleBadge)
@@ -230,14 +254,18 @@ func (s *Server) Router() http.Handler {
 		router.Get("/session", s.handleSession)
 		router.Post("/setup", s.handleSetup)
 		router.Post("/login", s.handleLogin)
+		router.Post("/workspace", s.handleSwitchWorkspace)
 		router.Post("/logout", s.handleLogout)
 	})
 
 	router.Route("/api/v1", func(router chi.Router) {
+		// Public/token-resolved data surfaces.
 		router.Get("/embed/summary", s.handleEmbedSummary)
 		router.Get("/share/{token}/summary", s.handleShareSummary)
+
+		// Read tier: session cookie (any workspace role) or bearer token with read scope.
 		router.Group(func(router chi.Router) {
-			router.Use(s.requireScope(ScopeRead))
+			router.Use(s.requireAccess(ScopeRead, storage.RoleViewer))
 			router.Get("/summary", s.handleSummary)
 			router.Get("/accounts", s.handleAccounts)
 			router.Get("/accounts/{id}", s.handleAccount)
@@ -246,54 +274,79 @@ func (s *Server) Router() http.Handler {
 			router.Get("/insights", s.handleInsights)
 			router.Get("/events", s.handleEvents)
 		})
+		// Refresh tier: session member+ or bearer token with refresh scope.
 		router.Group(func(router chi.Router) {
-			router.Use(s.requireScope(ScopeRefresh))
+			router.Use(s.requireAccess(ScopeRefresh, storage.RoleMember))
 			router.Post("/refresh", s.handleRefresh)
 		})
+		// Session-only reads available to every workspace role (viewer+).
 		router.Group(func(router chi.Router) {
-			router.Use(s.requireAdmin)
+			router.Use(s.requireSessionRole(storage.RoleViewer))
 			router.Post("/auth/password", s.handleChangePassword)
 			router.Get("/credentials", s.handleListCredentials)
+			router.Get("/credentials/{id}", s.handleGetCredential)
+			router.Get("/settings", s.handleGetSettings)
+			router.Get("/settings/llm", s.handleGetLLMSettings)
+			router.Get("/version", s.handleVersion)
+			router.Get("/embed/policy", s.handleGetEmbedPolicy)
+			router.Get("/tokens", s.handleListTokens)
+			router.Get("/shares", s.handleListShares)
+			router.Get("/workspace/members", s.handleListWorkspaceMembers)
+			if s.alerts != nil {
+				router.Get("/alerts/channels", s.handleListAlertChannels)
+				router.Get("/alerts/channels/{id}", s.handleGetAlertChannel)
+				router.Get("/alerts/rules", s.handleListAlertRules)
+				router.Get("/alerts/history", s.handleAlertHistory)
+			}
+		})
+		// Session-only business writes: member+.
+		router.Group(func(router chi.Router) {
+			router.Use(s.requireSessionRole(storage.RoleMember))
 			router.Post("/credentials", s.handleCreateCredential)
 			router.Put("/credentials/reorder", s.handleReorderCredentials)
-			router.Get("/credentials/{id}", s.handleGetCredential)
 			router.Put("/credentials/{id}", s.handleUpdateCredential)
 			router.Delete("/credentials/{id}", s.handleDeleteCredential)
 			router.Post("/credentials/{id}/test", s.handleTestCredential)
-			router.Get("/settings", s.handleGetSettings)
 			router.Put("/settings", s.handleUpdateSettings)
-			router.Get("/settings/llm", s.handleGetLLMSettings)
 			router.Put("/settings/llm", s.handlePutLLMSettings)
 			router.Post("/settings/llm/test", s.handleTestLLMSettings)
 			router.Post("/settings/llm/models", s.handleListLLMModels)
-			router.Get("/version", s.handleVersion)
-			router.Get("/embed/policy", s.handleGetEmbedPolicy)
 			router.Put("/embed/policy", s.handlePutEmbedPolicy)
 			router.Get("/diagnostics/export", s.handleDiagnosticsExport)
 			router.Post("/backup/import", s.handleBackupImport)
 			router.Get("/backup/export", s.handleBackupExport)
 			router.Post("/transfer/pull", s.handleTransferPull)
-			router.Get("/tokens", s.handleListTokens)
 			router.Post("/tokens", s.handleCreateToken)
 			router.Delete("/tokens/revoked", s.handleClearRevokedTokens)
 			router.Delete("/tokens/{id}", s.handleDeleteToken)
-			if s.alerts != nil {
-				router.Get("/alerts/channels", s.handleListAlertChannels)
-				router.Post("/alerts/channels", s.handleCreateAlertChannel)
-				router.Get("/alerts/channels/{id}", s.handleGetAlertChannel)
-				router.Put("/alerts/channels/{id}", s.handleUpdateAlertChannel)
-				router.Delete("/alerts/channels/{id}", s.handleDeleteAlertChannel)
-				router.Post("/alerts/channels/{id}/test", s.handleTestAlertChannel)
-				router.Get("/alerts/rules", s.handleListAlertRules)
-				router.Post("/alerts/rules", s.handleCreateAlertRule)
-				router.Put("/alerts/rules/{id}", s.handleUpdateAlertRule)
-				router.Delete("/alerts/rules/{id}", s.handleDeleteAlertRule)
-				router.Get("/alerts/history", s.handleAlertHistory)
-			}
-			router.Get("/shares", s.handleListShares)
 			router.Post("/shares", s.handleCreateShare)
 			router.Put("/shares/{id}", s.handleUpdateShare)
 			router.Delete("/shares/{id}", s.handleRevokeShare)
+			if s.alerts != nil {
+				router.Post("/alerts/channels", s.handleCreateAlertChannel)
+				router.Put("/alerts/channels/{id}", s.handleUpdateAlertChannel)
+				router.Delete("/alerts/channels/{id}", s.handleDeleteAlertChannel)
+				router.Post("/alerts/channels/{id}/test", s.handleTestAlertChannel)
+				router.Post("/alerts/rules", s.handleCreateAlertRule)
+				router.Put("/alerts/rules/{id}", s.handleUpdateAlertRule)
+				router.Delete("/alerts/rules/{id}", s.handleDeleteAlertRule)
+			}
+		})
+		// Workspace admin tier: member management and rename.
+		router.Group(func(router chi.Router) {
+			router.Use(s.requireSessionRole(storage.RoleAdmin))
+			router.Patch("/workspace", s.handleRenameWorkspace)
+			router.Post("/workspace/members", s.handleAddWorkspaceMember)
+			router.Patch("/workspace/members/{userId}", s.handleUpdateWorkspaceMember)
+			router.Delete("/workspace/members/{userId}", s.handleRemoveWorkspaceMember)
+		})
+		// Instance admin tier: account management only; no implicit workspace access.
+		router.Group(func(router chi.Router) {
+			router.Use(s.requireInstanceAdmin)
+			router.Get("/admin/users", s.handleListAdminUsers)
+			router.Post("/admin/users", s.handleCreateAdminUser)
+			router.Patch("/admin/users/{id}", s.handleUpdateAdminUser)
+			router.Post("/admin/users/{id}/reset-password", s.handleResetAdminUserPassword)
 		})
 	})
 
@@ -304,24 +357,59 @@ func (s *Server) Router() http.Handler {
 	return router
 }
 
-func (s *Server) requireAdmin(next http.Handler) http.Handler {
+// requireSessionRole authenticates the session cookie and enforces a minimum
+// workspace role (viewer < member < admin < owner). Missing/invalid sessions
+// are 401; authenticated roles below the minimum are 403 forbidden.
+func (s *Server) requireSessionRole(minRole string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			session, err := s.auth.SessionFromRequest(r.Context(), r)
+			if err != nil {
+				writeAPIError(w, http.StatusUnauthorized, "unauthorized", "admin session required")
+				return
+			}
+			if storage.RoleRank(session.Role) < storage.RoleRank(minRole) {
+				writeAPIError(w, http.StatusForbidden, "forbidden", "forbidden")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(withSession(r.Context(), session)))
+		})
+	}
+}
+
+// requireInstanceAdmin only accepts a signed-in instance administrator.
+func (s *Server) requireInstanceAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.auth.SessionFromRequest(r) {
-			next.ServeHTTP(w, r)
+		session, err := s.auth.SessionFromRequest(r.Context(), r)
+		if err != nil {
+			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login required")
 			return
 		}
-		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "admin session required")
+		if !session.User.IsInstanceAdmin {
+			writeAPIError(w, http.StatusForbidden, "forbidden", "forbidden")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withSession(r.Context(), session)))
 	})
 }
 
-// requireScope accepts the admin session or an mt_ token that carries scope.
-// Missing/invalid tokens are 401; a valid token without the scope is 403.
-func (s *Server) requireScope(scope string) func(http.Handler) http.Handler {
+// requireAccess accepts a session cookie with at least minSessionRole OR a
+// bearer token carrying scope. Missing/invalid credentials are 401; a valid
+// token without the scope is 403 insufficient_scope; a session role below the
+// minimum is 403 forbidden.
+func (s *Server) requireAccess(scope, minSessionRole string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if s.auth.SessionFromRequest(r) {
-				next.ServeHTTP(w, r)
-				return
+			ctx := r.Context()
+			if cookie, err := r.Cookie(sessionCookieName); err == nil && cookie.Value != "" {
+				if session, sessionErr := s.auth.AuthenticateSession(ctx, cookie.Value); sessionErr == nil {
+					if storage.RoleRank(session.Role) < storage.RoleRank(minSessionRole) {
+						writeAPIError(w, http.StatusForbidden, "forbidden", "forbidden")
+						return
+					}
+					next.ServeHTTP(w, r.WithContext(withSession(ctx, session)))
+					return
+				}
 			}
 			token := bearerToken(r)
 			if token == "" && r.URL.Path == "/api/v1/events" {
@@ -332,7 +420,7 @@ func (s *Server) requireScope(scope string) func(http.Handler) http.Handler {
 				writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login or bearer token required")
 				return
 			}
-			principal, err := s.auth.AuthenticateToken(r.Context(), token)
+			principal, err := s.auth.AuthenticateToken(ctx, token)
 			if err != nil {
 				slog.Warn("api token rejected", "error", mtcrypto.Scrub(err.Error()))
 				writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
@@ -342,7 +430,7 @@ func (s *Server) requireScope(scope string) func(http.Handler) http.Handler {
 				writeAPIError(w, http.StatusForbidden, "insufficient_scope", scope+" scope required")
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(withTokenPrincipal(r.Context(), principal)))
+			next.ServeHTTP(w, r.WithContext(withTokenPrincipal(ctx, principal)))
 		})
 	}
 }
@@ -384,4 +472,11 @@ func firstNonEmptyString(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func slogError(message string, err error) {
+	if err == nil {
+		return
+	}
+	slog.Error(message, "error", mtcrypto.Scrub(err.Error()))
 }

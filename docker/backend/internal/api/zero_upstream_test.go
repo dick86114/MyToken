@@ -68,10 +68,6 @@ func TestThousandReadCallsNeverReachUpstream(t *testing.T) {
 		CreatedAt:          now.Unix(),
 		UpdatedAt:          now.Unix(),
 	}
-	if err := store.CreateCredential(ctx, &credential); err != nil {
-		t.Fatalf("create credential: %v", err)
-	}
-
 	hub := scheduler.NewHub()
 	engine, err := scheduler.New(scheduler.Options{
 		Store:    store,
@@ -129,6 +125,13 @@ func TestThousandReadCallsNeverReachUpstream(t *testing.T) {
 		t.Fatalf("setup = %d, body = %s", setup.Code, setup.Body.String())
 	}
 	cookie := sessionCookieFrom(t, setup)
+	var setupSession sessionResponse
+	if err := json.Unmarshal(setup.Body.Bytes(), &setupSession); err != nil || setupSession.Workspace == nil {
+		t.Fatalf("decode setup session: %v, body = %s", err, setup.Body.String())
+	}
+	if err := store.CreateCredential(ctx, setupSession.Workspace.ID, &credential); err != nil {
+		t.Fatalf("create credential: %v", err)
+	}
 
 	createToken := func(scopes string) string {
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/tokens", strings.NewReader(

@@ -105,6 +105,7 @@ func EffectiveHealth(enabled bool, snapshot *Snapshot) HealthStatus {
 // AES-256-GCM envelope (nonce + ciphertext) and is never returned by the API.
 type Credential struct {
 	ID                    string
+	WorkspaceID           string
 	Name                  string
 	ProviderID            string
 	CredentialKind        string
