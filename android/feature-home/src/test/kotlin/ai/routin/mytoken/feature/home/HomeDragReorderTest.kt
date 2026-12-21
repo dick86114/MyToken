@@ -178,6 +178,118 @@ class HomeDragReorderTest {
     }
 
     @Test
+    fun `dragAutoScrollVelocity is zero outside both hot zones`() {
+        assertEquals(0f, dragAutoScrollVelocity(500f, 0f, 1_000f, 100f, 1_000f), 0.001f)
+        // Exactly on the hot-zone boundary is not inside either zone.
+        assertEquals(0f, dragAutoScrollVelocity(100f, 0f, 1_000f, 100f, 1_000f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(900f, 0f, 1_000f, 100f, 1_000f), 0.001f)
+    }
+
+    @Test
+    fun `dragAutoScrollVelocity scrolls up in the top hot zone and down in the bottom`() {
+        val top = dragAutoScrollVelocity(50f, 0f, 1_000f, 100f, 1_000f)
+        val bottom = dragAutoScrollVelocity(950f, 0f, 1_000f, 100f, 1_000f)
+        assertTrue(top < 0f)
+        assertTrue(bottom > 0f)
+        assertEquals(-top, bottom, 0.001f)
+        // maxSpeed * ((hotZone - distance) / hotZone) ^ 1.5
+        assertEquals(-353.553f, top, 0.1f)
+        assertEquals(353.553f, bottom, 0.1f)
+    }
+
+    @Test
+    fun `dragAutoScrollVelocity reaches max speed at or beyond the viewport edges`() {
+        assertEquals(-1_000f, dragAutoScrollVelocity(0f, 0f, 1_000f, 100f, 1_000f), 0.001f)
+        assertEquals(-1_000f, dragAutoScrollVelocity(-250f, 0f, 1_000f, 100f, 1_000f), 0.001f)
+        assertEquals(1_000f, dragAutoScrollVelocity(1_000f, 0f, 1_000f, 100f, 1_000f), 0.001f)
+        assertEquals(1_000f, dragAutoScrollVelocity(1_250f, 0f, 1_000f, 100f, 1_000f), 0.001f)
+    }
+
+    @Test
+    fun `dragAutoScrollVelocity grows monotonically closer to the edge`() {
+        val topSpeeds = listOf(99f, 75f, 50f, 25f, 0f)
+            .map { dragAutoScrollVelocity(it, 0f, 1_000f, 100f, 1_000f) }
+        topSpeeds.zipWithNext { fartherFromEdge, closerToEdge ->
+            assertTrue(
+                "$closerToEdge should be faster than $fartherFromEdge",
+                closerToEdge < fartherFromEdge,
+            )
+        }
+        val bottomSpeeds = listOf(901f, 925f, 950f, 975f, 1_000f)
+            .map { dragAutoScrollVelocity(it, 0f, 1_000f, 100f, 1_000f) }
+        bottomSpeeds.zipWithNext { fartherFromEdge, closerToEdge ->
+            assertTrue(
+                "$closerToEdge should be faster than $fartherFromEdge",
+                closerToEdge > fartherFromEdge,
+            )
+        }
+    }
+
+    @Test
+    fun `dragAutoScrollVelocity returns zero for degenerate inputs`() {
+        assertEquals(0f, dragAutoScrollVelocity(50f, 500f, 500f, 100f, 1_000f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(50f, 500f, 100f, 100f, 1_000f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(50f, 0f, 1_000f, 0f, 1_000f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(50f, 0f, 1_000f, -10f, 1_000f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(50f, 0f, 1_000f, 100f, 0f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(Float.NaN, 0f, 1_000f, 100f, 1_000f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(50f, Float.NaN, 1_000f, 100f, 1_000f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(50f, 0f, Float.POSITIVE_INFINITY, 100f, 1_000f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(50f, 0f, 1_000f, Float.NaN, 1_000f), 0.001f)
+        assertEquals(0f, dragAutoScrollVelocity(50f, 0f, 1_000f, 100f, Float.NaN), 0.001f)
+    }
+
+    @Test
+    fun `HomeDragState applyAutoScroll corrects offset and recomputes target`() {
+        val state = HomeDragState()
+        state.start(id = "a", index = 0, slotHeightPx = 100f, itemCount = 5)
+
+        // Forward scroll (toward the list end) moves the slot up; the offset
+        // grows so the card stays under the finger and the target advances.
+        state.applyAutoScroll(60f)
+        assertEquals(60f, state.dragOffsetY, 0.001f)
+        assertEquals(1, state.targetIndex)
+        assertEquals(-100f, state.shiftFor(1), 0.001f)
+
+        state.applyAutoScroll(100f)
+        assertEquals(160f, state.dragOffsetY, 0.001f)
+        assertEquals(2, state.targetIndex)
+
+        // Backward scroll (toward the list start) shrinks the offset.
+        state.applyAutoScroll(-120f)
+        assertEquals(40f, state.dragOffsetY, 0.001f)
+        assertEquals(0, state.targetIndex)
+    }
+
+    @Test
+    fun `HomeDragState applyAutoScroll clamps target at list bounds`() {
+        val state = HomeDragState()
+        state.start(id = "c", index = 2, slotHeightPx = 100f, itemCount = 4)
+
+        state.applyAutoScroll(-10_000f)
+        assertEquals(0, state.targetIndex)
+
+        // Offsetting back past the end clamps at the last card.
+        state.applyAutoScroll(20_000f)
+        assertEquals(3, state.targetIndex)
+    }
+
+    @Test
+    fun `HomeDragState applyAutoScroll ignores idle drags and non-finite scroll`() {
+        val idle = HomeDragState()
+        idle.applyAutoScroll(50f)
+        assertEquals(0f, idle.dragOffsetY, 0.001f)
+        assertEquals(-1, idle.targetIndex)
+
+        val state = HomeDragState()
+        state.start(id = "a", index = 1, slotHeightPx = 100f, itemCount = 3)
+        state.applyAutoScroll(Float.NaN)
+        state.applyAutoScroll(Float.POSITIVE_INFINITY)
+        assertEquals(0f, state.dragOffsetY, 0.001f)
+        assertEquals(1, state.targetIndex)
+    }
+
+    @Test
     fun `HomeDragState tracks drag offset target and shift`() {
         val state = HomeDragState()
         state.start(id = "a", index = 0, slotHeightPx = 100f)
