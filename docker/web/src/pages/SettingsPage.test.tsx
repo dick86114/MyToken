@@ -264,6 +264,41 @@ describe('SettingsPage multi-account sections', () => {
     expect(container.textContent).toContain('新建用户')
     expect(container.textContent).toContain('按用户名添加成员')
     expect(container.textContent).toContain('Bob')
+    expect(container.querySelector('[data-testid="llm-readonly-notice"]')).toBeNull()
+    const llmToggle = container.querySelector('#settings-llm [role="switch"]') as HTMLButtonElement
+    expect(llmToggle.disabled).toBe(false)
+  })
+
+  it('renders AI settings read-only for non-instance-admin workspace owners', async () => {
+    vi.spyOn(api, 'listWorkspaceMembers').mockResolvedValue([
+      { userId: 'u-owner', username: 'owner', displayName: 'Owner', role: 'owner' },
+    ])
+    await renderWithSession({
+      authenticated: true,
+      user: {
+        id: 'u-owner',
+        username: 'owner',
+        displayName: 'Owner',
+        isInstanceAdmin: false,
+      },
+      workspace: { id: 'ws-1', name: '默认空间', role: 'owner' },
+      workspaces: [{ id: 'ws-1', name: '默认空间', role: 'owner' }],
+    })
+
+    const section = container.querySelector('#settings-llm')
+    expect(section).not.toBeNull()
+    expect(section?.querySelector('[data-testid="llm-readonly-notice"]')?.textContent).toBe(
+      'AI 分析为实例级设置，仅实例管理员可修改',
+    )
+    const toggle = section?.querySelector('[role="switch"]') as HTMLButtonElement
+    expect(toggle.disabled).toBe(true)
+    const buttons = Array.from(section?.querySelectorAll('button') ?? [])
+    for (const label of ['获取可用模型', '测试连接', '保存 AI 配置']) {
+      const target = buttons.find((button) => button.textContent?.includes(label))
+      expect(target, label).toBeDefined()
+      expect(target?.disabled, label).toBe(true)
+    }
+    expect((section?.querySelector('[aria-label="模型"]') as HTMLInputElement).disabled).toBe(true)
   })
 
   it('hides 账号 for regular users and shows 成员 read-only for members', async () => {

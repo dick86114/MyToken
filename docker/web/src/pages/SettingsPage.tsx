@@ -415,9 +415,9 @@ export function SettingsPage() {
         <Section
           id="settings-llm"
           title="AI 分析"
-          subtitle="配置「趋势统计」页 AI 分析的供应商、模型与 API Key；保存后立即生效"
+          subtitle="配置「趋势统计」页 AI 分析的供应商、模型与 API Key；实例级设置仅实例管理员可修改"
         >
-          <LLMSection />
+          <LLMSection canEdit={auth ? auth.user?.isInstanceAdmin === true : undefined} />
         </Section>
 
         {/* 6. 全局策略与诊断 */}

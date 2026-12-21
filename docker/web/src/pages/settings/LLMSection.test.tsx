@@ -3,7 +3,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../../api/client'
-import type { LLMModelsResult, LLMSettings } from '../../api/types'
+import type { LLMModelsResult, LLMSettings, SessionInfo } from '../../api/types'
+import { AuthProvider } from '../../auth/AuthProvider'
 import { ThemeProvider } from '../../theme/ThemeProvider'
 import { LLMSection } from './LLMSection'
 
@@ -44,6 +45,40 @@ async function mount() {
         <LLMSection />
       </ThemeProvider>,
     )
+    await Promise.resolve()
+  })
+}
+
+function sessionFor(isInstanceAdmin: boolean): SessionInfo {
+  return {
+    authenticated: true,
+    user: {
+      id: isInstanceAdmin ? 'u-admin' : 'u-owner',
+      username: isInstanceAdmin ? 'admin' : 'owner',
+      displayName: isInstanceAdmin ? '管理员' : '空间所有者',
+      isInstanceAdmin,
+    },
+    // A workspace owner is still read-only for instance-level AI settings
+    // unless the account itself is an instance admin.
+    workspace: { id: 'ws-1', name: '默认空间', role: 'owner' },
+    workspaces: [{ id: 'ws-1', name: '默认空间', role: 'owner' }],
+  }
+}
+
+async function mountWithSession(session: SessionInfo) {
+  vi.spyOn(api, 'getSession').mockResolvedValue(session)
+  await act(async () => {
+    root.render(
+      <ThemeProvider>
+        <AuthProvider>
+          <LLMSection />
+        </AuthProvider>
+      </ThemeProvider>,
+    )
+  })
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
     await Promise.resolve()
   })
 }
@@ -512,4 +547,67 @@ describe('LLMSection', () => {
     expect(saveSpy.mock.calls[0][0]).toMatchObject({ cacheTtlMinutes: 30 })
   })
 
+})
+
+describe('LLMSection instance-admin gating', () => {
+  it('shows a read-only notice and disables every control for non-instance-admin sessions', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(makeSettings())
+    const saveSpy = vi.spyOn(api, 'saveLLMSettings')
+    const testSpy = vi.spyOn(api, 'testLLMSettings')
+    const listSpy = vi.spyOn(api, 'listLLMModels')
+    await mountWithSession(sessionFor(false))
+
+    const notice = container.querySelector('[data-testid="llm-readonly-notice"]')
+    expect(notice?.textContent).toBe('AI 分析为实例级设置，仅实例管理员可修改')
+    expect(field('供应商').disabled).toBe(true)
+    expect(field('Base URL').disabled).toBe(true)
+    expect(field('API Key').disabled).toBe(true)
+    expect(field('模型').disabled).toBe(true)
+    expect(field('分析刷新间隔').disabled).toBe(true)
+
+    const toggle = container.querySelector('[role="switch"]') as HTMLButtonElement
+    expect(toggle.disabled).toBe(true)
+    expect(button('获取可用模型').disabled).toBe(true)
+    expect(button('测试连接').disabled).toBe(true)
+    expect(button('保存 AI 配置').disabled).toBe(true)
+
+    await act(async () => {
+      button('保存 AI 配置').click()
+      button('测试连接').click()
+      button('获取可用模型').click()
+      toggle.click()
+      await Promise.resolve()
+    })
+    expect(saveSpy).not.toHaveBeenCalled()
+    expect(testSpy).not.toHaveBeenCalled()
+    expect(listSpy).not.toHaveBeenCalled()
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('allows instance admins to edit, test and save the configuration', async () => {
+    vi.spyOn(api, 'getLLMSettings').mockResolvedValue(makeSettings())
+    const saveSpy = vi
+      .spyOn(api, 'saveLLMSettings')
+      .mockResolvedValue(makeSettings({ model: 'deepseek-reasoner' }))
+    await mountWithSession(sessionFor(true))
+
+    expect(container.querySelector('[data-testid="llm-readonly-notice"]')).toBeNull()
+    expect(field('模型').disabled).toBe(false)
+    expect(field('API Key').disabled).toBe(false)
+    const toggle = container.querySelector('[role="switch"]') as HTMLButtonElement
+    expect(toggle.disabled).toBe(false)
+    expect(button('获取可用模型').disabled).toBe(false)
+    expect(button('测试连接').disabled).toBe(false)
+    expect(button('保存 AI 配置').disabled).toBe(false)
+
+    await act(async () => {
+      setInputValue(field('模型'), 'deepseek-reasoner')
+    })
+    await act(async () => {
+      button('保存 AI 配置').click()
+      await Promise.resolve()
+    })
+    expect(saveSpy).toHaveBeenCalledTimes(1)
+    expect(saveSpy.mock.calls[0][0]).toMatchObject({ model: 'deepseek-reasoner' })
+  })
 })

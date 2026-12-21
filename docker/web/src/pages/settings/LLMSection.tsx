@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import type { LLMProvider, LLMSettings, LLMSettingsInput, LLMTestResult } from '../../api/types'
+import { useOptionalAuth } from '../../auth/AuthProvider'
 import { clearInsightsLocalCache } from '../../components/InsightsPanel'
 import { Icon } from '../../components/Icons'
 import { useTheme } from '../../theme/ThemeProvider'
@@ -140,8 +141,19 @@ const inputClass =
 
 type Status = 'idle' | 'saving' | 'saved' | 'error'
 
-export function LLMSection() {
+export interface LLMSectionProps {
+  /**
+   * AI settings (llm.config / llm.api_key) are instance-level and writable only
+   * by instance admins. When omitted, the auth session decides; isolated
+   * renders without an AuthProvider stay editable for backward compatibility.
+   */
+  canEdit?: boolean
+}
+
+export function LLMSection({ canEdit }: LLMSectionProps = {}) {
   const { palette } = useTheme()
+  const auth = useOptionalAuth()
+  const editable = canEdit ?? (auth ? auth.user?.isInstanceAdmin === true : true)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [source, setSource] = useState<LLMSettings['source']>('none')
@@ -259,6 +271,7 @@ export function LLMSection() {
   }
 
   async function save() {
+    if (!editable) return
     const problem = validate()
     if (problem) {
       setStatus('error')
@@ -282,6 +295,7 @@ export function LLMSection() {
   }
 
   async function test() {
+    if (!editable) return
     const problem = validate()
     if (problem) {
       setTestResult({ ok: false, message: problem })
@@ -299,6 +313,7 @@ export function LLMSection() {
   }
 
   async function fetchModels() {
+    if (!editable) return
     if ((provider === 'custom' || provider === 'newapi') && !baseUrl.trim()) {
       setModelsError(
         provider === 'newapi'
@@ -372,25 +387,45 @@ export function LLMSection() {
     name.toLowerCase().includes(normalizedQuery),
   )
 
+  const readOnlyNotice = !editable ? (
+    <div
+      className="flex items-center gap-1.5 rounded-xl border border-line px-3 py-2.5 text-xs"
+      style={{ background: palette.tile, color: palette.sub }}
+      role="note"
+      data-testid="llm-readonly-notice"
+    >
+      <Icon name="lock" size={14} />
+      <span>AI 分析为实例级设置，仅实例管理员可修改</span>
+    </div>
+  ) : null
+
   if (loading) {
     return (
-      <p className="text-xs" style={{ color: palette.sub }} role="status">
-        正在读取 AI 配置…
-      </p>
+      <div className="space-y-3.5">
+        {readOnlyNotice}
+        <p className="text-xs" style={{ color: palette.sub }} role="status">
+          正在读取 AI 配置…
+        </p>
+      </div>
     )
   }
 
   if (loadError) {
     return (
-      <div className="space-y-1 text-xs" role="alert">
-        <p style={{ color: 'var(--mt-crit)' }}>读取 AI 配置失败：{loadError}</p>
-        <p style={{ color: palette.sub }}>请刷新页面重试。</p>
+      <div className="space-y-3.5">
+        {readOnlyNotice}
+        <div className="space-y-1 text-xs" role="alert">
+          <p style={{ color: 'var(--mt-crit)' }}>读取 AI 配置失败：{loadError}</p>
+          <p style={{ color: palette.sub }}>请刷新页面重试。</p>
+        </div>
       </div>
     )
   }
 
   return (
     <div className="space-y-3.5" data-testid="llm-settings">
+      {readOnlyNotice}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="text-xs font-medium" style={{ color: palette.ink }}>
@@ -405,11 +440,13 @@ export function LLMSection() {
           role="switch"
           aria-checked={enabled}
           aria-label="启用 AI 分析"
+          disabled={!editable}
           onClick={() => {
+            if (!editable) return
             setEnabled((value) => !value)
             resetStatus()
           }}
-          className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors"
+          className="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50"
           style={{
             background: enabled ? palette.accent : palette.tile,
             borderColor: enabled ? palette.accent : palette.border,
@@ -430,8 +467,12 @@ export function LLMSection() {
         <select
           aria-label="供应商"
           value={provider}
-          onChange={(event) => chooseProvider(asProvider(event.target.value))}
-          className={inputClass}
+          disabled={!editable}
+          onChange={(event) => {
+            if (!editable) return
+            chooseProvider(asProvider(event.target.value))
+          }}
+          className={`${inputClass} disabled:opacity-60`}
         >
           {LLM_PROVIDER_GROUPS.map((group) => (
             <optgroup key={group.label} label={group.label}>
@@ -452,7 +493,9 @@ export function LLMSection() {
         <input
           aria-label="Base URL"
           value={baseUrl}
+          disabled={!editable}
           onChange={(event) => {
+            if (!editable) return
             setBaseUrl(event.target.value)
             setTestResult(null)
             clearModels()
@@ -460,7 +503,7 @@ export function LLMSection() {
           }}
           placeholder={preset.baseUrl || 'https://gateway.example.com/v1'}
           spellCheck={false}
-          className={`${inputClass} font-mono`}
+          className={`${inputClass} font-mono disabled:opacity-60`}
         />
         <span className="block text-xs" style={{ color: palette.sub }}>
           切换供应商会自动填入预设地址，可手动修改；仅支持 http / https。
@@ -481,7 +524,9 @@ export function LLMSection() {
           type="password"
           autoComplete="new-password"
           value={apiKey}
+          disabled={!editable}
           onChange={(event) => {
+            if (!editable) return
             setApiKey(event.target.value)
             setTestResult(null)
             resetStatus()
@@ -489,7 +534,7 @@ export function LLMSection() {
           placeholder={
             keyConfigured ? `留空表示保持现有 Key 不变（${masked}）` : '请输入 API Key'
           }
-          className={`${inputClass} font-mono`}
+          className={`${inputClass} font-mono disabled:opacity-60`}
         />
         <span className="block text-xs" style={{ color: palette.sub }}>
           Key 只加密保存在服务器端，不会回传给浏览器，也不会写入日志；留空保存表示保持现有 Key 不变。
@@ -504,19 +549,22 @@ export function LLMSection() {
           <input
             aria-label="模型"
             value={model}
+            disabled={!editable}
             onChange={(event) => {
+              if (!editable) return
               setModel(event.target.value)
               setTestResult(null)
               resetStatus()
             }}
             placeholder={preset.model || preset.modelPlaceholder || '例如 gpt-4o-mini'}
-            className={`${inputClass} flex-1`}
+            className={`${inputClass} flex-1 disabled:opacity-60`}
           />
           <button
             type="button"
             aria-label="获取可用模型"
             onClick={() => void fetchModels()}
-            disabled={modelsLoading || status === 'saving'}
+            disabled={!editable || modelsLoading || status === 'saving'}
+            title={!editable ? '仅实例管理员可修改' : undefined}
             className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-line px-3 text-xs font-semibold disabled:opacity-50"
             style={{ background: palette.card, color: palette.ink }}
           >
@@ -559,9 +607,13 @@ export function LLMSection() {
             <input
               aria-label="搜索模型"
               value={modelsQuery}
-              onChange={(event) => setModelsQuery(event.target.value)}
+              disabled={!editable}
+              onChange={(event) => {
+                if (!editable) return
+                setModelsQuery(event.target.value)
+              }}
               placeholder="搜索模型…"
-              className={inputClass}
+              className={`${inputClass} disabled:opacity-60`}
             />
             <ul
               role="listbox"
@@ -575,8 +627,12 @@ export function LLMSection() {
                     role="option"
                     aria-selected={model === name}
                     aria-label={`选择模型 ${name}`}
-                    onClick={() => chooseModel(name)}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs"
+                    disabled={!editable}
+                    onClick={() => {
+                      if (!editable) return
+                      chooseModel(name)
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs disabled:opacity-50"
                     style={{
                       background: model === name ? palette.tile : 'transparent',
                       color: palette.ink,
@@ -613,11 +669,13 @@ export function LLMSection() {
         <select
           aria-label="分析刷新间隔"
           value={cacheTtlMinutes}
+          disabled={!editable}
           onChange={(event) => {
+            if (!editable) return
             setCacheTtlMinutes(Number(event.target.value))
             resetStatus()
           }}
-          className={inputClass}
+          className={`${inputClass} disabled:opacity-60`}
         >
           {LLM_CACHE_TTL_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
@@ -659,7 +717,8 @@ export function LLMSection() {
           <button
             type="button"
             onClick={() => void test()}
-            disabled={testing || status === 'saving'}
+            disabled={!editable || testing || status === 'saving'}
+            title={!editable ? '仅实例管理员可修改' : undefined}
             className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line px-3.5 text-xs font-semibold disabled:opacity-50"
             style={{ background: palette.card, color: palette.ink }}
           >
@@ -669,7 +728,8 @@ export function LLMSection() {
           <button
             type="button"
             onClick={() => void save()}
-            disabled={status === 'saving' || testing}
+            disabled={!editable || status === 'saving' || testing}
+            title={!editable ? '仅实例管理员可修改' : undefined}
             className="inline-flex h-9 items-center rounded-xl px-4 text-xs font-semibold disabled:opacity-50"
             style={{ background: palette.accent, color: palette.accentFg }}
           >
