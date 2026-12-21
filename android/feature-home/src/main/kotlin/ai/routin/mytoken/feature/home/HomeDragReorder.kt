@@ -222,8 +222,10 @@ internal data class GridCardBounds(
  *   card's own slot, [fromIndex] is returned so jitter never reorders anything.
  *
  * Degenerate inputs (empty list, non-finite coordinates, no bounds) keep the
- * clamped start index. The result is always inside `0 until cards.size`, or 0
- * for an empty list.
+ * start index clamped to `0..maxIndex`, where `maxIndex` is the largest visible
+ * card index in [cards] (0 for an empty list). Card indices are visible-list
+ * indices and may be sparse and non-zero-based after scrolling (off-screen
+ * cards have no bounds), so results must never be clamped by `cards.lastIndex`.
  */
 internal fun gridDragTargetIndex(
     centerX: Float,
@@ -232,7 +234,8 @@ internal fun gridDragTargetIndex(
     cards: List<GridCardBounds>,
 ): Int {
     if (cards.isEmpty()) return 0
-    val fallback = fromIndex.coerceIn(0, cards.lastIndex)
+    val maxIndex = cards.maxOf { it.index }
+    val fallback = fromIndex.coerceIn(0, maxIndex)
     if (!centerX.isFinite() || !centerY.isFinite()) return fallback
 
     var hit: GridCardBounds? = null
@@ -267,13 +270,13 @@ internal fun gridDragTargetIndex(
         }
     }
 
-    hit?.let { return it.index.coerceIn(0, cards.lastIndex) }
+    hit?.let { return it.index }
     val nearestCard = nearest ?: return fallback
     val self = selfDistance
     // Equal distance keeps the original slot so finger jitter around the start
     // position never flips the drop target to a neighbouring card.
     if (self != null && self <= nearestDistance) return fallback
-    return nearestCard.index.coerceIn(0, cards.lastIndex)
+    return nearestCard.index
 }
 
 /**

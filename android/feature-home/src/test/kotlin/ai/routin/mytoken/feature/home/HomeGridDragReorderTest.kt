@@ -28,6 +28,19 @@ class HomeGridDragReorderTest {
         card("c2", 2, 0f, 110f, 100f, 210f),
     )
 
+    /**
+     * Scrolled sparse layout: only cards 4..9 are composed/on screen, so the
+     * list size is 6 while the indices remain 4..9.
+     */
+    private fun sparseScrolledCards() = listOf(
+        card("c4", 4, 0f, 0f, 100f, 100f),
+        card("c5", 5, 110f, 0f, 210f, 100f),
+        card("c6", 6, 0f, 110f, 100f, 210f),
+        card("c7", 7, 110f, 110f, 210f, 210f),
+        card("c8", 8, 0f, 220f, 100f, 320f),
+        card("c9", 9, 110f, 220f, 210f, 320f),
+    )
+
     @Test
     fun `gridDragTargetIndex selects the card whose bounds contain the probe`() {
         val cards = twoColumnCards()
@@ -157,13 +170,68 @@ class HomeGridDragReorderTest {
     }
 
     @Test
-    fun `gridDragTargetIndex clamps the result inside cards indices`() {
+    fun `gridDragTargetIndex keeps sparse scrolled indices beyond list size`() {
+        val cards = sparseScrolledCards()
+
+        // Probe hits the bottom-right visible card: index 9, not cards.lastIndex (5).
+        assertEquals(9, gridDragTargetIndex(160f, 270f, fromIndex = 7, cards = cards))
+        // Probe falls outside all cards but is nearest to card index 4.
+        assertEquals(4, gridDragTargetIndex(-10f, 50f, fromIndex = 7, cards = cards))
+        // Probe stays on the dragged card's own slot: keep fromIndex 7.
+        assertEquals(7, gridDragTargetIndex(160f, 160f, fromIndex = 7, cards = cards))
+        // Equal distance between the dragged slot 7 and card 9 keeps 7.
+        assertEquals(7, gridDragTargetIndex(160f, 215f, fromIndex = 7, cards = cards))
+        // Non-finite probe keeps the clamped start index 7 (and clamps 12 to max 9).
+        assertEquals(7, gridDragTargetIndex(Float.NaN, 160f, fromIndex = 7, cards = cards))
+        assertEquals(9, gridDragTargetIndex(160f, Float.POSITIVE_INFINITY, fromIndex = 12, cards = cards))
+    }
+
+    @Test
+    fun `HomeGridDragState reports sparse scrolled target indices`() {
+        val cards = sparseScrolledCards()
+        val state = HomeGridDragState()
+        state.start(id = "c7", index = 7)
+
+        // Dragged centre (160,160) + delta (0,110) lands on card index 9's centre.
+        state.drag(deltaX = 0f, deltaY = 110f, cards = cards)
+        assertEquals(9, state.targetIndex)
+
+        // Moving back to the original slot restores 7.
+        state.drag(deltaX = 0f, deltaY = -110f, cards = cards)
+        assertEquals(7, state.targetIndex)
+
+        // Dragging up-left onto card index 4's centre (50,50).
+        state.drag(deltaX = -110f, deltaY = -110f, cards = cards)
+        assertEquals(4, state.targetIndex)
+        assertEquals(7 to 4, state.finish())
+    }
+
+    @Test
+    fun `gridDragTargetIndex keeps results on visible card indices`() {
         val cards = twoColumnCards()
+        val visibleIndices = cards.map { it.index }.toSet()
         for (x in listOf(-1000f, 0f, 50f, 160f, 1000f)) {
             for (y in listOf(-1000f, 0f, 50f, 160f, 1000f)) {
                 for (from in -2..5) {
                     val target = gridDragTargetIndex(x, y, from, cards)
-                    assertTrue("target=$target for ($x,$y) from $from", target in cards.indices)
+                    assertTrue(
+                        "target=$target for ($x,$y) from $from",
+                        target in visibleIndices,
+                    )
+                }
+            }
+        }
+
+        val sparse = sparseScrolledCards()
+        val sparseIndices = sparse.map { it.index }.toSet()
+        for (x in listOf(-1000f, 0f, 50f, 160f, 1000f)) {
+            for (y in listOf(-1000f, 0f, 160f, 270f, 1000f)) {
+                for (from in -2..12) {
+                    val target = gridDragTargetIndex(x, y, from, sparse)
+                    assertTrue(
+                        "target=$target for ($x,$y) from $from",
+                        target in sparseIndices,
+                    )
                 }
             }
         }
