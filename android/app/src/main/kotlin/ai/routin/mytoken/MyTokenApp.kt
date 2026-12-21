@@ -162,6 +162,7 @@ fun MyTokenApp(
                 onUsageCardDensityChange = { density ->
                     graph.displaySettingsStore.setUsageCardDensity(density)
                 },
+                onCredentialOrderChange = graph.credentialOrderStore::saveOrder,
                 refreshOnStart = false,
                 // Foreground refresh is the only live trigger today (no periodic
                 // WorkManager scheduling yet); dispatch after its states settle.
@@ -421,6 +422,7 @@ fun MyTokenApp(
                         highPercent = settingsState.notifications.highThresholdPercent,
                     ),
                     alertThresholdOverrides = alertThresholdOverrides,
+                    onReorderCredentials = homeViewModel::reorderCredentials,
                     onEditCredential = { id -> navigate(AppScreen.Editor(id)) },
                     onDeleteCredential = { id ->
                         homeState.groups

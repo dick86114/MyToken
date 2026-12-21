@@ -3406,7 +3406,8 @@ class HomeScreenTest {
         composeRule.onNodeWithTag("home_list_full").performTouchInput {
             val startY = height * 0.88f
             down(Offset(width / 2f, startY))
-            moveTo(Offset(width / 2f, startY - 120f), delayMillis = 600)
+            // 100ms 内起滑：低于长按阈值（约 400ms），避免命中卡片长按拖拽排序。
+            moveTo(Offset(width / 2f, startY - 120f), delayMillis = 100)
             up()
         }
         composeRule.waitForIdle()
