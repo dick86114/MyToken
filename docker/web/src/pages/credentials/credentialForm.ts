@@ -14,6 +14,7 @@ export const CREDENTIAL_KIND_BY_PROVIDER: Record<string, string> = {
   stepfun: 'apiKey',
   minimax: 'apiKey',
   opendesign: 'apiKey',
+  grsai: 'apiKey',
 }
 
 export const CREDENTIAL_KIND_LABELS: Record<string, string> = {
@@ -47,9 +48,14 @@ export const MINIMAX_API_SECRET_HINT =
 export const OPENDESIGN_CONTROL_KEY_HINT =
   'Control Key 在 OpenDesign 桌面客户端登录后生成（vela_ctrl_ 开头），保存在本机用户主目录的 ~/.amr/config.json（Windows 为 C:\\Users\\<用户名>\\.amr\\config.json）；用文本编辑器打开该文件，复制 vela_ctrl_ 开头的值。open-design.ai/cloud/api-keys 页面发的是 API Key，无法查询用量；套餐与 Key 须为同一账号。'
 
+/** GRSai exposes account credits and key type through one API Key. */
+export const GRSAI_API_KEY_HINT =
+  'API Key 在 Grsai 控制台 → API Keys 页面（https://grsai.com/api-keys）创建并复制；余额以积分计，不做汇率换算。'
+
 export function secretLabel(providerId: string, usageKind?: string): string {
   if (providerId === 'newAPI') return '用户访问令牌'
   if (providerId === 'opendesign') return 'Control Key'
+  if (providerId === 'grsai') return 'API Key'
   if (providerId === 'minimax') return usageKind === 'api' ? 'Admin Key' : '订阅 Key'
   return providerId === 'volcengine' ? 'Secret Access Key' : 'Secret'
 }
@@ -62,6 +68,7 @@ export function secretPlaceholder(
   if (credential) return `留空保持不变 · ${credential.maskedSecret || '已保存'}`
   if (providerId === 'newAPI') return '粘贴 New API 用户访问令牌'
   if (providerId === 'opendesign') return '粘贴 vela_ctrl_ 开头的 Control Key'
+  if (providerId === 'grsai') return '粘贴 Grsai API Key'
   if (providerId === 'minimax') {
     return usageKind === 'api' ? '粘贴 Admin Key' : '粘贴 M Plan 订阅 Key'
   }
@@ -73,6 +80,7 @@ export function secretPlaceholder(
 export function secretHint(providerId: string, usageKind?: string): string | undefined {
   if (providerId === 'newAPI') return NEWAPI_ACCESS_TOKEN_HINT
   if (providerId === 'opendesign') return OPENDESIGN_CONTROL_KEY_HINT
+  if (providerId === 'grsai') return GRSAI_API_KEY_HINT
   if (providerId === 'minimax') {
     return usageKind === 'api' ? MINIMAX_API_SECRET_HINT : MINIMAX_PLAN_SECRET_HINT
   }
@@ -84,7 +92,8 @@ export function defaultRefreshSec(providerId: string): number {
   return providerId === 'deepseek' ||
     providerId === 'xiaomi' ||
     providerId === 'commandCode' ||
-    providerId === 'stepfun'
+    providerId === 'stepfun' ||
+    providerId === 'grsai'
     ? 900
     : 300
 }
@@ -168,6 +177,16 @@ export function metadataFieldsFor(providerId: string): MetadataFieldDef[] {
           type: 'text',
           placeholder: '留空自动识别',
           hint: '留空时自动解析当前工作区；解析失败时可手动填写',
+        },
+      ]
+    case 'grsai':
+      return [
+        {
+          key: 'balanceWarningThreshold',
+          label: '余额预警阈值（积分，可选）',
+          type: 'number',
+          placeholder: '例如：500',
+          hint: '剩余积分低于该值时标记为预警；留空表示不预警',
         },
       ]
     case 'volcengine':
@@ -345,6 +364,12 @@ export function validateCredentialForm(
       const userID = Number(value)
       if (!/^\d+$/.test(value) || !Number.isSafeInteger(userID) || userID <= 0) {
         errors[key] = '需为正整数'
+      }
+    }
+    if (field.key === 'balanceWarningThreshold') {
+      const threshold = Number(value)
+      if (!Number.isFinite(threshold) || threshold < 0) {
+        errors[key] = '需为不小于 0 的数字'
       }
     }
     if (field.type === 'select' && field.options?.length) {

@@ -101,6 +101,24 @@ function buildAccounts(): AccountSummary[] {
       tone: 'normal',
     },
   ]
+  // GRSai 纯余额模板：账户剩余积分，限额 Key（type=1）另附本 Key 剩余积分。
+  const grsaiMetrics: UsageMetric[] = [
+    {
+      id: 'balance',
+      label: '剩余积分',
+      semantic: 'balance',
+      balance: 3800,
+      currency: '积分',
+      tone: 'normal',
+    },
+    {
+      id: 'key-remaining',
+      label: '本 Key 剩余积分',
+      semantic: 'value',
+      value: 1200,
+      tone: 'normal',
+    },
+  ]
   return [
     {
       id: 'A1B2C3D4-1111-4000-8000-000000000001',
@@ -383,6 +401,27 @@ function buildAccounts(): AccountSummary[] {
       refreshIntervalSec: 300,
       uptime24h: 100,
       sortOrder: 13,
+    },
+    {
+      id: 'A1B2C3D4-EEEE-4000-8000-00000000000E',
+      name: 'Grsai 主力',
+      providerId: 'grsai',
+      credentialKind: 'apiKey',
+      kind: inferKind({}, grsaiMetrics),
+      healthStatus: 'normal',
+      keyMasked: 'sk-****8d3e',
+      statusText: null,
+      allowedModels: [],
+      metadata: { balanceWarningThreshold: '500' },
+      metrics: grsaiMetrics,
+      balance: {
+        amount: 3800,
+        currency: '积分',
+      },
+      fetchedAt: agoIso(45),
+      refreshIntervalSec: 900,
+      uptime24h: 99.9,
+      sortOrder: 14,
     },
   ]
 }
@@ -1944,6 +1983,22 @@ function seedMockCredentials(): Credential[] {
       autoPaused: false,
       pauseReason: '',
       refreshIntervalSec: 300,
+      createdAt: stamp - 86400,
+      updatedAt: stamp - 3600,
+    },
+    {
+      id: 'A1B2C3D4-EEEE-4000-8000-00000000000E',
+      name: 'Grsai 主力',
+      providerId: 'grsai',
+      credentialKind: 'apiKey',
+      keySuffix: '8d3e',
+      maskedSecret: 'sk-****8d3e',
+      metadata: { balanceWarningThreshold: '500' },
+      sortOrder: 13,
+      enabled: true,
+      autoPaused: false,
+      pauseReason: '',
+      refreshIntervalSec: 900,
       createdAt: stamp - 86400,
       updatedAt: stamp - 3600,
     },

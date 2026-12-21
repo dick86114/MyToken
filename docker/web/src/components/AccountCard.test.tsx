@@ -5,7 +5,7 @@ import { normalizeSummary } from '../api/normalize'
 import type { AccountSummary } from '../api/types'
 import { THEMES } from '../theme/palettes'
 import { ThemeProvider } from '../theme/ThemeProvider'
-import { formatDurationMs } from '../utils/format'
+import { formatDurationMs, formatMoney, formatMetricValue } from '../utils/format'
 import { isAlerting } from '../utils/health'
 import { COMPACT_VERTICAL_RING_SIZE, AccountCard, accountSubtitle } from './AccountCard'
 
@@ -659,6 +659,70 @@ describe('MiniMax / StepFun dual-mode cards (normalized Go snapshot shape)', () 
       expect(markup).toContain('¥128.40')
       expect(markup).not.toContain('本月额度')
       expect(markup).not.toContain('充值余额')
+    }
+  })
+})
+
+
+describe('GRSai pure balance card (normalized Go snapshot shape)', () => {
+  const summary = normalizeSummary({
+    accounts: [
+      {
+        credential_id: 'cred-grsai',
+        name: 'Grsai 主力',
+        provider_id: 'grsai',
+        credential_kind: 'apiKey',
+        kind: 'balance',
+        health_status: 'normal',
+        plan_name: '',
+        status_text: '',
+        allowed_models_json: '[]',
+        metadata_json: '{"balanceWarningThreshold":"500"}',
+        metrics_json: JSON.stringify([
+          { id: 'balance', label: '剩余积分', semantic: 'balance', balanceValue: 3800, currency: '积分' },
+          { id: 'key-remaining', label: '本 Key 剩余积分', semantic: 'value', value: 1200 },
+        ]),
+      },
+    ],
+  })
+  const account = summary.accounts[0]
+  const render = (density: 'full' | 'compact') =>
+    renderWithTheme(
+      <AccountCard
+        account={account}
+        palette={palette}
+        mode="light"
+        density={density}
+        onSelect={vi.fn()}
+      />,
+    )
+
+  it('formats 积分 without forced decimals or FX conversion while keeping CNY/USD intact', () => {
+    expect(formatMoney(3800, '积分')).toBe('积分 3,800')
+    expect(formatMoney(3800, '积分', { trimZero: true })).toBe('积分 3,800')
+    expect(formatMoney(3800.5, '积分')).toBe('积分 3,800.5')
+    expect(formatMoney(36.8, 'CNY')).toBe('¥36.80')
+    expect(formatMoney(0.64, 'USD')).toBe('$0.64')
+    expect(
+      formatMetricValue({ id: 'key-remaining', label: '本 Key 剩余积分', semantic: 'value', value: 1200 }),
+    ).toBe('1,200')
+  })
+
+  it('renders the account credits as the balance hero in both densities', () => {
+    expect(account.kind).toBe('balance')
+    expect(account.balance).toMatchObject({ amount: 3800, currency: '积分' })
+    expect(account.metrics.map((metric) => metric.id)).toEqual(['balance', 'key-remaining'])
+
+    for (const density of ['full', 'compact'] as const) {
+      const markup = render(density)
+      expect(markup).toContain('balance-block')
+      expect(markup).toContain('积分 3,800')
+      expect(markup).not.toContain('3,800.00')
+      expect(markup).not.toContain('¥')
+      expect(markup).not.toContain('$')
+      expect(markup).not.toContain('剩余积分')
+      expect(markup).not.toContain('本 Key 剩余积分')
+      expect(markup).not.toContain('预计可用')
     }
   })
 })

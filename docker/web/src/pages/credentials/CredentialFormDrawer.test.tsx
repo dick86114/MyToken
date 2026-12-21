@@ -270,3 +270,45 @@ describe('CredentialForm OpenDesign guidance', () => {
     expect(workspaceInput).not.toBeNull()
   })
 })
+
+
+describe('CredentialForm Grsai guidance', () => {
+  it('shows the API Key hint and optional credit warning threshold field', () => {
+    renderForm({ mode: 'create', credential: null })
+
+    const providerSelect = container.querySelector('select') as HTMLSelectElement
+    act(() => {
+      providerSelect.value = 'grsai'
+      providerSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    expect(container.textContent).toContain('API Key')
+    expect(container.textContent).toContain('grsai.com/api-keys')
+    expect(container.textContent).toContain('Grsai 控制台')
+    expect(container.textContent).toContain('余额预警阈值（积分，可选）')
+    expect(container.textContent).toContain('剩余积分低于该值时标记为预警')
+    const secretInput = container.querySelector('input[type="password"]') as HTMLInputElement
+    expect(secretInput.placeholder).toBe('粘贴 Grsai API Key')
+    expect(container.querySelector('input[placeholder="例如：500"]')).not.toBeNull()
+  })
+
+  it('prefills the saved balanceWarningThreshold when editing a Grsai credential', () => {
+    renderForm({
+      mode: 'edit',
+      credential: credential({
+        providerId: 'grsai',
+        credentialKind: 'apiKey',
+        maskedSecret: 'sk-****8d3e',
+        metadata: { balanceWarningThreshold: '500' },
+        refreshIntervalSec: 900,
+      }),
+    })
+
+    const thresholdInput = container.querySelector(
+      'input[placeholder="例如：500"]',
+    ) as HTMLInputElement
+    expect(thresholdInput.value).toBe('500')
+    expect(container.textContent).toContain('余额预警阈值（积分，可选）')
+    expect(container.textContent).toContain('grsai.com/api-keys')
+  })
+})

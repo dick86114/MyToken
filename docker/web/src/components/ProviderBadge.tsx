@@ -49,6 +49,10 @@ const BADGE_TONES: Record<string, { light: BadgeTone; dark: BadgeTone }> = {
     light: { bg: 'rgba(38,37,30,0.11)', border: 'rgba(38,37,30,0.22)', fg: '#26251E' },
     dark: { bg: 'rgba(38,37,30,0.19)', border: 'rgba(38,37,30,0.34)', fg: '#9D9C9A' },
   },
+  grsai: {
+    light: { bg: 'rgba(17,17,17,0.11)', border: 'rgba(17,17,17,0.22)', fg: '#111111' },
+    dark: { bg: 'rgba(255,255,255,0.14)', border: 'rgba(255,255,255,0.28)', fg: '#E5E5E5' },
+  },
 }
 
 const FALLBACK_TONE: { light: BadgeTone; dark: BadgeTone } = {

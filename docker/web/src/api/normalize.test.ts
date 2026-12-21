@@ -716,3 +716,64 @@ describe('credential normalization', () => {
     })
   })
 })
+
+
+describe('GRSai snapshot normalization', () => {
+  it('normalizes the balance metric in 积分 and the optional key-remaining value metric', () => {
+    const summary = normalizeSummary({
+      accounts: [
+        {
+          credential_id: 'id-grsai-limited',
+          name: 'Grsai 主力',
+          provider_id: 'grsai',
+          credential_kind: 'apiKey',
+          kind: 'balance',
+          health_status: 'normal',
+          plan_name: '',
+          status_text: '',
+          allowed_models_json: '[]',
+          metadata_json: '{"balanceWarningThreshold":"500"}',
+          metrics_json: JSON.stringify([
+            { id: 'balance', label: '剩余积分', semantic: 'balance', balanceValue: 3800, currency: '积分' },
+            { id: 'key-remaining', label: '本 Key 剩余积分', semantic: 'value', value: 1200 },
+          ]),
+        },
+        {
+          credential_id: 'id-grsai-unlimited',
+          name: 'Grsai 备用',
+          provider_id: 'grsai',
+          credential_kind: 'apiKey',
+          kind: 'balance',
+          health_status: 'normal',
+          metrics_json: JSON.stringify([
+            { id: 'balance', label: '剩余积分', semantic: 'balance', balanceValue: 0, currency: '积分' },
+          ]),
+        },
+      ],
+    })
+
+    const [limited, unlimited] = summary.accounts
+    expect(limited.kind).toBe('balance')
+    expect(limited.providerId).toBe('grsai')
+    expect(limited.allowedModels).toEqual([])
+    expect(limited.metadata).toEqual({ balanceWarningThreshold: '500' })
+    expect(limited.balance).toMatchObject({ amount: 3800, currency: '积分' })
+    expect(limited.balance?.estimatedRemainingDays ?? null).toBeNull()
+    expect(limited.metrics.map((metric) => metric.id)).toEqual(['balance', 'key-remaining'])
+    expect(limited.metrics[0]).toMatchObject({
+      label: '剩余积分',
+      semantic: 'balance',
+      balance: 3800,
+      currency: '积分',
+    })
+    expect(limited.metrics[1]).toMatchObject({
+      label: '本 Key 剩余积分',
+      semantic: 'value',
+      value: 1200,
+    })
+
+    expect(unlimited.kind).toBe('balance')
+    expect(unlimited.metrics.map((metric) => metric.id)).toEqual(['balance'])
+    expect(unlimited.balance).toMatchObject({ amount: 0, currency: '积分' })
+  })
+})

@@ -3,6 +3,8 @@ export interface ProviderMeta {
   name: string
   short: string
   color: string
+  /** Official product site; credential help links point here when known. */
+  website?: string
 }
 
 /** Display metadata mirrors the macOS provider list and the locked UI design. */
@@ -19,6 +21,8 @@ export const PROVIDERS: Record<string, ProviderMeta> = {
   minimax: { id: 'minimax', name: 'MiniMax', short: 'MM', color: '#E2167E' },
   // 官方品牌色 #26251E（取自 docs/brand/opendesign.png 主导色）。
   opendesign: { id: 'opendesign', name: 'OpenDesign', short: 'OD', color: '#26251E' },
+  // 官方标志为黑色（https://grsai.com/images/logo.png）。
+  grsai: { id: 'grsai', name: 'Grsai', short: 'GR', color: '#111111', website: 'https://grsai.com' },
 }
 
 export const PROVIDER_ORDER = [
@@ -33,6 +37,7 @@ export const PROVIDER_ORDER = [
   'stepfun',
   'minimax',
   'opendesign',
+  'grsai',
 ] as const
 
 export function providerMeta(providerId: string): ProviderMeta {

@@ -142,3 +142,41 @@ describe('InspectorPanel mini trend windows', () => {
     expect(container.textContent).toContain('3 日趋势')
   })
 })
+
+
+describe('InspectorPanel GRSai details', () => {
+  it('shows the account credits and key-remaining fact rows in 积分', async () => {
+    const grsai: AccountSummary = {
+      id: 'account-grsai',
+      name: 'Grsai 主力',
+      providerId: 'grsai',
+      enabled: true,
+      healthStatus: 'normal',
+      kind: 'balance',
+      balance: { amount: 3800, currency: '积分' },
+      metadata: { balanceWarningThreshold: '500' },
+      fetchedAt: '2026-12-02T02:00:00Z',
+      refreshIntervalSec: 900,
+      metrics: [
+        { id: 'balance', label: '剩余积分', semantic: 'balance', balance: 3800, currency: '积分' },
+        { id: 'key-remaining', label: '本 Key 剩余积分', semantic: 'value', value: 1200 },
+      ],
+    }
+    vi.spyOn(api, 'getAccount').mockResolvedValue({ ...grsai, recentEvents: [] })
+    vi.spyOn(api, 'getTrends').mockRejectedValue(new Error('not available'))
+
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <InspectorPanel account={grsai} />
+        </ThemeProvider>,
+      )
+    })
+
+    expect(container.textContent).toContain('Grsai')
+    expect(container.textContent).toContain('剩余积分')
+    expect(container.textContent).toContain('积分 3,800')
+    expect(container.textContent).toContain('本 Key 剩余积分')
+    expect(container.textContent).toContain('1,200')
+  })
+})
