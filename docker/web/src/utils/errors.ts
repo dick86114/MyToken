@@ -3,6 +3,27 @@ import { ApiError } from '../api/errors'
 export function describeApiError(error: unknown): string {
   if (error instanceof ApiError) {
     const code = error.code ?? ''
+    if (code === 'username_required') return '服务端已启用多账号，请填写用户名'
+    if (code === 'account_disabled') return '账号已被禁用，请联系实例管理员'
+    if (code === 'forbidden') return '当前角色无权执行该操作'
+    if (code === 'username_taken') return '用户名已被占用'
+    if (code === 'invalid_username') return '用户名需为 3–32 位字母、数字、点、下划线或连字符'
+    if (code === 'user_not_found') return '未找到该用户名对应的账号'
+    if (code === 'already_member') return '该用户已是当前空间成员'
+    if (code === 'member_not_found') return '该用户不是当前空间成员'
+    if (code === 'last_owner') return '不能移除或降级最后一个空间所有者'
+    if (code === 'invalid_role') return '角色无效'
+    if (code === 'workspace_not_found') return '无权访问该空间'
+    if (code === 'invalid_operation') {
+      const message = error.message.toLowerCase()
+      if (message.includes('self') || message.includes('current user') || message.includes('own')) {
+        return '不能禁用或降级当前登录的账号'
+      }
+      if (message.includes('last') && message.includes('admin')) {
+        return '至少保留一个实例管理员'
+      }
+      return error.message ? `操作不被允许：${error.message}` : '该操作不被允许'
+    }
     if (error.status === 401 || code === 'invalid_credentials' || code === 'bad_password') {
       return '密码不正确'
     }
@@ -19,7 +40,9 @@ export function describeApiError(error: unknown): string {
     if (code === 'already_initialized') return '管理密码已初始化'
     if (error.status === 429 || code === 'locked' || code === 'too_many_attempts') {
       const seconds = error.retryAfterSeconds
-      return seconds ? `尝试过多，请 ${Math.ceil(seconds / 60)} 分钟后再试` : '尝试过多，请稍后再试'
+      if (!seconds) return '尝试过多，请稍后再试'
+      if (seconds < 60) return `尝试过多，请 ${Math.max(1, Math.ceil(seconds))} 秒后再试`
+      return `尝试过多，请 ${Math.ceil(seconds / 60)} 分钟后再试`
     }
     if (code === 'cooldown_active') return '刷新冷却中'
     if (code === 'unsupported_schema' || code === 'unsupported_schema_version') {
@@ -48,6 +71,7 @@ export function describeApiError(error: unknown): string {
       return error.message || 'AI 分析服务暂时不可用，请稍后重试'
     }
     if (code === 'not_found' && /token/i.test(error.message)) return 'Token 不存在或已删除'
+    if (error.status === 403) return '当前角色无权执行该操作'
     if (error.status === 404) return '服务尚未提供该接口'
     if (error.status >= 500) return '服务暂时不可用'
     return error.message || '请求失败'

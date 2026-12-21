@@ -113,12 +113,62 @@ export interface SummaryResponse {
   accounts: AccountSummary[]
 }
 
+export type WorkspaceRole = 'owner' | 'admin' | 'member' | 'viewer'
+
+export interface SessionUser {
+  id: string
+  username: string
+  displayName: string
+  isInstanceAdmin: boolean
+}
+
+export interface WorkspaceSummary {
+  id: string
+  name: string
+  role: WorkspaceRole
+}
+
 export interface SessionInfo {
   authenticated: boolean
   initialized?: boolean
   setupRequired?: boolean
   mock?: boolean
   version?: string
+  user?: SessionUser | null
+  workspace?: WorkspaceSummary | null
+  workspaces?: WorkspaceSummary[]
+}
+
+/** Instance-admin account view from /api/v1/admin/users. Never carries a password. */
+export interface AdminUser {
+  id: string
+  username: string
+  displayName: string
+  isInstanceAdmin: boolean
+  isDisabled: boolean
+  createdAt: number
+  lastLoginAt: number | null
+}
+
+export interface CreateAdminUserInput {
+  username: string
+  password: string
+  displayName?: string
+  isInstanceAdmin?: boolean
+}
+
+export interface UpdateAdminUserInput {
+  displayName?: string
+  isDisabled?: boolean
+  isInstanceAdmin?: boolean
+}
+
+/** Workspace membership view from /api/v1/workspace/members. */
+export interface WorkspaceMember {
+  userId: string
+  username: string
+  displayName: string
+  role: WorkspaceRole
 }
 
 export interface RefreshResponse {

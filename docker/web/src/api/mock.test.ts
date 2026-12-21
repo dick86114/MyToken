@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from './errors'
-import { mockBackupBlob, mockChangePassword, mockSummary } from './mock'
+import {
+  mockAddWorkspaceMember,
+  mockAdminUsers,
+  mockBackupBlob,
+  mockChangePassword,
+  mockCreateAdminUser,
+  mockRemoveWorkspaceMember,
+  mockResetAdminUserPassword,
+  mockSummary,
+  mockSwitchWorkspace,
+  mockUpdateAdminUser,
+  mockUpdateWorkspaceMemberRole,
+  mockWorkspaceMembers,
+} from './mock'
 
 function expectApiError(run: () => unknown, status: number, code: string) {
   try {
@@ -151,5 +164,78 @@ describe('mock Grsai fixtures', () => {
     expect(grsai).toHaveLength(1)
     expect(grsai[0].metadata.balanceWarningThreshold).toBe('500')
     expect(grsai[0].secret).toBe('')
+  })
+})
+
+describe('mock multi-account management', () => {
+  it('simulates instance user creation, updates and errors', () => {
+    expectApiError(
+      () => mockCreateAdminUser({ username: 'a', password: 'password-1' }),
+      400,
+      'invalid_username',
+    )
+    expectApiError(
+      () => mockCreateAdminUser({ username: 'ADMIN', password: 'password-1' }),
+      409,
+      'username_taken',
+    )
+    expectApiError(
+      () => mockCreateAdminUser({ username: 'carol', password: 'short' }),
+      400,
+      'weak_password',
+    )
+
+    const created = mockCreateAdminUser({
+      username: 'carol',
+      password: 'password-1',
+      displayName: 'Carol',
+    })
+    expect(created).toMatchObject({ username: 'carol', displayName: 'Carol', isDisabled: false })
+    expect(mockAdminUsers().some((user) => user.username === 'carol')).toBe(true)
+
+    mockUpdateAdminUser(created.id, { isDisabled: true })
+    expect(mockAdminUsers().find((user) => user.id === created.id)?.isDisabled).toBe(true)
+
+    expectApiError(
+      () => mockUpdateAdminUser('mock-user-admin', { isDisabled: true }),
+      400,
+      'invalid_operation',
+    )
+    expectApiError(
+      () => mockResetAdminUserPassword('missing', 'password-1'),
+      404,
+      'user_not_found',
+    )
+    expectApiError(
+      () => mockResetAdminUserPassword(created.id, 'short'),
+      400,
+      'weak_password',
+    )
+    mockResetAdminUserPassword(created.id, 'new-password')
+  })
+
+  it('simulates workspace membership and owner protection', () => {
+    const session = mockSwitchWorkspace('00000000-0000-4000-8000-000000000002')
+    expect(session.workspace?.name).toBe('团队空间')
+    expect(mockWorkspaceMembers()).toHaveLength(1)
+
+    expectApiError(() => mockAddWorkspaceMember('ghost', 'member'), 404, 'user_not_found')
+    const added = mockAddWorkspaceMember('member', 'member')
+    expect(added).toMatchObject({ username: 'member', role: 'member' })
+    expectApiError(() => mockAddWorkspaceMember('member', 'viewer'), 409, 'already_member')
+
+    expectApiError(
+      () => mockUpdateWorkspaceMemberRole('mock-user-admin', 'member'),
+      400,
+      'last_owner',
+    )
+    expectApiError(() => mockRemoveWorkspaceMember('mock-user-admin'), 400, 'last_owner')
+
+    expect(mockUpdateWorkspaceMemberRole(added.userId, 'viewer').role).toBe('viewer')
+    mockRemoveWorkspaceMember(added.userId)
+    expect(mockWorkspaceMembers()).toHaveLength(1)
+
+    expectApiError(() => mockSwitchWorkspace('unknown'), 404, 'not_found')
+    mockSwitchWorkspace('00000000-0000-4000-8000-000000000001')
   })
 })

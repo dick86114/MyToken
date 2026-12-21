@@ -1,16 +1,20 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { useOptionalAuth } from '../auth/AuthProvider'
 import { api } from '../api/client'
 import { ApiError } from '../api/errors'
 import type { EmbedPolicy } from '../api/types'
 import { Icon } from '../components/Icons'
 import { Segmented } from '../components/Segmented'
+import { roleLabel } from '../components/SessionMenu'
 import { navigateTo } from '../hooks/useHashRoute'
 import { MATERIAL_DEFINITIONS, materialThumbnailStyle } from '../theme/materials'
 import { THEMES, THEME_IDS } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
 import { formatFrameAncestorsSummary } from '../utils/embedPolicy'
+import { AccountSection } from './settings/AccountSection'
 import { LLMSection } from './settings/LLMSection'
+import { MembersSection } from './settings/MembersSection'
 import { PasswordSection } from './settings/PasswordSection'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'local' | 'error'
@@ -70,6 +74,7 @@ export function SettingsPage() {
     backgroundMaterial,
     setBackgroundMaterial,
   } = useTheme()
+  const auth = useOptionalAuth()
   const [saveState, setSaveState] = useState<SaveState>('idle')
   const [error, setError] = useState<string | null>(null)
   const [policy, setPolicy] = useState<EmbedPolicy | null>(null)
@@ -134,6 +139,7 @@ export function SettingsPage() {
     }
   }
 
+  const readOnlyRole = auth?.workspace?.role === 'viewer'
   const statusText =
     saveState === 'saving'
       ? '同步中'
@@ -153,7 +159,7 @@ export function SettingsPage() {
             系统设置
           </h2>
           <p className="mt-0.5 text-xs" style={{ color: palette.sub }}>
-            外观与主题、管理员账号安全策略及脱敏运行诊断导出
+            外观与主题、账号安全、实例用户与空间成员管理及脱敏运行诊断导出
           </p>
         </div>
 
@@ -329,8 +335,12 @@ export function SettingsPage() {
             <button
               type="button"
               onClick={() => void save()}
-              disabled={saveState === 'saving'}
-              title="外观已在当前浏览器实时生效；同步后，新浏览器会沿用这些设置"
+              disabled={saveState === 'saving' || readOnlyRole}
+              title={
+                readOnlyRole
+                  ? '只读角色不能修改空间设置'
+                  : '外观已在当前浏览器实时生效；同步后，新浏览器会沿用这些设置'
+              }
               className="rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
               style={{ background: palette.accent, color: palette.accentFg }}
             >
@@ -342,7 +352,7 @@ export function SettingsPage() {
         {/* 2. 账号与安全 */}
         <Section
           title="账号与安全"
-          subtitle="在线轮换管理员密码（自动吊销其余会话并保留当前登录态）"
+          subtitle="在线轮换当前登录账号的密码（自动吊销其余会话并保留当前登录态）"
         >
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <div className="min-w-0 lg:col-span-7">
@@ -370,16 +380,47 @@ export function SettingsPage() {
           </div>
         </Section>
 
-        {/* 3. AI 分析 */}
+        {/* 3. 账号（仅实例管理员） */}
+        {auth?.user?.isInstanceAdmin ? (
+          <Section
+            id="settings-accounts"
+            title="账号"
+            subtitle="实例管理员管理登录账号：新建用户、禁用/启用与重置密码"
+          >
+            <AccountSection currentUserId={auth.user.id} />
+          </Section>
+        ) : null}
+
+        {/* 4. 成员（owner/admin 可管理，其他角色只读） */}
+        {auth?.workspace ? (
+          <Section
+            id="settings-members"
+            title="成员"
+            subtitle={
+              auth.workspace.role === 'owner' || auth.workspace.role === 'admin'
+                ? `当前空间「${auth.workspace.name}」：按用户名添加成员、调整角色与移除成员`
+                : `当前空间「${auth.workspace.name}」成员列表（当前角色：${roleLabel(
+                    auth.workspace.role,
+                  )}，只读）`
+            }
+          >
+            <MembersSection
+              role={auth.workspace.role}
+              currentUserId={auth.user?.id}
+            />
+          </Section>
+        ) : null}
+
+        {/* 5. AI 分析 */}
         <Section
           id="settings-llm"
           title="AI 分析"
-          subtitle="配置「趋势统计」页 AI 分析的供应商、模型与 API Key；保存后立即生效"
+          subtitle="配置「趋势统计」页 AI 分析的供应商、模型与 API Key；实例级设置仅实例管理员可修改"
         >
-          <LLMSection />
+          <LLMSection canEdit={auth ? auth.user?.isInstanceAdmin === true : undefined} />
         </Section>
 
-        {/* 4. 全局策略与诊断 */}
+        {/* 6. 全局策略与诊断 */}
         <Section
           title="全局策略与诊断"
           subtitle="系统隐私边界总览与一键导出全量脱敏诊断报告"

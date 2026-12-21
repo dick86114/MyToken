@@ -9,9 +9,12 @@ import { ThemeProvider } from './theme/ThemeProvider'
 
 function AuthedApp() {
   const route = useHashRoute()
+  const { workspace } = useAuth()
 
+  // Keying the data provider by workspace remounts it on a workspace switch,
+  // reloading summary/settings and reconnecting the scoped SSE stream.
   return (
-    <SummaryProvider>
+    <SummaryProvider key={workspace?.id ?? 'default'}>
       <AppShell route={route} />
     </SummaryProvider>
   )

@@ -7,6 +7,7 @@ import { formatSyncSuccessRate, syncSuccessTone } from '../utils/format'
 import { formatClock } from '../utils/time'
 import { BrandLogo, AppVersionBadge, UpdateNotice } from './BrandLogo'
 import { Icon, type IconName } from './Icons'
+import { SessionMenu } from './SessionMenu'
 import { StatusDot } from './StatusDot'
 
 export interface NavItem {
@@ -75,7 +76,15 @@ export function Sidebar({
 }) {
   const { palette, mode } = useTheme()
   const { summary, streamStatus, nextRefreshSeconds } = useSummary()
-  const { mock, version: authVersion = null } = useAuth()
+  const {
+    mock,
+    version: authVersion = null,
+    user,
+    workspace,
+    workspaces,
+    switchWorkspace,
+    logout,
+  } = useAuth()
   const route = useHashRoute()
   const versionCheck = useVersionCheck()
 
@@ -216,39 +225,59 @@ export function Sidebar({
       </div>
 
       {collapsed ? (
-        <div
-          className="surface-tile flex flex-col items-center gap-1.5 rounded-xl border border-line py-2 text-xs"
-          style={{ background: palette.tile, color: palette.ink }}
-          title={`${streamLabel(mock, streamStatus)} · 24h 同步成功率 ${syncRateLabel} · 下次同步 ${formatClock(nextRefreshSeconds)}`}
-        >
-          <StatusDot color={dotColor} pulse={!mock && streamStatus === 'open'} />
-          <span className="font-mono text-xs font-semibold tabular-nums" style={{ color: palette.sub }}>
-            {formatClock(nextRefreshSeconds)}
-          </span>
-        </div>
-      ) : (
-        <div
-          className="surface-tile space-y-1.5 rounded-xl border border-line px-3 py-2.5 text-xs"
-          style={{ background: palette.tile, color: palette.ink }}
-        >
-          <div className="flex items-center justify-between gap-2 font-semibold">
-            <span className="inline-flex items-center gap-1.5">
-              <StatusDot color={dotColor} pulse={!mock && streamStatus === 'open'} />
-              <span>{streamLabel(mock, streamStatus)}</span>
+        <div className="flex flex-col items-center gap-2">
+          <SessionMenu
+            compact
+            stacked
+            user={user}
+            workspace={workspace}
+            workspaces={workspaces}
+            onSwitchWorkspace={switchWorkspace}
+            onLogout={logout}
+          />
+          <div
+            className="surface-tile flex flex-col items-center gap-1.5 rounded-xl border border-line py-2 text-xs"
+            style={{ background: palette.tile, color: palette.ink }}
+            title={`${streamLabel(mock, streamStatus)} · 24h 同步成功率 ${syncRateLabel} · 下次同步 ${formatClock(nextRefreshSeconds)}`}
+          >
+            <StatusDot color={dotColor} pulse={!mock && streamStatus === 'open'} />
+            <span className="font-mono text-xs font-semibold tabular-nums" style={{ color: palette.sub }}>
+              {formatClock(nextRefreshSeconds)}
             </span>
           </div>
-          <div className="space-y-1" style={{ color: palette.sub }}>
-            <div className="flex justify-between gap-2">
-              <span>24h 同步 · 成功率</span>
-              <span className="font-mono font-semibold tabular-nums" style={{ color: syncRateColor }}>
-                {syncRateLabel}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <SessionMenu
+            user={user}
+            workspace={workspace}
+            workspaces={workspaces}
+            onSwitchWorkspace={switchWorkspace}
+            onLogout={logout}
+          />
+          <div
+            className="surface-tile space-y-1.5 rounded-xl border border-line px-3 py-2.5 text-xs"
+            style={{ background: palette.tile, color: palette.ink }}
+          >
+            <div className="flex items-center justify-between gap-2 font-semibold">
+              <span className="inline-flex items-center gap-1.5">
+                <StatusDot color={dotColor} pulse={!mock && streamStatus === 'open'} />
+                <span>{streamLabel(mock, streamStatus)}</span>
               </span>
             </div>
-            <div className="flex justify-between gap-2">
-              <span>下次同步</span>
-              <span className="font-mono font-semibold tabular-nums" style={{ color: palette.ink }}>
-                {formatClock(nextRefreshSeconds)}
-              </span>
+            <div className="space-y-1" style={{ color: palette.sub }}>
+              <div className="flex justify-between gap-2">
+                <span>24h 同步 · 成功率</span>
+                <span className="font-mono font-semibold tabular-nums" style={{ color: syncRateColor }}>
+                  {syncRateLabel}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span>下次同步</span>
+                <span className="font-mono font-semibold tabular-nums" style={{ color: palette.ink }}>
+                  {formatClock(nextRefreshSeconds)}
+                </span>
+              </div>
             </div>
           </div>
         </div>

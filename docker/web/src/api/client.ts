@@ -1,5 +1,6 @@
 import type {
   AccountDetail,
+  AdminUser,
   AlertChannel,
   AlertChannelInput,
   AlertHistoryEntry,
@@ -11,6 +12,7 @@ import type {
   BackupImportResult,
   BackupMode,
   BackupPreview,
+  CreateAdminUserInput,
   CreateShareInput,
   CreateShareResult,
   CreateTokenInput,
@@ -37,13 +39,18 @@ import type {
   TrendsResponse,
   TransferPullPreview,
   TransferPullResult,
+  UpdateAdminUserInput,
   VersionInfo,
+  WorkspaceMember,
+  WorkspaceRole,
 } from './types'
 import { ApiError } from './errors'
 import { buildEmbedQuery } from './embed'
 import {
   isRecord,
   normalizeAccountDetail,
+  normalizeAdminUser,
+  normalizeAdminUsers,
   normalizeBackupImportResult,
   normalizeBackupPreview,
   normalizeCredential,
@@ -63,25 +70,37 @@ import {
   normalizeTransferPullResult,
   normalizeTrends,
   normalizeVersionInfo,
+  normalizeWorkspaceMember,
+  normalizeWorkspaceMembers,
 } from './normalize'
 import {
   MOCK_MODE,
   mockAccountDetail,
+  mockAddWorkspaceMember,
+  mockAdminUsers,
   mockBackupBlob,
   mockBackupDryRun,
   mockBackupImport,
   mockChangePassword,
+  mockCreateAdminUser,
   mockCreateCredential,
   mockDeleteCredential,
   mockListCredentials,
+  mockLogout,
+  mockRemoveWorkspaceMember,
+  mockResetAdminUserPassword,
+  mockSwitchWorkspace,
   mockTestCredential,
+  mockUpdateAdminUser,
   mockUpdateCredential,
+  mockUpdateWorkspaceMemberRole,
   mockReorderCredentials,
   mockGetEmbedPolicy,
   mockUpdateEmbedPolicy,
   mockExportDiagnostics,
   mockGetLLMSettings,
   mockListLLMModels,
+  mockWorkspaceMembers,
   mockInsights,
   mockLogin,
   mockRefresh,
@@ -295,23 +314,53 @@ export const api = {
     }
   },
 
-  async login(password: string): Promise<SessionInfo> {
-    if (MOCK_MODE) return mockLogin(password)
+  // `username` stays optional so single-admin deployments and older backends
+  // keep working; only a non-empty name is sent.
+  async login(password: string, username?: string): Promise<SessionInfo> {
+    if (MOCK_MODE) return mockLogin(password, username)
+    const name = username?.trim()
     const raw = await requestJson<unknown>('/api/auth/login', {
       method: 'POST',
-      body: { password },
+      body: name ? { username: name, password } : { password },
       skipUnauthorizedEvent: true,
     })
     const session = normalizeSession(raw)
     return { ...session, authenticated: true }
   },
 
-  async setup(password: string): Promise<SessionInfo> {
-    if (MOCK_MODE) return mockLogin(password)
+  async setup(password: string, username?: string): Promise<SessionInfo> {
+    if (MOCK_MODE) return mockLogin(password, username)
+    const name = username?.trim()
     const raw = await requestJson<unknown>('/api/auth/setup', {
       method: 'POST',
-      body: { password },
+      body: name ? { username: name, password } : { password },
       skipUnauthorizedEvent: true,
+    })
+    const session = normalizeSession(raw)
+    return { ...session, authenticated: true }
+  },
+
+  /** Clears the session cookie and revokes the current session server-side. */
+  async logout(): Promise<void> {
+    if (MOCK_MODE) {
+      mockLogout()
+      return
+    }
+    await requestJson<unknown>('/api/auth/logout', {
+      method: 'POST',
+      skipUnauthorizedEvent: true,
+    })
+  },
+
+  /**
+   * Switches the active workspace, re-issuing the session cookie scoped to it.
+   * Non-members receive 404 (existence is not disclosed).
+   */
+  async switchWorkspace(workspaceId: string): Promise<SessionInfo> {
+    if (MOCK_MODE) return mockSwitchWorkspace(workspaceId)
+    const raw = await requestJson<unknown>('/api/auth/workspace', {
+      method: 'POST',
+      body: { workspaceId },
     })
     const session = normalizeSession(raw)
     return { ...session, authenticated: true }
@@ -332,6 +381,80 @@ export const api = {
     })
     const session = normalizeSession(raw)
     return { ...session, authenticated: true }
+  },
+
+  /** Instance-admin account management: list every account (never passwords). */
+  async listAdminUsers(): Promise<AdminUser[]> {
+    if (MOCK_MODE) return mockAdminUsers()
+    const raw = await requestJson<unknown>('/api/v1/admin/users')
+    return normalizeAdminUsers(raw)
+  },
+
+  async createAdminUser(input: CreateAdminUserInput): Promise<AdminUser | null> {
+    if (MOCK_MODE) return mockCreateAdminUser(input)
+    const raw = await requestJson<unknown>('/api/v1/admin/users', {
+      method: 'POST',
+      body: input,
+    })
+    return normalizeAdminUser(raw)
+  },
+
+  async updateAdminUser(id: string, input: UpdateAdminUserInput): Promise<AdminUser | null> {
+    if (MOCK_MODE) return mockUpdateAdminUser(id, input)
+    const raw = await requestJson<unknown>(`/api/v1/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: input,
+    })
+    return normalizeAdminUser(raw)
+  },
+
+  async resetAdminUserPassword(id: string, password: string): Promise<void> {
+    if (MOCK_MODE) {
+      mockResetAdminUserPassword(id, password)
+      return
+    }
+    await requestJson<unknown>(
+      `/api/v1/admin/users/${encodeURIComponent(id)}/reset-password`,
+      { method: 'POST', body: { password } },
+    )
+  },
+
+  /** Current workspace membership: read for every role, mutations for owner/admin. */
+  async listWorkspaceMembers(): Promise<WorkspaceMember[]> {
+    if (MOCK_MODE) return mockWorkspaceMembers()
+    const raw = await requestJson<unknown>('/api/v1/workspace/members')
+    return normalizeWorkspaceMembers(raw)
+  },
+
+  async addWorkspaceMember(username: string, role: WorkspaceRole): Promise<WorkspaceMember | null> {
+    if (MOCK_MODE) return mockAddWorkspaceMember(username, role)
+    const raw = await requestJson<unknown>('/api/v1/workspace/members', {
+      method: 'POST',
+      body: { username, role },
+    })
+    return normalizeWorkspaceMember(raw)
+  },
+
+  async updateWorkspaceMemberRole(
+    userId: string,
+    role: WorkspaceRole,
+  ): Promise<WorkspaceMember | null> {
+    if (MOCK_MODE) return mockUpdateWorkspaceMemberRole(userId, role)
+    const raw = await requestJson<unknown>(
+      `/api/v1/workspace/members/${encodeURIComponent(userId)}`,
+      { method: 'PATCH', body: { role } },
+    )
+    return normalizeWorkspaceMember(raw)
+  },
+
+  async removeWorkspaceMember(userId: string): Promise<void> {
+    if (MOCK_MODE) {
+      mockRemoveWorkspaceMember(userId)
+      return
+    }
+    await requestJson<unknown>(`/api/v1/workspace/members/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    })
   },
 
   async getSummary(signal?: AbortSignal): Promise<SummaryResponse> {
