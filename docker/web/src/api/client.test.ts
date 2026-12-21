@@ -103,6 +103,244 @@ describe('changePassword', () => {
   })
 })
 
+describe('multi-account auth client', () => {
+  const USER = {
+    id: 'u-alice',
+    username: 'alice',
+    displayName: 'Alice',
+    isInstanceAdmin: false,
+  }
+  const WORKSPACE = { id: 'ws-default', name: '默认空间', role: 'owner' }
+
+  it('sends username on login/setup only when non-empty and stores session fields', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          authenticated: true,
+          needsSetup: false,
+          user: USER,
+          workspace: WORKSPACE,
+          workspaces: [WORKSPACE],
+        },
+        200,
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const session = await api.login('secret', ' alice ')
+    expect(session).toMatchObject({
+      authenticated: true,
+      user: { id: 'u-alice', username: 'alice', displayName: 'Alice', isInstanceAdmin: false },
+      workspace: WORKSPACE,
+      workspaces: [WORKSPACE],
+    })
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/auth/login')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ username: 'alice', password: 'secret' })
+
+    await api.login('secret', '   ')
+    expect(
+      JSON.parse(String((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body)),
+    ).toEqual({ password: 'secret' })
+    await api.login('secret')
+    expect(
+      JSON.parse(String((fetchMock.mock.calls[2] as unknown as [string, RequestInit])[1].body)),
+    ).toEqual({ password: 'secret' })
+
+    await api.setup('secret', 'admin')
+    const setupCall = fetchMock.mock.calls[3] as unknown as [string, RequestInit]
+    expect(setupCall[0]).toBe('/api/auth/setup')
+    expect(JSON.parse(String(setupCall[1].body))).toEqual({ username: 'admin', password: 'secret' })
+    await api.setup('secret')
+    expect(
+      JSON.parse(String((fetchMock.mock.calls[4] as unknown as [string, RequestInit])[1].body)),
+    ).toEqual({ password: 'secret' })
+  })
+
+  it('logs out and switches workspace through /api/auth/workspace', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ ok: true }, 200))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            authenticated: true,
+            user: USER,
+            workspace: { id: 'ws-team', name: '团队空间', role: 'member' },
+            workspaces: [
+              { id: 'ws-default', name: '默认空间', role: 'owner' },
+              { id: 'ws-team', name: '团队空间', role: 'member' },
+            ],
+          },
+          200,
+        ),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.logout()
+    const logoutCall = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(logoutCall[0]).toBe('/api/auth/logout')
+    expect(logoutCall[1].method).toBe('POST')
+
+    const switched = await api.switchWorkspace('ws-team')
+    expect(switched.workspace).toEqual({ id: 'ws-team', name: '团队空间', role: 'member' })
+    expect(switched.workspaces).toHaveLength(2)
+    const switchCall = fetchMock.mock.calls[1] as unknown as [string, RequestInit]
+    expect(switchCall[0]).toBe('/api/auth/workspace')
+    expect(switchCall[1].method).toBe('POST')
+    expect(JSON.parse(String(switchCall[1].body))).toEqual({ workspaceId: 'ws-team' })
+  })
+
+  it('surfaces username_required when an old client omits the account name', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonResponse({ error: { code: 'username_required', message: 'username required' } }, 400),
+      ),
+    )
+    await expect(api.login('secret')).rejects.toMatchObject({
+      status: 400,
+      code: 'username_required',
+    })
+  })
+})
+
+describe('admin users and workspace members client', () => {
+  const USER = {
+    id: 'u-alice',
+    username: 'alice',
+    displayName: 'Alice',
+    isInstanceAdmin: false,
+    isDisabled: false,
+    createdAt: 1760000000,
+    lastLoginAt: null,
+  }
+  const MEMBER = { userId: 'u-alice', username: 'alice', displayName: 'Alice', role: 'owner' }
+
+  it('lists, creates, updates and resets instance users', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            users: [
+              {
+                id: 'u-alice',
+                username: 'alice',
+                display_name: 'Alice',
+                is_instance_admin: false,
+                is_disabled: false,
+                created_at: 1760000000,
+                last_login_at: null,
+              },
+            ],
+          },
+          200,
+        ),
+      )
+      .mockResolvedValueOnce(jsonResponse({ user: USER }, 201))
+      .mockResolvedValueOnce(jsonResponse({ ...USER, isDisabled: true }, 200))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(api.listAdminUsers()).resolves.toEqual([USER])
+    await expect(
+      api.createAdminUser({ username: 'alice', password: 'password-1', isInstanceAdmin: false }),
+    ).resolves.toEqual(USER)
+    await expect(api.updateAdminUser('u-alice', { isDisabled: true })).resolves.toEqual({
+      ...USER,
+      isDisabled: true,
+    })
+    await api.resetAdminUserPassword('u-alice', 'new-password-2')
+
+    expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method ?? 'GET'])).toEqual([
+      ['/api/v1/admin/users', 'GET'],
+      ['/api/v1/admin/users', 'POST'],
+      ['/api/v1/admin/users/u-alice', 'PATCH'],
+      ['/api/v1/admin/users/u-alice/reset-password', 'POST'],
+    ])
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      username: 'alice',
+      password: 'password-1',
+      isInstanceAdmin: false,
+    })
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({ isDisabled: true })
+    expect(JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body))).toEqual({
+      password: 'new-password-2',
+    })
+    expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe('include')
+  })
+
+  it('lists, adds, updates and removes workspace members', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ members: [MEMBER] }, 200))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { member: { userId: 'u-bob', username: 'bob', displayName: 'Bob', role: 'member' } },
+          201,
+        ),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { userId: 'u-bob', username: 'bob', displayName: 'Bob', role: 'viewer' },
+          200,
+        ),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(api.listWorkspaceMembers()).resolves.toEqual([MEMBER])
+    await expect(api.addWorkspaceMember('bob', 'member')).resolves.toEqual({
+      userId: 'u-bob',
+      username: 'bob',
+      displayName: 'Bob',
+      role: 'member',
+    })
+    await expect(api.updateWorkspaceMemberRole('u-bob', 'viewer')).resolves.toEqual({
+      userId: 'u-bob',
+      username: 'bob',
+      displayName: 'Bob',
+      role: 'viewer',
+    })
+    await api.removeWorkspaceMember('u-bob')
+
+    expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method ?? 'GET'])).toEqual([
+      ['/api/v1/workspace/members', 'GET'],
+      ['/api/v1/workspace/members', 'POST'],
+      ['/api/v1/workspace/members/u-bob', 'PATCH'],
+      ['/api/v1/workspace/members/u-bob', 'DELETE'],
+    ])
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      username: 'bob',
+      role: 'member',
+    })
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toEqual({ role: 'viewer' })
+  })
+
+  it('parses username_taken and last_owner API errors', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'username_taken', message: 'taken' } }, 409),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'last_owner', message: 'last owner' } }, 400),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(
+      api.createAdminUser({ username: 'alice', password: 'password-1' }),
+    ).rejects.toMatchObject({ status: 409, code: 'username_taken' })
+    await expect(api.updateWorkspaceMemberRole('u-owner', 'member')).rejects.toMatchObject({
+      status: 400,
+      code: 'last_owner',
+    })
+  })
+})
+
 describe('credential API client', () => {
   const DTO = {
     id: 'cred-1',

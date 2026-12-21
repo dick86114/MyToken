@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   normalizeAccountDetail,
+  normalizeAdminUser,
+  normalizeAdminUsers,
   normalizeBackupImportResult,
   normalizeBackupPreview,
   normalizeCredential,
@@ -14,6 +16,8 @@ import {
   normalizeSummary,
   normalizeTransferPullPreview,
   normalizeTransferPullResult,
+  normalizeWorkspaceMember,
+  normalizeWorkspaceMembers,
 } from './normalize'
 import { formatRelativeTime, toMillis } from '../utils/time'
 
@@ -434,6 +438,115 @@ describe('migration and auth normalization', () => {
       authenticated: false,
       setupRequired: true,
     })
+  })
+
+  it('reads user, active workspace and workspace list from the session payload', () => {
+    const session = normalizeSession({
+      authenticated: true,
+      needsSetup: false,
+      user: {
+        id: 'u-alice',
+        username: 'alice',
+        displayName: 'Alice',
+        isInstanceAdmin: true,
+      },
+      workspace: { id: 'ws-1', name: '默认空间', role: 'owner' },
+      workspaces: [
+        { id: 'ws-1', name: '默认空间', role: 'owner' },
+        { id: 'ws-2', name: '团队空间', role: 'admin' },
+      ],
+    })
+    expect(session.user).toEqual({
+      id: 'u-alice',
+      username: 'alice',
+      displayName: 'Alice',
+      isInstanceAdmin: true,
+    })
+    expect(session.workspace).toEqual({ id: 'ws-1', name: '默认空间', role: 'owner' })
+    expect(session.workspaces).toHaveLength(2)
+    expect(session.workspaces?.[1]?.role).toBe('admin')
+  })
+
+  it('tolerates snake_case session fields and falls back to the active workspace', () => {
+    const session = normalizeSession({
+      authenticated: true,
+      user: { id: 'u-1', username: 'bob', display_name: 'Bob', is_instance_admin: false },
+      current_workspace: { id: 'ws-1', name: '默认', role: 'member' },
+    })
+    expect(session.user).toMatchObject({ username: 'bob', displayName: 'Bob', isInstanceAdmin: false })
+    expect(session.workspace).toEqual({ id: 'ws-1', name: '默认', role: 'member' })
+    expect(session.workspaces).toEqual([{ id: 'ws-1', name: '默认', role: 'member' }])
+  })
+
+  it('drops account fields for unauthenticated sessions and unknown roles become viewer', () => {
+    const session = normalizeSession({
+      authenticated: false,
+      user: { id: 'u-1', username: 'bob' },
+      workspace: { id: 'ws-1', name: '默认', role: 'owner' },
+    })
+    expect(session.user).toBeNull()
+    expect(session.workspace).toBeNull()
+    expect(session.workspaces).toEqual([])
+
+    const fallback = normalizeSession({
+      authenticated: true,
+      user: { id: 'u-1', username: 'bob' },
+      workspace: { id: 'ws-1', name: '默认', role: 'superuser' },
+    })
+    expect(fallback.workspace?.role).toBe('viewer')
+  })
+
+  it('normalizes admin users and workspace members from envelopes and snake_case', () => {
+    expect(
+      normalizeAdminUsers({
+        users: [
+          {
+            id: 'u-1',
+            username: 'alice',
+            display_name: 'Alice',
+            is_instance_admin: true,
+            is_disabled: false,
+            created_at: 1760000000,
+            last_login_at: 1760001000,
+          },
+          { id: 'bad' },
+        ],
+      }),
+    ).toEqual([
+      {
+        id: 'u-1',
+        username: 'alice',
+        displayName: 'Alice',
+        isInstanceAdmin: true,
+        isDisabled: false,
+        createdAt: 1760000000,
+        lastLoginAt: 1760001000,
+      },
+    ])
+    expect(normalizeAdminUser({ data: { user: { id: 'u-2', username: 'bob' } } })).toMatchObject({
+      id: 'u-2',
+      username: 'bob',
+      isInstanceAdmin: false,
+      isDisabled: false,
+      lastLoginAt: null,
+    })
+
+    expect(
+      normalizeWorkspaceMembers({
+        members: [
+          { user_id: 'u-1', username: 'alice', display_name: 'Alice', role: 'owner' },
+          { userId: 'u-2', username: 'bob', role: 'member' },
+        ],
+      }),
+    ).toEqual([
+      { userId: 'u-1', username: 'alice', displayName: 'Alice', role: 'owner' },
+      { userId: 'u-2', username: 'bob', displayName: '', role: 'member' },
+    ])
+    expect(
+      normalizeWorkspaceMember({
+        data: { member: { userId: 'u-3', username: 'carol', role: 'admin' } },
+      }),
+    ).toEqual({ userId: 'u-3', username: 'carol', displayName: '', role: 'admin' })
   })
 })
 

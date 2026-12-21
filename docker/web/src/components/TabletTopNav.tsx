@@ -6,6 +6,7 @@ import { useTheme } from '../theme/ThemeProvider'
 import { BrandLogo, AppVersionBadge, UpdateNotice } from './BrandLogo'
 import { Icon } from './Icons'
 import { ALL_NAV_ITEMS, streamLabel } from './Sidebar'
+import { SessionMenu } from './SessionMenu'
 import { StatusDot } from './StatusDot'
 
 /**
@@ -15,7 +16,15 @@ import { StatusDot } from './StatusDot'
 export function TabletTopNav() {
   const { palette, mode, setAppearance } = useTheme()
   const { summary, streamStatus } = useSummary()
-  const { mock, version: authVersion = null } = useAuth()
+  const {
+    mock,
+    version: authVersion = null,
+    user,
+    workspace,
+    workspaces,
+    switchWorkspace,
+    logout,
+  } = useAuth()
   const route = useHashRoute()
   const versionCheck = useVersionCheck()
 
@@ -87,6 +96,14 @@ export function TabletTopNav() {
       </nav>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        <SessionMenu
+          compact
+          user={user}
+          workspace={workspace}
+          workspaces={workspaces}
+          onSwitchWorkspace={switchWorkspace}
+          onLogout={logout}
+        />
         <span
           className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line px-2 text-xs font-medium"
           style={{ background: palette.card, color: palette.sub }}

@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useAuth } from '../auth/AuthProvider'
+import { loadLastUsername } from '../auth/lastUsername'
 import { BrandLogo, AppVersionBadge } from '../components/BrandLogo'
 import { useTheme } from '../theme/ThemeProvider'
+import { validateUsername } from '../utils/username'
 
 const inputClass =
   'h-9 w-full rounded-xl border border-line bg-tile px-3 text-sm text-ink outline-none focus-visible:ring-2 focus-visible:ring-accent'
@@ -10,17 +12,34 @@ export function LoginPage() {
   const { palette } = useTheme()
   const { state, error: authError, login, setup, mock, version = null } = useAuth()
   const isSetup = state === 'setup'
+  const [username, setUsername] = useState(() =>
+    state === 'setup' ? 'admin' : loadLastUsername(),
+  )
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  // A login attempt against an uninitialised instance flips the state to setup
+  // in-place; fill the default admin name when entering the setup form.
+  useEffect(() => {
+    if (isSetup) setUsername('admin')
+  }, [isSetup])
 
   const error = localError ?? authError
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setLocalError(null)
+    const name = username.trim()
     if (isSetup) {
+      if (name) {
+        const usernameProblem = validateUsername(name)
+        if (usernameProblem) {
+          setLocalError(usernameProblem)
+          return
+        }
+      }
       if (password.length < 8) {
         setLocalError('密码至少 8 个字符')
         return
@@ -35,8 +54,8 @@ export function LoginPage() {
     }
     setSubmitting(true)
     try {
-      if (isSetup) await setup(password)
-      else await login(password)
+      if (isSetup) await setup(password, name || undefined)
+      else await login(password, name || undefined)
     } catch {
       // AuthProvider surfaces the message through authError.
     } finally {
@@ -72,8 +91,37 @@ export function LoginPage() {
 
         <form className="space-y-3.5" onSubmit={(event) => void onSubmit(event)}>
           <div className="space-y-1.5">
+            <label htmlFor="username" className="text-xs font-medium" style={{ color: palette.sub }}>
+              {isSetup ? '管理员用户名（账号）' : '用户名（账号）'}
+            </label>
+            <input
+              id="username"
+              name="username"
+              type="text"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              autoFocus={!isSetup && !username}
+              placeholder={isSetup ? '默认 admin' : '留空兼容单管理员实例'}
+              className={inputClass}
+            />
+            {isSetup ? (
+              <p className="text-xs" style={{ color: palette.muted }}>
+                3–32 位字母、数字、点、下划线或连字符，留空默认 admin
+              </p>
+            ) : (
+              <p className="text-xs" style={{ color: palette.muted }}>
+                多账号实例请填写；单管理员旧实例可留空
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
             <label htmlFor="password" className="text-xs font-medium" style={{ color: palette.sub }}>
-              {isSetup ? '设置管理员密码' : '管理员密码'}
+              {isSetup ? '设置管理员密码' : '密码'}
             </label>
             <input
               id="password"
@@ -81,7 +129,7 @@ export function LoginPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               autoComplete={isSetup ? 'new-password' : 'current-password'}
-              autoFocus
+              autoFocus={isSetup || Boolean(username)}
               className={inputClass}
             />
           </div>

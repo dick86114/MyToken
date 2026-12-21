@@ -1,3 +1,4 @@
+import { useOptionalAuth } from '../auth/AuthProvider'
 import { providerLabel } from '../api/providers'
 import { useSummary } from '../data/SummaryProvider'
 import type { ViewportProfile } from '../hooks/useViewportProfile'
@@ -5,6 +6,7 @@ import { useTheme } from '../theme/ThemeProvider'
 import { Icon } from './Icons'
 import { ProviderBadge } from './ProviderBadge'
 import { Segmented } from './Segmented'
+import { SessionMenu } from './SessionMenu'
 
 export interface TopBarProps {
   title: string
@@ -22,6 +24,7 @@ export function TopBar({
   profile = '16:9',
 }: TopBarProps) {
   const { palette, density, setDensity } = useTheme()
+  const auth = useOptionalAuth()
   const { refresh, refreshing, cooldownSeconds, refreshNotice } = useSummary()
   const cooling = cooldownSeconds !== null && cooldownSeconds > 0
   const disabled = refreshing || cooling
@@ -65,11 +68,20 @@ export function TopBar({
             {cooling ? `${cooldownSeconds}s` : refreshing ? '刷新中' : '刷新'}
           </button>
         </div>
-        {refreshNotice ? (
-          <div className="text-xs" style={{ color: 'var(--mt-crit)' }}>
-            {refreshNotice}
-          </div>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <SessionMenu
+            user={auth?.user}
+            workspace={auth?.workspace}
+            workspaces={auth?.workspaces}
+            onSwitchWorkspace={auth?.switchWorkspace}
+            onLogout={auth?.logout}
+          />
+          {refreshNotice ? (
+            <span className="text-xs" style={{ color: 'var(--mt-crit)' }}>
+              {refreshNotice}
+            </span>
+          ) : null}
+        </div>
       </header>
     )
   }
@@ -82,6 +94,13 @@ export function TopBar({
             {title}
           </h1>
           <div className="flex flex-wrap items-center justify-end gap-2">
+            <SessionMenu
+              user={auth?.user}
+              workspace={auth?.workspace}
+              workspaces={auth?.workspaces}
+              onSwitchWorkspace={auth?.switchWorkspace}
+              onLogout={auth?.logout}
+            />
             <Segmented
               ariaLabel="卡片密度"
               value={density}

@@ -3,6 +3,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
+import type { SessionInfo } from '../api/types'
+import { AuthProvider } from '../auth/AuthProvider'
 import { ThemeProvider } from '../theme/ThemeProvider'
 import { SettingsPage } from './SettingsPage'
 
@@ -199,5 +201,87 @@ describe('SettingsPage (#2 remove card density & #6 background material)', () =>
     const toggle = section?.querySelector('[role="switch"]')
     expect(toggle).not.toBeNull()
     expect(document.activeElement).toBe(toggle)
+  })
+})
+
+describe('SettingsPage multi-account sections', () => {
+  async function renderWithSession(authenticatedSession: SessionInfo) {
+    vi.spyOn(api, 'getEmbedPolicy').mockResolvedValue({
+      enabled: false,
+      requireToken: false,
+      forceHideBalance: true,
+      frameAncestors: "'self'",
+    })
+    vi.spyOn(api, 'getSession').mockResolvedValue(authenticatedSession)
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <AuthProvider>
+            <SettingsPage />
+          </AuthProvider>
+        </ThemeProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+  }
+
+  it('shows 账号 and 成员 sections for an instance-admin owner', async () => {
+    vi.spyOn(api, 'listAdminUsers').mockResolvedValue([
+      {
+        id: 'u-admin',
+        username: 'admin',
+        displayName: '管理员',
+        isInstanceAdmin: true,
+        isDisabled: false,
+        createdAt: 1760000000,
+        lastLoginAt: null,
+      },
+    ])
+    vi.spyOn(api, 'listWorkspaceMembers').mockResolvedValue([
+      { userId: 'u-admin', username: 'admin', displayName: '管理员', role: 'owner' },
+      { userId: 'u-bob', username: 'bob', displayName: 'Bob', role: 'member' },
+    ])
+    await renderWithSession({
+      authenticated: true,
+      user: {
+        id: 'u-admin',
+        username: 'admin',
+        displayName: '管理员',
+        isInstanceAdmin: true,
+      },
+      workspace: { id: 'ws-1', name: '默认空间', role: 'owner' },
+      workspaces: [{ id: 'ws-1', name: '默认空间', role: 'owner' }],
+    })
+
+    expect(container.querySelector('#settings-accounts')).not.toBeNull()
+    expect(container.querySelector('#settings-members')).not.toBeNull()
+    expect(container.textContent).toContain('实例管理员管理登录账号')
+    expect(container.textContent).toContain('当前空间「默认空间」')
+    expect(container.textContent).toContain('新建用户')
+    expect(container.textContent).toContain('按用户名添加成员')
+    expect(container.textContent).toContain('Bob')
+  })
+
+  it('hides 账号 for regular users and shows 成员 read-only for members', async () => {
+    vi.spyOn(api, 'listWorkspaceMembers').mockResolvedValue([
+      { userId: 'u-admin', username: 'admin', displayName: '管理员', role: 'owner' },
+      { userId: 'u-bob', username: 'bob', displayName: 'Bob', role: 'member' },
+    ])
+    await renderWithSession({
+      authenticated: true,
+      user: { id: 'u-bob', username: 'bob', displayName: 'Bob', isInstanceAdmin: false },
+      workspace: { id: 'ws-1', name: '默认空间', role: 'member' },
+      workspaces: [{ id: 'ws-1', name: '默认空间', role: 'member' }],
+    })
+
+    expect(container.querySelector('#settings-accounts')).toBeNull()
+    expect(container.querySelector('#settings-members')).not.toBeNull()
+    expect(container.textContent).toContain('当前角色：成员，只读')
+    expect(container.querySelector('#member-add-username')).toBeNull()
+    expect(container.querySelector('button[aria-label^="移除"]')).toBeNull()
   })
 })

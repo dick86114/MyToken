@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { api } from '../api/client'
+import { AuthProvider } from '../auth/AuthProvider'
 import type { ViewportProfile } from '../hooks/useViewportProfile'
 import { ThemeProvider } from '../theme/ThemeProvider'
 import { TopBar } from './TopBar'
@@ -83,5 +85,56 @@ describe('TopBar density segmented order (#165)', () => {
     })
     expect(densityButtons()[1].getAttribute('aria-pressed')).toBe('true')
     expect(window.localStorage.getItem('mytoken.density')).toBe('full')
+  })
+})
+
+describe('TopBar session controls', () => {
+  it('shows the current user/workspace and switches workspace from TopBar', async () => {
+    vi.spyOn(api, 'getSession').mockResolvedValue({
+      authenticated: true,
+      user: { id: 'u-alice', username: 'alice', displayName: 'Alice', isInstanceAdmin: false },
+      workspace: { id: 'ws-1', name: '默认空间', role: 'owner' },
+      workspaces: [
+        { id: 'ws-1', name: '默认空间', role: 'owner' },
+        { id: 'ws-2', name: '团队空间', role: 'member' },
+      ],
+    })
+    const switchSpy = vi.spyOn(api, 'switchWorkspace').mockResolvedValue({
+      authenticated: true,
+      workspace: { id: 'ws-2', name: '团队空间', role: 'member' },
+    })
+
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <AuthProvider>
+            <TopBar
+              title="总览"
+              providerIds={['glm']}
+              providerFilter="all"
+              onProviderFilter={vi.fn()}
+              profile="16:9"
+            />
+          </AuthProvider>
+        </ThemeProvider>,
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(container.textContent).toContain('Alice')
+    expect(container.textContent).toContain('@alice')
+    const select = container.querySelector(
+      'select[aria-label="切换空间"]',
+    ) as HTMLSelectElement | null
+    expect(select).not.toBeNull()
+    await act(async () => {
+      select!.value = 'ws-2'
+      select!.dispatchEvent(new Event('change', { bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(switchSpy).toHaveBeenCalledWith('ws-2')
   })
 })

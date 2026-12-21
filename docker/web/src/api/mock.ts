@@ -1,8 +1,15 @@
 import type {
   AccountDetail,
   AccountSummary,
+  AdminUser,
   ApiToken,
   AppSettings,
+  CreateAdminUserInput,
+  UpdateAdminUserInput,
+  WorkspaceMember,
+  WorkspaceRole,
+  WorkspaceSummary,
+  SessionUser,
   BackupExportMode,
   BackupImportResult,
   BackupMode,
@@ -58,6 +65,7 @@ import {
   passwordCharLength,
 } from '../utils/password'
 import { toMillis } from '../utils/time'
+import { USERNAME_PATTERN } from '../utils/username'
 
 /**
  * Development-only fixtures. Every name, key suffix and number below is
@@ -515,8 +523,96 @@ export function mockAccountDetail(id: string): AccountDetail {
   }
 }
 
-export function mockSession(): SessionInfo {
-  return { authenticated: true, initialized: true, mock: true, version: 'dev' }
+const MOCK_DEFAULT_WORKSPACE: WorkspaceSummary = {
+  id: '00000000-0000-4000-8000-000000000001',
+  name: '默认空间',
+  role: 'owner',
+}
+const MOCK_TEAM_WORKSPACE: WorkspaceSummary = {
+  id: '00000000-0000-4000-8000-000000000002',
+  name: '团队空间',
+  role: 'owner',
+}
+const MOCK_ADMIN_USER: SessionUser = {
+  id: 'mock-user-admin',
+  username: 'admin',
+  displayName: '管理员',
+  isInstanceAdmin: true,
+}
+let mockActiveWorkspaceId = MOCK_DEFAULT_WORKSPACE.id
+let mockUserIdCounter = 1
+const mockAdminUserList: AdminUser[] = [
+  {
+    id: MOCK_ADMIN_USER.id,
+    username: MOCK_ADMIN_USER.username,
+    displayName: MOCK_ADMIN_USER.displayName,
+    isInstanceAdmin: true,
+    isDisabled: false,
+    createdAt: 1_760_000_000,
+    lastLoginAt: 1_760_086_400,
+  },
+  {
+    id: 'mock-user-member',
+    username: 'member',
+    displayName: '演示成员',
+    isInstanceAdmin: false,
+    isDisabled: false,
+    createdAt: 1_760_010_000,
+    lastLoginAt: null,
+  },
+]
+const mockWorkspaceMembersByWorkspace: Record<string, WorkspaceMember[]> = {
+  [MOCK_DEFAULT_WORKSPACE.id]: [
+    {
+      userId: MOCK_ADMIN_USER.id,
+      username: MOCK_ADMIN_USER.username,
+      displayName: MOCK_ADMIN_USER.displayName,
+      role: 'owner',
+    },
+    {
+      userId: 'mock-user-member',
+      username: 'member',
+      displayName: '演示成员',
+      role: 'member',
+    },
+  ],
+  [MOCK_TEAM_WORKSPACE.id]: [
+    {
+      userId: MOCK_ADMIN_USER.id,
+      username: MOCK_ADMIN_USER.username,
+      displayName: MOCK_ADMIN_USER.displayName,
+      role: 'owner',
+    },
+  ],
+}
+
+function mockWorkspaceById(workspaceId: string): WorkspaceSummary | null {
+  if (workspaceId === MOCK_TEAM_WORKSPACE.id) return MOCK_TEAM_WORKSPACE
+  if (workspaceId === MOCK_DEFAULT_WORKSPACE.id) return MOCK_DEFAULT_WORKSPACE
+  return null
+}
+
+function validateMockNewPassword(password: string): void {
+  if (passwordCharLength(password) < MIN_PASSWORD_CHARS) {
+    throw new ApiError(400, 'password must be at least 8 characters', { code: 'weak_password' })
+  }
+  if (passwordByteLength(password) > MAX_PASSWORD_BYTES) {
+    throw new ApiError(400, 'password must be at most 72 bytes', { code: 'weak_password' })
+  }
+}
+
+export function mockSession(workspaceId = mockActiveWorkspaceId): SessionInfo {
+  const workspace = mockWorkspaceById(workspaceId) ?? MOCK_DEFAULT_WORKSPACE
+  mockActiveWorkspaceId = workspace.id
+  return {
+    authenticated: true,
+    initialized: true,
+    mock: true,
+    version: 'dev',
+    user: MOCK_ADMIN_USER,
+    workspace: { ...workspace },
+    workspaces: [{ ...MOCK_DEFAULT_WORKSPACE }, { ...MOCK_TEAM_WORKSPACE }],
+  }
 }
 
 /** Mock mode simulates a published patch release so the update hint is visible. */
@@ -529,9 +625,136 @@ export function mockVersionCheck(): VersionInfo {
   }
 }
 
-export function mockLogin(password: string): SessionInfo {
+export function mockLogin(password: string, _username?: string): SessionInfo {
   if (!password.trim()) throw new ApiError(400, 'empty_password')
-  return { authenticated: true, initialized: true, mock: true }
+  return mockSession()
+}
+
+export function mockLogout(): void {
+  // Mock sessions live only in memory; nothing to revoke.
+}
+
+export function mockSwitchWorkspace(workspaceId: string): SessionInfo {
+  const workspace = mockWorkspaceById(workspaceId)
+  if (!workspace) throw new ApiError(404, 'not found', { code: 'not_found' })
+  return mockSession(workspace.id)
+}
+
+export function mockAdminUsers(): AdminUser[] {
+  return mockAdminUserList.map((user) => ({ ...user }))
+}
+
+export function mockCreateAdminUser(input: CreateAdminUserInput): AdminUser {
+  const username = input.username.trim()
+  if (!USERNAME_PATTERN.test(username)) {
+    throw new ApiError(400, 'invalid username', { code: 'invalid_username' })
+  }
+  if (mockAdminUserList.some((user) => user.username.toLowerCase() === username.toLowerCase())) {
+    throw new ApiError(409, 'username already taken', { code: 'username_taken' })
+  }
+  validateMockNewPassword(input.password)
+  const user: AdminUser = {
+    id: `mock-user-${mockUserIdCounter++}`,
+    username,
+    displayName: input.displayName?.trim() ?? '',
+    isInstanceAdmin: Boolean(input.isInstanceAdmin),
+    isDisabled: false,
+    createdAt: Math.floor(now() / 1000),
+    lastLoginAt: null,
+  }
+  mockAdminUserList.push(user)
+  return { ...user }
+}
+
+export function mockUpdateAdminUser(id: string, input: UpdateAdminUserInput): AdminUser {
+  const user = mockAdminUserList.find((entry) => entry.id === id)
+  if (!user) throw new ApiError(404, 'user not found', { code: 'user_not_found' })
+  if (input.isDisabled === true && id === MOCK_ADMIN_USER.id) {
+    throw new ApiError(400, 'cannot disable yourself', { code: 'invalid_operation' })
+  }
+  const otherAdmins = mockAdminUserList.filter(
+    (entry) =>
+      entry.id !== id &&
+      entry.isInstanceAdmin &&
+      !entry.isDisabled,
+  )
+  if (input.isInstanceAdmin === false && user.isInstanceAdmin && otherAdmins.length === 0) {
+    throw new ApiError(400, 'cannot remove the last instance admin', { code: 'invalid_operation' })
+  }
+  if (input.displayName !== undefined) user.displayName = input.displayName.trim()
+  if (input.isDisabled !== undefined) user.isDisabled = input.isDisabled
+  if (input.isInstanceAdmin !== undefined) user.isInstanceAdmin = input.isInstanceAdmin
+  return { ...user }
+}
+
+export function mockResetAdminUserPassword(id: string, password: string): void {
+  const user = mockAdminUserList.find((entry) => entry.id === id)
+  if (!user) throw new ApiError(404, 'user not found', { code: 'user_not_found' })
+  validateMockNewPassword(password)
+}
+
+function currentMockMembers(): WorkspaceMember[] {
+  const workspaceId = mockActiveWorkspaceId
+  if (!mockWorkspaceMembersByWorkspace[workspaceId]) {
+    mockWorkspaceMembersByWorkspace[workspaceId] = []
+  }
+  return mockWorkspaceMembersByWorkspace[workspaceId]
+}
+
+export function mockWorkspaceMembers(): WorkspaceMember[] {
+  return currentMockMembers().map((member) => ({ ...member }))
+}
+
+export function mockAddWorkspaceMember(
+  username: string,
+  role: WorkspaceRole,
+): WorkspaceMember {
+  const trimmed = username.trim()
+  const user = mockAdminUserList.find(
+    (entry) => entry.username.toLowerCase() === trimmed.toLowerCase(),
+  )
+  if (!user) throw new ApiError(404, 'user not found', { code: 'user_not_found' })
+  const members = currentMockMembers()
+  if (members.some((member) => member.userId === user.id)) {
+    throw new ApiError(409, 'already a member', { code: 'already_member' })
+  }
+  const member: WorkspaceMember = {
+    userId: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role,
+  }
+  members.push(member)
+  return { ...member }
+}
+
+function ownerCount(members: WorkspaceMember[]): number {
+  return members.filter((member) => member.role === 'owner').length
+}
+
+export function mockUpdateWorkspaceMemberRole(
+  userId: string,
+  role: WorkspaceRole,
+): WorkspaceMember {
+  const members = currentMockMembers()
+  const member = members.find((entry) => entry.userId === userId)
+  if (!member) throw new ApiError(404, 'member not found', { code: 'member_not_found' })
+  if (member.role === 'owner' && role !== 'owner' && ownerCount(members) <= 1) {
+    throw new ApiError(400, 'cannot demote the last owner', { code: 'last_owner' })
+  }
+  member.role = role
+  return { ...member }
+}
+
+export function mockRemoveWorkspaceMember(userId: string): void {
+  const members = currentMockMembers()
+  const index = members.findIndex((entry) => entry.userId === userId)
+  if (index < 0) throw new ApiError(404, 'member not found', { code: 'member_not_found' })
+  const member = members[index]
+  if (member.role === 'owner' && ownerCount(members) <= 1) {
+    throw new ApiError(400, 'cannot remove the last owner', { code: 'last_owner' })
+  }
+  members.splice(index, 1)
 }
 
 // Demo mode has no fixture admin password, so the first change accepts any

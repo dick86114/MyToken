@@ -4,6 +4,7 @@ import type {
   AccountEvent,
   AccountKind,
   AccountSummary,
+  AdminUser,
   AppSettings,
   BackupImportResult,
   BackupMode,
@@ -27,9 +28,13 @@ import type {
   RefreshResponse,
   SelectionAdviceResponse,
   SessionInfo,
+  SessionUser,
   SummaryBalance,
   SummaryKpis,
   SummaryResponse,
+  WorkspaceMember,
+  WorkspaceRole,
+  WorkspaceSummary,
   TrendAccount,
   TrendAccountSeries,
   TrendAnomaly,
@@ -732,6 +737,39 @@ export function normalizeRefresh(raw: unknown): RefreshResponse {
   }
 }
 
+export function normalizeRole(value: unknown): WorkspaceRole {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (normalized === 'owner' || normalized === 'admin' || normalized === 'member') {
+    return normalized
+  }
+  return 'viewer'
+}
+
+export function normalizeSessionUser(raw: unknown): SessionUser | null {
+  if (!isRecord(raw)) return null
+  const username = pickString(raw, ['username', 'userName'])
+  const id = pickString(raw, ['id', 'userId', 'user_id']) ?? username
+  if (!id || !username) return null
+  return {
+    id,
+    username,
+    displayName: pickString(raw, ['displayName', 'display_name', 'displayname']) ?? '',
+    isInstanceAdmin:
+      pickBoolean(raw, ['isInstanceAdmin', 'is_instance_admin', 'instanceAdmin', 'admin']) ?? false,
+  }
+}
+
+export function normalizeWorkspaceSummary(raw: unknown): WorkspaceSummary | null {
+  if (!isRecord(raw)) return null
+  const id = pickString(raw, ['id', 'workspaceId', 'workspace_id'])
+  if (!id) return null
+  return {
+    id,
+    name: pickString(raw, ['name', 'workspaceName', 'workspace_name']) ?? id,
+    role: normalizeRole(pick(raw, ['role', 'workspaceRole', 'workspace_role'])),
+  }
+}
+
 export function normalizeSession(raw: unknown): SessionInfo {
   const root = isRecord(raw) ? raw : {}
   const payload = unwrapData(root)
@@ -741,13 +779,87 @@ export function normalizeSession(raw: unknown): SessionInfo {
     pickBoolean(payload, ['initialized', 'passwordInitialized', 'password_initialized']) ?? undefined
   const setupRequired =
     pickBoolean(payload, ['setupRequired', 'setup_required', 'needsSetup', 'needs_setup']) ?? undefined
+  const authenticated = explicit ?? (ok === true && setupRequired !== true)
+  const user = normalizeSessionUser(pick(payload, ['user', 'currentUser', 'current_user']))
+  const workspace = normalizeWorkspaceSummary(
+    pick(payload, ['workspace', 'currentWorkspace', 'current_workspace']),
+  )
+  const rawWorkspaces = pick(payload, ['workspaces', 'workspaceList', 'workspace_list'])
+  let workspaces: WorkspaceSummary[] | undefined
+  if (Array.isArray(rawWorkspaces)) {
+    workspaces = rawWorkspaces
+      .map((entry) => normalizeWorkspaceSummary(entry))
+      .filter((entry): entry is WorkspaceSummary => entry !== null)
+  }
+  if ((!workspaces || workspaces.length === 0) && workspace) workspaces = [workspace]
   return {
-    authenticated: explicit ?? (ok === true && setupRequired !== true),
+    authenticated,
     initialized,
     setupRequired,
     mock: pickBoolean(payload, ['mock', 'demo']) ?? undefined,
     version: pickString(payload, ['version', 'appVersion', 'app_version']) ?? pickString(root, ['version']) ?? undefined,
+    user: authenticated ? user : null,
+    workspace: authenticated ? workspace : null,
+    workspaces: authenticated ? (workspaces ?? []) : [],
   }
+}
+
+export function normalizeAdminUser(raw: unknown): AdminUser | null {
+  if (!isRecord(raw)) return null
+  const envelope = unwrapData(raw)
+  const inner = isRecord(envelope.user) ? envelope.user : envelope
+  const username = pickString(inner, ['username', 'userName'])
+  const id = pickString(inner, ['id', 'userId', 'user_id']) ?? username
+  if (!id || !username) return null
+  return {
+    id,
+    username,
+    displayName: pickString(inner, ['displayName', 'display_name', 'displayname']) ?? '',
+    isInstanceAdmin:
+      pickBoolean(inner, ['isInstanceAdmin', 'is_instance_admin', 'instanceAdmin']) ?? false,
+    isDisabled: pickBoolean(inner, ['isDisabled', 'is_disabled', 'disabled']) ?? false,
+    createdAt: pickNumber(inner, ['createdAt', 'created_at']) ?? 0,
+    lastLoginAt: pickNumber(inner, ['lastLoginAt', 'last_login_at']) ?? null,
+  }
+}
+
+export function normalizeAdminUsers(raw: unknown): AdminUser[] {
+  const payload = unwrapData(raw)
+  const list = Array.isArray(payload.users)
+    ? payload.users
+    : Array.isArray(raw)
+      ? raw
+      : []
+  return list
+    .map((entry) => normalizeAdminUser(entry))
+    .filter((entry): entry is AdminUser => entry !== null)
+}
+
+export function normalizeWorkspaceMember(raw: unknown): WorkspaceMember | null {
+  if (!isRecord(raw)) return null
+  const envelope = unwrapData(raw)
+  const inner = isRecord(envelope.member) ? envelope.member : envelope
+  const username = pickString(inner, ['username', 'userName'])
+  const userId = pickString(inner, ['userId', 'user_id', 'id']) ?? username
+  if (!userId || !username) return null
+  return {
+    userId,
+    username,
+    displayName: pickString(inner, ['displayName', 'display_name', 'displayname']) ?? '',
+    role: normalizeRole(pick(inner, ['role'])),
+  }
+}
+
+export function normalizeWorkspaceMembers(raw: unknown): WorkspaceMember[] {
+  const payload = unwrapData(raw)
+  const list = Array.isArray(payload.members)
+    ? payload.members
+    : Array.isArray(raw)
+      ? raw
+      : []
+  return list
+    .map((entry) => normalizeWorkspaceMember(entry))
+    .filter((entry): entry is WorkspaceMember => entry !== null)
 }
 
 export function normalizeVersionInfo(raw: unknown): VersionInfo {
