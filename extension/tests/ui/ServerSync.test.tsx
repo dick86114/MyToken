@@ -53,11 +53,15 @@ describe('server sync options UI', () => {
     expect(html).toContain('aria-expanded="false"')
   })
 
-  it('renders the form with address, password, remember toggle and plain HTTP warning copy', () => {
+  it('renders the form with address, optional username, password, remember toggle and plain HTTP warning copy', () => {
     const html = renderToStaticMarkup(<ServerSyncSection hook={hook} onClose={() => undefined} />)
     expect(html).toContain('服务端地址')
-    expect(html).toContain('管理员密码')
+    expect(html).toContain('账号（用户名）')
+    expect(html).toContain('留空兼容单管理员实例')
+    expect(html).toContain('>密码</span>')
     expect(html).toContain('记住密码')
+    expect(html).toContain('按服务端地址和账号区分')
+    expect(html).toContain('上次使用的地址和账号会自动记住')
     expect(html).toContain('连接并预览')
     expect(html).toContain('role="switch"')
     expect(html).toContain('aria-checked="false"')

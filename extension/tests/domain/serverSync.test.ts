@@ -7,7 +7,9 @@ import {
   makeServerSyncPlan,
   materializeServerSyncPlan,
   parseServerSyncAddress,
+  serverSyncAccountKey,
   serverSyncApplySummary,
+  serverSyncLoginBody,
   serverSyncServerErrorMessage,
   toServerSyncPreviewPlan,
 } from '../../src/domain/serverSync'
@@ -128,6 +130,22 @@ describe('server sync address normalization', () => {
     expect(
       serverSyncApplySummary({ added: 1, updated: 2, skipped: 3, removed: 4 }),
     ).toBe('服务器同步完成：新增 1，更新 2，跳过 3，删除 4。')
+  })
+
+  it('builds backward-compatible login bodies and address + username storage keys', () => {
+    expect(serverSyncLoginBody('pw')).toEqual({ password: 'pw' })
+    expect(serverSyncLoginBody('pw', '   ')).toEqual({ password: 'pw' })
+    expect(serverSyncLoginBody('pw', '  Alice  ')).toEqual({
+      username: 'Alice',
+      password: 'pw',
+    })
+    expect('username' in serverSyncLoginBody('pw', '')).toBe(false)
+
+    expect(serverSyncAccountKey('HTTPS://MyToken.Home:443/', 'Alice')).toBe(
+      'https://mytoken.home\nalice',
+    )
+    expect(serverSyncAccountKey('https://mytoken.home', '')).toBe('https://mytoken.home\n')
+    expect(serverSyncAccountKey('ftp://mytoken.home', 'alice')).toBeNull()
   })
 })
 

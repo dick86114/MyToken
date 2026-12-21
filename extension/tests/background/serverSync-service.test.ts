@@ -5,7 +5,7 @@ import {
   serverSyncErrorResponse,
   type ServerSyncVault,
 } from '../../src/background/serverSync'
-import { ServerSyncError } from '../../src/domain/serverSync'
+import { SERVER_SYNC_MESSAGES, ServerSyncError } from '../../src/domain/serverSync'
 import {
   DEFAULT_SETTINGS,
   type AccountSnapshot,
@@ -688,10 +688,82 @@ describe('server sync background service', () => {
     expect(serverError.message).not.toContain('wrong-password')
     expect(serverSyncErrorResponse(serverError)).toEqual({
       ok: false,
-      error: '管理员密码错误，请重新输入',
+      error: SERVER_SYNC_MESSAGES.invalidPassword,
       code: 'invalid_password',
     })
     expect(fetchCalls).toHaveLength(2)
     expect(await loadConfig()).toEqual(before)
+  })
+
+  it('forwards the optional username to preview and apply login requests', async () => {
+    const backup = backupDocument([
+      { id: ID.addA, name: 'Server Add A', providerId: 'glm', secret: 'server-add-a', sortOrder: 0 },
+    ])
+    const { service, fetchCalls } = createHarness(backup)
+
+    await service.preview({
+      baseUrl: 'https://mytoken.home',
+      password: 'admin-password',
+      username: '  Alice  ',
+    })
+    expect(JSON.parse(String(fetchCalls[1].init.body))).toEqual({
+      username: 'Alice',
+      password: 'admin-password',
+    })
+
+    fetchCalls.length = 0
+    await service.apply({
+      baseUrl: 'https://mytoken.home',
+      password: 'admin-password',
+      username: 'alice',
+      mode: 'merge',
+    })
+    expect(JSON.parse(String(fetchCalls[1].init.body))).toEqual({
+      username: 'alice',
+      password: 'admin-password',
+    })
+  })
+
+  it('maps username_required and account_disabled login failures', async () => {
+    const backup = backupDocument([
+      { id: ID.addA, name: 'Server Add A', providerId: 'glm', secret: 'server-add-a', sortOrder: 0 },
+    ])
+    const cases = [
+      {
+        status: 400,
+        body: { error: { code: 'username_required' } },
+        code: 'username_required',
+        message: SERVER_SYNC_MESSAGES.usernameRequired,
+      },
+      {
+        status: 403,
+        body: { error: { code: 'account_disabled' } },
+        code: 'account_disabled',
+        message: SERVER_SYNC_MESSAGES.accountDisabled,
+      },
+    ] as const
+
+    for (const testCase of cases) {
+      const { service, fetchCalls } = createHarness(backup, {
+        loginStatus: testCase.status,
+        loginBody: testCase.body,
+      })
+      let thrown: unknown
+      try {
+        await service.preview({ baseUrl: 'https://mytoken.home', password: 'pw' })
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).toBeInstanceOf(ServerSyncError)
+      const error = thrown as ServerSyncError
+      expect(error.code).toBe(testCase.code)
+      expect(error.message).toBe(testCase.message)
+      expect(serverSyncErrorResponse(error)).toEqual({
+        ok: false,
+        error: testCase.message,
+        code: testCase.code,
+      })
+      expect(fetchCalls).toHaveLength(2)
+    }
   })
 })

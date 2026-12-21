@@ -17,6 +17,7 @@ import {
   materializeServerSyncPlan,
   parseServerSyncAddress,
   serverSyncApplySummary,
+  serverSyncLoginBody,
   serverSyncPushApplySummary,
   serverSyncServerErrorMessage,
   toServerSyncPreviewPlan,
@@ -83,6 +84,8 @@ const DEFAULT_TIMEOUTS: ServerSyncTimeouts = {
 export interface FetchServerSyncBackupOptions {
   baseUrl: string
   password: string
+  /** Account name; omitted/blank preserves legacy single-admin login. */
+  username?: string
   /** Injected for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch
   /** Injected for tests; defaults to chrome.permissions.contains. */
@@ -265,6 +268,7 @@ async function checkHealth(
 async function signIn(
   address: ServerSyncAddress,
   password: string,
+  username: string | undefined,
   fetchImpl: typeof fetch,
   timeouts: ServerSyncTimeouts,
 ): Promise<void> {
@@ -275,7 +279,7 @@ async function signIn(
       {
         method: 'POST',
         headers: jsonHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(serverSyncLoginBody(password, username)),
         credentials: 'include',
         cache: 'no-store',
         redirect: 'error',
@@ -290,11 +294,18 @@ async function signIn(
   }
 
   if (response.status >= 200 && response.status < 300) return
+  const errorCode = errorCodeFromBody(response.body)
+  if (response.status === 400 && errorCode === 'username_required') {
+    throw new ServerSyncError('username_required', SERVER_SYNC_MESSAGES.usernameRequired)
+  }
   if (response.status === 401) {
     throw new ServerSyncError('invalid_password', SERVER_SYNC_MESSAGES.invalidPassword)
   }
+  if (response.status === 403 && errorCode === 'account_disabled') {
+    throw new ServerSyncError('account_disabled', SERVER_SYNC_MESSAGES.accountDisabled)
+  }
   if (response.status === 409) {
-    if (errorCodeFromBody(response.body) === 'setup_required') {
+    if (errorCode === 'setup_required') {
       throw new ServerSyncError('setup_required', SERVER_SYNC_MESSAGES.setupRequired)
     }
     throw new ServerSyncError('server_error', serverSyncServerErrorMessage(409))
@@ -399,7 +410,7 @@ export async function fetchServerSyncBackup(
   const exportMaxBytes = options.exportMaxBytes ?? DEFAULT_EXPORT_MAX_BYTES
 
   await checkHealth(address, fetchImpl, timeouts)
-  await signIn(address, options.password, fetchImpl, timeouts)
+  await signIn(address, options.password, options.username, fetchImpl, timeouts)
   try {
     const parsed = await downloadBackup(address, fetchImpl, timeouts, exportMaxBytes)
     return { parsed, address }
@@ -415,6 +426,8 @@ export async function fetchServerSyncBackup(
 export interface ServerSyncPushOptions {
   baseUrl: string
   password: string
+  /** Account name; omitted/blank preserves legacy single-admin login. */
+  username?: string
   /** Local credentials snapshot; secrets are read through readLocalSecret. */
   local: Credential[]
   displayOrder?: string[]
@@ -632,7 +645,7 @@ async function withServerSyncPushSession<T>(
   const importMaxBytes = options.importMaxBytes ?? DEFAULT_IMPORT_MAX_BYTES
 
   await checkHealth(address, fetchImpl, timeouts)
-  await signIn(address, options.password, fetchImpl, timeouts)
+  await signIn(address, options.password, options.username, fetchImpl, timeouts)
   try {
     const exported = await downloadBackup(address, fetchImpl, timeouts, exportMaxBytes)
     const prepared = await buildServerSyncPushDocument({
@@ -765,19 +778,26 @@ export interface ServerSyncServiceDeps {
 }
 
 export interface ServerSyncService {
-  preview(input: { baseUrl: string; password: string }): Promise<ServerSyncPreviewResult>
+  preview(input: {
+    baseUrl: string
+    password: string
+    username?: string
+  }): Promise<ServerSyncPreviewResult>
   apply(input: {
     baseUrl: string
     password: string
+    username?: string
     mode: ServerSyncMode
   }): Promise<ServerSyncApplyResult>
   pushPreview(input: {
     baseUrl: string
     password: string
+    username?: string
   }): Promise<ServerSyncPushPreviewResult>
   pushApply(input: {
     baseUrl: string
     password: string
+    username?: string
     mode: ServerSyncMode
   }): Promise<ServerSyncPushApplyResult>
 }
@@ -806,8 +826,8 @@ export function createServerSyncService(deps: ServerSyncServiceDeps = {}): Serve
   const pushApplyTransport = deps.pushApply ?? applyServerSyncPush
 
   return {
-    async preview({ baseUrl, password }) {
-      const { parsed, address } = await fetchBackup({ baseUrl, password })
+    async preview({ baseUrl, username, password }) {
+      const { parsed, address } = await fetchBackup({ baseUrl, username, password })
       const config = await readConfig()
       const readLocalSecret = localSecretReaderFor(config, vault)
       const mergePlan = await makeServerSyncPlan({
@@ -833,11 +853,11 @@ export function createServerSyncService(deps: ServerSyncServiceDeps = {}): Serve
       }
     },
 
-    async apply({ baseUrl, password, mode }) {
+    async apply({ baseUrl, username, password, mode }) {
       if (mode !== 'merge' && mode !== 'overwrite') {
         throw new ServerSyncError('invalid_mode', SERVER_SYNC_MESSAGES.invalidMode)
       }
-      const { parsed, address } = await fetchBackup({ baseUrl, password })
+      const { parsed, address } = await fetchBackup({ baseUrl, username, password })
       const holder: { result?: ServerSyncApplyResult; removedIds: string[] } = {
         removedIds: [],
       }
@@ -926,10 +946,11 @@ export function createServerSyncService(deps: ServerSyncServiceDeps = {}): Serve
       return holder.result
     },
 
-    async pushPreview({ baseUrl, password }) {
+    async pushPreview({ baseUrl, username, password }) {
       const config = await readConfig()
       return pushPreviewTransport({
         baseUrl,
+        username,
         password,
         local: config.credentials,
         displayOrder: config.displayOrder,
@@ -937,13 +958,14 @@ export function createServerSyncService(deps: ServerSyncServiceDeps = {}): Serve
       })
     },
 
-    async pushApply({ baseUrl, password, mode }) {
+    async pushApply({ baseUrl, username, password, mode }) {
       if (mode !== 'merge' && mode !== 'overwrite') {
         throw new ServerSyncError('invalid_mode', SERVER_SYNC_MESSAGES.invalidMode)
       }
       const config = await readConfig()
       return pushApplyTransport({
         baseUrl,
+        username,
         password,
         mode,
         local: config.credentials,

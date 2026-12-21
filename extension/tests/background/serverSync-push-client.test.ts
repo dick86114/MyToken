@@ -459,6 +459,28 @@ describe('server push preview client', () => {
     }
   })
 
+  it('sends the optional username in push preview and apply login bodies', async () => {
+    const { fetchImpl, calls } = mockFetch(pushHandler())
+    await previewServerSyncPush(previewOptions(fetchImpl, { username: '  Alice  ' }))
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({
+      username: 'Alice',
+      password: PASSWORD_MARKER,
+    })
+
+    const applyMock = mockFetch(pushHandler())
+    await applyServerSyncPush(applyOptions(applyMock.fetchImpl, 'merge', { username: 'alice' }))
+    expect(JSON.parse(String(applyMock.calls[1].init.body))).toEqual({
+      username: 'alice',
+      password: PASSWORD_MARKER,
+    })
+
+    const blank = mockFetch(pushHandler())
+    await previewServerSyncPush(previewOptions(blank.fetchImpl, { username: '   ' }))
+    const blankBody = JSON.parse(String(blank.calls[1].init.body))
+    expect(blankBody).toEqual({ password: PASSWORD_MARKER })
+    expect('username' in blankBody).toBe(false)
+  })
+
   it('skips the import call entirely when every local credential is a duplicate', async () => {
     const { fetchImpl, calls } = mockFetch(pushHandler())
     const preview = await previewServerSyncPush(
@@ -842,7 +864,7 @@ describe('server push error mapping', () => {
     }
   })
 
-  it('maps push login failures (401, 409 setup, 429 lockout) without calling export or logout', async () => {
+  it('maps push login failures (401, username_required, account_disabled, 409 setup, 429 lockout) without calling export or logout', async () => {
     const cases: Array<{
       handler: Handler
       code: ServerSyncErrorCode
@@ -853,6 +875,21 @@ describe('server push error mapping', () => {
         handler: () => jsonResponse(401, { error: { code: 'invalid_credentials', message: BODY_MARKER } }),
         code: 'invalid_password',
         message: SERVER_SYNC_MESSAGES.invalidPassword,
+      },
+      {
+        handler: () => jsonResponse(400, { error: { code: 'username_required', message: BODY_MARKER } }),
+        code: 'username_required',
+        message: SERVER_SYNC_MESSAGES.usernameRequired,
+      },
+      {
+        handler: () => jsonResponse(403, { error: { code: 'account_disabled', message: BODY_MARKER } }),
+        code: 'account_disabled',
+        message: SERVER_SYNC_MESSAGES.accountDisabled,
+      },
+      {
+        handler: () => jsonResponse(403, { error: { code: 'forbidden', message: BODY_MARKER } }),
+        code: 'server_error',
+        message: '服务端返回错误（HTTP 403），请稍后重试',
       },
       {
         handler: () => jsonResponse(409, { error: { code: 'setup_required', message: BODY_MARKER } }),

@@ -27,6 +27,8 @@ export type ServerSyncErrorCode =
   | 'unreachable'
   | 'timeout'
   | 'invalid_password'
+  | 'username_required'
+  | 'account_disabled'
   | 'locked'
   | 'setup_required'
   | 'session_expired'
@@ -44,6 +46,8 @@ export const SERVER_SYNC_MESSAGES = {
   unreachable: '无法连接服务端，请检查地址、端口和网络连接',
   timeout: '连接服务端超时，请检查网络后重试',
   invalidPassword: '管理员密码错误，请重新输入',
+  usernameRequired: '服务端已启用多账号，请填写用户名',
+  accountDisabled: '账号已被禁用，请联系实例管理员',
   setupRequired: '服务端尚未初始化管理员密码，请先打开服务端网页完成初始化',
   sessionExpired: '登录会话已失效或没有权限，请重新连接',
   unsupportedServer: '服务端版本不支持凭证同步，请先升级 MyToken Docker 服务端',
@@ -127,6 +131,39 @@ export function parseServerSyncAddress(raw: string): ServerSyncAddress {
   const origin = `${protocol}//${parsed.host}`
   const canonicalString = path ? `${origin}${path}` : origin
   return { canonicalString, origin, isPlainHTTP: protocol === 'http:' }
+}
+
+/** Trims a user-entered account name; an empty value preserves legacy single-admin login. */
+export function normalizeServerSyncUsername(raw: string | null | undefined): string {
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+/**
+ * Builds the `/api/auth/login` payload. The username is omitted when blank so
+ * the existing single-user server mapping stays backward compatible.
+ */
+export function serverSyncLoginBody(
+  password: string,
+  username?: string,
+): { password: string; username?: string } {
+  const normalized = normalizeServerSyncUsername(username)
+  return normalized ? { username: normalized, password } : { password }
+}
+
+/**
+ * Storage key binding remembered credentials to canonical address + account.
+ * Usernames are matched case-insensitively because the server treats them so.
+ * Returns null for an invalid address.
+ */
+export function serverSyncAccountKey(address: string, username?: string): string | null {
+  let canonical: string
+  try {
+    canonical = parseServerSyncAddress(address).canonicalString
+  } catch {
+    return null
+  }
+  const normalized = normalizeServerSyncUsername(username).toLowerCase()
+  return `${canonical}\n${normalized}`
 }
 
 export type ServerSyncMode = 'merge' | 'overwrite'

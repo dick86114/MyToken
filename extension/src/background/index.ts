@@ -688,6 +688,7 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
       const result = await serverSyncService.preview({
         baseUrl: message.baseUrl,
         password: message.password,
+        username: message.username,
       })
       return success(result)
     }
@@ -696,6 +697,7 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
       const result = await serverSyncService.apply({
         baseUrl: message.baseUrl,
         password: message.password,
+        username: message.username,
         mode: message.mode,
       })
       return success(result)
@@ -705,6 +707,7 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
       const result = await serverSyncService.pushPreview({
         baseUrl: message.baseUrl,
         password: message.password,
+        username: message.username,
       })
       return success(result)
     }
@@ -713,6 +716,7 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
       const result = await serverSyncService.pushApply({
         baseUrl: message.baseUrl,
         password: message.password,
+        username: message.username,
         mode: message.mode,
       })
       return success(result)
