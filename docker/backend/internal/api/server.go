@@ -97,6 +97,9 @@ type Server struct {
 	mcpSessions          *mcpSessionStore
 	indexHTML            []byte
 	anonymous            *anonymousRateLimiter
+	// selectionCache keeps validated AI selection advice per hashed request
+	// and provider fingerprint; it shares the insights cache TTL settings.
+	selectionCache *selectionCache
 }
 
 // indexHTMLProvider lets the API reuse the built SPA shell for the injected
@@ -206,6 +209,7 @@ func New(deps Deps) (*Server, error) {
 		alerts:               deps.Alerts,
 		insights:             deps.Insights,
 		llmConfig:            deps.LLMConfig,
+		selectionCache:       newSelectionCache(),
 		static:               deps.Static,
 		startedAt:            deps.StartedAt,
 		now:                  deps.Now,
@@ -272,6 +276,7 @@ func (s *Server) Router() http.Handler {
 			router.Get("/trends", s.handleTrends)
 			router.Get("/trends/export.csv", s.handleTrendsExportCSV)
 			router.Get("/insights", s.handleInsights)
+			router.Post("/selection/advice", s.handleSelectionAdvice)
 			router.Get("/events", s.handleEvents)
 		})
 		// Refresh tier: session member+ or bearer token with refresh scope.

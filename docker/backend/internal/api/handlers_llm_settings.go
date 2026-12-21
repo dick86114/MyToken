@@ -62,8 +62,8 @@ func (s *Server) handleGetLLMSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePutLLMSettings serves PUT /api/v1/settings/llm. A blank apiKey keeps
-// the stored key; saving clears the insights cache so the next request uses the
-// new provider immediately.
+// the stored key; saving clears the insights and selection advice caches so the
+// next request uses the new provider immediately.
 func (s *Server) handlePutLLMSettings(w http.ResponseWriter, r *http.Request) {
 	if !s.requireLLMConfig(w) {
 		return
@@ -85,6 +85,9 @@ func (s *Server) handlePutLLMSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.insights != nil {
 		s.insights.ClearCache()
+	}
+	if s.selectionCache != nil {
+		s.selectionCache.clear()
 	}
 	writeJSON(w, http.StatusOK, view)
 }

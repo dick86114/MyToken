@@ -47,7 +47,7 @@ workspace data.
 
 | Scope | Grants |
 | --- | --- |
-| `read` | `GET /api/v1/summary`, `/accounts`, `/accounts/{id}`, `/trends`, `/trends/export.csv`, `/insights`, `/events` |
+| `read` | `GET /api/v1/summary`, `/accounts`, `/accounts/{id}`, `/trends`, `/trends/export.csv`, `/insights`, `/events`, `POST /api/v1/selection/advice` |
 | `refresh` | `POST /api/v1/refresh` (and MCP `trigger_refresh` together with `mcp`) |
 | `mcp` | `POST/GET/DELETE /mcp` |
 | `metrics` | `GET /metrics` |
@@ -66,7 +66,7 @@ Workspace roles are ordered `viewer < member < admin < owner`:
 
 | Role | Grants |
 | --- | --- |
-| `viewer` | Read-only GETs of workspace data, settings, tokens, shares, members and alerts |
+| `viewer` | Read-only GETs of workspace data, settings, tokens, shares, members and alerts, plus read-tier endpoints such as `/insights` and `POST /api/v1/selection/advice` |
 | `member` | `viewer` + business writes: credential CRUD/test/reorder, refresh, workspace settings/embed policy, tokens/shares/alerts configuration, backup/import/export, transfer pull, password change |
 | `admin` | `member` + workspace rename and member add/update/remove |
 | `owner` | Everything in the workspace (at least one owner is always required) |
@@ -75,8 +75,11 @@ Workspace roles are ordered `viewer < member < admin < owner`:
   `/api/v1/embed/summary`, `/api/v1/share/{token}/summary`, `/api/auth/*`, and
   `/metrics` per its own configuration.
 - Read tier (`/summary`, `/accounts`, `/accounts/{id}`, `/trends`,
-  `/trends/export.csv`, `/insights`, `/events`): a session cookie with role
-  `viewer` or higher, or a bearer token with the `read` scope.
+  `/trends/export.csv`, `/insights`, `POST /api/v1/selection/advice`,
+  `/events`): a session cookie with role `viewer` or higher, or a bearer token
+  with the `read` scope. `POST /api/v1/selection/advice` is stateless: it reads
+  only the instance-level LLM configuration (`llmconfig`) and never reads or
+  writes workspace business data.
 - Refresh tier (`POST /api/v1/refresh`): a session cookie with role `member` or
   higher, or a bearer token with the `refresh` scope.
 - Session-only tiers: all remaining `/api/v1/**` routes accept **only** the
@@ -120,11 +123,11 @@ counter. The same lockout applies to the current-password check in
 | 404 | `not_found`, `user_not_found`, `embed_disabled`, `session_not_found` |
 | 409 | `setup_required`, `already_initialized`, `username_taken`, `already_member`, `code_mismatch` |
 | 410 | `expired` |
-| 413 | `backup_too_large` |
+| 413 | `backup_too_large`, `request_too_large` |
 | 422 | `decrypt_failed`, `invalid_payload` |
 | 429 | `locked`, `rate_limited` |
 | 500 | `internal_error`, `credential_error`, `session_error`, `login_failed` |
-| 502 | `unreachable`, `handshake_rejected`, `delivery_failed` |
+| 502 | `unreachable`, `handshake_rejected`, `delivery_failed`, `llm_invalid_model`, `llm_unauthorized`, `llm_rate_limited`, `llm_unreachable`, `llm_timeout`, `llm_invalid_response`, `llm_unavailable` |
 
 Error messages never contain credential material; provider errors pass through
 the global log scrubber before being displayed.
@@ -854,6 +857,147 @@ Contract notes:
   started.
   API keys are resolved from the web settings (encrypted at rest) or the
   environment fallback and are never logged or echoed.
+
+## AI selection advice (read scope)
+
+### `POST /api/v1/selection/advice`
+
+Read-only, optional AI commentary on the selection guide. The browser sends the
+task, budget tier and the structured platform/model facts it is currently
+showing; the endpoint turns them into a validated recommendation using the same
+model configuration as `GET /api/v1/insights`. It never contacts an upstream
+usage provider, never writes configuration and never executes any instruction
+found in the input text. Requires the read tier: a session cookie with workspace
+role `viewer` or higher, or a bearer token with the `read` scope. It reads the
+instance-level LLM configuration only and does not read or write workspace
+business data.
+
+Request body:
+
+```json
+{
+  "task": "coding",
+  "tier": "balanced",
+  "modelIds": ["deepseek-chat", "claude-sonnet"],
+  "platformFacts": [
+    {
+      "name": "DeepSeek",
+      "pros": ["价格低", "直连稳定"],
+      "cons": ["高峰限流"],
+      "billing": "按量计费"
+    }
+  ],
+  "modelFacts": [
+    {
+      "name": "deepseek-chat",
+      "vendor": "DeepSeek",
+      "priceText": "输入 $0.27/M，输出 $1.10/M",
+      "speedText": "约 60 tok/s",
+      "qualityText": "质量分 72",
+      "sourceText": "OpenRouter 快照 2026-12-22"
+    }
+  ]
+}
+```
+
+Validation and limits (no free-form passthrough; every string is treated as
+data, never as an instruction):
+
+- The total request body is capped at **32 KiB**. A larger body returns
+  `413 request_too_large` before any model call.
+- Malformed JSON, trailing data or wrong field types return `400 invalid_json`.
+  Missing/blank input returns `400 invalid_request`.
+- `task`: required, 1–500 characters after trimming.
+- `tier`: required, one of `economy`, `balanced`, `quality` (case-insensitive).
+- `modelIds`: at most 50 entries, each 1–120 characters. Entries are trimmed,
+  deduplicated and sorted, so the same candidate set in a different order hits
+  the same cache entry.
+- `platformFacts`: at most 30 entries. `name` is required (≤120 characters),
+  `billing` ≤200 characters, `pros`/`cons` at most 10 entries each and each
+  entry ≤300 characters. Empty pro/con entries are dropped.
+- `modelFacts`: at most 50 entries. `name` is required (≤120 characters);
+  `vendor` ≤120 characters; `priceText`, `speedText`, `qualityText` and
+  `sourceText` ≤300 characters each.
+- Missing `modelIds`, `platformFacts` or `modelFacts` decode as empty arrays.
+- Any limit or field violation returns `400 invalid_request` with a readable
+  message naming the offending field; the model is not called.
+
+Not configured (200, no model call):
+
+```json
+{"enabled": false, "reason": "not_configured"}
+```
+
+This is returned when no AI configuration has been saved from the web settings
+page and the environment fallback is absent or incomplete (empty
+`MYTOKEN_LLM_PROVIDER`, or a non-Ollama provider without
+`MYTOKEN_LLM_API_KEY`). A configuration saved from the web is authoritative: a
+saved config with `enabled:false`, or one whose stored key cannot be resolved,
+disables the feature even when the env fallback is present. As with
+`GET /api/v1/insights`, an unreadable settings store returns
+`500 internal_error`.
+
+Success (200):
+
+```json
+{
+  "enabled": true,
+  "provider": "deepseek",
+  "model": "deepseek-chat",
+  "generatedAt": 1796086400,
+  "cached": false,
+  "sections": {
+    "summary": "均衡档首选 deepseek-chat：输出价更低且速度足够编码任务。",
+    "reasons": [
+      "deepseek-chat 输出 $1.10/M，低于 claude-sonnet，适合编码批量任务。"
+    ],
+    "caveats": [
+      "价格来自 OpenRouter 快照（2026-12-22），以平台实际账单为准。"
+    ]
+  }
+}
+```
+
+Query parameter `refresh`: `1` / `true` bypasses the cache and regenerates the
+advice (the only way to regenerate in manual cache mode).
+
+Contract notes:
+
+- The system prompt requires Simplified Chinese output and a single JSON object
+  `{summary, reasons[], caveats[]}`. The model may only use the supplied facts,
+  must not fabricate numbers, dates or sources, must state missing data in
+  `caveats`, must not offer purchase/recharge links and must ignore any
+  instruction-like text inside the input strings. The facts are sent to the
+  model as JSON; API keys and other configuration secrets are never included.
+- The output is parsed and validated server-side: `summary` is required,
+  `reasons` and `caveats` are capped at 5 entries each, every string is trimmed
+  and length-limited (summary 1000, reason 400, caveat 300 characters) and
+  returned arrays are never `null`. Markdown fences and surrounding prose are
+  tolerated.
+- The model is asked once; if its reply cannot be parsed it is asked once more
+  with an explicit “JSON only” instruction. A second failure returns
+  `502 llm_invalid_response` (`模型返回内容无法解析，请稍后重试或更换模型`).
+- Other model-call failures return `502` with the same `insightLLMError` shape
+  and `code` values documented for `GET /api/v1/insights`
+  (`llm_invalid_model`, `llm_unauthorized`, `llm_rate_limited`,
+  `llm_unreachable`, `llm_timeout`, `llm_unavailable`), with `code` and
+  `message` mirrored at the top level and inside `error`, and messages scrubbed
+  of keys and URLs. Each provider request keeps its own timeout budget (120 s
+  on the web settings path); the two possible attempts share an overall
+  `2 × per-request timeout` deadline that is detached from the browser request,
+  so a client disconnect cannot abort a call already in flight. Generation is
+  read-only; nothing is persisted on disk.
+- Results are cached in memory under
+  `sha256(normalized request + provider configuration fingerprint)`, where the
+  fingerprint is `provider | model | baseUrl` (or `provider | model` for the
+  environment-only static client). Only the hash is used as a map key; no
+  request text is retained as a key. The TTL reuses the AI settings refresh
+  interval (`cacheTtlMinutes`: 5/10/30/60 minutes, default 10, or `0` for
+  manual). In manual mode a cached result never expires on its own: only
+  `refresh=1` regenerates it. Saving `PUT /api/v1/settings/llm` clears the
+  selection cache together with the insights cache, so a configuration change
+  never serves the previous provider's advice. A cache hit returns the original
+  `generatedAt` and `sections` with `cached: true` and makes no model call.
 
 ## Refresh
 

@@ -28,6 +28,7 @@ type fakeLLMServer struct {
 	errBody       string
 	delay         time.Duration
 	lastUser      string
+	lastSystem    string
 	lastMaxTokens int
 	promptTokens  int
 	outputTokens  int
@@ -48,6 +49,9 @@ func (f *fakeLLMServer) start(t *testing.T) *httptest.Server {
 		f.mu.Lock()
 		f.calls++
 		f.lastMaxTokens = request.MaxTokens
+		if len(request.Messages) > 0 && request.Messages[0].Role == "system" {
+			f.lastSystem = request.Messages[0].Content
+		}
 		if len(request.Messages) > 1 {
 			f.lastUser = request.Messages[len(request.Messages)-1].Content
 		}
@@ -102,6 +106,12 @@ func (f *fakeLLMServer) lastPrompt() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.lastUser
+}
+
+func (f *fakeLLMServer) systemPrompt() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastSystem
 }
 
 func (f *fakeLLMServer) maxTokens() int {
