@@ -57,6 +57,7 @@ internal object UsageCardCompactSpec {
             // 与 MiniMax / GLM 等订阅卡同形态：简洁卡只显示双窗口，余额留给完整模式；
             // 未开通无窗口时由下方余额回退兜底。
             ProviderId.OpenDesign -> listOf("five-hour", "weekly")
+            ProviderId.Grsai -> listOf("balance")
         }
         val byId = metrics.associateBy { it.id }
         val ordered = ids.mapNotNull { byId[it] }

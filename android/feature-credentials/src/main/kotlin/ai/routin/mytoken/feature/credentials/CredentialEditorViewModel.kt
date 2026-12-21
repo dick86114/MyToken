@@ -361,6 +361,6 @@ internal fun defaultKind(providerId: ProviderId): CredentialKind = when (provide
     ProviderId.Routin, ProviderId.NewAPI, ProviderId.CommandCode, ProviderId.OpenCode,
     ProviderId.Xiaomi -> CredentialKind.BearerApiKey
     ProviderId.DeepSeek, ProviderId.Glm, ProviderId.StepFun, ProviderId.MiniMax,
-    ProviderId.OpenDesign -> CredentialKind.ApiKey
+    ProviderId.OpenDesign, ProviderId.Grsai -> CredentialKind.ApiKey
     ProviderId.Volcengine -> CredentialKind.AccessKeyPair
 }

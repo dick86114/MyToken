@@ -152,6 +152,40 @@ class WidgetMetricRankerTest {
     }
 
     @Test
+    fun `grsai ranks account balance before key remaining`() {
+        val balance = UsageMetric(
+            id = "balance",
+            label = "剩余积分",
+            value = BigDecimal("3800"),
+            unit = UsageMetricUnit.Currency,
+            presentation = UsageMetricPresentation.Balance,
+            semantic = UsageMetricSemantic.Balance,
+            currencyCode = "积分",
+            healthState = UsageMetricHealthState.Normal,
+        )
+        val keyRemaining = UsageMetric(
+            id = "key-remaining",
+            label = "本 Key 剩余积分",
+            value = BigDecimal("1200"),
+            unit = UsageMetricUnit.Currency,
+            presentation = UsageMetricPresentation.Value,
+            semantic = UsageMetricSemantic.Value,
+            currencyCode = "积分",
+            healthState = UsageMetricHealthState.Normal,
+        )
+
+        val selection = WidgetMetricRanker.rank(
+            providerId = ProviderId.Grsai,
+            metrics = listOf(keyRemaining, balance),
+            fixedMetricId = null,
+            capacity = 3,
+        )
+
+        assertEquals("balance", selection.primary?.id)
+        assertEquals(listOf("balance", "key-remaining"), selection.orderedMetrics.map { it.id })
+    }
+
+    @Test
     fun `missing fixed metric is reported while real metrics remain`() {
         val selection = WidgetMetricRanker.rank(
             providerId = ProviderId.CommandCode,

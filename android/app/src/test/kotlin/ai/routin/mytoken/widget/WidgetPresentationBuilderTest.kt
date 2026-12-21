@@ -9,6 +9,7 @@ import ai.routin.mytoken.domain.model.UsageMetricPresentation
 import ai.routin.mytoken.domain.model.UsageMetricSemantic
 import ai.routin.mytoken.domain.model.UsageMetricUnit
 import ai.routin.mytoken.domain.model.UsageSnapshot
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -277,6 +278,48 @@ class WidgetPresentationBuilderTest {
         assertEquals(listOf("balance"), presentation.credential?.orderedMetrics?.map { it.id })
         assertEquals(true, presentation.credential?.isBalanceOnly)
         assertEquals("¥10.00", presentation.credential?.primary?.valueText)
+    }
+
+    @Test
+    fun `grsai balance widget keeps integral currency and hides key remaining`() {
+        val credential = credential(ProviderId.Grsai)
+        val snapshot = UsageSnapshot(
+            credentialId = credential.id,
+            fetchedAt = Instant.parse("2026-12-22T08:00:00Z"),
+            metrics = listOf(
+                UsageMetric(
+                    id = "balance",
+                    label = "剩余积分",
+                    value = BigDecimal("3800"),
+                    unit = UsageMetricUnit.Currency,
+                    presentation = UsageMetricPresentation.Balance,
+                    semantic = UsageMetricSemantic.Balance,
+                    currencyCode = "积分",
+                    healthState = UsageMetricHealthState.Normal,
+                ),
+                UsageMetric(
+                    id = "key-remaining",
+                    label = "本 Key 剩余积分",
+                    value = BigDecimal("1200"),
+                    unit = UsageMetricUnit.Currency,
+                    presentation = UsageMetricPresentation.Value,
+                    semantic = UsageMetricSemantic.Value,
+                    currencyCode = "积分",
+                    healthState = UsageMetricHealthState.Normal,
+                ),
+            ),
+        )
+
+        val presentation = WidgetPresentationBuilder.makeCredentialPresentation(
+            credential,
+            snapshot,
+            WidgetSizeKind.Standard,
+        )
+
+        assertEquals(listOf("balance"), presentation.credential?.orderedMetrics?.map { it.id })
+        assertEquals(true, presentation.credential?.isBalanceOnly)
+        assertEquals("3800.00 积分", presentation.credential?.primary?.valueText)
+        assertEquals("剩余积分", presentation.credential?.primary?.label)
     }
 
     private fun credential(providerId: ProviderId) = Credential(

@@ -39,6 +39,11 @@ class CredentialListViewModelTest {
     )
 
     @Test
+    fun providerNamesIncludeGrsai() {
+        assertEquals("Grsai", ProviderNames.displayName(ProviderId.Grsai))
+    }
+
+    @Test
     fun globalMovePersistsOrder() = runTest(dispatcher) {
         val a = credential("1", "A"); val b = credential("2", "B")
         repository.credentials.value = listOf(a, b)

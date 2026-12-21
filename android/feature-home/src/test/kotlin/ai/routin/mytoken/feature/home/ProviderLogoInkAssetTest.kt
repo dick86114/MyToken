@@ -28,6 +28,8 @@ class ProviderLogoInkAssetTest {
             ProviderId.OpenCode,
             // OpenDesign 官方图标为近黑 #26251E（docs/brand/opendesign.png）。
             ProviderId.OpenDesign,
+            // Grsai 官网图标（https://grsai.com/images/logo.png）为纯黑。
+            ProviderId.Grsai,
         ).forEach { provider ->
             assertTrue(
                 "${provider.rawValue} 的纯黑 logo 应判定为深色",

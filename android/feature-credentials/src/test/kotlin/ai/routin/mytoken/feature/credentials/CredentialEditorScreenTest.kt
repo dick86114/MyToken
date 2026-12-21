@@ -18,6 +18,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.platform.testTag
+import ai.routin.mytoken.domain.model.CredentialKind
+import ai.routin.mytoken.domain.model.CredentialMetadataKey
+import ai.routin.mytoken.domain.model.CredentialSecret
 import ai.routin.mytoken.domain.model.ProviderId
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
@@ -525,6 +528,41 @@ class CredentialEditorScreenTest {
             viewModel.state.value.validationError,
         )
         assertFalse(viewModel.state.value.saveCompleted)
+    }
+
+    @Test
+    fun grsaiShowsApiKeyHelpBalanceWarningAndHidesPercentThresholds() {
+        setContent()
+
+        viewModel.setProviderId(ProviderId.Grsai)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("API Key", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("grsai.com", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithText("API Keys 页面", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithText("不换算为人民币", substring = true, useUnmergedTree = true)
+            .assertExists()
+        composeRule.onNodeWithText("计费方式", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("editor_balance_warning_threshold", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        // 纯余额型没有百分比指标，隐藏每凭证百分比提醒阈值。
+        composeRule.onNodeWithText("提醒阈值（可选）", useUnmergedTree = true).assertDoesNotExist()
+
+        viewModel.setName("Grsai 主力")
+        viewModel.setApiKey("  sk-grsai-fake  ")
+        viewModel.setBalanceWarningThreshold("100")
+        viewModel.save()
+        waitUntilVm { viewModel.state.value.saveCompleted }
+        composeRule.waitForIdle()
+
+        val saved = repository.saved.value.single()
+        assertEquals(ProviderId.Grsai, saved.first.providerId)
+        assertEquals(CredentialKind.ApiKey, saved.first.credentialKind)
+        assertEquals("100", saved.first.metadata[CredentialMetadataKey.BalanceWarningThreshold])
+        assertEquals(CredentialSecret.ApiKey("sk-grsai-fake"), saved.second)
     }
 
     @Test

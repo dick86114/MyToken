@@ -239,6 +239,10 @@ internal fun FullSplitUsageContent(
             FullOpenDesignSplit(card = card, metrics = metrics)
         }
 
+        card.credential.providerId == ProviderId.Grsai -> {
+            FullGrsaiBalance(metrics = metrics)
+        }
+
         else -> {
             val progress = metrics.filter {
                 it.presentation == UsageMetricPresentation.Progress
@@ -348,6 +352,78 @@ private fun OpenDesignBalanceFooter(
                 color = colors.muted,
             )
         }
+    }
+}
+
+/**
+ * Grsai：账户剩余积分作为主余额；限额 Key（`type == 1`）时附带「本 Key 剩余积分」
+ * 事实项。接口不提供充值/赠金构成，不渲染伪造的构成条。
+ */
+@Composable
+private fun FullGrsaiBalance(
+    metrics: List<UsageMetric>,
+) {
+    val byId = remember(metrics) { metrics.associateBy(UsageMetric::id) }
+    val balance = byId["balance"]
+        ?: metrics.firstOrNull { it.presentation == UsageMetricPresentation.Balance }
+    if (balance == null) {
+        EmptyUsageText()
+        return
+    }
+    val keyRemaining = byId["key-remaining"]
+    val colors = MyTokenThemeTokens.colors
+    val title = balance.label.ifBlank { "剩余积分" }
+
+    if (keyRemaining == null) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = title,
+                style = MyTokenType.caption,
+                color = colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = formatCurrency(balance.value, balance.currencyCode),
+                modifier = Modifier.padding(top = 8.dp),
+                style = MyTokenType.displayCompact,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    } else {
+        FullSplitLayout(
+            left = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = title,
+                        style = MyTokenType.caption,
+                        color = colors.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = formatCurrency(balance.value, balance.currencyCode),
+                        modifier = Modifier.padding(top = 8.dp),
+                        style = MyTokenType.displayCompact,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
+            right = {
+                FullFactsGrid(
+                    facts = listOf(
+                        SplitFact(
+                            label = keyRemaining.label.ifBlank { "本 Key 剩余积分" },
+                            value = formatCurrency(keyRemaining.value, keyRemaining.currencyCode),
+                        ),
+                    ),
+                )
+            },
+        )
     }
 }
 

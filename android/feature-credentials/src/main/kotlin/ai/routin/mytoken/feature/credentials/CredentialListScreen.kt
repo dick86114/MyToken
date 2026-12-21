@@ -624,6 +624,7 @@ internal fun providerLogoRes(providerId: ProviderId): Int = when (providerId) {
     ProviderId.StepFun -> R.drawable.share_provider_stepfun_logo
     ProviderId.MiniMax -> R.drawable.share_provider_minimax_logo
     ProviderId.OpenDesign -> R.drawable.share_provider_opendesign_logo
+    ProviderId.Grsai -> R.drawable.share_provider_grsai_logo
 }
 
 @Composable

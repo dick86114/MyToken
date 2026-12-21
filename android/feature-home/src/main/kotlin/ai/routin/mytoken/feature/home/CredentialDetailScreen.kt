@@ -324,6 +324,7 @@ internal fun planName(card: CredentialCardUi): String {
         ProviderId.MiniMax ->
             if (card.credential.metadata[CredentialMetadataKey.UsageKind] == "api") "按量余额" else "M Plan 套餐"
         ProviderId.OpenDesign -> "Coding Plan"
+        ProviderId.Grsai -> "积分余额"
     }
 }
 

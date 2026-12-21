@@ -141,6 +141,47 @@ class CredentialEditorViewModelTest {
     }
 
     @Test
+    fun selectingGrsaiDefaultsToApiKeyWithoutUsageKind() = runTest(dispatcher) {
+        val vm = newViewModel()
+        advanceUntilIdle()
+
+        vm.setProviderId(ProviderId.Grsai)
+
+        assertEquals(CredentialKind.ApiKey, vm.state.value.credentialKind)
+        // Grsai 为单凭证纯余额型，不注入 usageKind。
+        assertEquals("api", vm.state.value.xiaomiUsageKind)
+    }
+
+    @Test
+    fun grsaiEditorPrefillsBalanceThresholdAndApiKey() = runTest(dispatcher) {
+        val credential = Credential(
+            id = UUID.randomUUID(),
+            providerId = ProviderId.Grsai,
+            credentialKind = CredentialKind.ApiKey,
+            name = "Grsai 主力",
+            metadata = mapOf(
+                CredentialMetadataKey.BalanceWarningThreshold to "500",
+            ),
+        )
+        repository = StaticCredentialRepository(
+            listOf(credential),
+            mapOf(credential.id to CredentialSecret.ApiKey("sk-grsai-fake")),
+        )
+        val vm = CredentialEditorViewModel(
+            repository = repository,
+            providers = providers,
+            alertThresholdStore = alertThresholdStore,
+            credentialId = credential.id,
+        )
+        advanceUntilIdle()
+
+        assertEquals("500", vm.state.value.balanceWarningThreshold)
+        assertEquals("sk-grsai-fake", vm.state.value.apiKey)
+        // 纯余额型不显示百分比提醒阈值覆盖。
+        assertFalse(vm.state.value.customAlertThresholdEnabled)
+    }
+
+    @Test
     fun saveFailsValidationAndPreservesForm() = runTest(dispatcher) {
         val vm = newViewModel()
         advanceUntilIdle()

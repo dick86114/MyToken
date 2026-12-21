@@ -405,4 +405,5 @@ fun providerDisplayName(providerId: ProviderId): String = when (providerId) {
     ProviderId.StepFun -> "阶跃星辰"
     ProviderId.MiniMax -> "MiniMax"
     ProviderId.OpenDesign -> "OpenDesign"
+    ProviderId.Grsai -> "Grsai"
 }

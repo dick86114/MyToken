@@ -22,7 +22,7 @@ data class ValidatedCredentialInput(
  * Port of the macOS CredentialEditorValidation (RoutinUsage/Views/CredentialEditorView.swift)
  * to the Android credential kinds:
  * - Routin: bearerAPIKey with the plan- prefix rules from [CredentialKeyPolicy].
- * - DeepSeek / GLM: raw apiKey.
+ * - DeepSeek / GLM / Grsai: raw apiKey (Grsai 不校验 Key 前缀，积分余额型)。
  * - Volcengine: accessKeyPair with a default region of cn-beijing.
  * - NewAPI: bearerAPIKey plus baseURL + userID metadata.
  * - DeepSeek / NewAPI / Xiaomi(api): optional balanceWarningThreshold metadata,
@@ -76,7 +76,7 @@ object CredentialEditorValidation {
                     metadata = mapOf(CredentialMetadataKey.PlanType to "agent") + websiteMetadata,
                 )
             }
-            ProviderId.DeepSeek, ProviderId.Glm -> {
+            ProviderId.DeepSeek, ProviderId.Glm, ProviderId.Grsai -> {
                 val secret = fields.apiKey.trim()
                 if (secret.isEmpty()) throw CredentialValidationException("请输入 API Key")
                 ValidatedCredentialInput(

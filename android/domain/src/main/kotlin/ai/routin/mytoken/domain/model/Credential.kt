@@ -14,7 +14,8 @@ enum class ProviderId(val rawValue: String) {
     OpenCode("opencode"),
     StepFun("stepfun"),
     MiniMax("minimax"),
-    OpenDesign("opendesign");
+    OpenDesign("opendesign"),
+    Grsai("grsai");
 
     companion object {
         fun fromRawValue(value: String): ProviderId? = entries.firstOrNull { it.rawValue == value }

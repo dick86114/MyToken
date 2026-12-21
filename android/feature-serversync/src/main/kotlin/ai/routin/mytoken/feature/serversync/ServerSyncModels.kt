@@ -276,6 +276,7 @@ object ServerSyncProviderNames {
         ProviderId.StepFun -> "阶跃星辰"
         ProviderId.MiniMax -> "MiniMax"
         ProviderId.OpenDesign -> "OpenDesign"
+        ProviderId.Grsai -> "Grsai"
     }
 }
 
