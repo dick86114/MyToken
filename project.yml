@@ -29,6 +29,11 @@ targets:
           - en
           - zh-Hans
         LSUIElement: true
+        # 服务器同步的服务端地址由用户自行填写（含 DDNS 域名 + 明文 HTTP 的自建场景），
+        # 无法逐域名列 ATS 白名单；NSAllowsLocalNetworking 只覆盖本地网络资源，不覆盖公网域名，
+        # 故整体放行。App 其余流量均为固定供应商 HTTPS，不受影响；UI 对 http:// 已有明文警告。
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "MyToken 需要访问本地网络，以便连接局域网中的 MyToken 服务端同步凭证，或向 Android 客户端一次性加密迁移凭证。"
         CFBundleURLTypes:
           - CFBundleURLName: cc.idickies.mytoken

@@ -182,8 +182,13 @@ final class ServerSyncViewSourceTests: XCTestCase {
             "project.yml 的全局设置与 target info 都应更新本地网络说明"
         )
         XCTAssertTrue(infoPlist.contains(description))
-        XCTAssertFalse(project.contains("NSAllowsArbitraryLoads"))
-        XCTAssertFalse(infoPlist.contains("NSAllowsArbitraryLoads"))
+        // 服务器同步允许用户自填服务端地址（含 DDNS 域名 + 明文 HTTP），
+        // 无法逐域名列 ATS 白名单，因此 project.yml 与 Info.plist 必须一致放行。
+        XCTAssertTrue(project.contains("NSAppTransportSecurity"))
+        XCTAssertTrue(project.contains("NSAllowsArbitraryLoads: true"))
+        XCTAssertTrue(infoPlist.contains("<key>NSAppTransportSecurity</key>"))
+        XCTAssertTrue(infoPlist.contains("<key>NSAllowsArbitraryLoads</key>"))
+        XCTAssertTrue(infoPlist.contains("<true/>"))
     }
 
     func test同步后弹窗与状态栏读取同一实时displayOrder观察链() throws {

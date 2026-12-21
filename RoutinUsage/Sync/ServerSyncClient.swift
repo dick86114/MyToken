@@ -14,6 +14,27 @@ enum ServerSyncError: LocalizedError, Equatable, Sendable {
     case invalidResponse
     case serverError(statusCode: Int)
     case responseTooLarge
+    case blockedBySystemPolicy
+    case dnsFailed
+    case connectionRefused
+
+    /// 把 URLSession 的底层网络错误映射为可读的同步错误：
+    /// 仅细分用户可以自查的几类，其余网络错误统一归为 `.unreachable`，
+    /// 不向界面暴露底层错误描述。
+    static func map(_ error: URLError) -> ServerSyncError {
+        switch error.code {
+        case .timedOut:
+            return .timeout
+        case .appTransportSecurityRequiresSecureConnection:
+            return .blockedBySystemPolicy
+        case .cannotFindHost:
+            return .dnsFailed
+        case .cannotConnectToHost:
+            return .connectionRefused
+        default:
+            return .unreachable
+        }
+    }
 
     var errorDescription: String? {
         switch self {
@@ -23,6 +44,12 @@ enum ServerSyncError: LocalizedError, Equatable, Sendable {
             return "无法连接服务端，请检查地址、端口和网络连接"
         case .timeout:
             return "连接服务端超时，请检查网络后重试"
+        case .blockedBySystemPolicy:
+            return "系统安全策略拦截了该连接；若地址为 http:// 域名请更新应用到最新版"
+        case .dnsFailed:
+            return "无法解析服务端域名，请检查地址拼写或本机 DNS"
+        case .connectionRefused:
+            return "服务端拒绝连接，请检查端口是否正确、服务是否已启动"
         case .invalidPassword:
             return "管理员密码错误，请重新输入"
         case let .locked(retryAfterSeconds):
@@ -443,14 +470,10 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError {
-            switch error.code {
-            case .timedOut:
-                throw ServerSyncError.timeout
-            case .cancelled where Task.isCancelled:
+            if error.code == .cancelled, Task.isCancelled {
                 throw CancellationError()
-            default:
-                throw ServerSyncError.unreachable
             }
+            throw ServerSyncError.map(error)
         } catch {
             throw ServerSyncError.unreachable
         }
