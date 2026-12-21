@@ -35,6 +35,7 @@ describe('viewport profile, spring physics, nav groups and BrandLogo', () => {
     expect(NAV_GROUPS.flatMap((group) => group.items).map((item) => item.route)).toEqual([
       'dashboard',
       'trends',
+      'guide',
       'credentials',
       'mcp',
       'embed',

@@ -28,6 +28,8 @@ import type {
   LLMSettingsInput,
   LLMTestResult,
   RefreshResponse,
+  SelectionAdviceRequest,
+  SelectionAdviceResponse,
   SessionInfo,
   ShareLink,
   SummaryResponse,
@@ -53,6 +55,7 @@ import {
   normalizeLLMModelsResult,
   normalizeLLMTestResult,
   normalizeRefresh,
+  normalizeSelectionAdvice,
   normalizeSession,
   normalizeSettings,
   normalizeSummary,
@@ -83,6 +86,7 @@ import {
   mockLogin,
   mockRefresh,
   mockSaveLLMSettings,
+  mockSelectionAdvice,
   mockSaveSettings,
   mockTestLLMSettings,
   mockSession,
@@ -746,6 +750,26 @@ export const api = {
     )
     const list = raw.history ?? raw.alerts
     return Array.isArray(list) ? list : []
+  },
+
+
+  /**
+   * Optional AI interpretation of the deterministic selection-guide results.
+   * The backend returns `{ enabled: false, reason: "not_configured" }` when no
+   * LLM is configured; upstream failures reuse the insights 502 `llm_*` shape.
+   */
+  async getSelectionAdvice(
+    request: SelectionAdviceRequest,
+    options: { signal?: AbortSignal; refresh?: boolean } = {},
+  ): Promise<SelectionAdviceResponse> {
+    if (MOCK_MODE) return mockSelectionAdvice(request)
+    const path = options.refresh ? '/api/v1/selection/advice?refresh=1' : '/api/v1/selection/advice'
+    const raw = await requestJson<unknown>(path, {
+      method: 'POST',
+      body: request,
+      signal: options.signal,
+    })
+    return normalizeSelectionAdvice(raw)
   },
 
   eventStreamUrl(): string {

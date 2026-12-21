@@ -38,6 +38,7 @@ export type IconName =
   | 'grip'
   | 'link'
   | 'loader'
+  | 'compass'
 
 function renderPath(name: IconName, active = false): ReactNode {
   const activeFill = active ? 'currentColor' : 'none'
@@ -355,6 +356,19 @@ function renderPath(name: IconName, active = false): ReactNode {
         <>
           <circle cx="10" cy="10" r="6.2" strokeOpacity={0.22} />
           <path d="M16.2 10a6.2 6.2 0 0 0-6.2-6.2" />
+        </>
+      )
+    case 'compass':
+      return (
+        <>
+          <circle
+            cx="10"
+            cy="10"
+            r="6.8"
+            fill={activeFill}
+            fillOpacity={activeOpacity}
+          />
+          <path d="m13.1 6.9-1.7 4.5-4.5 1.7 1.7-4.5 4.5-1.7Z" />
         </>
       )
   }

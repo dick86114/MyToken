@@ -30,6 +30,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: '概览', shortLabel: '概览', icon: 'dashboard', route: 'dashboard', description: '实时配额与健康态势' },
       { label: '历史趋势', shortLabel: '趋势', icon: 'trends', route: 'trends', description: '多周期用量与消耗趋势' },
+      { label: '选型指南', shortLabel: '选型', icon: 'compass', route: 'guide', description: '平台优缺点与模型选型建议' },
     ],
   },
   {
