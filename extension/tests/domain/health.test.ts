@@ -4,10 +4,15 @@ import {
   alertForSnapshot,
   alertText,
   displayPercent,
+  formatCompactNumber,
+  formatCurrency,
+  formatCurrencyExact,
+  formatExactNumber,
   formatResetRelative,
   gaugeMetric,
   healthForBalance,
   healthForUsedPercent,
+  isUnknownCurrency,
   mostUrgentCredential,
   orderedCredentials,
   quotaCycleOf,
@@ -289,5 +294,121 @@ describe('health thresholds', () => {
     expect(lines[0]).toMatch(/^MyToken · \d{2}:\d{2} 更新$/)
     expect(lines).toHaveLength(5)
     expect(lines[4]).toContain('其余 1 个在用凭证')
+  })
+})
+
+describe('credit compact formatting', () => {
+  it.each([
+    [0, '0'],
+    [0.5, '0.5'],
+    [128.5, '128.5'],
+    [999, '999'],
+    [999.99, '1k'],
+    [1000, '1k'],
+    [1234, '1.2k'],
+    [12345, '12.3k'],
+    [123456, '123.5k'],
+    [999950, '1M'],
+    [1000000, '1M'],
+    [30301762, '30.3M'],
+    [100000000, '100M'],
+    [1250000000, '1.3B'],
+    [-1500, '-1.5k'],
+  ])('formats %s as %s', (value, expected) => {
+    expect(formatCompactNumber(value)).toBe(expected)
+  })
+
+  it('rounds half-up at boundaries and carries into the next unit', () => {
+    expect(formatCompactNumber(0.555)).toBe('0.56')
+    expect(formatCompactNumber(12.34)).toBe('12.34')
+    expect(formatCompactNumber(128)).toBe('128')
+    expect(formatCompactNumber(-0.5)).toBe('-0.5')
+    expect(formatCompactNumber(-0)).toBe('0')
+    expect(formatCompactNumber(1250)).toBe('1.3k')
+    expect(formatCompactNumber(999.95)).toBe('1k')
+    expect(formatCompactNumber(999.94)).toBe('999.94')
+    expect(formatCompactNumber(999999999)).toBe('1B')
+    expect(formatCompactNumber(100005)).toBe('100k')
+    expect(formatCompactNumber(100.005)).toBe('100.01')
+  })
+
+  it('applies compact display only to unknown units', () => {
+    expect(isUnknownCurrency('积分')).toBe(true)
+    expect(isUnknownCurrency('CNY')).toBe(false)
+    expect(isUnknownCurrency('EUR')).toBe(false)
+    expect(isUnknownCurrency('单位')).toBe(false)
+    expect(isUnknownCurrency('')).toBe(false)
+
+    expect(formatCurrency(3800, '积分')).toBe('3.8k')
+    expect(formatCurrency(30301762, '积分')).toBe('30.3M')
+    // Known currencies keep their existing symbol/precision rules.
+    expect(formatCurrency(128.4, 'CNY')).toBe('¥128.40')
+    expect(formatCurrency(1234, 'CNY')).toBe('¥1234')
+    expect(formatCurrency(0.64, 'USD')).toBe('$0.64')
+    expect(formatCurrency(3800, '单位')).toBe('单位3800')
+    expect(formatCurrency(100, 'EUR')).toBe('EUR 100.00')
+    expect(formatCurrency(5, '')).toBe('5.00')
+  })
+
+  it('formats exact grouped credit values with the unit', () => {
+    expect(formatExactNumber(30301762)).toBe('30,301,762')
+    expect(formatCurrencyExact(30301762, '积分')).toBe('30,301,762 积分')
+    expect(formatCurrencyExact(3800, '积分')).toBe('3,800 积分')
+    expect(formatCurrencyExact(128.5, '积分')).toBe('128.5 积分')
+    expect(formatCurrencyExact(-1500, '积分')).toBe('-1,500 积分')
+    expect(formatCurrencyExact(0, '积分')).toBe('0 积分')
+    // Known currencies keep the existing display in tooltips and alerts.
+    expect(formatCurrencyExact(128.4, 'CNY')).toBe('¥128.40')
+    expect(formatCurrencyExact(0.64, 'USD')).toBe('$0.64')
+  })
+
+  it('shows exact credit values with units in balance alerts without changing thresholds', () => {
+    const credits: NormalizedMetric = {
+      id: 'balance',
+      label: '剩余积分',
+      semantic: 'balance',
+      usedPercent: null,
+      balanceValue: 30301762,
+      value: null,
+      currency: '积分',
+      resetAt: null,
+    }
+    const snapshot = snapshotFor('c1', [credits])
+    const credential = { ...credentialFor('c1', 0), metadata: { balanceWarningThreshold: '30301763' } }
+    const alert = alertForSnapshot(snapshot, credential, { warning: 80, critical: 95 })
+    expect(alert).not.toBeNull()
+    expect(alertText(alert!)).toBe(
+      '剩余积分 30,301,762 积分，低于预警阈值 30,301,763 积分',
+    )
+
+    const equalThreshold = { ...credential, metadata: { balanceWarningThreshold: '30301762' } }
+    expect(alertForSnapshot(snapshot, equalThreshold, { warning: 80, critical: 95 })).toBeNull()
+  })
+
+  it('shows the exact credit amount with its unit in the toolbar tooltip', () => {
+    const credentials = [credentialFor('c1', 0)]
+    const snapshots = {
+      c1: snapshotFor('c1', [
+        {
+          id: 'balance',
+          label: '剩余积分',
+          semantic: 'balance',
+          usedPercent: null,
+          balanceValue: 30301762,
+          value: null,
+          currency: '积分',
+          resetAt: null,
+        },
+      ]),
+    }
+    const tooltip = buildTooltip({
+      credentials,
+      snapshots,
+      refreshAt: 1_796_090_520,
+      mode: 'standalone',
+      now: 1_796_090_520_000,
+    })
+    expect(tooltip).toContain('余额 30,301,762 积分')
+    expect(tooltip).not.toContain('余额 30.3M')
   })
 })

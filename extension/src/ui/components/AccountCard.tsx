@@ -6,6 +6,7 @@ import {
   balanceMetric,
   formatClock,
   formatCurrency,
+  formatCurrencyExact,
   formatResetRelative,
   gaugeMetric,
   secondaryQuotaMetrics,
@@ -24,6 +25,7 @@ export interface AccountCardProps {
 }
 
 function credentialSubtitle(credential: Credential, snapshot: AccountSnapshot | undefined, mode: 'standalone' | 'docker'): string {
+  if (credential.providerId === 'grsai') return 'Grsai · 积分'
   if (mode === 'docker') {
     return snapshot?.planName || providerLabel(credential.providerId)
   }
@@ -94,6 +96,13 @@ export function AccountCard({
   const hasData = Boolean(snapshot && snapshot.metrics.length > 0)
 
   const tone = gauge ? toneForMetric(gauge.usedPercent ?? 0, thresholds) : 'normal'
+  const balanceValue = balance?.balanceValue ?? 0
+  const balanceText = balance ? formatCurrency(balanceValue, balance.currency) : ''
+  const balanceExact = balance ? formatCurrencyExact(balanceValue, balance.currency) : ''
+  const balanceDetailText = balance ? balanceDetail(snapshot, now) : ''
+  const balanceDetailExact = balance ? balanceDetail(snapshot, now, formatCurrencyExact) : ''
+  const gaugeDetailText = gauge && !gauge.resetAt ? gaugeDetail(snapshot) : ''
+  const gaugeDetailExact = gauge && !gauge.resetAt ? gaugeDetail(snapshot, formatCurrencyExact) : ''
 
   return (
     <div className="mt-cred-card" data-active-tab={activeTabMatch ? 'true' : 'false'}>
@@ -122,10 +131,19 @@ export function AccountCard({
 
       {balance && !gauge && (
         <div className="mt-balance-strip">
-          <span className="mt-balance-amount mt-mono">
-            {formatCurrency(balance.balanceValue ?? 0, balance.currency)}
+          <span
+            className="mt-balance-amount mt-mono"
+            title={balanceExact}
+            aria-label={`${balance.label} ${balanceExact}`}
+          >
+            {balanceText}
           </span>
-          <span className="mt-balance-detail">{balanceDetail(snapshot, now)}</span>
+          <span
+            className="mt-balance-detail"
+            title={balanceDetailExact !== balanceDetailText ? balanceDetailExact : undefined}
+          >
+            {balanceDetailText}
+          </span>
         </div>
       )}
 
@@ -135,8 +153,11 @@ export function AccountCard({
             <FocusRingGauge percent={gauge.usedPercent} tone={tone} size={36} />
             <div className="mt-ring-meta">
               <span className="mt-metric-label">{gauge.label}</span>
-              <span className="mt-metric-reset mt-tnum">
-                {gauge.resetAt ? formatResetRelative(gauge.resetAt, now) : gaugeDetail(snapshot)}
+              <span
+                className="mt-metric-reset mt-tnum"
+                title={gaugeDetailExact !== gaugeDetailText ? gaugeDetailExact : undefined}
+              >
+                {gauge.resetAt ? formatResetRelative(gauge.resetAt, now) : gaugeDetailText}
               </span>
             </div>
           </div>
@@ -200,16 +221,23 @@ export function AccountCard({
   )
 }
 
-function gaugeDetail(snapshot: AccountSnapshot | undefined): string {
+function gaugeDetail(
+  snapshot: AccountSnapshot | undefined,
+  format: (value: number, currency: string) => string = formatCurrency,
+): string {
   if (!snapshot) return ''
   const value = snapshot.metrics.find(
     (metric) => metric.semantic === 'value' && metric.value !== null && metric.currency,
   )
-  if (value) return `${value.label} ${formatCurrency(value.value ?? 0, value.currency)}`
+  if (value) return `${value.label} ${format(value.value ?? 0, value.currency)}`
   return snapshot.billingMode || snapshot.statusText || ''
 }
 
-function balanceDetail(snapshot: AccountSnapshot | undefined, now: number): string {
+function balanceDetail(
+  snapshot: AccountSnapshot | undefined,
+  now: number,
+  format: (value: number, currency: string) => string = formatCurrency,
+): string {
   if (!snapshot) return ''
   const parts: string[] = []
   const valued = snapshot.metrics.filter((metric) => metric.semantic === 'value' && metric.value !== null)
@@ -223,10 +251,10 @@ function balanceDetail(snapshot: AccountSnapshot | undefined, now: number): stri
     /granted|gift|赠送|赠金|代金券|voucher/i,
   )
   if (topped?.value != null) {
-    parts.push(`${compositionLabel(topped.id, 'topped')} ${formatCurrency(topped.value, topped.currency)}`)
+    parts.push(`${compositionLabel(topped.id, 'topped')} ${format(topped.value, topped.currency)}`)
   }
   if (granted?.value != null) {
-    parts.push(`${compositionLabel(granted.id, 'granted')} ${formatCurrency(granted.value, granted.currency)}`)
+    parts.push(`${compositionLabel(granted.id, 'granted')} ${format(granted.value, granted.currency)}`)
   }
   if (snapshot.subscriptionEndAt) parts.push(formatApproxEnd(snapshot.subscriptionEndAt, now))
   return parts.join(' · ')

@@ -208,7 +208,7 @@ function metricTriggeringAlert(
 export function alertText(alert: AlertInfo): string {
   const percent = Math.round(alert.metric.usedPercent ?? 0)
   if (alert.metric.semantic === 'balance') {
-    return `${alert.metric.label} ${formatCurrency(alert.metric.balanceValue ?? 0, alert.metric.currency)}，低于预警阈值 ${formatCurrency(alert.threshold, alert.metric.currency)}`
+    return `${alert.metric.label} ${formatCurrencyExact(alert.metric.balanceValue ?? 0, alert.metric.currency)}，低于预警阈值 ${formatCurrencyExact(alert.threshold, alert.metric.currency)}`
   }
   const levelLabel = alert.level === 'critical' ? '超过临界阈值' : '超过警告阈值'
   const relative = alert.metric.resetAt ? formatResetRelative(alert.metric.resetAt) : ''
@@ -268,7 +268,134 @@ export function displayPercent(snapshot: AccountSnapshot): number {
   return 0
 }
 
+/** ISO/custom currency codes that already have a stable display convention. */
+const KNOWN_CURRENCIES = new Set([
+  'CNY',
+  'RMB',
+  '¥',
+  '￥',
+  '人民币',
+  'USD',
+  '$',
+  'US$',
+  'EUR',
+  '€',
+  '单位',
+])
+
+/**
+ * Unknown units such as Grsai credits ("积分") should use the compact credit
+ * display instead of a currency prefix. Empty currency stays in the legacy
+ * bare-amount branch.
+ */
+export function isUnknownCurrency(currency: string): boolean {
+  const code = currency.trim()
+  return code !== '' && !KNOWN_CURRENCIES.has(code.toUpperCase())
+}
+
+function expandDecimal(value: number): string {
+  const raw = value.toString()
+  if (!/[eE]/.test(raw)) return raw
+  const [mantissa, exponentText] = raw.toLowerCase().split('e')
+  const exponent = Number.parseInt(exponentText, 10)
+  const [integerPart, fractionPart = ''] = mantissa.split('.')
+  const digits = `${integerPart}${fractionPart}`
+  const pointIndex = integerPart.length + exponent
+  if (pointIndex <= 0) return `0.${'0'.repeat(-pointIndex)}${digits}`
+  if (pointIndex >= digits.length) return `${digits}${'0'.repeat(pointIndex - digits.length)}`
+  return `${digits.slice(0, pointIndex)}.${digits.slice(pointIndex)}`
+}
+
+function decimalParts(value: number): { digits: bigint; scale: number } {
+  const [integerPart, fractionPart = ''] = expandDecimal(value).split('.')
+  const digits = `${integerPart}${fractionPart}`.replace(/^0+/, '')
+  return { digits: BigInt(digits || '0'), scale: fractionPart.length }
+}
+
+function roundHalfUp(numerator: bigint, denominator: bigint): bigint {
+  const quotient = numerator / denominator
+  const remainder = numerator % denominator
+  return remainder * 2n >= denominator ? quotient + 1n : quotient
+}
+
+/** Rounded half-up to `decimals` places, returned as an integer scaled by 10^decimals. */
+function roundToDecimals(digits: bigint, scale: number, decimals: number): bigint {
+  return roundHalfUp(digits * 10n ** BigInt(decimals), 10n ** BigInt(scale))
+}
+
+function formatScaled(value: bigint, decimals: number): string {
+  if (decimals === 0) return value.toString()
+  const text = value.toString().padStart(decimals + 1, '0')
+  const integerPart = text.slice(0, -decimals)
+  const fractionPart = text.slice(-decimals).replace(/0+$/, '')
+  return fractionPart ? `${integerPart}.${fractionPart}` : integerPart
+}
+
+const COMPACT_UNITS = [
+  { exponent: 9, suffix: 'B', threshold: 1e9 },
+  { exponent: 6, suffix: 'M', threshold: 1e6 },
+  { exponent: 3, suffix: 'k', threshold: 1e3 },
+] as const
+
+/**
+ * Compact k/M/B number without a unit, using decimal-safe BigInt scaling.
+ * At or above 1000 the mantissa keeps one decimal (half-up) and carries to
+ * the next unit when it rounds to 1000; below 1000 it keeps up to two.
+ */
+export function formatCompactNumber(value: number): string {
+  if (!Number.isFinite(value)) return String(value)
+  if (value === 0) return '0'
+  const sign = value < 0 ? '-' : ''
+  const magnitude = Math.abs(value)
+  const { digits, scale } = decimalParts(magnitude)
+
+  if (magnitude < 1e3) {
+    // 999.99 rounds to 1000.0 at one decimal, which carries to 1k.
+    if (roundToDecimals(digits, scale, 1) >= 10_000n) return `${sign}1k`
+    const hundredths = roundToDecimals(digits, scale, 2)
+    if (hundredths >= 100_000n) return `${sign}1k`
+    return `${sign}${formatScaled(hundredths, 2)}`
+  }
+
+  let unitIndex = COMPACT_UNITS.findIndex((unit) => magnitude >= unit.threshold)
+  while (unitIndex >= 0) {
+    const unit = COMPACT_UNITS[unitIndex]
+    const mantissaTenths = roundToDecimals(digits, scale + unit.exponent, 1)
+    if (mantissaTenths >= 10_000n && unitIndex > 0) {
+      unitIndex -= 1
+      continue
+    }
+    return `${sign}${formatScaled(mantissaTenths, 1)}${unit.suffix}`
+  }
+  return `${sign}${formatScaled(roundToDecimals(digits, scale, 2), 2)}`
+}
+
+/** Grouped exact decimal value without a unit (e.g. `30,301,762`, `128.5`). */
+export function formatExactNumber(value: number): string {
+  if (!Number.isFinite(value)) return String(value)
+  if (value === 0) return '0'
+  const sign = value < 0 ? '-' : ''
+  const [integerPart, fractionPart = ''] = expandDecimal(Math.abs(value)).split('.')
+  const integer = integerPart.replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  const fraction = fractionPart.replace(/0+$/, '')
+  return `${sign}${integer}${fraction ? `.${fraction}` : ''}`
+}
+
+/**
+ * Full-precision value with its unit for tooltips, alerts and accessibility
+ * (e.g. `30,301,762 积分`). Known currencies keep the existing format.
+ */
+export function formatCurrencyExact(value: number, currency: string): string {
+  if (!isUnknownCurrency(currency)) return formatCurrency(value, currency)
+  return `${formatExactNumber(value)} ${currency.trim()}`
+}
+
+/**
+ * Primary-value format: known currencies keep their symbol format; unknown
+ * units such as "积分" render as compact k/M/B numbers without the unit.
+ */
 export function formatCurrency(value: number, currency: string): string {
+  if (isUnknownCurrency(currency)) return formatCompactNumber(value)
   const digits = Math.abs(value) >= 1000 ? 0 : 2
   const amount = value.toFixed(digits)
   if (currency === 'CNY' || currency === '¥') return `¥${amount}`

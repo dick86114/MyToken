@@ -163,9 +163,46 @@ describe('extension Grsai balance AccountCard', () => {
       />,
     )
     expect(html).toContain('mt-balance-amount')
-    expect(html).toContain('积分 3800')
-    expect(html).toContain('Grsai')
+    expect(html).toContain('>3.8k<')
+    expect(html).toContain('title="3,800 积分"')
+    expect(html).toContain('aria-label="剩余积分 3,800 积分"')
+    expect(html).toContain('Grsai · 积分')
+    expect(html).not.toContain('积分 3800')
     expect(html).not.toContain('mt-ring-pair')
+
+    const standaloneHtml = renderToStaticMarkup(
+      <AccountCard
+        credential={grsaiCredential}
+        snapshot={snapshot(
+          [
+            {
+              id: 'balance',
+              label: '剩余积分',
+              semantic: 'balance',
+              usedPercent: null,
+              balanceValue: 30301762,
+              value: null,
+              currency: '积分',
+              resetAt: null,
+            },
+          ],
+          {
+            credentialId: grsaiCredential.id,
+            providerId: 'grsai',
+            planName: '',
+            kind: 'balance',
+          },
+        )}
+        thresholds={thresholds}
+        mode="standalone"
+        now={now}
+      />,
+    )
+    expect(standaloneHtml).toContain('>30.3M<')
+    expect(standaloneHtml).toContain('title="30,301,762 积分"')
+    expect(standaloneHtml).toContain('aria-label="剩余积分 30,301,762 积分"')
+    expect(standaloneHtml).toContain('Grsai · 积分')
+    expect(standaloneHtml).not.toContain('积分 30301762')
   })
 })
 
