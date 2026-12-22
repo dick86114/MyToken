@@ -49,7 +49,7 @@ import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.filled.History
@@ -401,9 +401,9 @@ fun SettingsScreen(
                         },
                     )
                     MyTokenRow(
-                        icon = Icons.Outlined.CloudDownload,
-                        title = "从服务器同步",
-                        supportingText = "从 MyToken Docker 服务端同步凭证",
+                        icon = Icons.Outlined.Sync,
+                        title = "同步服务器凭证",
+                        supportingText = "与 MyToken Docker 服务端双向同步凭证",
                         iconTint = MyTokenThemeTokens.colors.actionFill,
                         iconSize = 22.dp,
                         onClick = onOpenServerSync,

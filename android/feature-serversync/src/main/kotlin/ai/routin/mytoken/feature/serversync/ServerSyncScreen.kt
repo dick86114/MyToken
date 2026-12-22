@@ -208,7 +208,7 @@ private fun ServerSyncTopBar(
             )
         }
         Text(
-            text = if (direction == ServerSyncDirection.PUSH) "推送到服务器" else "从服务器同步",
+            text = direction.title,
             style = MyTokenType.listTitle.copy(fontWeight = FontWeight(650)),
             color = colors.ink,
         )

@@ -222,7 +222,7 @@ class ServerSyncScreenTest {
             onClose = { closeCalls++ },
         )
 
-        composeRule.onNodeWithText("从服务器同步").assertIsDisplayed()
+        composeRule.onAllNodesWithText("从服务器拉取").assertCountEquals(2)
         composeRule.onNodeWithTag("server_sync_address").assertIsDisplayed()
         composeRule.onNodeWithTag("server_sync_username").assertIsDisplayed()
         composeRule.onNodeWithTag("server_sync_username").assertTextContains("alice")
@@ -608,11 +608,11 @@ class ServerSyncScreenTest {
             onDirectionChange = { direction = it },
         )
         composeRule.onNodeWithTag("server_sync_direction").assertIsDisplayed()
-        composeRule.onNodeWithText("从服务器拉取").assertExists()
+        composeRule.onAllNodesWithText("从服务器拉取").assertCountEquals(2)
         composeRule.onNodeWithText("推送到服务器").performClick()
         assertEquals(ServerSyncDirection.PUSH, direction)
         composeRule.onNodeWithTag("server_sync_push_notice").assertDoesNotExist()
-        composeRule.onNodeWithText("从服务器同步").assertIsDisplayed()
+        composeRule.onAllNodesWithText("从服务器拉取").assertCountEquals(2)
     }
 
     @Test
