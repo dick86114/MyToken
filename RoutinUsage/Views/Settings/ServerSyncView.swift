@@ -694,7 +694,7 @@ struct ServerSyncView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             SettingsModalTitle(
-                model.direction == .push ? "推送到服务器" : "从服务器同步",
+                model.direction == .push ? "推送到服务器" : "从服务器拉取",
                 subtitle: model.direction == .push
                     ? "将本机凭证推送到 MyToken Docker 服务端；只写服务端凭证，不改服务端偏好设置"
                     : "从 MyToken Docker 服务端拉取已配置凭证；只同步凭证，不套用服务端偏好设置"

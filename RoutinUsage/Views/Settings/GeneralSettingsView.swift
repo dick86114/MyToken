@@ -216,18 +216,18 @@ struct GeneralSettingsView: View {
     private var serverSyncSection: some View {
         SettingsGroup(
             title: "服务器同步",
-            subtitle: "从 MyToken Docker 服务端拉取已配置的凭证到本机；只同步凭证，不套用服务端偏好设置。"
+            subtitle: "与 MyToken Docker 服务端双向同步凭证；只同步凭证，不套用服务端偏好设置。"
         ) {
             SettingsRow(
-                systemImage: "arrow.down.circle",
-                title: "从服务器同步",
-                detail: "输入服务端地址和管理员密码，预览后选择增量合并或覆盖本地。"
+                systemImage: "arrow.up.arrow.down.circle",
+                title: "同步服务器凭证",
+                detail: "输入服务端地址、账号和密码，选择拉取或推送，预览后再应用。"
             ) {
-                Button("从服务器同步…") {
+                Button("同步凭证…") {
                     showsServerSync = true
                 }
                 .liquidGlassButton()
-                .accessibilityLabel("从服务器同步凭证")
+                .accessibilityLabel("服务器同步凭证")
             }
         }
     }
