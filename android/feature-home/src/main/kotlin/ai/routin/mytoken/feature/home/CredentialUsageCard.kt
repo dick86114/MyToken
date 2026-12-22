@@ -149,10 +149,16 @@ fun CredentialUsageCard(
             formatCurrency(primaryMetric.value, primaryMetric.currencyCode)
         else -> formatPercent(progressPercent(primaryMetric))
     }
+    val primaryDescription = when {
+        primaryMetric == null -> ""
+        primaryMetric.presentation == UsageMetricPresentation.Balance ->
+            formatCurrencyExact(primaryMetric.value, primaryMetric.currencyCode)
+        else -> primaryText
+    }
     val cardDescription = listOfNotNull(
         card.credential.name,
         usageCardStatusText(health),
-        primaryText.takeIf { it.isNotBlank() },
+        primaryDescription.takeIf { it.isNotBlank() },
     ).joinToString("，")
 
     UsageCardFrame(
@@ -391,7 +397,9 @@ private fun CompactBalanceLayout(
                     withStyle(markSpan) { append(amount.suffix) }
                 }
             },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .currencyValueSemantics(metric.value, metric.currencyCode),
             style = MyTokenType.displayCompact,
             color = colors.ink,
             maxLines = 1,
@@ -399,7 +407,7 @@ private fun CompactBalanceLayout(
         )
         if (granted != null && granted.signum() > 0) {
             Text(
-                text = "含赠金 ${formatCurrency(granted, metric.currencyCode)}",
+                text = "含赠金 ${formatCurrencyExact(granted, metric.currencyCode)}",
                 modifier = Modifier
                     .padding(start = 6.dp, bottom = 2.dp)
                     .testTag("compact_balance_granted"),
@@ -454,7 +462,15 @@ private fun CompactValueCell(metric: UsageMetric, modifier: Modifier = Modifier)
             ) {
                 Text(
                     text = value.main,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .then(
+                            if (metric.unit == UsageMetricUnit.Currency) {
+                                Modifier.currencyValueSemantics(metric.value, metric.currencyCode)
+                            } else {
+                                Modifier
+                            },
+                        ),
                     style = if (narrow) MyTokenType.label else MyTokenType.numericValue,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.ink,

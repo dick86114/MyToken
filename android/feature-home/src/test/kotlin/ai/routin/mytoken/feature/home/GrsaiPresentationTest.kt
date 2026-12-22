@@ -87,8 +87,10 @@ class GrsaiPresentationTest {
     }
 
     @Test
-    fun formatCurrencyKeepsIntegralUnitWithoutExchangeRate() {
-        assertEquals("3800.00 积分", formatCurrency(BigDecimal("3800"), "积分"))
+    fun formatCurrencyShowsCompactIntegralWithoutUnit() {
+        assertEquals("3.8k", formatCurrency(BigDecimal("3800"), "积分"))
+        assertEquals("30.3M", formatCurrency(BigDecimal("30301762"), "积分"))
+        assertEquals("3,800 积分", formatCurrencyExact(BigDecimal("3800"), "积分"))
     }
 
     @Test
@@ -99,7 +101,7 @@ class GrsaiPresentationTest {
                 it.presentation == UsageMetricPresentation.Status
         }
         assertEquals(listOf("key-remaining"), presentations.map { it.id })
-        assertEquals("1200.00 积分", formatDetailMetricValue(presentations.single()))
+        assertEquals("1.2k", formatDetailMetricValue(presentations.single()))
     }
 
     @Test
@@ -110,7 +112,7 @@ class GrsaiPresentationTest {
 
         assertEquals("Grsai", content.providerName)
         assertEquals("Grsai", content.subtitle)
-        assertEquals(listOf("3800.00 积分", "1200.00 积分"), content.metrics.map { it.headline })
+        assertEquals(listOf("3.8k", "1.2k"), content.metrics.map { it.headline })
         assertEquals(listOf("剩余积分", "本 Key 剩余积分"), content.metrics.map { it.title })
         assertEquals(ProviderId.Grsai, content.providerId)
         assertTrue(content.passCode.startsWith("PASS #TK-"))

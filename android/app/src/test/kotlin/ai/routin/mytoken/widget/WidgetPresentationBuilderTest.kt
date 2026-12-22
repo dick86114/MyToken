@@ -281,7 +281,7 @@ class WidgetPresentationBuilderTest {
     }
 
     @Test
-    fun `grsai balance widget keeps integral currency and hides key remaining`() {
+    fun `grsai balance widget uses compact integral without unit and hides key remaining`() {
         val credential = credential(ProviderId.Grsai)
         val snapshot = UsageSnapshot(
             credentialId = credential.id,
@@ -318,8 +318,58 @@ class WidgetPresentationBuilderTest {
 
         assertEquals(listOf("balance"), presentation.credential?.orderedMetrics?.map { it.id })
         assertEquals(true, presentation.credential?.isBalanceOnly)
-        assertEquals("3800.00 积分", presentation.credential?.primary?.valueText)
+        assertEquals("3.8k", presentation.credential?.primary?.valueText)
         assertEquals("剩余积分", presentation.credential?.primary?.label)
+    }
+
+    @Test
+    fun `grsai balance widget uses the same compact boundary rules as home cards`() {
+        val credential = credential(ProviderId.Grsai)
+        val cases = listOf(
+            "0" to "0",
+            "0.5" to "0.5",
+            "128.50" to "128.5",
+            "999" to "999",
+            "999.99" to "1k",
+            "1000" to "1k",
+            "1234" to "1.2k",
+            "12345" to "12.3k",
+            "123456" to "123.5k",
+            "999950" to "1M",
+            "1000000" to "1M",
+            "30301762" to "30.3M",
+            "100000000" to "100M",
+            "1250000000" to "1.3B",
+            "-1500" to "-1.5k",
+        )
+        cases.forEach { (raw, expected) ->
+            val snapshot = UsageSnapshot(
+                credentialId = credential.id,
+                fetchedAt = Instant.parse("2026-12-22T08:00:00Z"),
+                metrics = listOf(
+                    UsageMetric(
+                        id = "balance",
+                        label = "剩余积分",
+                        value = BigDecimal(raw),
+                        unit = UsageMetricUnit.Currency,
+                        presentation = UsageMetricPresentation.Balance,
+                        semantic = UsageMetricSemantic.Balance,
+                        currencyCode = "积分",
+                        healthState = UsageMetricHealthState.Normal,
+                    ),
+                ),
+            )
+            val presentation = WidgetPresentationBuilder.makeCredentialPresentation(
+                credential,
+                snapshot,
+                WidgetSizeKind.Standard,
+            )
+            assertEquals(
+                "widget currency($raw)",
+                expected,
+                presentation.credential?.primary?.valueText,
+            )
+        }
     }
 
     private fun credential(providerId: ProviderId) = Credential(

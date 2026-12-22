@@ -13,6 +13,7 @@ import ai.routin.mytoken.domain.model.UsageMetricUnit
 import ai.routin.mytoken.domain.model.UsageSnapshot
 import ai.routin.mytoken.domain.usage.RefreshStatus
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import java.math.BigDecimal
 import java.time.Instant
@@ -93,7 +94,8 @@ class GrsaiFullCardTest {
         setContent(card(listOf(balance())), UsageCardDensity.FULL)
 
         composeRule.onNodeWithText("剩余积分", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("3800.00 积分", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("3.8k", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithContentDescription("3,800 积分", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("本 Key 剩余积分", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("余额构成", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("充值", substring = true, useUnmergedTree = true).assertDoesNotExist()
@@ -105,9 +107,11 @@ class GrsaiFullCardTest {
         setContent(card(listOf(balance(), keyRemaining())), UsageCardDensity.FULL)
 
         composeRule.onNodeWithText("剩余积分", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("3800.00 积分", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("3.8k", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("本 Key 剩余积分", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("1200.00 积分", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("1.2k", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithContentDescription("3,800 积分", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithContentDescription("1,200 积分", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("余额构成", useUnmergedTree = true).assertDoesNotExist()
     }
 
@@ -115,8 +119,9 @@ class GrsaiFullCardTest {
     fun compactCardShowsAccountBalanceOnlyWithoutKeyRemaining() {
         setContent(card(listOf(balance(), keyRemaining())), UsageCardDensity.COMPACT)
 
-        composeRule.onNodeWithText("3800.00 积分", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("1200.00 积分", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("3.8k", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithContentDescription("3,800 积分", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("1.2k", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("本 Key 剩余积分", useUnmergedTree = true).assertDoesNotExist()
     }
 }
