@@ -21,6 +21,8 @@ data class WidgetConfigurationUiState(
     val preview: WidgetPresentation?,
     val themeMode: WidgetThemeMode,
     val autoRefreshInterval: WidgetAutoRefreshInterval,
+    val sizePreference: WidgetSizePreference,
+    val previewSize: WidgetSizeKind,
 )
 
 fun groupCredentialsByProvider(credentials: List<Credential>): List<ProviderCredentialGroup> =
@@ -42,6 +44,7 @@ fun resolveConfigurationUiState(
     size: WidgetSizeKind = WidgetSizeKind.Standard,
 ): WidgetConfigurationUiState {
     val enabledCredentials = credentials.filter(Credential::isEnabled)
+    val previewSize = WidgetSizeResolver.resolve(config.sizePreference, size)
     val selectableCredentials = enabledCredentials.sortedBy(Credential::sortOrder)
     val overviewCredentials = when (config.overviewSource) {
         WidgetOverviewSource.AllEnabled -> selectableCredentials
@@ -59,12 +62,12 @@ fun resolveConfigurationUiState(
                 WidgetPresentationBuilder.makeCredentialPresentation(
                     credential = credential,
                     snapshot = snapshots[credential.id],
-                    size = size,
+                    size = previewSize,
                 )
             }
         WidgetKind.Overview -> WidgetPresentationBuilder.makeOverviewPresentation(
             entries = overviewCredentials.map { it to snapshots[it.id] },
-            size = size,
+            size = previewSize,
         )
     }
     return WidgetConfigurationUiState(
@@ -76,5 +79,7 @@ fun resolveConfigurationUiState(
         preview = preview,
         themeMode = config.themeMode,
         autoRefreshInterval = config.autoRefreshInterval,
+        sizePreference = config.sizePreference,
+        previewSize = previewSize,
     )
 }

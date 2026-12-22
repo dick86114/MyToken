@@ -34,6 +34,7 @@ class WidgetConfigStoreTest {
         assertEquals(null, config.primaryMetricId)
         assertEquals(WidgetThemeMode.FollowApp, config.themeMode)
         assertEquals(WidgetAutoRefreshInterval.Min30, config.autoRefreshInterval)
+        assertEquals(WidgetSizePreference.Auto, config.sizePreference)
         assertNotNull(
             context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
                 .getString("credential_7", null)
@@ -68,6 +69,30 @@ class WidgetConfigStoreTest {
         assertEquals(WidgetOverviewSource.Manual, config.overviewSource)
         assertEquals(WidgetThemeMode.FollowApp, config.themeMode)
         assertEquals(WidgetAutoRefreshInterval.Min30, config.autoRefreshInterval)
+        assertEquals(WidgetSizePreference.Auto, config.sizePreference)
+    }
+
+    @Test
+    fun `size preference round trips through storage for every value`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = WidgetConfigStore(context)
+        WidgetSizePreference.entries.forEach { preference ->
+            val appWidgetId = 100 + preference.ordinal
+            val config = WidgetConfig(
+                kind = WidgetKind.Credential,
+                credentialId = UUID.randomUUID(),
+                sizePreference = preference,
+            )
+
+            store.save(appWidgetId, config)
+
+            assertEquals(config, store.load(appWidgetId, WidgetKind.Credential))
+            val raw = JSONObject(
+                context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
+                    .getString("config_$appWidgetId", null)!!
+            )
+            assertEquals(preference.name, raw.getString("sizePreference"))
+        }
     }
 
     @Test
@@ -173,7 +198,8 @@ class WidgetConfigStoreTest {
               "style": "FutureStyle",
               "overviewSource": "FutureSource",
               "themeMode": "FutureMode",
-              "autoRefreshInterval": "Min5"
+              "autoRefreshInterval": "Min5",
+              "sizePreference": "FutureSize"
             }
         """.trimIndent()
         context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
@@ -188,6 +214,7 @@ class WidgetConfigStoreTest {
         assertEquals(WidgetOverviewSource.AllEnabled, config.overviewSource)
         assertEquals(WidgetThemeMode.FollowApp, config.themeMode)
         assertEquals(WidgetAutoRefreshInterval.Min30, config.autoRefreshInterval)
+        assertEquals(WidgetSizePreference.Auto, config.sizePreference)
     }
 
     @Test

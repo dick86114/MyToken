@@ -92,11 +92,11 @@ class CredentialWidgetConfigActivity : ComponentActivity() {
             val options = AppWidgetManager.getInstance(this).getAppWidgetOptions(appWidgetId)
             val widthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
             val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
-            if (widthDp > 0 && heightDp > 0) {
-                WidgetLayoutPolicy.kindFor(widthDp, heightDp)
-            } else {
-                WidgetSizeKind.Standard
-            }
+            WidgetSizeResolver.resolve(
+                sizePreference = WidgetSizePreference.Auto,
+                widthDp = widthDp,
+                heightDp = heightDp,
+            )
         }.getOrDefault(WidgetSizeKind.Standard)
 
         setContent {
@@ -196,7 +196,7 @@ private fun WidgetConfigurationScreen(
     var overviewIds by remember { mutableStateOf(initialConfig.limitedOverviewCredentialIds) }
     var themeMode by remember { mutableStateOf(initialConfig.themeMode) }
     var autoRefreshInterval by remember { mutableStateOf(initialConfig.autoRefreshInterval) }
-    var previewSize by remember { mutableStateOf(initialSize) }
+    var sizePreference by remember { mutableStateOf(initialConfig.sizePreference) }
 
     val previewConfig = initialConfig.copy(
         kind = kind,
@@ -205,12 +205,13 @@ private fun WidgetConfigurationScreen(
         overviewSource = overviewSource,
         themeMode = themeMode,
         autoRefreshInterval = autoRefreshInterval,
+        sizePreference = sizePreference,
     )
     val uiState = resolveConfigurationUiState(
         config = previewConfig,
         credentials = credentials,
         snapshots = snapshots,
-        size = previewSize,
+        size = initialSize,
     )
     val widgetTheme = remember(themeFamily, appThemeMode, themeMode, systemDark) {
         WidgetThemeResolver.resolve(
@@ -243,7 +244,7 @@ private fun WidgetConfigurationScreen(
                         color = colors.ink,
                     )
                     Text(
-                        text = "主题跟随应用；大小可自由拉伸，按尺寸自动切换排版。",
+                        text = "主题跟随应用；组件尺寸可自动随桌面，或固定按某一档排版。",
                         style = MyTokenType.caption,
                         color = colors.muted,
                     )
@@ -263,28 +264,46 @@ private fun WidgetConfigurationScreen(
                         WidgetPreviewCard(
                             kind = kind,
                             presentation = uiState.preview,
-                            size = previewSize,
+                            size = uiState.previewSize,
                             theme = widgetTheme,
                             modifier = Modifier.fillMaxWidth(0.92f),
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "组件尺寸",
+                                style = MyTokenType.caption,
+                                color = colors.muted,
+                            )
+                            SelectionChip(
+                                label = WidgetSizePreference.Auto.displayName(),
+                                selected = sizePreference == WidgetSizePreference.Auto,
+                                onClick = { sizePreference = WidgetSizePreference.Auto },
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WidgetSizeKind.entries.forEach { size ->
+                                SelectionChip(
+                                    label = size.displayName(),
+                                    selected = sizePreference.toSizeKind() == size,
+                                    onClick = { sizePreference = size.sizePreference() },
+                                )
+                            }
+                        }
                         Text(
-                            text = "预览尺寸",
+                            text = "「自动」随桌面拉伸切换排版；指定尺寸后组件固定按该档排版。",
                             style = MyTokenType.caption,
                             color = colors.muted,
                         )
-                        WidgetSizeKind.entries.forEach { size ->
-                            SelectionChip(
-                                label = size.displayName(),
-                                selected = previewSize == size,
-                                onClick = { previewSize = size },
-                            )
-                        }
                     }
                 }
             }
@@ -456,6 +475,7 @@ private fun WidgetConfigurationScreen(
                             },
                             themeMode = themeMode,
                             autoRefreshInterval = autoRefreshInterval,
+                            sizePreference = sizePreference,
                         )
                     )
                 },
@@ -580,6 +600,21 @@ private fun WidgetAutoRefreshInterval.displayName(): String = when (this) {
     WidgetAutoRefreshInterval.Min15 -> "15 分钟"
     WidgetAutoRefreshInterval.Min30 -> "30 分钟"
     WidgetAutoRefreshInterval.Min60 -> "1 小时"
+}
+
+private fun WidgetSizePreference.displayName(): String = when (this) {
+    WidgetSizePreference.Auto -> "自动（随桌面）"
+    WidgetSizePreference.Compact -> WidgetSizeKind.Compact.displayName()
+    WidgetSizePreference.Wide -> WidgetSizeKind.Wide.displayName()
+    WidgetSizePreference.Standard -> WidgetSizeKind.Standard.displayName()
+    WidgetSizePreference.Expanded -> WidgetSizeKind.Expanded.displayName()
+}
+
+private fun WidgetSizeKind.sizePreference(): WidgetSizePreference = when (this) {
+    WidgetSizeKind.Compact -> WidgetSizePreference.Compact
+    WidgetSizeKind.Wide -> WidgetSizePreference.Wide
+    WidgetSizeKind.Standard -> WidgetSizePreference.Standard
+    WidgetSizeKind.Expanded -> WidgetSizePreference.Expanded
 }
 
 private fun WidgetSizeKind.displayName(): String = when (this) {

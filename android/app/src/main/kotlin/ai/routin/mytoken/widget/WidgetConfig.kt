@@ -37,6 +37,28 @@ enum class WidgetSizeKind {
     Expanded,
 }
 
+/** 配置页选择的组件尺寸偏好；Auto 跟随启动器实际尺寸，显式档位固定按该档排版。 */
+enum class WidgetSizePreference {
+    Auto,
+    Compact,
+    Wide,
+    Standard,
+    Expanded;
+
+    fun toSizeKind(): WidgetSizeKind? = when (this) {
+        Auto -> null
+        Compact -> WidgetSizeKind.Compact
+        Wide -> WidgetSizeKind.Wide
+        Standard -> WidgetSizeKind.Standard
+        Expanded -> WidgetSizeKind.Expanded
+    }
+
+    companion object {
+        fun fromStorage(raw: String?): WidgetSizePreference =
+            entries.firstOrNull { it.name == raw } ?: Auto
+    }
+}
+
 /** 组件外观：默认跟随应用外观；主题家族始终跟随应用设置。 */
 enum class WidgetThemeMode {
     FollowApp,
@@ -73,6 +95,7 @@ data class WidgetConfig(
     val overviewSource: WidgetOverviewSource = WidgetOverviewSource.AllEnabled,
     val themeMode: WidgetThemeMode = WidgetThemeMode.FollowApp,
     val autoRefreshInterval: WidgetAutoRefreshInterval = WidgetAutoRefreshInterval.default,
+    val sizePreference: WidgetSizePreference = WidgetSizePreference.Auto,
 ) {
     val limitedOverviewCredentialIds: List<UUID>
         get() = overviewCredentialIds.distinct().take(MAX_OVERVIEW_CREDENTIALS)
