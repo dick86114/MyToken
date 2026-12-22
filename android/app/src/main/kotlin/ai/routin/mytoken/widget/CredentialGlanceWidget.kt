@@ -1,24 +1,15 @@
 package ai.routin.mytoken.widget
 
-import ai.routin.mytoken.MainActivity
 import ai.routin.mytoken.MyTokenApplication
-import ai.routin.mytoken.R
+import ai.routin.mytoken.core.ui.MyTokenWidgetTheme
 import ai.routin.mytoken.domain.model.AppError
 import android.content.Context
-import android.content.Intent
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceModifier
-import androidx.glance.Image
-import androidx.glance.ImageProvider
 import androidx.glance.action.clickable
-import androidx.glance.appwidget.CircularProgressIndicator
-import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
-import androidx.glance.appwidget.cornerRadius
-import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -32,13 +23,12 @@ import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
-import androidx.glance.text.TextStyle
-import androidx.glance.unit.ColorProvider
 import kotlinx.coroutines.flow.first
 
 /**
- * 单凭证组件：固定聚焦环。5 小时 / 周 / 月有几个画几个（最多三个），
- * 每个环下面给出该周期的重置时间；只有余额的套餐直接展示余额。
+ * 单凭证组件：按四档尺寸独立排版。
+ * Compact 主指标大字 + 迷你进度条；Wide 横排 logo + 主指标环/条；Standard/Expanded
+ * 展示 2~3 个进度指标与重置时间；余额型凭证统一显示大余额 + 标签。
  */
 class CredentialGlanceWidget : MyTokenGlanceWidget() {
     override val widgetKind: WidgetKind = WidgetKind.Credential
@@ -87,241 +77,464 @@ class CredentialGlanceWidget : MyTokenGlanceWidget() {
     override fun Content(
         context: Context,
         config: WidgetConfig,
+        theme: MyTokenWidgetTheme,
         presentation: WidgetPresentation,
     ) {
         val credential = presentation.credential
-        val progressColors = WidgetProgressColors(context)
+        val styles = WidgetGlanceStyles(theme)
+        val colors = WidgetProgressColors(theme)
         val openDetail = actionStartActivity(
-            Intent(context, MainActivity::class.java)
-                .setAction(MainActivity.ACTION_OPEN_CREDENTIAL)
-                .putExtra(MainActivity.EXTRA_CREDENTIAL_ID, credential?.id?.toString())
+            if (credential != null) {
+                widgetCredentialIntent(context, credential.id)
+            } else {
+                widgetOverviewIntent(context)
+            }
+        )
+        WidgetCard(theme) {
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxSize()
+                    .clickable(openDetail),
+            ) {
+                if (credential == null) {
+                    Box(
+                        modifier = GlanceModifier.fillMaxSize().padding(10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        WidgetStateMessage(
+                            theme = theme,
+                            title = "点击选择凭证",
+                            message = "打开应用添加凭证",
+                        )
+                    }
+                } else {
+                    when (presentation.size) {
+                        WidgetSizeKind.Compact -> CredentialCompact(
+                            context, credential, presentation, theme, styles, colors,
+                        )
+                        WidgetSizeKind.Wide -> CredentialWide(
+                            context, credential, presentation, theme, styles, colors,
+                        )
+                        WidgetSizeKind.Standard -> CredentialStandard(
+                            context, credential, presentation, theme, styles, colors,
+                        )
+                        WidgetSizeKind.Expanded -> CredentialExpanded(
+                            context, credential, presentation, theme, styles, colors,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun CredentialCompact(
+        context: Context,
+        credential: WidgetCredentialPresentation,
+        presentation: WidgetPresentation,
+        theme: MyTokenWidgetTheme,
+        styles: WidgetGlanceStyles,
+        colors: WidgetProgressColors,
+    ) {
+        val spec = WidgetLayoutPolicy.specFor(WidgetSizeKind.Compact)
+        val footnote = WidgetPresentationStateResolver.footnote(
+            credential.status,
+            presentation.updatedAtText,
         )
         Column(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .background(ColorProvider(R.color.widget_glance_surface))
-                .cornerRadius(22.dp)
-                .clickable(openDetail)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = spec.paddingHorizontalDp.dp, vertical = spec.paddingVerticalDp.dp),
         ) {
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Vertical.Top,
+                verticalAlignment = Alignment.Vertical.CenterVertically,
             ) {
+                ProviderLogoBadge(credential.providerId, credential.providerName, theme, 16.dp)
+                Spacer(modifier = GlanceModifier.width(4.dp))
+                Text(
+                    text = credential.name,
+                    modifier = GlanceModifier.defaultWeight(),
+                    style = styles.ink(spec.titleFontSp.sp, FontWeight.Bold),
+                    maxLines = 1,
+                )
+                WidgetRefreshControl(context, theme, 20.dp)
+            }
+            Spacer(modifier = GlanceModifier.height(4.dp))
+            when {
+                credential.status == WidgetPresentationStatus.Loading && credential.primary == null ->
+                    WidgetLoadingSkeleton(theme, GlanceModifier.fillMaxWidth())
+                credential.primary == null ->
+                    Text(
+                        text = WidgetPresentationStateResolver.shortCopy(credential.status)
+                            .ifBlank { WidgetPresentationStateResolver.copy(credential.status) },
+                        style = styles.muted(9.sp),
+                        maxLines = 1,
+                    )
+                credential.isBalanceOnly -> {
+                    Text(text = credential.primary.label, style = styles.muted(8.sp), maxLines = 1)
+                    Text(
+                        text = credential.primary.valueText,
+                        style = styles.ink(spec.primaryValueFontSp.sp, FontWeight.Bold, mono = true),
+                        maxLines = 1,
+                    )
+                    Spacer(modifier = GlanceModifier.height(2.dp))
+                    Text(text = footnote, style = styles.status(credential.status, 8.sp), maxLines = 1)
+                }
+                else -> {
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Vertical.CenterVertically,
+                    ) {
+                        Text(
+                            text = credential.primary.valueText,
+                            style = styles.ink(spec.primaryValueFontSp.sp, FontWeight.Bold, mono = true),
+                            maxLines = 1,
+                        )
+                        Spacer(modifier = GlanceModifier.width(4.dp))
+                        Text(
+                            text = credential.primary.label,
+                            modifier = GlanceModifier.defaultWeight(),
+                            style = styles.muted(8.sp),
+                            maxLines = 1,
+                        )
+                    }
+                    Spacer(modifier = GlanceModifier.height(2.dp))
+                    WidgetProgressBar(credential.primary, colors, 4.dp)
+                    Spacer(modifier = GlanceModifier.height(2.dp))
+                    Text(text = footnote, style = styles.status(credential.status, 8.sp), maxLines = 1)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun CredentialWide(
+        context: Context,
+        credential: WidgetCredentialPresentation,
+        presentation: WidgetPresentation,
+        theme: MyTokenWidgetTheme,
+        styles: WidgetGlanceStyles,
+        colors: WidgetProgressColors,
+    ) {
+        val spec = WidgetLayoutPolicy.specFor(WidgetSizeKind.Wide)
+        val footnote = WidgetPresentationStateResolver.footnote(
+            credential.status,
+            presentation.updatedAtText,
+        )
+        Column(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .padding(horizontal = spec.paddingHorizontalDp.dp, vertical = spec.paddingVerticalDp.dp),
+        ) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically,
+            ) {
+                ProviderLogoBadge(credential.providerId, credential.providerName, theme, 22.dp)
+                Spacer(modifier = GlanceModifier.width(6.dp))
                 Column(modifier = GlanceModifier.defaultWeight()) {
                     Text(
-                        text = credential?.providerName?.uppercase() ?: "MYTOKEN",
-                        style = labelStyle(),
-                        maxLines = WidgetTextLayoutPolicy.lineLimit(WidgetTextRole.ProviderName),
+                        text = credential.name,
+                        style = styles.ink(spec.titleFontSp.sp, FontWeight.Bold),
+                        maxLines = 1,
                     )
                     Text(
-                        text = credential?.name ?: "点击选择凭证",
-                        style = titleStyle(),
-                        maxLines = WidgetTextLayoutPolicy.lineLimit(WidgetTextRole.CredentialName),
+                        text = credentialSubtitle(credential),
+                        style = styles.muted(8.sp),
+                        maxLines = 1,
                     )
                 }
-                if (credential != null) {
-                    RefreshControl(context)
+                WidgetRefreshControl(context, theme, 22.dp)
+            }
+            Spacer(modifier = GlanceModifier.height(4.dp))
+            val primary = credential.primary
+            Row(
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                verticalAlignment = Alignment.Vertical.CenterVertically,
+            ) {
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    when {
+                        credential.status == WidgetPresentationStatus.Loading && primary == null ->
+                            WidgetLoadingSkeleton(theme, GlanceModifier.fillMaxWidth())
+                        primary == null ->
+                            Text(
+                                text = WidgetPresentationStateResolver.copy(credential.status),
+                                style = styles.muted(9.sp),
+                                maxLines = 1,
+                            )
+                        credential.isBalanceOnly -> {
+                            Text(text = primary.label, style = styles.muted(9.sp), maxLines = 1)
+                            Text(
+                                text = primary.valueText,
+                                style = styles.ink(24.sp, FontWeight.Bold, mono = true),
+                                maxLines = 1,
+                            )
+                        }
+                        else -> {
+                            Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
+                                Text(text = primary.label, style = styles.muted(9.sp), maxLines = 1)
+                                Spacer(modifier = GlanceModifier.width(4.dp))
+                                Text(
+                                    text = primary.valueText,
+                                    style = styles.ink(16.sp, FontWeight.Bold, mono = true),
+                                    maxLines = 1,
+                                )
+                            }
+                            Spacer(modifier = GlanceModifier.height(2.dp))
+                            WidgetProgressBar(primary, colors, spec.barHeightDp.dp)
+                        }
+                    }
+                    if (!(credential.status == WidgetPresentationStatus.Loading && primary == null)) {
+                        Spacer(modifier = GlanceModifier.height(2.dp))
+                        Text(text = footnote, style = styles.status(credential.status, 8.sp), maxLines = 1)
+                    }
                 }
+                if (
+                    !credential.isBalanceOnly &&
+                    primary != null &&
+                    primary.progressPercent != null &&
+                    credential.status != WidgetPresentationStatus.Loading
+                ) {
+                    Spacer(modifier = GlanceModifier.width(8.dp))
+                    Box(contentAlignment = Alignment.Center) {
+                        WidgetRingImage(primary, colors, spec.ringSizeDp.dp)
+                        Column(horizontalAlignment = Alignment.Horizontal.CenterHorizontally) {
+                            Text(
+                                text = primary.valueText,
+                                style = styles.ink(
+                                    spec.ringValueFontSp.sp,
+                                    FontWeight.Bold,
+                                    mono = true,
+                                    align = TextAlign.Center,
+                                ),
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = primary.label,
+                                style = styles.muted(spec.labelFontSp.sp, align = TextAlign.Center),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun CredentialStandard(
+        context: Context,
+        credential: WidgetCredentialPresentation,
+        presentation: WidgetPresentation,
+        theme: MyTokenWidgetTheme,
+        styles: WidgetGlanceStyles,
+        colors: WidgetProgressColors,
+    ) {
+        val spec = WidgetLayoutPolicy.specFor(WidgetSizeKind.Standard)
+        val footnote = WidgetPresentationStateResolver.footnote(
+            credential.status,
+            presentation.updatedAtText,
+        )
+        Column(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .padding(horizontal = spec.paddingHorizontalDp.dp, vertical = spec.paddingVerticalDp.dp),
+        ) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically,
+            ) {
+                ProviderLogoBadge(credential.providerId, credential.providerName, theme, 24.dp)
+                Spacer(modifier = GlanceModifier.width(8.dp))
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    Text(
+                        text = credential.name,
+                        style = styles.ink(spec.titleFontSp.sp, FontWeight.Bold),
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = credentialSubtitle(credential),
+                        style = styles.muted(9.sp),
+                        maxLines = 1,
+                    )
+                }
+                WidgetRefreshControl(context, theme, 24.dp)
             }
             Spacer(modifier = GlanceModifier.height(6.dp))
-            if (credential == null) {
-                Box(
-                    modifier = GlanceModifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(text = "打开应用添加凭证", style = titleStyle(), maxLines = 1)
-                }
-            } else {
-                when {
-                    credential.status == WidgetPresentationStatus.Loading && credential.primary == null ->
-                        LoadingContent()
-                    credential.status == WidgetPresentationStatus.NoMetrics ->
-                        StatusMessage("该套餐暂无可用指标")
-                    credential.isBalanceOnly -> BalanceContent(credential)
-                    else -> FocusRings(credential, progressColors, presentation.size)
-                }
-                Spacer(modifier = GlanceModifier.defaultWeight())
-                Text(
-                    text = WidgetPresentationStateResolver.copy(credential.status),
-                    style = labelStyle(),
-                    maxLines = WidgetTextLayoutPolicy.lineLimit(WidgetTextRole.StatusText),
-                )
-            }
-        }
-    }
-
-    @Composable
-    private fun RefreshControl(context: Context) {
-        if (WidgetRefreshStateStore(context).isRefreshing()) {
-            CircularProgressIndicator(
-                modifier = GlanceModifier
-                    .width(24.dp)
-                    .height(24.dp)
-                    .padding(3.dp),
-                color = ColorProvider(R.color.widget_glance_accent),
-            )
-        } else {
-            Image(
-                provider = ImageProvider(R.drawable.ic_widget_refresh),
-                contentDescription = context.getString(R.string.widget_refresh),
-                modifier = GlanceModifier
-                    .width(26.dp)
-                    .height(26.dp)
-                    .clickable(actionRunCallback<WidgetRefreshAction>())
-                    .padding(3.dp),
-            )
-        }
-    }
-
-    @Composable
-    private fun LoadingContent() {
-        Column {
-            Box(
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .height(12.dp)
-                    .background(ColorProvider(R.color.widget_glance_track))
-                    .cornerRadius(6.dp),
-            ) {}
+            WidgetGradientStrip(theme)
             Spacer(modifier = GlanceModifier.height(8.dp))
             Box(
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .background(ColorProvider(R.color.widget_glance_track))
-                    .cornerRadius(10.dp),
-            ) {}
-        }
-    }
-
-    @Composable
-    private fun StatusMessage(message: String) {
-        Box(
-            modifier = GlanceModifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(text = message, style = titleStyle(), maxLines = 1)
-        }
-    }
-
-    /** 余额型凭证不画进度环，直接把余额作为主信息。 */
-    @Composable
-    private fun BalanceContent(credential: WidgetCredentialPresentation) {
-        val metric = credential.primary ?: return
-        Column(
-            modifier = GlanceModifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
-        ) {
-            Spacer(modifier = GlanceModifier.height(6.dp))
-            Text(text = metric.label, style = labelStyle(), maxLines = 1)
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CredentialBody(
+                    credential = credential,
+                    theme = theme,
+                    styles = styles,
+                    colors = colors,
+                    spec = spec,
+                )
+            }
             Text(
-                text = metric.valueText,
-                style = TextStyle(
-                    color = ColorProvider(R.color.widget_glance_title),
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
+                text = footnote,
+                style = styles.status(credential.status, spec.footnoteFontSp.sp),
                 maxLines = 1,
             )
         }
     }
 
     @Composable
-    private fun FocusRings(
+    private fun CredentialExpanded(
+        context: Context,
         credential: WidgetCredentialPresentation,
+        presentation: WidgetPresentation,
+        theme: MyTokenWidgetTheme,
+        styles: WidgetGlanceStyles,
         colors: WidgetProgressColors,
-        size: WidgetSizeKind,
     ) {
-        val ringSize = when (size) {
-            WidgetSizeKind.Compact -> 42.dp
-            WidgetSizeKind.Standard -> 54.dp
-            WidgetSizeKind.Expanded -> 66.dp
-        }
-        val metrics = WidgetFocusRingPolicy.metrics(credential)
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Vertical.CenterVertically,
+        val spec = WidgetLayoutPolicy.specFor(WidgetSizeKind.Expanded)
+        val footnote = WidgetPresentationStateResolver.footnote(
+            credential.status,
+            presentation.updatedAtText,
+        )
+        Column(
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .padding(horizontal = spec.paddingHorizontalDp.dp, vertical = spec.paddingVerticalDp.dp),
         ) {
-            metrics.forEach { metric ->
-                Column(
-                    modifier = GlanceModifier
-                        .defaultWeight()
-                        .padding(horizontal = 2.dp),
-                    horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Image(
-                            provider = ImageProvider(
-                                WidgetRingRenderer.bitmap(
-                                    percent = metric.progressPercent,
-                                    color = colors.colorInt(metric.severity),
-                                    trackColor = colors.trackColorInt,
-                                )
-                            ),
-                            contentDescription = null,
-                            modifier = GlanceModifier
-                                .width(ringSize)
-                                .height(ringSize),
-                        )
-                        Column(horizontalAlignment = Alignment.Horizontal.CenterHorizontally) {
-                            Text(text = metric.valueText, style = ringValueStyle(size), maxLines = 1)
-                            Text(text = metric.label, style = ringLabelStyle(size), maxLines = 1)
-                        }
-                    }
-                    Spacer(modifier = GlanceModifier.height(3.dp))
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically,
+            ) {
+                ProviderLogoBadge(credential.providerId, credential.providerName, theme, 28.dp)
+                Spacer(modifier = GlanceModifier.width(10.dp))
+                Column(modifier = GlanceModifier.defaultWeight()) {
                     Text(
-                        text = metric.resetClockText.orEmpty(),
-                        style = ringResetStyle(size),
+                        text = credential.name,
+                        style = styles.ink(spec.titleFontSp.sp, FontWeight.Bold),
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = credentialSubtitle(credential),
+                        style = styles.muted(spec.labelFontSp.sp),
                         maxLines = 1,
                     )
                 }
+                WidgetRefreshControl(context, theme, 28.dp)
             }
-            repeat((WidgetFocusRingPolicy.MAX_RINGS - metrics.size).coerceAtLeast(0)) {
-                Spacer(modifier = GlanceModifier.defaultWeight())
+            Spacer(modifier = GlanceModifier.height(8.dp))
+            WidgetGradientStrip(theme)
+            Spacer(modifier = GlanceModifier.height(8.dp))
+            Box(
+                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                contentAlignment = Alignment.Center,
+            ) {
+                CredentialBody(
+                    credential = credential,
+                    theme = theme,
+                    styles = styles,
+                    colors = colors,
+                    spec = spec,
+                )
+            }
+            Text(
+                text = footnote,
+                style = styles.status(credential.status, spec.footnoteFontSp.sp),
+                maxLines = 1,
+            )
+        }
+    }
+
+    @Composable
+    private fun CredentialBody(
+        credential: WidgetCredentialPresentation,
+        theme: MyTokenWidgetTheme,
+        styles: WidgetGlanceStyles,
+        colors: WidgetProgressColors,
+        spec: WidgetLayoutSpec,
+    ) {
+        val primary = credential.primary
+        when {
+            credential.status == WidgetPresentationStatus.Loading && primary == null ->
+                WidgetLoadingSkeleton(theme, GlanceModifier.fillMaxWidth())
+            primary == null -> WidgetStateMessage(
+                theme = theme,
+                title = WidgetPresentationStateResolver.copy(credential.status),
+            )
+            credential.isBalanceOnly -> Column(
+                modifier = GlanceModifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+            ) {
+                Text(
+                    text = primary.label,
+                    style = styles.muted(spec.labelFontSp.sp, align = TextAlign.Center),
+                    maxLines = 1,
+                )
+                Text(
+                    text = primary.valueText,
+                    style = styles.ink(
+                        spec.primaryValueFontSp.sp,
+                        FontWeight.Bold,
+                        mono = true,
+                        align = TextAlign.Center,
+                    ),
+                    maxLines = 1,
+                )
+            }
+            else -> {
+                val metrics = WidgetFocusRingPolicy.metrics(credential).take(spec.maxMetrics)
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Vertical.Top,
+                ) {
+                    metrics.forEach { metric ->
+                        Column(
+                            modifier = GlanceModifier.defaultWeight().padding(horizontal = 2.dp),
+                            horizontalAlignment = Alignment.Horizontal.CenterHorizontally,
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                WidgetRingImage(metric, colors, spec.ringSizeDp.dp)
+                                Column(horizontalAlignment = Alignment.Horizontal.CenterHorizontally) {
+                                    Text(
+                                        text = metric.valueText,
+                                        style = styles.ink(
+                                            spec.ringValueFontSp.sp,
+                                            FontWeight.Bold,
+                                            mono = true,
+                                            align = TextAlign.Center,
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = metric.label,
+                                        style = styles.muted(spec.labelFontSp.sp, align = TextAlign.Center),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            metric.resetClockText?.let { clock ->
+                                Spacer(modifier = GlanceModifier.height(3.dp))
+                                Text(
+                                    text = "重置 $clock",
+                                    style = styles.muted(spec.labelFontSp.sp, align = TextAlign.Center),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    repeat((WidgetFocusRingPolicy.MAX_RINGS - metrics.size).coerceAtLeast(0)) {
+                        Spacer(modifier = GlanceModifier.defaultWeight())
+                    }
+                }
             }
         }
     }
 
-    private fun labelStyle(fontSize: TextUnit = 10.sp) = TextStyle(
-        color = ColorProvider(R.color.widget_glance_label),
-        fontSize = fontSize,
-    )
-
-    private fun titleStyle() = TextStyle(
-        color = ColorProvider(R.color.widget_glance_title),
-        fontSize = 14.sp,
-        fontWeight = FontWeight.Bold,
-    )
-
-    private fun ringValueStyle(size: WidgetSizeKind) = TextStyle(
-        color = ColorProvider(R.color.widget_glance_title),
-        fontSize = when (size) {
-            WidgetSizeKind.Compact -> 11.sp
-            WidgetSizeKind.Standard -> 13.sp
-            WidgetSizeKind.Expanded -> 15.sp
-        },
-        fontWeight = FontWeight.Bold,
-        textAlign = TextAlign.Center,
-    )
-
-    private fun ringLabelStyle(size: WidgetSizeKind) = TextStyle(
-        color = ColorProvider(R.color.widget_glance_label),
-        fontSize = when (size) {
-            WidgetSizeKind.Compact -> 8.sp
-            WidgetSizeKind.Standard -> 9.sp
-            WidgetSizeKind.Expanded -> 10.sp
-        },
-        textAlign = TextAlign.Center,
-    )
-
-    private fun ringResetStyle(size: WidgetSizeKind) = TextStyle(
-        color = ColorProvider(R.color.widget_glance_label),
-        fontSize = when (size) {
-            WidgetSizeKind.Compact -> 8.sp
-            WidgetSizeKind.Standard -> 9.sp
-            WidgetSizeKind.Expanded -> 10.sp
-        },
-        textAlign = TextAlign.Center,
-    )
+    private fun credentialSubtitle(credential: WidgetCredentialPresentation): String {
+        val plan = credential.planName.takeIf {
+            it.isNotBlank() && !it.equals(credential.name, ignoreCase = true)
+        }
+        return listOfNotNull(credential.providerName, plan).joinToString(" · ")
+    }
 }

@@ -4,13 +4,19 @@ import ai.routin.mytoken.core.notifications.NotificationChannels
 import ai.routin.mytoken.core.refresh.RefreshScheduling
 import ai.routin.mytoken.core.diagnostics.AppLog
 import ai.routin.mytoken.core.diagnostics.AppLogLevel
+import ai.routin.mytoken.widget.CredentialWidgetUpdater
+import ai.routin.mytoken.widget.WidgetAutoRefreshScheduler
+import ai.routin.mytoken.widget.WidgetPresence
 import ai.routin.mytoken.widget.syncWidgetsOnUsageChanges
 import android.app.Application
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 应用级依赖图；自动刷新已移除，仅清理旧版本遗留的周期任务。 */
@@ -50,6 +56,24 @@ class MyTokenApplication : Application() {
         )
         appScope.launch {
             runCatching { RefreshScheduling.apply(this@MyTokenApplication, null) }
+        }
+        // 启动时按已保存组件配置同步自动刷新周期任务。
+        appScope.launch {
+            runCatching { WidgetAutoRefreshScheduler.sync(this@MyTokenApplication) }
+        }
+        // 应用内切换外观或主题家族后，桌面上的组件立即跟随重绘（无组件时跳过）。
+        appScope.launch {
+            graph.displaySettingsStore.settings
+                .map { it.themeMode to it.themeFamily }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    if (WidgetPresence.hasAnyWidgets(this@MyTokenApplication)) {
+                        runCatching {
+                            CredentialWidgetUpdater.updateAll(this@MyTokenApplication)
+                        }
+                    }
+                }
         }
         // 应用图标自愈：启动时以持久化设置为准，纠正可能不一致的 alias 状态。
         appScope.launch {

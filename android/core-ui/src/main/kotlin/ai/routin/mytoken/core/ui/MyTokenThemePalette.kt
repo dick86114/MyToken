@@ -69,6 +69,8 @@ data class MyTokenThemePalette(
     val family: MyTokenThemeFamily,
     val dark: Boolean,
     val headerBrush: Brush,
+    /** 票头渐变的纯数据色标，供无法直接使用 Compose Brush 的地方（如桌面组件位图）使用。 */
+    val headerGradient: MyTokenGradient,
     val solid: Color,
     val ink: Color,
     val sub: Color,
@@ -158,7 +160,54 @@ object MyTokenThemes {
         buildPalette(family, darkTheme)
     }
 
+    /**
+     * 桌面小组件（Glance RemoteViews）可用的纯数据主题：只返回 ARGB/Compose Color，
+     * 不依赖 Compose Brush 或资源 id。告警语义色保持中性，主题只影响强调色与票头。
+     */
+    fun widgetTheme(
+        family: MyTokenThemeFamily,
+        darkTheme: Boolean,
+    ): MyTokenWidgetTheme = widgetThemeCache.computeIfAbsent(
+        family.ordinal * 2 + if (darkTheme) 1 else 0
+    ) {
+        buildWidgetTheme(family, darkTheme)
+    }
+
     private val cache = ConcurrentHashMap<Int, MyTokenThemePalette>()
+    private val widgetThemeCache = ConcurrentHashMap<Int, MyTokenWidgetTheme>()
+}
+
+internal fun buildWidgetTheme(
+    family: MyTokenThemeFamily,
+    darkTheme: Boolean,
+): MyTokenWidgetTheme {
+    val palette = MyTokenThemes.palette(family, darkTheme)
+    val base = if (darkTheme) MyTokenDarkColors else MyTokenLightColors
+    return MyTokenWidgetTheme(
+        family = family,
+        dark = darkTheme,
+        surface = base.surface,
+        canvas = base.canvas,
+        subtle = base.subtle,
+        line = base.hairline,
+        ink = base.ink,
+        muted = base.muted,
+        accent = palette.accent,
+        accentText = palette.accentText,
+        onAccent = palette.accentInk,
+        track = base.track,
+        positiveFill = base.positiveFill,
+        warningFill = base.warningFill,
+        criticalFill = base.criticalFill,
+        unavailable = base.cat2,
+        headerGradientStops = palette.headerGradient.stops,
+        headerGradientAngleDegrees = palette.headerGradient.angleDegrees,
+        solid = palette.solid,
+        rim = palette.rim,
+        lightInk = palette.lightInk,
+        logoPlate = if (darkTheme) base.railLogoPlateTop else base.surface,
+        logoPlateBorder = if (darkTheme) base.railLogoPlateBorder else base.hairline,
+    )
 }
 
 /** 将主题 token 叠加到中性基础色板：只替换强调/票面角色，卡片与语义色保持中性。 */
@@ -575,11 +624,13 @@ private fun buildPalette(
     val sub = parseThemeColor(tokens.sub)
     val ink = parseThemeColor(tokens.ink)
     val surface = if (darkTheme) MyTokenDarkColors.surface else MyTokenLightColors.surface
+    val headerGradient = parseThemeGradient(tokens.headerBg)
     val washGradient = parseThemeGradient(tokens.washBg)
     return MyTokenThemePalette(
         family = family,
         dark = darkTheme,
-        headerBrush = parseThemeGradient(tokens.headerBg).toBrush(),
+        headerBrush = headerGradient.toBrush(),
+        headerGradient = headerGradient,
         solid = parseThemeColor(tokens.solid),
         ink = ink,
         sub = sub,

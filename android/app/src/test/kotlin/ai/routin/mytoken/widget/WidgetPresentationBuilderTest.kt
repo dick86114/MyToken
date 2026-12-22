@@ -407,6 +407,95 @@ class WidgetPresentationBuilderTest {
         }
     }
 
+    @Test
+    fun `credential presentation exposes updated at and single credential total`() {
+        val credential = credential(ProviderId.Routin)
+        val fetchedAt = Instant.parse("2026-12-22T08:05:00Z")
+        val snapshot = UsageSnapshot(
+            credentialId = credential.id,
+            fetchedAt = fetchedAt,
+            metrics = listOf(progress("five-hour", "5 小时用量", 20)),
+        )
+
+        val presentation = WidgetPresentationBuilder.makeCredentialPresentation(
+            credential,
+            snapshot,
+            WidgetSizeKind.Standard,
+        )
+
+        val expectedClock = DateTimeFormatter.ofPattern("HH:mm")
+            .format(fetchedAt.atZone(ZoneId.systemDefault()))
+        assertEquals("更新于 $expectedClock", presentation.updatedAtText)
+        assertEquals(1, presentation.totalCredentialCount)
+        assertEquals(0, presentation.overflowCount)
+    }
+
+    @Test
+    fun `overview caps visible entries by size and reports overflow`() {
+        val fetchedAt = Instant.parse("2026-12-22T08:09:00Z")
+        val credentials = (0 until 6).map { index ->
+            credential(ProviderId.Routin).copy(name = "凭证 $index", sortOrder = index)
+        }
+        val snapshots = credentials.map { credential ->
+            credential to UsageSnapshot(
+                credentialId = credential.id,
+                fetchedAt = fetchedAt,
+                metrics = listOf(
+                    if (credential.sortOrder == 5) {
+                        progress("five-hour", "5 小时用量", 98).copy(
+                            healthState = UsageMetricHealthState.Unavailable,
+                        )
+                    } else {
+                        progress("five-hour", "5 小时用量", 20)
+                    },
+                ),
+            )
+        }
+
+        val compact = WidgetPresentationBuilder.makeOverviewPresentation(snapshots, WidgetSizeKind.Compact)
+        val wide = WidgetPresentationBuilder.makeOverviewPresentation(snapshots, WidgetSizeKind.Wide)
+        val standard = WidgetPresentationBuilder.makeOverviewPresentation(snapshots, WidgetSizeKind.Standard)
+        val expanded = WidgetPresentationBuilder.makeOverviewPresentation(snapshots, WidgetSizeKind.Expanded)
+
+        assertEquals(1, compact.credentials.size)
+        assertEquals(5, compact.overflowCount)
+        assertEquals(2, wide.credentials.size)
+        assertEquals(4, wide.overflowCount)
+        assertEquals(2, standard.credentials.size)
+        assertEquals(4, standard.overflowCount)
+        assertEquals(4, expanded.credentials.size)
+        assertEquals(2, expanded.overflowCount)
+        assertEquals(6, expanded.totalCredentialCount)
+        // 风险优先：不可用凭证排在配置顺序最前面。
+        assertEquals(credentials[5].id, compact.credential?.id)
+        assertEquals(credentials[5].id, expanded.credentials.first().id)
+        val expectedClock = DateTimeFormatter.ofPattern("HH:mm")
+            .format(fetchedAt.atZone(ZoneId.systemDefault()))
+        assertEquals("更新于 $expectedClock", compact.updatedAtText)
+    }
+
+    @Test
+    fun `overview excludes disabled credentials from total and visible entries`() {
+        val enabled = credential(ProviderId.Routin)
+        val disabled = credential(ProviderId.DeepSeek).copy(isEnabled = false)
+
+        val presentation = WidgetPresentationBuilder.makeOverviewPresentation(
+            entries = listOf(
+                disabled to UsageSnapshot(
+                    credentialId = disabled.id,
+                    fetchedAt = Instant.parse("2026-12-22T08:00:00Z"),
+                    metrics = listOf(progress("five-hour", "5 小时用量", 10)),
+                ),
+                enabled to null,
+            ),
+            size = WidgetSizeKind.Expanded,
+        )
+
+        assertEquals(listOf(enabled.id), presentation.credentials.map { it.id })
+        assertEquals(1, presentation.totalCredentialCount)
+        assertEquals(0, presentation.overflowCount)
+    }
+
     private fun credential(providerId: ProviderId) = Credential(
         id = UUID.randomUUID(),
         providerId = providerId,

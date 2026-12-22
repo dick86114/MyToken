@@ -8,7 +8,7 @@ import org.junit.Test
 class WidgetConfigurationSaveUseCaseTest {
 
     @Test
-    fun `saving widget config persists and enqueues refresh without blocking on redraw`() {
+    fun `saving widget config persists enqueues refresh and syncs auto refresh without blocking on redraw`() {
         val calls = mutableListOf<String>()
         val config = WidgetConfig(
             kind = WidgetKind.Credential,
@@ -22,12 +22,13 @@ class WidgetConfigurationSaveUseCaseTest {
             },
             enqueueRefresh = { calls += "refresh" },
             redrawWidget = { calls += "redraw" },
+            syncAutoRefresh = { calls += "syncAutoRefresh" },
         )
 
         useCase.apply(7, config)
 
-        // 重绘不再计入保存路径，配置页可以立刻返回桌面。
-        assertEquals(listOf("save", "refresh"), calls)
+        // 重绘不再计入保存路径，配置页可以立刻返回桌面；自动刷新调度紧随保存之后。
+        assertEquals(listOf("save", "refresh", "syncAutoRefresh"), calls)
     }
 
     @Test

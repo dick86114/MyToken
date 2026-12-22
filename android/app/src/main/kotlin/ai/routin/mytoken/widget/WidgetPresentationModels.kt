@@ -50,12 +50,19 @@ data class WidgetPresentation(
     val style: WidgetDisplayStyle,
     val size: WidgetSizeKind,
     val credentials: List<WidgetCredentialPresentation>,
+    /** 最近一次成功数据的采集时间，展示为「更新于 HH:mm」。 */
+    val updatedAtText: String? = null,
+    /** 总览组件筛选后、按尺寸截断前的凭证总数，用于 `+N` 溢出提示。 */
+    val totalCredentialCount: Int = credentials.size,
 ) {
     val credential: WidgetCredentialPresentation? get() = credentials.firstOrNull()
+
+    val overflowCount: Int get() = (totalCredentialCount - credentials.size).coerceAtLeast(0)
 }
 
 internal fun WidgetSizeKind.overviewCapacity(): Int = when (this) {
     WidgetSizeKind.Compact -> 1
+    WidgetSizeKind.Wide -> 2
     WidgetSizeKind.Standard -> 2
     WidgetSizeKind.Expanded -> 4
 }

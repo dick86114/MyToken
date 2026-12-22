@@ -7,7 +7,14 @@ import android.graphics.RectF
 
 object WidgetRingRenderer {
     private const val DEFAULT_SIZE_PX = 192
-    private val cache = mutableMapOf<Long, Bitmap>()
+    private data class RingKey(
+        val percent: Int?,
+        val color: Int,
+        val trackColor: Int,
+        val sizePx: Int,
+    )
+
+    private val cache = mutableMapOf<RingKey, Bitmap>()
 
     fun sweepAngle(percent: Int?): Float =
         ((percent ?: 0).coerceIn(0, 100) / 100f) * 360f
@@ -19,9 +26,12 @@ object WidgetRingRenderer {
         trackColor: Int,
         sizePx: Int = DEFAULT_SIZE_PX,
     ): Bitmap {
-        val key = (percent?.toLong() ?: -1L) shl 40 or
-            (color.toLong() and 0xFFFFFFFFL) shl 8 or
-            (trackColor.toLong() and 0xFFL)
+        val key = RingKey(
+            percent = percent?.coerceIn(0, 100),
+            color = color,
+            trackColor = trackColor,
+            sizePx = sizePx,
+        )
         cache[key]?.let { return it }
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)

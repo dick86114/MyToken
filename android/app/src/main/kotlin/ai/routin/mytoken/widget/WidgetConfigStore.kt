@@ -50,11 +50,27 @@ class WidgetConfigStore(context: Context) {
             .apply()
     }
 
+    /** 读取全部已配置（含仅剩旧版 `credential_<id>` 键）的组件配置，供调度与刷新汇总。 */
+    fun loadAll(): List<WidgetConfig> {
+        val entries = preferences.all
+        val result = mutableListOf<WidgetConfig>()
+        entries.forEach { (key, value) ->
+            if (!key.startsWith(CONFIG_PREFIX) || value !is String) return@forEach
+            runCatching { decode(JSONObject(value)) }.getOrNull()?.let(result::add)
+        }
+        entries.forEach { (key, value) ->
+            if (!key.startsWith(LEGACY_PREFIX) || value !is String) return@forEach
+            val appWidgetId = key.removePrefix(LEGACY_PREFIX).toIntOrNull() ?: return@forEach
+            if (preferences.contains(configKey(appWidgetId))) return@forEach
+            val credentialId = runCatching { UUID.fromString(value) }.getOrNull()
+            result += WidgetConfig(kind = WidgetKind.Credential, credentialId = credentialId)
+        }
+        return result
+    }
+
     fun requiredCredentialIds(): Set<UUID> {
         val result = mutableSetOf<UUID>()
-        preferences.all.forEach { (key, value) ->
-            if (!key.startsWith(CONFIG_PREFIX) || value !is String) return@forEach
-            val config = runCatching { decode(JSONObject(value)) }.getOrNull() ?: return@forEach
+        loadAll().forEach { config ->
             when (config.kind) {
                 WidgetKind.Credential -> config.credentialId?.let(result::add)
                 WidgetKind.Overview -> result.addAll(config.limitedOverviewCredentialIds)
@@ -64,9 +80,7 @@ class WidgetConfigStore(context: Context) {
     }
 
     fun requiresAllEnabledCredentials(): Boolean =
-        preferences.all.any { (key, value) ->
-            if (!key.startsWith(CONFIG_PREFIX) || value !is String) return@any false
-            val config = runCatching { decode(JSONObject(value)) }.getOrNull() ?: return@any false
+        loadAll().any { config ->
             config.kind == WidgetKind.Overview && config.overviewSource == WidgetOverviewSource.AllEnabled
         }
 
@@ -80,9 +94,13 @@ class WidgetConfigStore(context: Context) {
         .put("style", config.style.name)
         .put("primaryMetricId", config.primaryMetricId ?: JSONObject.NULL)
         .put("overviewSource", config.overviewSource.name)
+        .put("themeMode", config.themeMode.name)
+        .put("autoRefreshInterval", config.autoRefreshInterval.name)
 
     private fun decode(json: JSONObject): WidgetConfig = WidgetConfig(
-        kind = WidgetKind.valueOf(json.optString("kind", WidgetKind.Credential.name)),
+        kind = WidgetKind.entries.firstOrNull {
+            it.name == json.optString("kind", WidgetKind.Credential.name)
+        } ?: WidgetKind.Credential,
         credentialId = json.optString("credentialId")
             .takeIf { it.isNotBlank() && it != "null" }
             ?.let(UUID::fromString),
@@ -93,19 +111,28 @@ class WidgetConfigStore(context: Context) {
                 }
             }
             .orEmpty(),
-        style = WidgetDisplayStyle.valueOf(json.optString("style", WidgetDisplayStyle.Auto.name)),
+        style = WidgetDisplayStyle.fromStorage(
+            json.optString("style", WidgetDisplayStyle.Auto.name)
+        ),
         primaryMetricId = json.optString("primaryMetricId")
             .takeIf { it.isNotBlank() && it != "null" },
-        overviewSource = WidgetOverviewSource.valueOf(
+        overviewSource = WidgetOverviewSource.fromStorage(
             json.optString("overviewSource", WidgetOverviewSource.AllEnabled.name)
+        ),
+        themeMode = WidgetThemeMode.fromStorage(
+            json.optString("themeMode").takeIf { it.isNotBlank() && it != "null" }
+        ),
+        autoRefreshInterval = WidgetAutoRefreshInterval.fromStorage(
+            json.optString("autoRefreshInterval").takeIf { it.isNotBlank() && it != "null" }
         ),
     )
 
     private fun configKey(appWidgetId: Int) = "$CONFIG_PREFIX$appWidgetId"
 
-    private fun legacyKey(appWidgetId: Int) = "credential_$appWidgetId"
+    private fun legacyKey(appWidgetId: Int) = "$LEGACY_PREFIX$appWidgetId"
 
     private companion object {
         const val CONFIG_PREFIX = "config_"
+        const val LEGACY_PREFIX = "credential_"
     }
 }
