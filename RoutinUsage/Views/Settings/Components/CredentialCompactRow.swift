@@ -111,6 +111,7 @@ struct CredentialCompactRow: View {
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(displayMetricColor)
                     .lineLimit(1)
+                    .help(displayMetricHelp)
             }
 
             if let attentionProgress {
@@ -254,6 +255,26 @@ struct CredentialCompactRow: View {
         displayMetric.flatMap { Self.metricSummary(for: $0) }
     }
 
+    private var displayMetricHelp: String {
+        guard let metric = displayMetric else {
+            return ""
+        }
+        switch metric.presentation {
+        case .balance:
+            return UsageFormatter.exactCurrencyText(
+                metric.value ?? metric.remaining,
+                currencyCode: metric.currencyCode
+            )
+        case .value where metric.unit == .currency:
+            return UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode
+            )
+        default:
+            return displayMetricSummary ?? ""
+        }
+    }
+
     private var displayMetricColor: Color {
         guard let attentionMetric else {
             return .secondary
@@ -330,7 +351,7 @@ struct CredentialCompactRow: View {
             guard let value else {
                 return metric.label
             }
-            return "余额 \(UsageFormatter.currencyText(value, currencyCode: metric.currencyCode))"
+            return "余额 \(UsageFormatter.currencyTextWithUnit(value, currencyCode: metric.currencyCode))"
 
         case .progress:
             guard let percent = metric.displayedPercent else {
@@ -349,7 +370,7 @@ struct CredentialCompactRow: View {
             }
             switch metric.unit {
             case .currency:
-                return "\(metric.label) \(UsageFormatter.currencyText(value, currencyCode: metric.currencyCode))"
+                return "\(metric.label) \(UsageFormatter.currencyTextWithUnit(value, currencyCode: metric.currencyCode, context: metric.label))"
             case .token:
                 return "\(metric.label) \(UsageFormatter.compactMetricValue(value))"
             case .request:

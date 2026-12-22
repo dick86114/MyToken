@@ -314,7 +314,7 @@ enum UsageShareContentBuilder {
                 }
             }
             if let cost = allMetrics.first(where: { $0.id == "\(metric.id)-cost" }) {
-                amounts.append("≈ \(UsageFormatter.currencyText(cost.value, currencyCode: cost.currencyCode))")
+                amounts.append("≈ \(UsageFormatter.currencyTextWithUnit(cost.value, currencyCode: cost.currencyCode))")
             }
 
             var times: [String] = []
@@ -408,7 +408,7 @@ enum UsageShareContentBuilder {
     private static func amountText(_ value: Decimal, metric: NormalizedUsageMetric) -> String {
         switch metric.unit {
         case .currency:
-            return UsageFormatter.currencyText(value, currencyCode: metric.currencyCode)
+            return UsageFormatter.currencyTextWithUnit(value, currencyCode: metric.currencyCode)
         case .token:
             return UsageFormatter.numberText(value, grouping: true)
         case .request, .boolean, .text:
@@ -444,7 +444,7 @@ enum UsageShareContentBuilder {
         guard let cost = allMetrics.first(where: { $0.id == "\(metric.id)-cost" }) else {
             return nil
         }
-        return "≈ \(UsageFormatter.currencyText(cost.value, currencyCode: cost.currencyCode))"
+        return "≈ \(UsageFormatter.currencyTextWithUnit(cost.value, currencyCode: cost.currencyCode))"
     }
 
     private static func resetBadgeText(until end: Date, now: Date, timeZone: TimeZone) -> String {

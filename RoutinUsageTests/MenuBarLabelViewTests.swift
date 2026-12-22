@@ -34,6 +34,79 @@ final class MenuBarLabelViewTests: XCTestCase {
             MenuBarBalanceFormatter.compactCurrencyText(nil, currencyCode: "USD"),
             "--"
         )
+        XCTAssertEqual(
+            MenuBarBalanceFormatter.compactCurrencyText(
+                Decimal(30_301_762),
+                currencyCode: "积分"
+            ),
+            "30.3M"
+        )
+        XCTAssertEqual(
+            MenuBarBalanceFormatter.compactValueText(
+                Decimal(30_301_762),
+                currencyCode: "积分"
+            ),
+            "30.3M"
+        )
+    }
+
+    func test未知币种余额使用紧凑数值并保留完整无障碍提示() throws {
+        let descriptor = try XCTUnwrap(
+            ProviderRegistry.builtInDescriptors.first(where: { $0.id == .grsai })
+        )
+        let metric = NormalizedUsageMetric(
+            id: "balance",
+            label: "剩余积分",
+            value: Decimal(30_301_762),
+            unit: .currency,
+            presentation: .balance,
+            semantic: .balance,
+            currencyCode: "积分",
+            healthState: .normal
+        )
+        let state = KeyUsageState(
+            configuration: KeyConfiguration(
+                id: UUID(),
+                name: "Grsai",
+                keySuffix: "",
+                sortOrder: 0,
+                providerID: .grsai,
+                credentialKind: .apiKey
+            ),
+            snapshot: UsageSnapshot(
+                planName: "Grsai",
+                kind: .periodic,
+                fiveHour: nil,
+                weekly: nil,
+                token: nil,
+                allowedModels: [],
+                fetchedAt: .now,
+                providerID: .grsai,
+                metrics: [metric]
+            ),
+            lastSuccessAt: .now,
+            isRefreshing: false,
+            isStale: false,
+            error: nil
+        )
+
+        let shown = MenuBarIndicatorModel.make(
+            state: state,
+            descriptor: descriptor,
+            metric: metric
+        )
+        XCTAssertEqual(shown.content, .balance("30.3M"))
+        XCTAssertEqual(shown.balanceCurrencyText, "30.3M")
+        XCTAssertTrue(shown.accessibilityLabel.contains("余额 30,301,762 积分"))
+
+        let hidden = MenuBarIndicatorModel.make(
+            state: state,
+            descriptor: descriptor,
+            metric: metric,
+            hidesUnits: true
+        )
+        XCTAssertEqual(hidden.content, .balance("30.3M"))
+        XCTAssertNil(hidden.balanceCurrencyText)
     }
 
     func test隐藏单位时百分比仍按原取整规则并去掉百分号() {

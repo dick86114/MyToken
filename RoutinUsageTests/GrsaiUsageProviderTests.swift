@@ -395,10 +395,26 @@ final class GrsaiUsageProviderTests: XCTestCase {
         XCTAssertTrue(CredentialEditorValidation.supportsBalanceWarningThreshold(providerID: .grsai))
     }
 
-    func test未知币种积分格式化补空格且不换算汇率() {
+    func test未知币种积分按紧凑格式展示且不换算汇率() {
         XCTAssertEqual(
             UsageFormatter.currencyText(Decimal(3800), currencyCode: "积分"),
-            "积分 3800.00"
+            "3.8k"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyText(Decimal(30_301_762), currencyCode: "积分"),
+            "30.3M"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(Decimal(3800), currencyCode: "积分"),
+            "3.8k 积分"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(Decimal(30_301_762), currencyCode: "积分"),
+            "30,301,762 积分"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(Decimal(3800), currencyCode: "积分", context: "剩余积分"),
+            "3,800"
         )
         XCTAssertEqual(
             UsageFormatter.currencyText(Decimal(string: "12.36"), currencyCode: "CNY"),
@@ -450,7 +466,8 @@ final class GrsaiUsageProviderTests: XCTestCase {
             XCTFail("极简卡应进入余额模式")
             return
         }
-        XCTAssertEqual(model.amountText, "积分 3800.00")
+        XCTAssertEqual(model.amountText, "3.8k")
+        XCTAssertEqual(model.exactAmountText, "3,800 积分")
         XCTAssertNil(model.compositionText)
 
         let configuration = KeyConfiguration(

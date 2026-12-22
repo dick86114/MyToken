@@ -313,6 +313,7 @@ private struct NormalizedUsageMetricCell: View {
                     .foregroundStyle(healthColor)
                     .monospacedDigit()
                     .lineLimit(1)
+                    .help(UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode))
 
                 Text("账户余额")
                     .font(.system(size: 10))
@@ -331,12 +332,13 @@ private struct NormalizedUsageMetricCell: View {
                     .font(.system(size: visualStyle.valueSize, weight: .semibold, design: .monospaced))
                     .foregroundStyle(healthColor)
                     .monospacedDigit()
+                    .help(UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(metric.label)，\(UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode))"
+            "\(metric.label)，\(UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode, context: metric.label))"
         )
         }
     }
@@ -389,6 +391,7 @@ private struct NormalizedUsageMetricCell: View {
                     .foregroundStyle(healthColor)
                     .monospacedDigit()
                     .lineLimit(1)
+                    .help(valueHelpText)
 
                 Text(metric.label)
                     .font(.system(size: 10))
@@ -406,11 +409,12 @@ private struct NormalizedUsageMetricCell: View {
                     Text(valueText)
                         .font(.system(size: visualStyle.valueSize, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
+                        .help(valueHelpText)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(metric.label)，\(valueText)")
+            .accessibilityLabel("\(metric.label)，\(valueAccessibilityText)")
         }
     }
 
@@ -422,6 +426,28 @@ private struct NormalizedUsageMetricCell: View {
             return UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
         case .token, .boolean, .text:
             return decimalText(metric.value)
+        }
+    }
+
+    private var valueHelpText: String {
+        switch metric.unit {
+        case .currency:
+            return UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode)
+        case .request, .token, .boolean, .text:
+            return valueText
+        }
+    }
+
+    private var valueAccessibilityText: String {
+        switch metric.unit {
+        case .currency:
+            return UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            )
+        case .request, .token, .boolean, .text:
+            return valueText
         }
     }
 

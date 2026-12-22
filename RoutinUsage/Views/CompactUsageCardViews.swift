@@ -429,6 +429,7 @@ struct CompactValueTile: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
+                .help(helpText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 7)
@@ -455,7 +456,29 @@ struct CompactValueTile: View {
             .allowsHitTesting(false)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(metric.label)，\(valueText)")
+        .accessibilityLabel(accessibilityLabelText)
+    }
+
+    private var helpText: String {
+        if metric.unit == .currency {
+            return UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode
+            )
+        }
+        return valueText
+    }
+
+    private var accessibilityLabelText: String {
+        if metric.unit == .currency {
+            let amount = UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            )
+            return "\(metric.label)，\(amount)"
+        }
+        return "\(metric.label)，\(valueText)"
     }
 }
 
@@ -506,6 +529,7 @@ struct CompactBalanceStrip: View {
             .foregroundStyle(CompactPopoverPalette.amountGreen(colorScheme))
             .minimumScaleFactor(0.7)
             .lineLimit(1)
+            .help(UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode))
     }
 
     @ViewBuilder
@@ -523,10 +547,14 @@ struct CompactBalanceStrip: View {
     }
 
     private var accessibilityLabel: String {
-        let amount = UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
+        let amount = UsageFormatter.exactCurrencyText(
+            metric.value,
+            currencyCode: metric.currencyCode,
+            context: metric.label
+        )
         guard let composition = balanceComposition else { return "\(metric.label)，\(amount)" }
         let parts = composition.segments.map { segment in
-            "\(segment.label)\(UsageFormatter.currencyText(segment.value, currencyCode: composition.currencyCode))"
+            "\(segment.label)\(UsageFormatter.exactCurrencyText(segment.value, currencyCode: composition.currencyCode, context: segment.label))"
         }
         return "\(metric.label)，\(amount)，\(parts.joined(separator: "，"))"
     }
@@ -607,12 +635,13 @@ private struct BalanceCompositionDetailItem: View {
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(tint)
+                .help(UsageFormatter.exactCurrencyText(segment.value, currencyCode: currencyCode))
         }
         .lineLimit(1)
         .minimumScaleFactor(0.75)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(segment.label)，\(UsageFormatter.currencyText(segment.value, currencyCode: currencyCode))"
+            "\(segment.label)，\(UsageFormatter.exactCurrencyText(segment.value, currencyCode: currencyCode, context: segment.label))"
         )
     }
 }

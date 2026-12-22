@@ -216,6 +216,52 @@ final class CompactUsageCardPresentationTests: XCTestCase {
         )
     }
 
+    func test未知币种剩余额度在句子中保留单位() {
+        let zone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let now = date("2026-11-17 12:00:00")
+        let credits = NormalizedUsageMetric(
+            id: "plan-total",
+            label: "套餐总量",
+            used: 69_698_238,
+            limit: 100_000_000,
+            remaining: 30_301_762,
+            unit: .currency,
+            windowEnd: date("2026-12-01 00:00:00"),
+            presentation: .progress,
+            semantic: .usedQuota,
+            currencyCode: "积分"
+        )
+        let currency = NormalizedUsageMetric(
+            id: "plan-total",
+            label: "套餐总量",
+            used: 5_000,
+            limit: 20_000,
+            remaining: 15_000,
+            unit: .currency,
+            windowEnd: date("2026-12-01 00:00:00"),
+            presentation: .progress,
+            semantic: .usedQuota,
+            currencyCode: "CNY"
+        )
+
+        XCTAssertEqual(
+            CompactUsageCardPresentation.singleMetricSubtitle(
+                for: credits,
+                now: now,
+                timeZone: zone
+            ),
+            "剩余 30.3M 积分 · 12/01 到期"
+        )
+        XCTAssertEqual(
+            CompactUsageCardPresentation.singleMetricSubtitle(
+                for: currency,
+                now: now,
+                timeZone: zone
+            ),
+            "剩余 ¥15000.00 · 12/01 到期"
+        )
+    }
+
     func test重置卡文案无卡隐藏有卡展示数量和到期清单() {
         let now = date("2026-11-07 12:00:00")
         let cards = [

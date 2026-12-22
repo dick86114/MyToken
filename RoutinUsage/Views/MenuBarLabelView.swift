@@ -53,11 +53,27 @@ enum MenuBarBalanceFormatter {
         guard let value, !value.isNaN else {
             return "--"
         }
+        if UsageFormatter.usesUnknownCurrencyUnit(currencyCode) {
+            return UsageFormatter.currencyText(value, currencyCode: currencyCode)
+        }
         let symbol = UsageFormatter.currencySymbol(for: currencyCode)
         let text = compactText(value)
         return text.hasPrefix("-")
             ? "-" + symbol + String(text.dropFirst())
             : symbol + text
+    }
+
+    static func compactValueText(
+        _ value: Decimal?,
+        currencyCode: String?
+    ) -> String {
+        if UsageFormatter.usesUnknownCurrencyUnit(currencyCode) {
+            guard let value, !value.isNaN else {
+                return "--"
+            }
+            return UsageFormatter.currencyText(value, currencyCode: currencyCode)
+        }
+        return compactText(value)
     }
 }
 
@@ -135,7 +151,16 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
         }
 
         if let metric, metric.semantic == .balance {
-            let value = metric.value.map { NSDecimalNumber(decimal: $0).stringValue } ?? "未知"
+            let isUnknownCurrency = UsageFormatter.usesUnknownCurrencyUnit(metric.currencyCode)
+            let value = metric.value.map { value -> String in
+                if isUnknownCurrency {
+                    return UsageFormatter.exactCurrencyText(
+                        value,
+                        currencyCode: metric.currencyCode
+                    )
+                }
+                return NSDecimalNumber(decimal: value).stringValue
+            } ?? "未知"
             return Self(
                 shortCode: descriptor.shortCode,
                 percent: nil,
@@ -147,7 +172,12 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
                         metric.value,
                         currencyCode: metric.currencyCode
                     ),
-                content: .balance(MenuBarBalanceFormatter.compactText(metric.value)),
+                content: .balance(
+                    MenuBarBalanceFormatter.compactValueText(
+                        metric.value,
+                        currencyCode: metric.currencyCode
+                    )
+                ),
                 style: style,
                 hidesUnits: hidesUnits
             )

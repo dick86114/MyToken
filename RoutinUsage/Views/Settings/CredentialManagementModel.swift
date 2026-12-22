@@ -65,7 +65,7 @@ enum CredentialAttention: Equatable, Sendable {
             return "\(metric.label)，\(direction) \(UsageFormatter.displayPercentText(clamped))"
         case .balance:
             let value = metric.value ?? metric.remaining
-            return "\(metric.label) \(UsageFormatter.currencyText(value, currencyCode: metric.currencyCode))"
+            return "\(metric.label) \(UsageFormatter.exactCurrencyText(value, currencyCode: metric.currencyCode, context: metric.label))"
         case .status:
             return metric.label
         case .value:
@@ -74,7 +74,7 @@ enum CredentialAttention: Equatable, Sendable {
             }
             switch metric.unit {
             case .currency:
-                return "\(metric.label) \(UsageFormatter.currencyText(value, currencyCode: metric.currencyCode))"
+                return "\(metric.label) \(UsageFormatter.exactCurrencyText(value, currencyCode: metric.currencyCode, context: metric.label))"
             case .token:
                 return "\(metric.label) \(UsageFormatter.compactMetricValue(value))"
             case .request:
