@@ -67,6 +67,8 @@ class WidgetConfigurationUiStateTest {
 
         assertEquals(WidgetThemeMode.FollowApp, defaults.themeMode)
         assertEquals(WidgetAutoRefreshInterval.Min30, defaults.autoRefreshInterval)
+        assertEquals(WidgetSizePreference.Auto, defaults.sizePreference)
+        assertEquals(WidgetSizeKind.Standard, defaults.previewSize)
         assertEquals(listOf("DeepSeek", "Routin"), defaults.credentialGroups.map { it.providerName })
         assertEquals(listOf(deepseek.id), defaults.credentialGroups[0].credentials.map { it.id })
         assertEquals(listOf(routinA.id, routinB.id), defaults.credentialGroups[1].credentials.map { it.id })
@@ -102,6 +104,75 @@ class WidgetConfigurationUiStateTest {
         // 旧配置里保存的风格与主指标都不再生效。
         assertEquals(WidgetDisplayStyle.FocusRing, state.preview?.style)
         assertEquals(listOf("five-hour"), state.preview?.credential?.orderedMetrics?.map { it.id })
+    }
+
+    @Test
+    fun `auto size preference previews at the desktop size`() {
+        val credential = credential("11111111-1111-4111-8111-111111111111")
+        val state = resolveConfigurationUiState(
+            config = WidgetConfig(
+                kind = WidgetKind.Credential,
+                credentialId = credential.id,
+                sizePreference = WidgetSizePreference.Auto,
+            ),
+            credentials = listOf(credential),
+            snapshots = mapOf(
+                credential.id to snapshot(credential.id, UsageMetricHealthState.Normal, 61),
+            ),
+            size = WidgetSizeKind.Wide,
+        )
+
+        assertEquals(WidgetSizePreference.Auto, state.sizePreference)
+        assertEquals(WidgetSizeKind.Wide, state.previewSize)
+        assertEquals(WidgetSizeKind.Wide, state.preview?.size)
+    }
+
+    @Test
+    fun `stored size preference overrides desktop size and drives preview`() {
+        val credential = credential("11111111-1111-4111-8111-111111111111")
+        for (preference in listOf(
+            WidgetSizePreference.Compact,
+            WidgetSizePreference.Wide,
+            WidgetSizePreference.Standard,
+            WidgetSizePreference.Expanded,
+        )) {
+            val state = resolveConfigurationUiState(
+                config = WidgetConfig(
+                    kind = WidgetKind.Credential,
+                    credentialId = credential.id,
+                    sizePreference = preference,
+                ),
+                credentials = listOf(credential),
+                snapshots = mapOf(
+                    credential.id to snapshot(credential.id, UsageMetricHealthState.Normal, 61),
+                ),
+                size = WidgetSizeKind.Compact,
+            )
+
+            val expectedSize = preference.toSizeKind()
+            assertEquals(preference, state.sizePreference)
+            assertEquals(expectedSize, state.previewSize)
+            assertEquals(expectedSize, state.preview?.size)
+        }
+    }
+
+    @Test
+    fun `overview preview follows explicit size preference`() {
+        val first = credential("11111111-1111-4111-8111-111111111111")
+        val second = credential("22222222-2222-4222-8222-222222222222")
+        val state = resolveConfigurationUiState(
+            config = WidgetConfig(
+                kind = WidgetKind.Overview,
+                sizePreference = WidgetSizePreference.Expanded,
+            ),
+            credentials = listOf(first, second),
+            snapshots = emptyMap(),
+            size = WidgetSizeKind.Compact,
+        )
+
+        assertEquals(WidgetSizePreference.Expanded, state.sizePreference)
+        assertEquals(WidgetSizeKind.Expanded, state.previewSize)
+        assertEquals(WidgetSizeKind.Expanded, state.preview?.size)
     }
 
     @Test

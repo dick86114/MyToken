@@ -46,11 +46,11 @@ abstract class MyTokenGlanceWidget : GlanceAppWidget() {
         val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId)
         val widthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
         val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
-        val size = if (widthDp <= 0 || heightDp <= 0) {
-            WidgetSizeKind.Standard
-        } else {
-            WidgetLayoutPolicy.kindFor(widthDp, heightDp)
-        }
+        val size = WidgetSizeResolver.resolve(
+            sizePreference = config.sizePreference,
+            widthDp = widthDp,
+            heightDp = heightDp,
+        )
         // 每次渲染都读取最新设置：应用内切换主题或外观后，组件下次更新即生效。
         val graph = (context.applicationContext as MyTokenApplication).graph
         val displaySettings = runCatching {

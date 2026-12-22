@@ -96,6 +96,7 @@ class WidgetConfigStore(context: Context) {
         .put("overviewSource", config.overviewSource.name)
         .put("themeMode", config.themeMode.name)
         .put("autoRefreshInterval", config.autoRefreshInterval.name)
+        .put("sizePreference", config.sizePreference.name)
 
     private fun decode(json: JSONObject): WidgetConfig = WidgetConfig(
         kind = WidgetKind.entries.firstOrNull {
@@ -124,6 +125,9 @@ class WidgetConfigStore(context: Context) {
         ),
         autoRefreshInterval = WidgetAutoRefreshInterval.fromStorage(
             json.optString("autoRefreshInterval").takeIf { it.isNotBlank() && it != "null" }
+        ),
+        sizePreference = WidgetSizePreference.fromStorage(
+            json.optString("sizePreference").takeIf { it.isNotBlank() && it != "null" }
         ),
     )
 

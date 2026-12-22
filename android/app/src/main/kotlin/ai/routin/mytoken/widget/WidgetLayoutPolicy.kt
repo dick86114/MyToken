@@ -121,3 +121,20 @@ object WidgetLayoutPolicy {
         320 to 320,
     )
 }
+
+/** 将配置页尺寸偏好与实际桌面尺寸合并为唯一排版档位。 */
+object WidgetSizeResolver {
+    fun resolve(
+        sizePreference: WidgetSizePreference,
+        widthDp: Int,
+        heightDp: Int,
+    ): WidgetSizeKind = sizePreference.toSizeKind() ?: when {
+        widthDp <= 0 || heightDp <= 0 -> WidgetSizeKind.Standard
+        else -> WidgetLayoutPolicy.kindFor(widthDp, heightDp)
+    }
+
+    fun resolve(
+        sizePreference: WidgetSizePreference,
+        desktopSize: WidgetSizeKind,
+    ): WidgetSizeKind = sizePreference.toSizeKind() ?: desktopSize
+}
