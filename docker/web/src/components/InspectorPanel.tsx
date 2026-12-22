@@ -14,7 +14,14 @@ import { navigateTo } from '../hooks/useHashRoute'
 import type { ThemePalette } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
-import { formatMetricValue, formatMoney, normalizeRatioPercent } from '../utils/format'
+import {
+  formatMetricValue,
+  formatMetricValueExact,
+  formatMoney,
+  formatMoneyExact,
+  isKnownCurrency,
+  normalizeRatioPercent,
+} from '../utils/format'
 import { healthColor, healthLabel } from '../utils/health'
 import { formatDate, formatDateTime, formatResetDuration, type Timestamp } from '../utils/time'
 import {
@@ -47,6 +54,8 @@ function MetricRow({ metric }: { metric: UsageMetric }) {
   const target = useMemo(() => metricTarget(metric), [metric])
   const seconds = useCountdown(target)
   const fallback = useMemo(() => formatMetricValue(metric), [metric])
+  const exact = useMemo(() => formatMetricValueExact(metric), [metric])
+  const exactLabel = metric.currency?.trim() && !isKnownCurrency(metric.currency) ? exact : undefined
   const secondary = seconds !== null ? formatResetDuration(seconds) : fallback
 
   if (metric.percent === null || metric.percent === undefined) {
@@ -58,7 +67,12 @@ function MetricRow({ metric }: { metric: UsageMetric }) {
         <span className="min-w-0 truncate font-semibold" style={{ color: palette.ink }}>
           {metric.label}
         </span>
-        <span className="shrink-0 font-mono tabular-nums" style={{ color: palette.sub }}>
+        <span
+          className="shrink-0 font-mono tabular-nums"
+          style={{ color: palette.sub }}
+          title={exactLabel}
+          aria-label={exactLabel}
+        >
           {secondary}
         </span>
       </div>
@@ -75,7 +89,12 @@ function MetricRow({ metric }: { metric: UsageMetric }) {
         <div className="truncate text-xs font-semibold" style={{ color: palette.ink }}>
           {metric.label}
         </div>
-        <div className="truncate font-mono text-xs tabular-nums" style={{ color: palette.sub }}>
+        <div
+          className="truncate font-mono text-xs tabular-nums"
+          style={{ color: palette.sub }}
+          title={exactLabel}
+          aria-label={exactLabel}
+        >
           {secondary}
         </div>
       </div>
@@ -129,6 +148,8 @@ function MiniTrendCard({
   let areaD = ''
   let statLeft = '—'
   let statRight = '—'
+  let statLeftTitle: string | undefined
+  let statRightTitle: string | undefined
   let y80: number | null = null
   let y95: number | null = null
 
@@ -169,10 +190,15 @@ function MiniTrendCard({
     } else {
       const currency = trends?.metric?.currency || trends?.eta?.currency || 'CNY'
       const latest = values[values.length - 1]
+      const unknownCurrency = !isKnownCurrency(currency)
       statLeft = `当前 ${formatMoney(latest, currency)}`
+      statLeftTitle = unknownCurrency ? `当前 ${formatMoneyExact(latest, currency)}` : undefined
       statRight = trends?.eta
         ? `7日消耗 ${formatMoney(trends.eta.consumed7d, currency)}`
         : trendWindowTitle(windowMinutes)
+      statRightTitle = trends?.eta && unknownCurrency
+        ? `7日消耗 ${formatMoneyExact(trends.eta.consumed7d, currency)}`
+        : undefined
     }
   }
 
@@ -269,8 +295,8 @@ function MiniTrendCard({
             className="flex items-center justify-between font-mono text-xs tabular-nums"
             style={{ color: palette.sub }}
           >
-            <span>{statLeft}</span>
-            <span>{statRight}</span>
+            <span title={statLeftTitle} aria-label={statLeftTitle}>{statLeft}</span>
+            <span title={statRightTitle} aria-label={statRightTitle}>{statRight}</span>
           </div>
         </>
       )}

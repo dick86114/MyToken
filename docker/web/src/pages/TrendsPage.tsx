@@ -20,7 +20,7 @@ import { useViewportProfile } from '../hooks/useViewportProfile'
 import type { ResolvedMode, ThemePalette } from '../theme/palettes'
 import { useTheme } from '../theme/ThemeProvider'
 import { describeApiError } from '../utils/errors'
-import { formatMoney } from '../utils/format'
+import { formatMoney, formatMoneyExact, isKnownCurrency } from '../utils/format'
 import { healthColor, isAlerting } from '../utils/health'
 import { formatDateTime, formatRelativeTime } from '../utils/time'
 import {
@@ -92,6 +92,11 @@ function BalanceSparkCard({
       .join(' ')
   }
 
+  const balanceAmount = item.latestBalance ?? item.metric?.balanceValue
+  const balanceExactLabel = isKnownCurrency(item.currency)
+    ? undefined
+    : formatMoneyExact(balanceAmount, item.currency)
+
   return (
     <button
       type="button"
@@ -108,8 +113,13 @@ function BalanceSparkCard({
             </span>
             <StatusDot color={healthColor(item.account.healthStatus, mode)} size={6} />
           </div>
-          <div className="truncate font-mono text-sm font-bold tabular-nums" style={{ color: palette.ink }}>
-            {formatMoney(item.latestBalance ?? item.metric?.balanceValue, item.currency)}
+          <div
+            className="truncate font-mono text-sm font-bold tabular-nums"
+            style={{ color: palette.ink }}
+            title={balanceExactLabel}
+            aria-label={balanceExactLabel}
+          >
+            {formatMoney(balanceAmount, item.currency)}
           </div>
         </div>
       </div>
@@ -178,6 +188,10 @@ function CompareTable({
           row.semantic === 'balance'
             ? formatMoney(row.balance, row.currency)
             : formatAlertWatermark(row.percent)
+        const watermarkExactLabel =
+          row.semantic === 'balance' && !isKnownCurrency(row.currency)
+            ? formatMoneyExact(row.balance, row.currency)
+            : undefined
         const peak = peaksById.get(row.accountId)
         return (
           <button
@@ -204,6 +218,8 @@ function CompareTable({
             <span
               className="text-right font-mono text-xs font-semibold tabular-nums"
               style={{ color: healthColor(row.healthStatus, mode) }}
+              title={watermarkExactLabel}
+              aria-label={watermarkExactLabel}
             >
               {watermark}
             </span>
@@ -480,12 +496,35 @@ export function TrendsPage() {
   if (!compareView) {
     if (chartMode === 'balance') {
       const currency = data?.eta?.currency || data?.metric?.currency || ''
+      const unknownCurrency = !isKnownCurrency(currency)
       const currentBalance = data?.eta?.currentBalance ?? data?.metric?.balanceValue ?? null
+      const currentBalanceText = formatMoney(currentBalance, currency)
+      const currentBalanceExact = unknownCurrency
+        ? formatMoneyExact(currentBalance, currency)
+        : undefined
+      const dailyBurn = data?.eta?.dailyBurn
+      const dailyBurnExact =
+        unknownCurrency && dailyBurn !== null && dailyBurn !== undefined && Number.isFinite(dailyBurn)
+          ? `${formatMoneyExact(dailyBurn, currency)}/天`
+          : undefined
       singleKpis = [
-        { label: '当前余额', value: formatMoney(currentBalance, currency) },
+        {
+          label: '当前余额',
+          value: (
+            <span title={currentBalanceExact} aria-label={currentBalanceExact}>
+              {currentBalanceText}
+            </span>
+          ),
+        },
         {
           label: '日均消耗',
-          value: data?.eta ? formatBurnRate(data.eta.dailyBurn, currency) : '—',
+          value: data?.eta ? (
+            <span title={dailyBurnExact} aria-label={dailyBurnExact}>
+              {formatBurnRate(dailyBurn, currency)}
+            </span>
+          ) : (
+            '—'
+          ),
           valueColor: palette.accent,
         },
         { label: '预计可用', value: formatEtaDays(data?.eta?.estimatedRemainingDays) },
@@ -515,6 +554,15 @@ export function TrendsPage() {
     (data.metric.semantic === 'usedQuota' || data.metric.semantic === 'balance')
 
   const chartHeight = profile === '9:16' ? 276 : 356
+  const unknownEtaCurrency = data?.eta ? !isKnownCurrency(data.eta.currency) : false
+  const etaConsumedExact =
+    unknownEtaCurrency && data?.eta
+      ? formatMoneyExact(data.eta.consumed7d, data.eta.currency)
+      : undefined
+  const etaRechargeExact =
+    unknownEtaCurrency && data?.eta
+      ? formatMoneyExact(data.eta.rechargeDelta7d, data.eta.currency)
+      : undefined
 
   return (
     <div className="flex h-full min-h-0">
@@ -643,11 +691,16 @@ export function TrendsPage() {
                     const isBalance = item.metric?.semantic === 'balance'
                     const focused = focusedIds.includes(id)
                     const active = focusedIds.length === 0 || focused
+                    const pillAmount = item.latestBalance ?? item.metric?.balanceValue
                     const pillValue = isBalance
-                      ? formatMoney(item.latestBalance ?? item.metric?.balanceValue, item.currency, {
+                      ? formatMoney(pillAmount, item.currency, {
                           trimZero: true,
                         })
                       : formatAlertWatermark(item.latestPercent ?? item.metric?.usedPercent)
+                    const pillExactLabel =
+                      isBalance && !isKnownCurrency(item.currency)
+                        ? formatMoneyExact(pillAmount, item.currency)
+                        : undefined
 
                     return (
                       <div
@@ -686,6 +739,8 @@ export function TrendsPage() {
                           <span
                             className="font-mono text-xs font-semibold tabular-nums"
                             style={{ color: isAlerting(item.account.healthStatus) ? 'var(--mt-warn)' : palette.sub }}
+                            title={pillExactLabel}
+                            aria-label={pillExactLabel}
                           >
                             {pillValue}
                           </span>
@@ -896,13 +951,23 @@ export function TrendsPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2 text-xs">
                       <span style={{ color: palette.sub }}>
                         7 日净消耗{' '}
-                        <strong className="font-mono tabular-nums" style={{ color: palette.ink }}>
+                        <strong
+                          className="font-mono tabular-nums"
+                          style={{ color: palette.ink }}
+                          title={etaConsumedExact}
+                          aria-label={etaConsumedExact}
+                        >
                           {formatMoney(data.eta.consumed7d, data.eta.currency)}
                         </strong>
                         {data.eta.rechargeDelta7d > 0 ? (
                           <>
                             {' · '}充值{' '}
-                            <strong className="font-mono tabular-nums" style={{ color: 'var(--mt-ok)' }}>
+                            <strong
+                              className="font-mono tabular-nums"
+                              style={{ color: 'var(--mt-ok)' }}
+                              title={etaRechargeExact}
+                              aria-label={etaRechargeExact}
+                            >
                               +{formatMoney(data.eta.rechargeDelta7d, data.eta.currency)}
                             </strong>
                           </>

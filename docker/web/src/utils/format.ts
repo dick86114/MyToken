@@ -15,6 +15,116 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   HKD: 'HK$',
 }
 
+interface ResolvedCurrency {
+  rawCode: string
+  code: string
+  symbol: string | undefined
+}
+
+function resolveCurrency(currency: string | null | undefined): ResolvedCurrency {
+  const rawCode = (currency ?? 'CNY').trim()
+  const code = rawCode.toUpperCase()
+  return { rawCode, code, symbol: CURRENCY_SYMBOLS[rawCode] ?? CURRENCY_SYMBOLS[code] }
+}
+
+/** Whether a currency code has a known symbol (CNY/USD/EUR…). Unknown codes are credit-like units. */
+export function isKnownCurrency(currency: string | null | undefined): boolean {
+  return Boolean(resolveCurrency(currency).symbol)
+}
+
+interface DecimalParts {
+  negative: boolean
+  /** Absolute unscaled digits, e.g. "12850" for 128.50. */
+  digits: string
+  /** Number of fractional digits represented by `digits`. */
+  scale: number
+}
+
+function parseDecimalString(input: string): DecimalParts | null {
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(input.trim())
+  if (!match) return null
+  const [, sign, intPart, fracPart = '', expPart] = match
+  let digits = intPart + fracPart
+  let scale = fracPart.length - (expPart ? Number.parseInt(expPart, 10) : 0)
+  if (scale < 0) {
+    digits += '0'.repeat(-scale)
+    scale = 0
+  }
+  return { negative: sign === '-', digits, scale }
+}
+
+function toDecimalParts(value: number | string): DecimalParts | null {
+  return parseDecimalString(typeof value === 'string' ? value : String(value))
+}
+
+function pow10(exponent: number): bigint {
+  return 10n ** BigInt(exponent)
+}
+
+/** Half-up rounding of a non-negative scaled integer: round(coeff / 10^shift). */
+function roundHalfUp(coeff: bigint, shift: number): bigint {
+  if (shift <= 0) return coeff * pow10(-shift)
+  const divisor = pow10(shift)
+  const quotient = coeff / divisor
+  const remainder = coeff % divisor
+  return remainder * 2n >= divisor ? quotient + 1n : quotient
+}
+
+/** Formats a scaled integer (in units of 10^-decimals), trimming trailing fractional zeros. */
+function formatScaledInteger(scaled: bigint, decimals: number): string {
+  if (decimals <= 0) return scaled.toString()
+  const divisor = pow10(decimals)
+  const integerPart = scaled / divisor
+  const fractional = (scaled % divisor).toString().padStart(decimals, '0').replace(/0+$/, '')
+  return fractional ? `${integerPart}.${fractional}` : integerPart.toString()
+}
+
+const UNIT_SUFFIX: Record<number, string> = { 3: 'k', 6: 'M', 9: 'B' }
+
+/**
+ * Compact credit-like number without a currency label:
+ * k=10^3 / M=10^6 / B=10^9, one decimal (half-up) for >=1000, up to two
+ * decimals for <1000, trimming trailing zeros. Rounds up a unit when the
+ * mantissa reaches 1000 (999,950→1M, 999,999,999→1B).
+ */
+export function formatCompactNumber(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '—'
+  const numeric = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(numeric)) return String(value)
+
+  const parts = toDecimalParts(value)
+  if (!parts) return String(value)
+  const coeff = BigInt(parts.digits)
+  if (coeff === 0n) return '0'
+
+  const sign = parts.negative ? '-' : ''
+  const isAtLeast = (power: number) => coeff >= pow10(power + parts.scale)
+
+  if (!isAtLeast(3)) {
+    const hundredths = roundHalfUp(coeff, parts.scale - 2)
+    if (hundredths === 0n) return '0'
+    // 999.99 and values rounding to 1000.00 promote to 1k per the shared spec.
+    if (hundredths >= 99999n) return `${sign}1k`
+    return `${sign}${formatScaledInteger(hundredths, 2)}`
+  }
+
+  let unitPower: number = isAtLeast(9) ? 9 : isAtLeast(6) ? 6 : 3
+  for (;;) {
+    // Mantissa with one decimal: round(value / 10^unitPower * 10).
+    const tenths = roundHalfUp(coeff, parts.scale + unitPower - 1)
+    if (tenths >= 10000n && unitPower < 9) {
+      unitPower += 3
+      continue
+    }
+    return `${sign}${formatScaledInteger(tenths, 1)}${UNIT_SUFFIX[unitPower]}`
+  }
+}
+
+/**
+ * Formats a monetary amount. Known currencies (CNY/USD/EUR…) keep their symbol
+ * and two-decimal format; unknown credit-like units (e.g. Grsai「积分」) render
+ * as a compact number without a unit label.
+ */
 export function formatMoney(
   amount: number | string | null | undefined,
   currency: string | null | undefined,
@@ -23,15 +133,54 @@ export function formatMoney(
   if (amount === null || amount === undefined || amount === '') return '—'
   const numeric = typeof amount === 'number' ? amount : Number(amount)
   if (!Number.isFinite(numeric)) return String(amount)
-  const rawCode = (currency ?? 'CNY').trim()
-  const code = rawCode.toUpperCase()
-  const symbol = CURRENCY_SYMBOLS[rawCode] ?? CURRENCY_SYMBOLS[code]
-  // 未知币种（如 GRSai 的「积分」）按「单位 数值」显示，整数不补 .00；CNY/USD 等仍保留两位小数。
+  const { symbol } = resolveCurrency(currency)
+  if (!symbol) return formatCompactNumber(amount)
+  // CNY/USD 等已知币种仍保留原有符号与两位小数格式。
   const formatted = new Intl.NumberFormat('zh-CN', {
-    minimumFractionDigits: symbol ? (options.trimZero ? 0 : 2) : 0,
+    minimumFractionDigits: options.trimZero ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(numeric)
-  return symbol ? `${symbol}${formatted}` : `${code} ${formatted}`
+  return `${symbol}${formatted}`
+}
+
+/**
+ * Exact value with its unit for tooltips, titles and aria labels, e.g.
+ * `30,301,762 积分`. Known currencies return the normal monetary format.
+ */
+export function formatMoneyExact(
+  amount: number | string | null | undefined,
+  currency: string | null | undefined,
+): string {
+  if (amount === null || amount === undefined || amount === '') return '—'
+  const numeric = typeof amount === 'number' ? amount : Number(amount)
+  if (!Number.isFinite(numeric)) return String(amount)
+  const { rawCode, code, symbol } = resolveCurrency(currency)
+  if (symbol) return formatMoney(amount, currency)
+  const formatted = new Intl.NumberFormat('zh-CN', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(numeric)
+  const unit = rawCode || code
+  return unit ? `${formatted} ${unit}` : formatted
+}
+
+/**
+ * Compact value with its unit for contexts where the unit must stay visible
+ * (chart hover tooltips, aggregated multi-currency summaries). Known currencies
+ * keep the normal monetary format.
+ */
+export function formatMoneyCompactWithUnit(
+  amount: number | string | null | undefined,
+  currency: string | null | undefined,
+): string {
+  if (amount === null || amount === undefined || amount === '') return '—'
+  const numeric = typeof amount === 'number' ? amount : Number(amount)
+  if (!Number.isFinite(numeric)) return String(amount)
+  const { rawCode, code, symbol } = resolveCurrency(currency)
+  if (symbol) return formatMoney(amount, currency)
+  const compact = formatCompactNumber(amount)
+  const unit = rawCode || code
+  return unit ? `${compact} ${unit}` : compact
 }
 
 export function formatNumber(value: number | string | null | undefined): string {
@@ -66,8 +215,7 @@ export function formatDurationMs(ms: number | string | null | undefined): string
   return hours > 0 ? `${days}天 ${hours}小时` : `${days}天`
 }
 
-/** Formats non-percent usage metric values cleanly with semantic units. */
-export function formatMetricValue(metric: UsageMetric): string {
+function formatMetricValueWith(metric: UsageMetric, exact: boolean): string {
   const idLower = metric.id.toLowerCase()
   const label = metric.label
   const rawValue = metric.value ?? metric.balance
@@ -102,13 +250,25 @@ export function formatMetricValue(metric: UsageMetric): string {
     if (rawValue !== null && rawValue !== undefined && rawValue !== '') {
       const numeric = typeof rawValue === 'number' ? rawValue : Number(rawValue)
       if (Number.isFinite(numeric)) {
-        return formatMoney(numeric, metric.currency)
+        return exact
+          ? formatMoneyExact(numeric, metric.currency)
+          : formatMoney(numeric, metric.currency)
       }
     }
   }
 
   if (metric.detail) return metric.detail
   return formatNumber(rawValue)
+}
+
+/** Formats non-percent usage metric values cleanly with semantic units. */
+export function formatMetricValue(metric: UsageMetric): string {
+  return formatMetricValueWith(metric, false)
+}
+
+/** Exact metric value with unit for titles/aria labels (e.g. `30,301,762 积分`). */
+export function formatMetricValueExact(metric: UsageMetric): string {
+  return formatMetricValueWith(metric, true)
 }
 
 /** Uniform account label for selectors/pickers so duplicate names stay distinct. */
