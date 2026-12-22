@@ -5,6 +5,7 @@ import type { Credential } from '../../src/domain/types'
 import { capabilitiesFor, PROVIDER_ORDER, PROVIDERS } from '../../src/domain/capabilities'
 import { fetchCredentialSnapshot } from '../../src/providers/registry'
 import { ProviderRequestError } from '../../src/providers/http'
+import { formatCurrency, formatCurrencyExact } from '../../src/domain/health'
 
 const NOW = new Date('2026-12-21T08:09:10Z')
 const UNAUTHORIZED_MESSAGE = 'Grsai：API Key 无效或已失效'
@@ -202,6 +203,35 @@ describe('Grsai adapter', () => {
     expect(keyRemaining.balanceValue).toBeNull()
     expect(keyRemaining.usedPercent).toBeNull()
     expect(keyRemaining.currency).toBe('积分')
+  })
+
+  it('keeps raw credit values for thresholds while presenting compact credits', async () => {
+    mockRoutes(
+      defaultRoutes({
+        '/client/common/getCredits': {
+          status: 200,
+          body: { code: 0, data: { credits: 30301762 }, msg: 'success' },
+        },
+        '/client/openapi/getAPIKeyCredits': {
+          status: 200,
+          body: { code: 0, data: { type: 1, credits: 1234 }, msg: 'success' },
+        },
+      }),
+    )
+    const snapshot = await fetchCredentialSnapshot(
+      credential({ balanceWarningThreshold: '30301763' }),
+      'sk-test',
+      { now: NOW },
+    )
+    expect(snapshot.healthStatus).toBe('warning')
+    const [balance, keyRemaining] = snapshot.metrics
+    expect(balance.balanceValue).toBe(30301762)
+    expect(formatCurrency(balance.balanceValue ?? 0, balance.currency)).toBe('30.3M')
+    expect(formatCurrencyExact(balance.balanceValue ?? 0, balance.currency)).toBe(
+      '30,301,762 积分',
+    )
+    expect(keyRemaining.value).toBe(1234)
+    expect(formatCurrency(keyRemaining.value ?? 0, keyRemaining.currency)).toBe('1.2k')
   })
 
   it('marks zero account credits and exhausted limited keys as critical', async () => {

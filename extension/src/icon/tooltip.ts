@@ -2,9 +2,10 @@ import type { AccountSnapshot, Credential } from '../domain/types'
 import {
   balanceMetric,
   formatClock,
-  formatCurrency,
+  formatCurrencyExact,
   formatResetRelative,
   gaugeMetric,
+  isUnknownCurrency,
   resolveThresholds,
   severity,
 } from '../domain/health'
@@ -36,14 +37,19 @@ function summaryLine(snapshot: AccountSnapshot, now: number): string {
   }
   const balance = balanceMetric(snapshot.metrics)
   if (balance && balance.balanceValue !== null) {
-    const amount = formatCurrency(balance.balanceValue, balance.currency)
+    const amount = formatCurrencyExact(balance.balanceValue, balance.currency)
     const reset = snapshot.subscriptionEndAt
       ? ` · ${formatResetRelative(snapshot.subscriptionEndAt, now)}`
       : ''
     return `余额 ${amount}${reset}`
   }
   const value = snapshot.metrics.find((metric) => metric.semantic === 'value' && metric.value !== null)
-  if (value) return `${value.label} ${value.value}`
+  if (value) {
+    if (isUnknownCurrency(value.currency)) {
+      return `${value.label} ${formatCurrencyExact(value.value ?? 0, value.currency)}`
+    }
+    return `${value.label} ${value.value}`
+  }
   return snapshot.planName || '暂无数据'
 }
 
