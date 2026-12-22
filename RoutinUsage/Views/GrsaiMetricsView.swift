@@ -21,6 +21,15 @@ struct GrsaiMetricsView: View {
                     balance.value,
                     currencyCode: balance.currencyCode
                 )
+                let exactAmount = UsageFormatter.exactCurrencyText(
+                    balance.value,
+                    currencyCode: balance.currencyCode
+                )
+                let accessibilityAmount = UsageFormatter.exactCurrencyText(
+                    balance.value,
+                    currencyCode: balance.currencyCode,
+                    context: balance.label
+                )
                 VStack(alignment: .leading, spacing: 4) {
                     Text(balance.label)
                         .font(.system(size: visualStyle.valueLabelSize))
@@ -31,16 +40,26 @@ struct GrsaiMetricsView: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
+                        .help(exactAmount)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(balance.label)，\(amount)")
+                .accessibilityLabel("\(balance.label)，\(accessibilityAmount)")
             }
 
             if let keyRemaining {
                 let amount = UsageFormatter.currencyText(
                     keyRemaining.value,
                     currencyCode: keyRemaining.currencyCode
+                )
+                let exactAmount = UsageFormatter.exactCurrencyText(
+                    keyRemaining.value,
+                    currencyCode: keyRemaining.currencyCode
+                )
+                let accessibilityAmount = UsageFormatter.exactCurrencyText(
+                    keyRemaining.value,
+                    currencyCode: keyRemaining.currencyCode,
+                    context: keyRemaining.label
                 )
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(keyRemaining.label)
@@ -51,9 +70,10 @@ struct GrsaiMetricsView: View {
                         .font(.system(size: visualStyle.valueSize, weight: .semibold, design: .monospaced))
                         .foregroundStyle(color(keyRemaining.healthState))
                         .monospacedDigit()
+                        .help(exactAmount)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(keyRemaining.label)，\(amount)")
+                .accessibilityLabel("\(keyRemaining.label)，\(accessibilityAmount)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

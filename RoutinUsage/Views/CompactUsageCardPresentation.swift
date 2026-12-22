@@ -181,7 +181,7 @@ enum CompactUsageCardPresentation {
         guard let remaining = metric.remaining else { return nil }
         switch metric.unit {
         case .currency:
-            return UsageFormatter.currencyText(remaining, currencyCode: metric.currencyCode)
+            return UsageFormatter.currencyTextWithUnit(remaining, currencyCode: metric.currencyCode)
         case .token:
             return UsageFormatter.compactMetricValue(remaining)
         case .request, .boolean, .text:

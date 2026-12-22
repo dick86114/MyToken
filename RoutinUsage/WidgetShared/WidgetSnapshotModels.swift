@@ -277,6 +277,7 @@ struct WidgetMetricPresentation: Equatable, Sendable, Identifiable {
     let resetText: String?
     let progressPercent: Int?
     let severity: WidgetMetricSeverity
+    var accessibilityText: String = ""
 }
 
 struct WidgetCredentialPresentation: Equatable, Sendable, Identifiable {

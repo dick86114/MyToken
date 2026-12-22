@@ -48,6 +48,110 @@ final class UsageFormatterTests: XCTestCase {
         )
     }
 
+    func test未知币种按kMB紧凑格式化并保持正常币种不变() {
+        let cases: [(String, String)] = [
+            ("0", "0"),
+            ("0.5", "0.5"),
+            ("128.50", "128.5"),
+            ("999", "999"),
+            ("999.99", "1k"),
+            ("1000", "1k"),
+            ("1234", "1.2k"),
+            ("12345", "12.3k"),
+            ("123456", "123.5k"),
+            ("999950", "1M"),
+            ("1000000", "1M"),
+            ("30301762", "30.3M"),
+            ("100000000", "100M"),
+            ("1250000000", "1.3B"),
+            ("-1500", "-1.5k")
+        ]
+        for (input, expected) in cases {
+            XCTAssertEqual(
+                UsageFormatter.currencyText(Decimal(string: input), currencyCode: "积分"),
+                expected,
+                input
+            )
+        }
+
+        XCTAssertEqual(
+            UsageFormatter.currencyText(Decimal(string: "999.94"), currencyCode: "积分"),
+            "999.94"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyText(Decimal(string: "999999"), currencyCode: "积分"),
+            "1M"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyText(Decimal(string: "999999999"), currencyCode: "积分"),
+            "1B"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyText(Decimal(string: "12.345"), currencyCode: "积分"),
+            "12.35"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyText(nil, currencyCode: "积分"),
+            "—"
+        )
+
+        XCTAssertEqual(
+            UsageFormatter.currencyText(Decimal(string: "12.36"), currencyCode: "CNY"),
+            "¥12.36"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyText(Decimal(string: "0"), currencyCode: "USD"),
+            "$0.00"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyText(Decimal(string: "7.2"), currencyCode: "EUR"),
+            "€7.20"
+        )
+    }
+
+    func test未知币种单位与精确值文本() {
+        let value = Decimal(30_301_762)
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(value, currencyCode: "积分"),
+            "30.3M 积分"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(value, currencyCode: "积分", context: "剩余积分"),
+            "30.3M"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(
+                Decimal(3800),
+                currencyCode: "积分",
+                context: "余额"
+            ),
+            "3.8k 积分"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(Decimal(string: "30301762.00"), currencyCode: "积分"),
+            "30,301,762 积分"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(Decimal(string: "3800.50"), currencyCode: "积分"),
+            "3,800.5 积分"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(value, currencyCode: "积分", context: "剩余积分"),
+            "30,301,762"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(Decimal(string: "12.36"), currencyCode: "CNY"),
+            "¥12.36"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(nil, currencyCode: "积分"),
+            "—"
+        )
+        XCTAssertTrue(UsageFormatter.usesUnknownCurrencyUnit("积分"))
+        XCTAssertFalse(UsageFormatter.usesUnknownCurrencyUnit("CNY"))
+        XCTAssertFalse(UsageFormatter.usesUnknownCurrencyUnit(nil))
+    }
+
     func testToken统计保留千分位完整数值() {
         XCTAssertEqual(
             UsageFormatter.exactTokenText(7_362_665),

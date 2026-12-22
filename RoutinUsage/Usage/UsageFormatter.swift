@@ -397,16 +397,159 @@ enum UsageFormatter {
         return symbol + text
     }
 
-    /// 将接口返回的 ISO 货币代码统一映射为前置符号；未知币种（如「积分」）在符号后补空格。
+    /// 将接口返回的 ISO 货币代码统一映射为前置符号；未知币种（如「积分」）按 k/M/B 紧凑显示且不带单位。
     static func currencyText(_ value: Decimal?, currencyCode: String?) -> String {
+        guard let value else { return "—" }
         let code = currencyCode?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let symbol = currencySymbol(for: currencyCode)
-        let text = currencyText(value, symbol: symbol)
-        guard !code.isEmpty, isUnknownCurrencyCode(code), text.hasPrefix(symbol) else {
-            return text
+        guard !code.isEmpty, isUnknownCurrencyCode(code) else {
+            return currencyText(value, symbol: currencySymbol(for: currencyCode))
         }
-        return symbol + " " + String(text.dropFirst(symbol.count))
+        return compactUnknownCurrencyText(value)
+    }
+
+    /// 未知币种用于句子中需要保留单位时（如「余额 30.3M 积分」）；context 已含单位名时不重复追加。
+    static func currencyTextWithUnit(
+        _ value: Decimal?,
+        currencyCode: String?,
+        context: String? = nil
+    ) -> String {
+        guard let value else { return "—" }
+        let code = currencyCode?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !code.isEmpty, isUnknownCurrencyCode(code) else {
+            return currencyText(value, currencyCode: currencyCode)
+        }
+        let compact = compactUnknownCurrencyText(value)
+        if let context, context.contains(code) {
+            return compact
+        }
+        return "\(compact) \(code)"
+    }
+
+    /// 悬停与无障碍使用的完整精确值：未知币种保留千分位和单位（如 `30,301,762 积分`）；
+    /// context 已含单位名时不重复追加。已知货币保持原有格式。
+    static func exactCurrencyText(
+        _ value: Decimal?,
+        currencyCode: String?,
+        context: String? = nil
+    ) -> String {
+        guard let value else { return "—" }
+        let code = currencyCode?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !code.isEmpty, isUnknownCurrencyCode(code) else {
+            return currencyText(value, currencyCode: currencyCode)
+        }
+        let exact = exactGroupedNumber(value)
+        if let context, context.contains(code) {
+            return exact
+        }
+        return "\(exact) \(code)"
+    }
+
+    static func usesUnknownCurrencyUnit(_ currencyCode: String?) -> Bool {
+        let code = currencyCode?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !code.isEmpty && isUnknownCurrencyCode(code)
+    }
+
+    private static func compactUnknownCurrencyText(_ value: Decimal) -> String {
+        if value == 0 {
+            return "0"
+        }
+        let isNegative = value < 0
+        let absolute = abs(value)
+        let number = compactUnsignedUnknownCurrencyText(absolute)
+        return isNegative ? "-\(number)" : number
+    }
+
+    private static func compactUnsignedUnknownCurrencyText(_ absolute: Decimal) -> String {
+        let units: [(threshold: Decimal, divisor: Decimal, suffix: String)] = [
+            (Decimal(1_000_000_000), Decimal(1_000_000_000), "B"),
+            (Decimal(1_000_000), Decimal(1_000_000), "M"),
+            (Decimal(1_000), Decimal(1_000), "k")
+        ]
+        for (index, unit) in units.enumerated() where absolute >= unit.threshold {
+            let scaled = divideDecimal(absolute, by: unit.divisor)
+            let rounded = roundedDecimal(scaled, scale: 1)
+            if rounded >= Decimal(1_000) {
+                if index > 0 {
+                    let next = units[index - 1]
+                    let escalated = divideDecimal(absolute, by: next.divisor)
+                    return decimalText(roundedDecimal(escalated, scale: 1), scale: 1) + next.suffix
+                }
+                return decimalText(rounded, scale: 1) + unit.suffix
+            }
+            return decimalText(rounded, scale: 1) + unit.suffix
+        }
+        // 999.95 及以上按 k 单位保留一位小数会进位成 1.0k，避免出现 1000 这类未进位的裸值。
+        if roundedDecimal(absolute, scale: 1) >= Decimal(1_000) {
+            return "1k"
+        }
+        return decimalText(roundedDecimal(absolute, scale: 2), scale: 2)
+    }
+
+    private static func divideDecimal(_ value: Decimal, by divisor: Decimal) -> Decimal {
+        NSDecimalNumber(decimal: value)
+            .dividing(by: NSDecimalNumber(decimal: divisor))
+            .decimalValue
+    }
+
+    private static func roundedDecimal(_ value: Decimal, scale: Int) -> Decimal {
+        var input = value
+        var output = Decimal()
+        NSDecimalRound(&output, &input, scale, .plain)
+        return output
+    }
+
+    private static func decimalText(_ value: Decimal, scale: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = stableLocale
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = scale
+        formatter.roundingMode = .halfUp
+        return formatter.string(from: NSDecimalNumber(decimal: value))
+            ?? NSDecimalNumber(decimal: value).stringValue
+    }
+
+    /// 保留原始十进制精度并加千分位，避免精确值与紧凑值之间丢精度。
+    private static func exactGroupedNumber(_ value: Decimal) -> String {
+        let raw = NSDecimalNumber(decimal: value).stringValue
+        let isNegative = raw.hasPrefix("-")
+        let unsigned = isNegative ? String(raw.dropFirst()) : raw
+        let integerPart: String
+        let fractionPart: String
+        if let dotIndex = unsigned.firstIndex(of: ".") {
+            integerPart = String(unsigned[..<dotIndex])
+            var fraction = String(unsigned[unsigned.index(after: dotIndex)...])
+            while fraction.last == "0" {
+                fraction.removeLast()
+            }
+            fractionPart = fraction
+        } else {
+            integerPart = unsigned
+            fractionPart = ""
+        }
+        let groupedInteger = groupedThousands(integerPart)
+        let body = fractionPart.isEmpty
+            ? groupedInteger
+            : "\(groupedInteger).\(fractionPart)"
+        return isNegative ? "-\(body)" : body
+    }
+
+    private static func groupedThousands(_ digits: String) -> String {
+        guard digits.count > 3 else { return digits }
+        var groups: [String] = []
+        var end = digits.endIndex
+        while end > digits.startIndex {
+            let start = digits.index(end, offsetBy: -3, limitedBy: digits.startIndex)
+                ?? digits.startIndex
+            groups.append(String(digits[start..<end]))
+            end = start
+        }
+        return groups.reversed().joined(separator: ",")
     }
 
     private static func isUnknownCurrencyCode(_ code: String) -> Bool {

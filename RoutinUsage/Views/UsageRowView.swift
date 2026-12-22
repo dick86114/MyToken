@@ -892,9 +892,14 @@ private extension UsageRowView {
         case .balance:
             return UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
         case .value:
-            return metric.unit == .token
-                ? UsageFormatter.exactTokenText(metric.value)
-                : UsageFormatter.numberText(metric.value, grouping: true)
+            switch metric.unit {
+            case .currency:
+                return UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
+            case .token:
+                return UsageFormatter.exactTokenText(metric.value)
+            case .request, .boolean, .text:
+                return UsageFormatter.numberText(metric.value, grouping: true)
+            }
         case .status:
             return metric.healthState == .unavailable ? "不可用" : "可用"
         case .progress:
@@ -909,6 +914,14 @@ private extension UsageRowView {
                 "，重置 \(UsageFormatter.resetTime($0, now: now))"
             } ?? ""
             return "\(metric.label)，已使用 \(percent)\(reset)"
+        }
+        if metric.unit == .currency {
+            let amount = UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            )
+            return "\(metric.label)，\(amount)"
         }
         return "\(metric.label)，\(compactValueText(for: metric))"
     }
@@ -1253,7 +1266,12 @@ private extension UsageRowView {
         if let snapshot = state.snapshot, !snapshot.metrics.isEmpty {
             let metricText = snapshot.normalizedMetrics.map { metric in
                 if metric.presentation == .balance {
-                    return "余额 \(UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode))"
+                    let amount = UsageFormatter.exactCurrencyText(
+                        metric.value,
+                        currencyCode: metric.currencyCode,
+                        context: "余额"
+                    )
+                    return "余额 \(amount)"
                 }
                 if let percent = metric.displayedPercent {
                     return "\(metric.label) \(metric.displaysRemainingPercent ? "剩余" : "已使用") \(UsageFormatter.displayPercentText(percent))"

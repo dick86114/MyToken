@@ -42,11 +42,13 @@ enum MinimalUsageCardPresentation {
     struct TrailingBalance: Equatable {
         let id: String
         let amountText: String
+        let exactAmountText: String
     }
 
     struct Balance: Equatable {
         let id: String
         let amountText: String
+        let exactAmountText: String
         let compositionText: String?
     }
 
@@ -131,6 +133,10 @@ enum MinimalUsageCardPresentation {
             TrailingBalance(
                 id: metric.id,
                 amountText: UsageFormatter.currencyText(
+                    metric.value,
+                    currencyCode: metric.currencyCode
+                ),
+                exactAmountText: UsageFormatter.exactCurrencyText(
                     metric.value,
                     currencyCode: metric.currencyCode
                 )
@@ -232,9 +238,10 @@ enum MinimalUsageCardPresentation {
         let parts = compositionMetrics.map { metric in
             let entry = BalanceCompositionPolicy.compactEntry(for: metric)
             let currencyCode = metric.currencyCode ?? balance.currencyCode
-            let amount = UsageFormatter.currencyText(
+            let amount = UsageFormatter.currencyTextWithUnit(
                 metric.value,
-                currencyCode: currencyCode
+                currencyCode: currencyCode,
+                context: entry.compactLabel
             )
             return "\(entry.compactLabel) \(amount)"
         }
@@ -248,6 +255,10 @@ enum MinimalUsageCardPresentation {
         Balance(
             id: metric.id,
             amountText: UsageFormatter.currencyText(
+                metric.value,
+                currencyCode: metric.currencyCode
+            ),
+            exactAmountText: UsageFormatter.exactCurrencyText(
                 metric.value,
                 currencyCode: metric.currencyCode
             ),
@@ -465,13 +476,21 @@ struct MinimalUsageCardView: View {
         switch content {
         case let .balance(balance):
             if let composition = balance.compositionText {
-                return "\(name)，余额 \(balance.amountText)，\(composition)"
+                return "\(name)，余额 \(balance.exactAmountText)，\(composition)"
             }
-            return "\(name)，余额 \(balance.amountText)"
+            return "\(name)，余额 \(balance.exactAmountText)"
         case let .windows(columns, trailingBalance):
             var parts = columns.map { column in
                 if let resetText = column.resetText {
                     return "\(column.title)，\(resetText)"
+                }
+                if column.presentation != .progress, column.metric.unit == .currency {
+                    let amount = UsageFormatter.exactCurrencyText(
+                        column.metric.value,
+                        currencyCode: column.metric.currencyCode,
+                        context: column.title
+                    )
+                    return "\(column.title)，\(amount)"
                 }
                 if let valueText = column.valueText, !valueText.isEmpty {
                     return "\(column.title)，\(valueText)"
@@ -479,7 +498,7 @@ struct MinimalUsageCardView: View {
                 return column.title
             }
             if let trailingBalance {
-                parts.append("余额 \(trailingBalance.amountText)")
+                parts.append("余额 \(trailingBalance.exactAmountText)")
             }
             return parts.isEmpty ? name : "\(name)，\(parts.joined(separator: "，"))"
         }
@@ -547,13 +566,14 @@ private struct MinimalWindowColumnsRow: View {
                 ))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
+                .help(balance.exactAmountText)
         }
         .font(.system(size: MinimalUsageCardMetrics.resetSize, weight: .medium))
         .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("余额 \(balance.amountText)")
+        .accessibilityLabel("余额 \(balance.exactAmountText)")
     }
 }
 
@@ -635,14 +655,33 @@ struct MinimalWindowColumn: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .help(valueHelpText)
         }
         .frame(height: MinimalUsageCardMetrics.columnTopHeight, alignment: .center)
         .frame(height: MinimalUsageCardMetrics.cardContentHeight, alignment: .top)
     }
 
+    private var valueHelpText: String {
+        if column.presentation != .progress, column.metric.unit == .currency {
+            return UsageFormatter.exactCurrencyText(
+                column.metric.value,
+                currencyCode: column.metric.currencyCode
+            )
+        }
+        return column.valueText ?? "—"
+    }
+
     private var accessibilityLabel: String {
         if let resetText = column.resetText {
             return "\(column.title)，\(resetText)"
+        }
+        if column.presentation != .progress, column.metric.unit == .currency {
+            let amount = UsageFormatter.exactCurrencyText(
+                column.metric.value,
+                currencyCode: column.metric.currencyCode,
+                context: column.title
+            )
+            return "\(column.title)，\(amount)"
         }
         if let valueText = column.valueText, !valueText.isEmpty {
             return "\(column.title)，\(valueText)"
@@ -667,6 +706,7 @@ struct MinimalBalanceRow: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .layoutPriority(1)
+                .help(model.exactAmountText)
 
             if let compositionText = model.compositionText {
                 Text(compositionText)
@@ -683,8 +723,8 @@ struct MinimalBalanceRow: View {
 
     private var accessibilityLabel: String {
         if let compositionText = model.compositionText {
-            return "余额 \(model.amountText)，\(compositionText)"
+            return "余额 \(model.exactAmountText)，\(compositionText)"
         }
-        return "余额 \(model.amountText)"
+        return "余额 \(model.exactAmountText)"
     }
 }

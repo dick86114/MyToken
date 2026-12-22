@@ -66,6 +66,7 @@ struct WidgetCredentialContent: View {
                     Text(metric.valueText)
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                         .lineLimit(1)
+                        .accessibilityLabel(metric.accessibilityText)
                 }
                 WidgetMetricBar(metric: metric)
             }
@@ -87,6 +88,7 @@ struct WidgetCredentialContent: View {
                     Text(metric.valueText)
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                         .lineLimit(1)
+                        .accessibilityLabel(metric.accessibilityText)
                     WidgetMetricBar(metric: metric)
                 }
                 .padding(5)
@@ -128,6 +130,7 @@ private struct WidgetProgressRing: View {
                 Text(metric.valueText)
                     .font(.system(size: 15, weight: .heavy, design: .rounded))
                     .lineLimit(1)
+                    .accessibilityLabel(metric.accessibilityText)
                 Text(metric.label)
                     .font(.system(size: 7, weight: .medium))
                     .foregroundStyle(.secondary)

@@ -89,6 +89,7 @@ private struct OverviewCredentialRow: View {
                     Text(primary.valueText)
                         .font(.system(size: 11, weight: .bold, design: .rounded))
                         .lineLimit(1)
+                        .accessibilityLabel(primary.accessibilityText)
                     Text(primary.label)
                         .font(.system(size: 8))
                         .foregroundStyle(.secondary)
