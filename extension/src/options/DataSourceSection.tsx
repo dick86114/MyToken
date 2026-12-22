@@ -188,9 +188,9 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
           style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, width: '100%' }}
         >
           <div>
-            <div className="mt-opt-sec-title">从服务器同步凭证</div>
+            <div className="mt-opt-sec-title">同步服务器凭证</div>
             <div className="mt-field-hint">
-              从 MyToken Docker 服务端拉取已配置凭证；只同步凭证，不套用服务端偏好设置。
+              与 MyToken Docker 服务端双向同步凭证；只同步凭证，不套用服务端偏好设置。
             </div>
           </div>
           <button
@@ -199,7 +199,7 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
             aria-expanded={serverSyncOpen}
             onClick={() => setServerSyncOpen((open) => !open)}
           >
-            {serverSyncOpen ? '收起' : '从服务器同步凭证'}
+            {serverSyncOpen ? '收起' : '同步服务器凭证'}
           </button>
         </div>
         {serverSyncOpen && (
