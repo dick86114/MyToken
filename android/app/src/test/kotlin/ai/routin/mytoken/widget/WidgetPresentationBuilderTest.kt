@@ -323,6 +323,41 @@ class WidgetPresentationBuilderTest {
     }
 
     @Test
+    fun `widget keeps known unitless and empty currencies in legacy format`() {
+        val credential = credential(ProviderId.Grsai)
+        fun balanceText(raw: String, currency: String?): String {
+            val snapshot = UsageSnapshot(
+                credentialId = credential.id,
+                fetchedAt = Instant.parse("2026-12-22T08:00:00Z"),
+                metrics = listOf(
+                    UsageMetric(
+                        id = "balance",
+                        label = "余额",
+                        value = BigDecimal(raw),
+                        unit = UsageMetricUnit.Currency,
+                        presentation = UsageMetricPresentation.Balance,
+                        semantic = UsageMetricSemantic.Balance,
+                        currencyCode = currency,
+                        healthState = UsageMetricHealthState.Normal,
+                    ),
+                ),
+            )
+            return WidgetPresentationBuilder.makeCredentialPresentation(
+                credential,
+                snapshot,
+                WidgetSizeKind.Standard,
+            ).credential?.primary?.valueText ?: error("missing primary metric")
+        }
+
+        assertEquals("3800.00 单位", balanceText("3800", "单位"))
+        assertEquals("3800.00 ￥", balanceText("3800", "￥"))
+        assertEquals("3800.00 人民币", balanceText("3800", "人民币"))
+        assertEquals("3800.00 US$", balanceText("3800", "US$"))
+        assertEquals("3800.00", balanceText("3800", null))
+        assertEquals("3.8k", balanceText("3800", "积分"))
+    }
+
+    @Test
     fun `grsai balance widget uses the same compact boundary rules as home cards`() {
         val credential = credential(ProviderId.Grsai)
         val cases = listOf(

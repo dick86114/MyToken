@@ -220,7 +220,12 @@ internal fun formatResetCardCompact(instant: Instant): String =
 internal fun formatCommandCodeAmount(value: BigDecimal?): String =
     value?.setScale(2, java.math.RoundingMode.HALF_UP)?.toPlainString() ?: "-"
 
-private val fixedCurrencyCodes = setOf("CNY", "RMB", "¥", "USD", "$", "EUR", "€")
+private val knownCurrencyCodes = setOf(
+    "CNY", "RMB", "¥", "￥", "人民币",
+    "USD", "$", "US$",
+    "EUR", "€",
+    "单位",
+)
 private val compactUnits = listOf(
     BigDecimal("1000") to "k",
     BigDecimal("1000000") to "M",
@@ -228,17 +233,22 @@ private val compactUnits = listOf(
 )
 private val compactThousand = BigDecimal("1000")
 
-/** 非货币单位（如 Grsai 的「积分」或未知/无符号币种）走紧凑数字展示；已知货币完全不变。 */
-internal fun isUnknownCurrencyCode(currencyCode: String?): Boolean =
-    currencyCode?.trim()?.uppercase() !in fixedCurrencyCodes
+/** 仅真正未知的单位（如 Grsai 的「积分」）走紧凑数字展示；已知币种与空币种保持原格式。 */
+internal fun isUnknownCurrencyCode(currencyCode: String?): Boolean {
+    val code = currencyCode?.trim().orEmpty()
+    return code.isNotEmpty() && code.uppercase() !in knownCurrencyCodes
+}
 
 internal fun formatCurrency(value: BigDecimal?, currencyCode: String?): String {
     val amount = value?.setScale(2, RoundingMode.HALF_UP)?.toPlainString() ?: "-"
-    return when (currencyCode?.trim()?.uppercase()) {
+    val code = currencyCode?.trim().orEmpty()
+    if (isUnknownCurrencyCode(code)) return formatCompactIntegral(value)
+    return when (code.uppercase()) {
         "CNY", "RMB", "¥" -> "¥$amount"
         "USD", "$" -> "\$$amount"
         "EUR", "€" -> "€$amount"
-        else -> formatCompactIntegral(value)
+        "" -> amount
+        else -> "$amount $code"
     }
 }
 
@@ -278,7 +288,8 @@ internal fun formatCurrencyExact(value: BigDecimal?, currencyCode: String?): Str
     if (!isUnknownCurrencyCode(currencyCode)) return formatCurrency(value, currencyCode)
     if (value == null) return "-"
     val number = formatExactNumber(value)
-    return if (currencyCode.isNullOrBlank()) number else "$number $currencyCode"
+    val code = currencyCode?.trim().orEmpty()
+    return if (code.isEmpty()) number else "$number $code"
 }
 
 private fun formatExactNumber(value: BigDecimal?): String {

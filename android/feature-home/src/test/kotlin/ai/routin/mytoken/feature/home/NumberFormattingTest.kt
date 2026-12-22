@@ -2,6 +2,8 @@ package ai.routin.mytoken.feature.home
 
 import java.math.BigDecimal
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NumberFormattingTest {
@@ -42,9 +44,44 @@ class NumberFormattingTest {
     @Test
     fun currencyCodesUseLeadingSymbols() {
         assertEquals("¥12.36", formatCurrency(BigDecimal("12.36"), "CNY"))
+        assertEquals("¥12.36", formatCurrency(BigDecimal("12.36"), "RMB"))
+        assertEquals("¥12.36", formatCurrency(BigDecimal("12.36"), "¥"))
+        assertEquals("¥12.36", formatCurrency(BigDecimal("12.36"), "cny"))
         assertEquals("$0.00", formatCurrency(BigDecimal("0"), "USD"))
+        assertEquals("$0.00", formatCurrency(BigDecimal("0"), "$"))
         assertEquals("€7.20", formatCurrency(BigDecimal("7.2"), "EUR"))
+        assertEquals("€7.20", formatCurrency(BigDecimal("7.2"), "€"))
         assertEquals("¥0.00", formatCurrency(BigDecimal("0.004"), "CNY"))
+    }
+
+    @Test
+    fun knownUnitlessAndSymbolCurrenciesKeepLegacyFormats() {
+        assertEquals("3800.00 单位", formatCurrency(BigDecimal("3800"), "单位"))
+        assertEquals("3800.00 ￥", formatCurrency(BigDecimal("3800"), "￥"))
+        assertEquals("3800.00 人民币", formatCurrency(BigDecimal("3800"), "人民币"))
+        assertEquals("3800.00 US$", formatCurrency(BigDecimal("3800"), "US$"))
+        assertEquals("3800.00 us$", formatCurrency(BigDecimal("3800"), "us$"))
+        assertEquals("123.45", formatCurrency(BigDecimal("123.446"), "自定义"))
+
+        assertFalse(isUnknownCurrencyCode("单位"))
+        assertFalse(isUnknownCurrencyCode("￥"))
+        assertFalse(isUnknownCurrencyCode("人民币"))
+        assertFalse(isUnknownCurrencyCode("US$"))
+        assertFalse(isUnknownCurrencyCode("cny"))
+        assertTrue(isUnknownCurrencyCode("积分"))
+        assertTrue(isUnknownCurrencyCode("credits"))
+    }
+
+    @Test
+    fun nullAndBlankCurrencyKeepBareAmountAndAreNotUnknown() {
+        assertEquals("3800.00", formatCurrency(BigDecimal("3800"), null))
+        assertEquals("3800.00", formatCurrency(BigDecimal("3800"), ""))
+        assertEquals("3800.00", formatCurrency(BigDecimal("3800"), "   "))
+        assertEquals("30301762.00", formatCurrency(BigDecimal("30301762"), null))
+
+        assertFalse(isUnknownCurrencyCode(null))
+        assertFalse(isUnknownCurrencyCode(""))
+        assertFalse(isUnknownCurrencyCode("   "))
     }
 
     @Test
@@ -81,8 +118,9 @@ class NumberFormattingTest {
         assertEquals("-0.5", formatCurrency(BigDecimal("-0.5"), "积分"))
         assertEquals("0", formatCurrency(BigDecimal("0.004"), "积分"))
         assertEquals("-", formatCurrency(null, "积分"))
-        // 无符号币种分支同样走紧凑数字。
-        assertEquals("30.3M", formatCurrency(BigDecimal("30301762"), null))
+        // 空币种不再走紧凑数字，保持原「纯数值（两位小数）」行为。
+        assertEquals("30301762.00", formatCurrency(BigDecimal("30301762"), null))
+        assertEquals("30301762.00", formatCurrency(BigDecimal("30301762"), ""))
     }
 
     @Test
@@ -93,7 +131,8 @@ class NumberFormattingTest {
         assertEquals("0.5 积分", formatCurrencyExact(BigDecimal("0.50"), "积分"))
         assertEquals("0 积分", formatCurrencyExact(BigDecimal("0.00"), "积分"))
         assertEquals("-1,500 积分", formatCurrencyExact(BigDecimal("-1500"), "积分"))
-        assertEquals("12", formatCurrencyExact(BigDecimal("12.00"), null))
+        assertEquals("12.00", formatCurrencyExact(BigDecimal("12.00"), null))
+        assertEquals("3800.00 单位", formatCurrencyExact(BigDecimal("3800"), "单位"))
         assertEquals("¥12.36", formatCurrencyExact(BigDecimal("12.36"), "CNY"))
         assertEquals("-", formatCurrencyExact(null, "积分"))
     }
