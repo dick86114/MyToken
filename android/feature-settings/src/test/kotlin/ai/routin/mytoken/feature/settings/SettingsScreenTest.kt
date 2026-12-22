@@ -164,7 +164,7 @@ class SettingsScreenTest {
         composeRule.onNodeWithTag("settings_server_sync").performClick()
 
         assertEquals(1, opened)
-        composeRule.onNodeWithText("从服务器同步").assertExists()
+        composeRule.onNodeWithText("同步服务器凭证").assertExists()
     }
 
     @Test
