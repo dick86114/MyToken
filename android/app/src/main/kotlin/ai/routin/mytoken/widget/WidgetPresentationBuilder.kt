@@ -174,15 +174,20 @@ object WidgetPresentationBuilder {
 
     private fun currency(value: BigDecimal?, code: String?): String {
         val amount = value?.setScale(2, RoundingMode.HALF_UP)?.toPlainString() ?: "-"
-        return when (code?.trim()?.uppercase()) {
+        val normalized = code?.trim().orEmpty()
+        if (isUnknownCurrencyCode(normalized)) return compactIntegral(value)
+        return when (normalized.uppercase()) {
             "CNY", "RMB", "¥" -> "¥$amount"
             "USD", "$" -> "\$$amount"
             "EUR", "€" -> "€$amount"
-            else -> compactIntegral(value)
+            "" -> amount
+            else -> "$amount $normalized"
         }
     }
 
-    /** 与 feature-home 的 formatCurrency 同步：未知币种（如「积分」）显示紧凑数字，不带单位。 */
+    /** 与 feature-home 的 formatCurrency 同步：仅真正未知单位（如「积分」）走紧凑数字，其余保持原格式。 */
+    private fun isUnknownCurrencyCode(currencyCode: String): Boolean =
+        currencyCode.isNotEmpty() && currencyCode.uppercase() !in KNOWN_CURRENCY_CODES
     private fun compactIntegral(value: BigDecimal?): String {
         if (value == null) return "-"
         if (value.signum() == 0) return "0"
@@ -227,6 +232,12 @@ object WidgetPresentationBuilder {
         BigDecimal("1000000000") to "B",
     )
     private val COMPACT_THOUSAND = BigDecimal("1000")
+    private val KNOWN_CURRENCY_CODES = setOf(
+        "CNY", "RMB", "¥", "￥", "人民币",
+        "USD", "$", "US$",
+        "EUR", "€",
+        "单位",
+    )
 
     private val RESET_CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 }
