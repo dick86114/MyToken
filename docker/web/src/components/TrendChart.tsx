@@ -1,7 +1,12 @@
 import { useEffect, useId, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import type { TrendDailyBurn, TrendPoint, TrendReferenceLine } from '../api/types'
 import type { ThemePalette } from '../theme/palettes'
-import { formatMoney } from '../utils/format'
+import {
+  formatMoney,
+  formatMoneyCompactWithUnit,
+  formatMoneyExact,
+  isKnownCurrency,
+} from '../utils/format'
 import { HEALTH_CRITICAL_COLOR, HEALTH_WARNING_COLOR } from '../utils/health'
 import { nearestPointAtTime, splitTrendSegments, type TrendChartMode } from '../utils/trends'
 
@@ -72,6 +77,8 @@ function formatAxisTime(unix: number, span: number): string {
 }
 
 function formatCompactAmount(value: number, currency: string): string {
+  // Credit-like units go straight through the shared compact formatter (k/M/B).
+  if (!isKnownCurrency(currency)) return formatMoney(value, currency)
   const magnitude = Math.abs(value)
   if (magnitude >= 100) return formatMoney(Math.round(value), currency, { trimZero: true })
   if (magnitude >= 10) return formatMoney(Math.round(value * 10) / 10, currency, { trimZero: true })
@@ -190,6 +197,13 @@ export function TrendChart({
     hoveredPoint !== null && hoverVal !== null
       ? Math.max(pad.left, Math.min(pad.left + plotWidth, xScale(hoveredPoint.t)))
       : null
+  const hoverValueText =
+    hoverVal === null
+      ? ''
+      : isKnownCurrency(currency)
+        ? formatMoney(hoverVal, currency)
+        : formatMoneyCompactWithUnit(hoverVal, currency)
+  const hoverValueExact = hoverVal === null ? undefined : formatMoneyExact(hoverVal, currency)
   const showRightTooltip = crosshairX !== null && crosshairX < width * 0.56
 
   const updatePointer = (event: PointerEvent<SVGSVGElement>) => {
@@ -401,8 +415,13 @@ export function TrendChart({
           <div className="font-mono font-semibold tabular-nums" style={{ color: palette.sub }}>
             {formatTooltipTime(hoveredPoint.t, span)}
           </div>
-          <div className="mt-0.5 font-mono text-sm font-bold tabular-nums" style={{ color: palette.accent }}>
-            {mode === 'percent' ? `${Math.round(hoverVal)}%` : formatMoney(hoverVal, currency)}
+          <div
+            className="mt-0.5 font-mono text-sm font-bold tabular-nums"
+            style={{ color: palette.accent }}
+            title={mode === 'percent' || isKnownCurrency(currency) ? undefined : hoverValueExact}
+            aria-label={mode === 'percent' || isKnownCurrency(currency) ? undefined : hoverValueExact}
+          >
+            {mode === 'percent' ? `${Math.round(hoverVal)}%` : hoverValueText}
           </div>
           {hoveredPoint.count > 1 && hoveredPoint.minPercent !== null && hoveredPoint.maxPercent !== null ? (
             <div className="mt-0.5 font-mono text-xs tabular-nums" style={{ color: palette.sub }}>

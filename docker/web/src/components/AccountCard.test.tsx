@@ -697,10 +697,11 @@ describe('GRSai pure balance card (normalized Go snapshot shape)', () => {
       />,
     )
 
-  it('formats 积分 without forced decimals or FX conversion while keeping CNY/USD intact', () => {
-    expect(formatMoney(3800, '积分')).toBe('积分 3,800')
-    expect(formatMoney(3800, '积分', { trimZero: true })).toBe('积分 3,800')
-    expect(formatMoney(3800.5, '积分')).toBe('积分 3,800.5')
+  it('formats 积分 compactly without FX conversion while keeping CNY/USD intact', () => {
+    expect(formatMoney(3800, '积分')).toBe('3.8k')
+    expect(formatMoney(3800, '积分', { trimZero: true })).toBe('3.8k')
+    expect(formatMoney(3800.5, '积分')).toBe('3.8k')
+    expect(formatMoney(30301762, '积分')).toBe('30.3M')
     expect(formatMoney(36.8, 'CNY')).toBe('¥36.80')
     expect(formatMoney(0.64, 'USD')).toBe('$0.64')
     expect(
@@ -712,11 +713,15 @@ describe('GRSai pure balance card (normalized Go snapshot shape)', () => {
     expect(account.kind).toBe('balance')
     expect(account.balance).toMatchObject({ amount: 3800, currency: '积分' })
     expect(account.metrics.map((metric) => metric.id)).toEqual(['balance', 'key-remaining'])
+    expect(accountSubtitle(account)).toBe('Grsai · 积分')
 
     for (const density of ['full', 'compact'] as const) {
       const markup = render(density)
       expect(markup).toContain('balance-block')
-      expect(markup).toContain('积分 3,800')
+      expect(markup).toContain('3.8k')
+      expect(markup).toContain('Grsai · 积分')
+      expect(markup).toContain('3,800 积分')
+      expect(markup).not.toContain('积分 3,800')
       expect(markup).not.toContain('3,800.00')
       expect(markup).not.toContain('¥')
       expect(markup).not.toContain('$')

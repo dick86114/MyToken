@@ -6,10 +6,17 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { providerLabel } from '../api/providers'
 import type { AccountSummary, UsageMetric } from '../api/types'
 import type { CardDensity, ResolvedMode, ThemePalette } from '../theme/palettes'
 import { useCountdown } from '../hooks/useCountdown'
-import { formatMetricValue, formatMoney } from '../utils/format'
+import {
+  formatMetricValue,
+  formatMetricValueExact,
+  formatMoney,
+  formatMoneyExact,
+  isKnownCurrency,
+} from '../utils/format'
 import { healthColor, healthLabel } from '../utils/health'
 import { compactVisibleMetrics } from '../utils/metricVisibility'
 import { formatFullDateTime, formatResetDuration, formatSyncTime, type Timestamp } from '../utils/time'
@@ -57,6 +64,9 @@ function usageKindLabel(providerId: string, usageKind: string): string {
  * already present in the account title are suppressed.
  */
 export function accountSubtitle(account: AccountSummary): string | null {
+  if (account.providerId === 'grsai') {
+    return `${providerLabel(account.providerId)} · 积分`
+  }
   const name = account.name.toLowerCase()
   const region = metadataString(account, 'region')
   const baseURL = metadataString(account, 'baseURL')
@@ -112,6 +122,8 @@ function MetricText({
 }) {
   const target = useMemo(() => metricResetTarget(metric), [metric])
   const fallback = useMemo(() => formatMetricValue(metric), [metric])
+  const exact = useMemo(() => formatMetricValueExact(metric), [metric])
+  const exactLabel = metric.currency?.trim() && !isKnownCurrency(metric.currency) ? exact : undefined
   return (
     <div className={vertical ? 'w-full min-w-0' : 'min-w-0 flex-1'}>
       <div
@@ -125,6 +137,8 @@ function MetricText({
           vertical ? 'text-[10px] leading-[13px]' : 'text-xs'
         }`}
         style={{ color: palette.sub }}
+        title={exactLabel}
+        aria-label={exactLabel}
       >
         <MetricSecondary target={target} fallback={fallback} />
       </div>
@@ -173,6 +187,8 @@ function ProgressMetricCell({
 }) {
   const target = useMemo(() => metricResetTarget(metric), [metric])
   const fallback = useMemo(() => formatMetricValue(metric), [metric])
+  const exact = useMemo(() => formatMetricValueExact(metric), [metric])
+  const exactLabel = metric.currency?.trim() && !isKnownCurrency(metric.currency) ? exact : undefined
   const rounded = Math.round(clampPercent(metric.percent))
   return (
     <div
@@ -203,7 +219,7 @@ function ProgressMetricCell({
         style={{ color: palette.sub }}
       >
         <Icon name="clock" size={11} className="shrink-0 opacity-75" />
-        <span className="truncate">
+        <span className="truncate" title={exactLabel} aria-label={exactLabel}>
           {target !== null ? '重置 ' : ''}
           <MetricSecondary target={target} fallback={fallback} />
         </span>
@@ -248,6 +264,8 @@ function ValueStatTile({
   palette: ThemePalette
 }) {
   const formatted = useMemo(() => formatMetricValue(metric), [metric])
+  const exact = useMemo(() => formatMetricValueExact(metric), [metric])
+  const exactLabel = metric.currency?.trim() && !isKnownCurrency(metric.currency) ? exact : undefined
   return (
     <div
       className="surface-tile min-w-0 rounded-xl border border-line px-2.5 py-1.5"
@@ -259,6 +277,8 @@ function ValueStatTile({
       <div
         className="truncate font-mono text-xs font-semibold tabular-nums"
         style={{ color: palette.ink }}
+        title={exactLabel}
+        aria-label={exactLabel}
       >
         {formatted}
       </div>
@@ -342,17 +362,25 @@ export function AccountCard({
       </div>
     )
   } else if (account.kind === 'balance' && account.balance) {
+    const balanceExact = formatMoneyExact(account.balance.amount, account.balance.currency)
+    const balanceExactLabel = isKnownCurrency(account.balance.currency) ? undefined : balanceExact
     body = (
       <div className="balance-block pt-0.5">
         <div
           className="type-display font-mono tabular-nums"
           style={{ color: disabled ? palette.sub : healthColor('normal', mode) }}
+          title={balanceExactLabel}
+          aria-label={balanceExactLabel}
         >
           {formatMoney(account.balance.amount, account.balance.currency)}
         </div>
         <div className="min-w-0">
           {!compact && account.balance.composition ? (
-            <div className="mt-1 truncate text-xs" style={{ color: palette.sub }}>
+            <div
+              className="mt-1 truncate text-xs"
+              style={{ color: palette.sub }}
+              title={balanceExactLabel}
+            >
               {account.balance.composition}
             </div>
           ) : null}

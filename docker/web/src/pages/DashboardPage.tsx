@@ -24,7 +24,9 @@ import {
 import { describeApiError } from '../utils/errors'
 import {
   formatMoney,
+  formatMoneyExact,
   formatSyncSuccessRate,
+  isKnownCurrency,
   syncSuccessTone,
 } from '../utils/format'
 import { isAlerting } from '../utils/health'
@@ -230,6 +232,11 @@ export function DashboardPage() {
       : balances
           .map((entry) => formatMoney(entry.amount, entry.currency, { trimZero: true }))
           .join(' / ')
+  const balanceExactLabel = balances.some((entry) => !isKnownCurrency(entry.currency))
+    ? balances
+        .map((entry) => formatMoneyExact(entry.amount, entry.currency))
+        .join(' / ')
+    : undefined
   const syncTotal24h = summary?.kpis.syncTotal24h ?? 0
   const syncFailed24h = summary?.kpis.syncFailed24h ?? 0
   const syncRateLabel = formatSyncSuccessRate(
@@ -421,7 +428,18 @@ export function DashboardPage() {
                 </span>
               }
             />
-            <KpiTile label="聚合余额" value={balanceLabel} />
+            <KpiTile
+              label="聚合余额"
+              value={
+                balanceExactLabel ? (
+                  <span title={balanceExactLabel} aria-label={balanceExactLabel}>
+                    {balanceLabel}
+                  </span>
+                ) : (
+                  balanceLabel
+                )
+              }
+            />
             <KpiTile
               label="24h 同步成功率"
               value={syncRateLabel}

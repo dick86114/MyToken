@@ -175,7 +175,9 @@ describe('InspectorPanel GRSai details', () => {
 
     expect(container.textContent).toContain('Grsai')
     expect(container.textContent).toContain('剩余积分')
-    expect(container.textContent).toContain('积分 3,800')
+    expect(container.textContent).toContain('3.8k')
+    expect(container.innerHTML).toContain('3,800 积分')
+    expect(container.textContent).not.toContain('积分 3,800')
     expect(container.textContent).toContain('本 Key 剩余积分')
     expect(container.textContent).toContain('1,200')
   })

@@ -1,7 +1,12 @@
 import { useEffect, useId, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import type { TrendAccountSeries, TrendPoint, TrendReferenceLine } from '../api/types'
 import type { ResolvedMode, ThemePalette } from '../theme/palettes'
-import { formatMoney } from '../utils/format'
+import {
+  formatMoney,
+  formatMoneyCompactWithUnit,
+  formatMoneyExact,
+  isKnownCurrency,
+} from '../utils/format'
 import { HEALTH_CRITICAL_COLOR, HEALTH_WARNING_COLOR } from '../utils/health'
 import { nearestPointAtTime, seriesColorFor, splitTrendSegments } from '../utils/trends'
 import { ProviderBadge } from './ProviderBadge'
@@ -97,6 +102,7 @@ interface HoverRow {
   color: string
   value: number
   formatted: string
+  exactLabel?: string
   point: TrendPoint
   y: number
 }
@@ -201,6 +207,7 @@ export function MultiTrendChart({
         snappedUnix = point.t
       }
       const color = seriesColorFor(colorIndex, mode)
+      const unknownBalanceCurrency = isBalance && !isKnownCurrency(series.currency)
       hoverRows.push({
         accountId: series.account.id,
         providerId: series.account.providerId,
@@ -208,8 +215,13 @@ export function MultiTrendChart({
         color,
         value: rawVal,
         formatted: isBalance
-          ? formatMoney(rawVal, series.currency)
+          ? unknownBalanceCurrency
+            ? formatMoneyCompactWithUnit(rawVal, series.currency)
+            : formatMoney(rawVal, series.currency)
           : `${Math.round(rawVal)}%`,
+        exactLabel: unknownBalanceCurrency
+          ? formatMoneyExact(rawVal, series.currency)
+          : undefined,
         point,
         y: yScale(rawVal),
       })
@@ -448,6 +460,8 @@ export function MultiTrendChart({
                 <span
                   className="shrink-0 font-mono font-semibold tabular-nums"
                   style={{ color: palette.ink }}
+                  title={row.exactLabel}
+                  aria-label={row.exactLabel}
                 >
                   {row.formatted}
                 </span>
