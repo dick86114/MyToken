@@ -65,11 +65,7 @@ function usageKindLabel(providerId: string, usageKind: string): string {
  */
 export function accountSubtitle(account: AccountSummary): string | null {
   if (account.providerId === 'grsai') {
-    const unit =
-      account.balance?.currency?.trim() ||
-      account.metrics.find((metric) => metric.currency?.trim())?.currency?.trim() ||
-      '积分'
-    return `${providerLabel(account.providerId)} · ${unit}`
+    return `${providerLabel(account.providerId)} · 积分`
   }
   const name = account.name.toLowerCase()
   const region = metadataString(account, 'region')
