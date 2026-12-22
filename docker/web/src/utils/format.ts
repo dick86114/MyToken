@@ -19,17 +19,47 @@ interface ResolvedCurrency {
   rawCode: string
   code: string
   symbol: string | undefined
+  known: boolean
 }
+
+/**
+ * Known currency codes aligned with macOS UsageFormatter / extension health.ts,
+ * plus the symbol codes this app already formatted (GBP/£/JPY/HKD). Only truly
+ * unknown units such as Grsai「积分」use the compact credit display.
+ */
+const KNOWN_CURRENCIES = new Set([
+  'CNY',
+  'RMB',
+  '¥',
+  '￥',
+  '人民币',
+  'USD',
+  '$',
+  'US$',
+  'EUR',
+  '€',
+  '单位',
+  'GBP',
+  '£',
+  'JPY',
+  'HKD',
+])
 
 function resolveCurrency(currency: string | null | undefined): ResolvedCurrency {
   const rawCode = (currency ?? 'CNY').trim()
   const code = rawCode.toUpperCase()
-  return { rawCode, code, symbol: CURRENCY_SYMBOLS[rawCode] ?? CURRENCY_SYMBOLS[code] }
+  return {
+    rawCode,
+    code,
+    symbol: CURRENCY_SYMBOLS[rawCode] ?? CURRENCY_SYMBOLS[code],
+    // An empty code keeps the pre-existing space-prefixed fallback rather than compacting.
+    known: code === '' || KNOWN_CURRENCIES.has(code),
+  }
 }
 
-/** Whether a currency code has a known symbol (CNY/USD/EUR…). Unknown codes are credit-like units. */
+/** Whether a currency code is a known currency/unit rather than an unknown credit unit. */
 export function isKnownCurrency(currency: string | null | undefined): boolean {
-  return Boolean(resolveCurrency(currency).symbol)
+  return resolveCurrency(currency).known
 }
 
 interface DecimalParts {
@@ -133,9 +163,18 @@ export function formatMoney(
   if (amount === null || amount === undefined || amount === '') return '—'
   const numeric = typeof amount === 'number' ? amount : Number(amount)
   if (!Number.isFinite(numeric)) return String(amount)
-  const { symbol } = resolveCurrency(currency)
+  const { code, symbol, known } = resolveCurrency(currency)
+  if (!symbol && known) {
+    // Known unsymbolized codes (单位/￥/人民币/US$ and the empty fallback) keep
+    // the original `code + space + number` presentation without compacting.
+    const formatted = new Intl.NumberFormat('zh-CN', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    }).format(numeric)
+    return `${code} ${formatted}`
+  }
   if (!symbol) return formatCompactNumber(amount)
-  // CNY/USD 等已知币种仍保留原有符号与两位小数格式。
+  // CNY/USD 等已知币种仍保留原有符号与小数格式。
   const formatted = new Intl.NumberFormat('zh-CN', {
     minimumFractionDigits: options.trimZero ? 0 : 2,
     maximumFractionDigits: 2,
@@ -154,8 +193,8 @@ export function formatMoneyExact(
   if (amount === null || amount === undefined || amount === '') return '—'
   const numeric = typeof amount === 'number' ? amount : Number(amount)
   if (!Number.isFinite(numeric)) return String(amount)
-  const { rawCode, code, symbol } = resolveCurrency(currency)
-  if (symbol) return formatMoney(amount, currency)
+  const { rawCode, code, known } = resolveCurrency(currency)
+  if (known) return formatMoney(amount, currency)
   const formatted = new Intl.NumberFormat('zh-CN', {
     minimumFractionDigits: 0,
     maximumFractionDigits: 2,
@@ -176,8 +215,8 @@ export function formatMoneyCompactWithUnit(
   if (amount === null || amount === undefined || amount === '') return '—'
   const numeric = typeof amount === 'number' ? amount : Number(amount)
   if (!Number.isFinite(numeric)) return String(amount)
-  const { rawCode, code, symbol } = resolveCurrency(currency)
-  if (symbol) return formatMoney(amount, currency)
+  const { rawCode, code, known } = resolveCurrency(currency)
+  if (known) return formatMoney(amount, currency)
   const compact = formatCompactNumber(amount)
   const unit = rawCode || code
   return unit ? `${compact} ${unit}` : compact

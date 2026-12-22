@@ -73,10 +73,44 @@ describe('formatMoney currency handling', () => {
     expect(formatMoney(36.8, 'CNY')).toBe('¥36.80')
     expect(formatMoney(0.64, 'USD')).toBe('$0.64')
     expect(formatMoney(1234.5, 'EUR')).toBe('€1,234.50')
+    expect(formatMoney(3800, '¥')).toBe('¥3,800.00')
+    expect(formatMoney(3800, 'RMB')).toBe('¥3,800.00')
+    expect(formatMoney(3800, '$')).toBe('$3,800.00')
+    expect(formatMoney(3800, '€')).toBe('€3,800.00')
     expect(formatMoney(128, 'CNY', { trimZero: true })).toBe('¥128')
     expect(formatMoney(null, 'CNY')).toBe('—')
     expect(isKnownCurrency('CNY')).toBe(true)
     expect(isKnownCurrency('积分')).toBe(false)
+  })
+
+  it('keeps macOS/extension known codes (单位/￥/人民币/US$) in their original code+space format', () => {
+    // Baseline behavior before compact display: never compact, keep original code + space + number.
+    expect(formatMoney(3800, '单位')).toBe('单位 3,800')
+    expect(formatMoney(3800, '单位', { trimZero: true })).toBe('单位 3,800')
+    expect(formatMoney(30301762, '单位')).toBe('单位 30,301,762')
+    expect(formatMoney(3800.5, '单位')).toBe('单位 3,800.5')
+    expect(formatMoney(3800, '￥')).toBe('￥ 3,800')
+    expect(formatMoney(3800, '人民币')).toBe('人民币 3,800')
+    expect(formatMoney(3800, 'US$')).toBe('US$ 3,800')
+    expect(formatMoney(3800, 'us$')).toBe('US$ 3,800')
+    expect(formatMoney(3800, '单位')).not.toContain('3.8k')
+    expect(formatMoney(30301762, '单位')).not.toContain('30.3M')
+  })
+
+  it('keeps the helper outputs consistent for known unsymbolized codes', () => {
+    expect(isKnownCurrency('单位')).toBe(true)
+    expect(isKnownCurrency('￥')).toBe(true)
+    expect(isKnownCurrency('人民币')).toBe(true)
+    expect(isKnownCurrency('US$')).toBe(true)
+    expect(formatMoneyExact(30301762, '单位')).toBe('单位 30,301,762')
+    expect(formatMoneyExact(3800, '单位')).toBe('单位 3,800')
+    expect(formatMoneyExact(3800, '￥')).toBe('￥ 3,800')
+    expect(formatMoneyExact(3800, '人民币')).toBe('人民币 3,800')
+    expect(formatMoneyExact(3800, 'US$')).toBe('US$ 3,800')
+    expect(formatMoneyCompactWithUnit(30301762, '单位')).toBe('单位 30,301,762')
+    expect(formatMoneyCompactWithUnit(30301762, '￥')).toBe('￥ 30,301,762')
+    expect(formatMoneyCompactWithUnit(30301762, '人民币')).toBe('人民币 30,301,762')
+    expect(formatMoneyCompactWithUnit(30301762, 'US$')).toBe('US$ 30,301,762')
   })
 
   it('provides exact and compact-with-unit helpers for titles and tooltips', () => {
@@ -84,7 +118,8 @@ describe('formatMoney currency handling', () => {
     expect(formatMoneyExact(3800, '积分')).toBe('3,800 积分')
     expect(formatMoneyExact(36.8, 'CNY')).toBe('¥36.80')
     expect(formatMoneyCompactWithUnit(30301762, '积分')).toBe('30.3M 积分')
-    expect(formatMoneyCompactWithUnit(36.8, 'CNY')).toBe('¥36.80')
+    expect(formatMoneyCompactWithUnit(30301762, '人民币')).toBe('人民币 30,301,762')
+    expect(formatMoneyCompactWithUnit(30301762, '积分')).not.toContain('积分 积分')
   })
 
   it('formats metric values compactly and exposes exact titles', () => {
