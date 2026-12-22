@@ -28,7 +28,7 @@ cd android
 
 | 模块 | 职责 |
 | --- | --- |
-| `:app` | MainActivity、首页主轴与左右工具抽屉（左凭证/右设置）、子路由（详情/编辑器/迁移）、单凭证桌面小组件、手写依赖图 `AppGraph`、后台刷新代理与用量提醒分发 |
+| `:app` | MainActivity、首页主轴与左右工具抽屉（左凭证/右设置）、子路由（详情/编辑器/迁移）、多主题/自定义尺寸的凭证与总览桌面小组件、手写依赖图 `AppGraph`、后台刷新代理与用量提醒分发 |
 | `:domain` | 纯 Kotlin 模型与用例：`Credential`、`CredentialSecret`、`CredentialRepository`、`RefreshCredentialsUseCase`（含快照缓存读写与启动恢复） |
 | `:data` | Room（凭证元数据 + usage snapshot 缓存）、Keystore 加密 secret 存储、DataStore 偏好/提醒状态 |
 | `:core` | 传输加密原语（X25519+HKDF+AES-GCM）、AndroidKeystoreSecretStore、WorkManager 调度、提醒评估器、通知渠道 |
@@ -126,6 +126,39 @@ cd android
 ./gradlew :app:assembleDebug -PslimDebug=true -PtargetAbi=arm64-v8a
 # 输出 android/app/build/outputs/apk/debug/app-debug.apk，包名 ai.routin.mytoken.debug
 ```
+
+## 桌面小组件
+
+桌面提供「MyToken 凭证」与「MyToken 总览」两个 Glance 组件，保留原组件 Provider 类名、
+receiver、action、旧组件 id 与 `credential_<id>` 旧配置键，桌面已添加的组件升级后不丢失。
+
+- **主题**：`core-ui` 的 `MyTokenThemes.widgetTheme(family, dark)` 把六套主题家族 +
+  中性基础色板映射成纯数据 `MyTokenWidgetTheme`（surface / canvas / subtle / line /
+  ink / muted / accent / accentText / onAccent / 语义色 / 票头渐变色标等）。
+  Glance UI 不再读取 `widget_glance_*` 资源，统一使用 `ColorProvider(Color)`；
+  `widget_glance_*` 仅留给 `glance_widget_loading` 初始占位布局兜底。
+  组件外观可在配置页选择跟随应用 / 浅色 / 深色（`WidgetConfig.themeMode`），
+  主题家族始终跟随应用设置；告警语义色（正常/警告/严重/不可用）保持中性。
+  应用内主题变化由 `MyTokenApplication` 观察 `displaySettingsStore.settings` 去重后重绘组件，
+  `provideGlance` 每次渲染也读取最新设置。
+- **尺寸与排版**：`WidgetLayoutPolicy.kindFor(widthDp, heightDp)` 划分 Compact / Wide /
+  Standard / Expanded 四档，`SizeMode.Responsive` 声明 1x1 / 2x1 / 4x1 / 2x2 / 4x2 / 4x4
+  等尺寸；每档独立排版（不是等比缩放），统一卡片 22dp 圆角、主题 surface、发丝边、
+  票头渐变条、供应商 Logo、等宽数字、右上角刷新控件与「更新于 HH:mm」状态脚注。
+  总览按风险优先排序，超出容量显示 `+N`，每条可点击进入凭证详情。
+- **配置页**：`CredentialWidgetConfigActivity` 使用 `MyTokenTheme` 与设计组件，按供应商
+  分组选择凭证；支持外观、自动刷新（关闭 / 15 / 30 / 60 分钟，默认 30）、预览尺寸切换与
+  实时预览（总览含多凭证预览）；总览手动选择上限为 8 个。
+- **刷新**：右上角刷新按钮走 `WidgetRefreshAction`，立即点亮刷新态并加急一次性任务
+  `mytoken-widget-refresh-all`。自动刷新由 `WidgetAutoRefreshScheduler` 读取全部已配置
+  组件周期，取最短非关闭周期，以 `ExistingPeriodicWorkPolicy.UPDATE` 调度唯一周期任务
+  `mytoken-widget-auto-refresh`；全部关闭或无组件时取消。该任务与手动一次性任务互不取消，
+  周期刷新不点亮也不清除手动「正在获取」态。触发同步调度的时机：配置保存/删除、两个
+  Provider 的 `onEnabled`/`onDisabled`/`onUpdate`/`onDeleted` 以及应用启动初始化。
+  注意 WorkManager 周期任务最短 15 分钟，Doze 与 OEM 省电策略可能进一步延迟。
+- **兼容**：`WidgetConfigStore.decode` 对缺失的 `themeMode` / `autoRefreshInterval` 给默认值
+  （跟随应用、30 分钟），继续解析旧字段 `style` / `primaryMetricId` / `overviewSource`，
+  未知枚举值回落到默认值；`loadAll()` 同时纳入仅存 `credential_<id>` 键的旧组件。
 
 ## 首页卡片与收合细节
 

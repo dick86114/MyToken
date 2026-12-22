@@ -1,22 +1,20 @@
 package ai.routin.mytoken.widget
 
-import ai.routin.mytoken.R
-import android.content.Context
+import ai.routin.mytoken.core.ui.MyTokenWidgetTheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.glance.unit.ColorProvider
 
-/** Single progress palette used by every widget style, matching main-card thresholds. */
-class WidgetProgressColors(private val context: Context) {
-    val trackColorInt: Int = context.getColor(R.color.widget_glance_track)
+/**
+ * 组件统一的进度配色：正常用主题强调色，警告/严重/不可用用中性语义色，
+ * 不随主题家族改变告警含义。
+ */
+class WidgetProgressColors(val theme: MyTokenWidgetTheme) {
+    val trackColorInt: Int = theme.track.toArgb()
 
-    fun colorInt(severity: WidgetMetricSeverity?): Int = context.getColor(
-        when (severity) {
-            WidgetMetricSeverity.Warning -> R.color.widget_glance_warning
-            WidgetMetricSeverity.Critical -> R.color.widget_glance_critical
-            WidgetMetricSeverity.Unavailable -> R.color.widget_glance_unavailable
-            WidgetMetricSeverity.Normal, null -> R.color.widget_glance_accent
-        }
-    )
+    val trackComposeColor: Color = theme.track
+
+    fun colorInt(severity: WidgetMetricSeverity?): Int = composeColor(severity).toArgb()
 
     /**
      * RemoteViews 只能通过资源 id 或 ARGB 色值设置颜色。
@@ -24,5 +22,10 @@ class WidgetProgressColors(private val context: Context) {
      */
     fun provider(severity: WidgetMetricSeverity?): ColorProvider = ColorProvider(composeColor(severity))
 
-    fun composeColor(severity: WidgetMetricSeverity?): Color = Color(colorInt(severity))
+    fun composeColor(severity: WidgetMetricSeverity?): Color = when (severity) {
+        WidgetMetricSeverity.Warning -> theme.warningFill
+        WidgetMetricSeverity.Critical -> theme.criticalFill
+        WidgetMetricSeverity.Unavailable -> theme.unavailable
+        WidgetMetricSeverity.Normal, null -> theme.accent
+    }
 }

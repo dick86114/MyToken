@@ -3,8 +3,10 @@ package ai.routin.mytoken.widget
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import java.util.UUID
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,6 +32,8 @@ class WidgetConfigStoreTest {
         assertEquals(credentialId, config.credentialId)
         assertEquals(WidgetDisplayStyle.Auto, config.style)
         assertEquals(null, config.primaryMetricId)
+        assertEquals(WidgetThemeMode.FollowApp, config.themeMode)
+        assertEquals(WidgetAutoRefreshInterval.Min30, config.autoRefreshInterval)
         assertNotNull(
             context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
                 .getString("credential_7", null)
@@ -37,9 +41,61 @@ class WidgetConfigStoreTest {
     }
 
     @Test
-    fun `manual overview is capped at six credentials and preserves order`() {
+    fun `old v2 config without new fields decodes defaults and keeps legacy fields`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val ids = List(8) { UUID.randomUUID() }
+        val credentialId = UUID.randomUUID()
+        val legacyJson = """
+            {
+              "kind": "Credential",
+              "credentialId": "$credentialId",
+              "overviewCredentialIds": [],
+              "style": "ScanBand",
+              "primaryMetricId": "five-hour",
+              "overviewSource": "Manual"
+            }
+        """.trimIndent()
+        context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
+            .edit()
+            .putString("config_21", legacyJson)
+            .commit()
+
+        val config = WidgetConfigStore(context).load(21, WidgetKind.Credential)
+
+        assertEquals(WidgetKind.Credential, config.kind)
+        assertEquals(credentialId, config.credentialId)
+        assertEquals(WidgetDisplayStyle.ScanBand, config.style)
+        assertEquals("five-hour", config.primaryMetricId)
+        assertEquals(WidgetOverviewSource.Manual, config.overviewSource)
+        assertEquals(WidgetThemeMode.FollowApp, config.themeMode)
+        assertEquals(WidgetAutoRefreshInterval.Min30, config.autoRefreshInterval)
+    }
+
+    @Test
+    fun `theme mode and auto refresh round trip through storage`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = WidgetConfigStore(context)
+        val config = WidgetConfig(
+            kind = WidgetKind.Credential,
+            credentialId = UUID.randomUUID(),
+            themeMode = WidgetThemeMode.Dark,
+            autoRefreshInterval = WidgetAutoRefreshInterval.Min60,
+        )
+
+        store.save(12, config)
+
+        assertEquals(config, store.load(12, WidgetKind.Credential))
+        val raw = JSONObject(
+            context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
+                .getString("config_12", null)!!
+        )
+        assertEquals("Dark", raw.getString("themeMode"))
+        assertEquals("Min60", raw.getString("autoRefreshInterval"))
+    }
+
+    @Test
+    fun `manual overview is capped at eight credentials and preserves order`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val ids = List(10) { UUID.randomUUID() }
         val store = WidgetConfigStore(context)
 
         store.save(
@@ -51,7 +107,46 @@ class WidgetConfigStoreTest {
             ),
         )
 
-        assertEquals(ids.take(6), store.load(9, WidgetKind.Overview).overviewCredentialIds)
+        assertEquals(ids.take(8), store.load(9, WidgetKind.Overview).overviewCredentialIds)
+    }
+
+    @Test
+    fun `loadAll reads configured widgets plus legacy-only entries`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = WidgetConfigStore(context)
+        val legacyId = UUID.randomUUID()
+        context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
+            .edit()
+            .putString("credential_1", legacyId.toString())
+            .commit()
+        store.save(
+            2,
+            WidgetConfig(
+                kind = WidgetKind.Credential,
+                credentialId = UUID.randomUUID(),
+                autoRefreshInterval = WidgetAutoRefreshInterval.Min15,
+            ),
+        )
+        store.save(
+            3,
+            WidgetConfig(
+                kind = WidgetKind.Overview,
+                overviewSource = WidgetOverviewSource.AllEnabled,
+                autoRefreshInterval = WidgetAutoRefreshInterval.Off,
+            ),
+        )
+
+        val all = store.loadAll()
+
+        assertEquals(3, all.size)
+        assertTrue(all.any { it.credentialId == legacyId })
+        assertEquals(
+            WidgetAutoRefreshInterval.Min15,
+            all.first { it.autoRefreshInterval == WidgetAutoRefreshInterval.Min15 }.autoRefreshInterval,
+        )
+        // legacy_1 已迁移写入 config_1 后，不会在 loadAll 中重复出现。
+        store.load(1, WidgetKind.Credential)
+        assertEquals(3, store.loadAll().size)
     }
 
     @Test
@@ -65,5 +160,52 @@ class WidgetConfigStoreTest {
         val config = WidgetConfigStore(context).load(11, WidgetKind.Credential)
 
         assertEquals(WidgetConfig(kind = WidgetKind.Credential), config)
+    }
+
+    @Test
+    fun `unknown new enum values fall back instead of dropping the config`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val credentialId = UUID.randomUUID()
+        val json = """
+            {
+              "kind": "Credential",
+              "credentialId": "$credentialId",
+              "style": "FutureStyle",
+              "overviewSource": "FutureSource",
+              "themeMode": "FutureMode",
+              "autoRefreshInterval": "Min5"
+            }
+        """.trimIndent()
+        context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
+            .edit()
+            .putString("config_31", json)
+            .commit()
+
+        val config = WidgetConfigStore(context).load(31, WidgetKind.Credential)
+
+        assertEquals(credentialId, config.credentialId)
+        assertEquals(WidgetDisplayStyle.Auto, config.style)
+        assertEquals(WidgetOverviewSource.AllEnabled, config.overviewSource)
+        assertEquals(WidgetThemeMode.FollowApp, config.themeMode)
+        assertEquals(WidgetAutoRefreshInterval.Min30, config.autoRefreshInterval)
+    }
+
+    @Test
+    fun `deleting a widget removes both config and legacy keys`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = WidgetConfigStore(context)
+        val credentialId = UUID.randomUUID()
+        context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
+            .edit()
+            .putString("credential_41", credentialId.toString())
+            .commit()
+        store.load(41, WidgetKind.Credential)
+
+        store.remove(41)
+
+        val prefs = context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
+        assertEquals(null, prefs.getString("config_41", null))
+        assertEquals(null, prefs.getString("credential_41", null))
+        assertTrue(store.loadAll().isEmpty())
     }
 }

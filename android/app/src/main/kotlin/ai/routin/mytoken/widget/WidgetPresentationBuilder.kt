@@ -12,12 +12,13 @@ import ai.routin.mytoken.feature.home.ProviderCatalog
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.DecimalFormat
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 object WidgetPresentationBuilder {
-    /** 单凭证组件固定聚焦环，只展示带进度的用量指标；余额型凭证单独处理。 */
+    /** 单凭证组件只展示该凭证；布局由尺寸档决定，余额型凭证单独处理。 */
     fun makeCredentialPresentation(
         credential: Credential,
         snapshot: UsageSnapshot?,
@@ -28,21 +29,29 @@ object WidgetPresentationBuilder {
         credentials = listOf(
             credentialPresentation(credential = credential, snapshot = snapshot),
         ),
+        updatedAtText = updatedAtText(snapshot?.fetchedAt),
+        totalCredentialCount = 1,
     )
 
-    /** 总览组件固定信号格，凭证按风险排序后取当前尺寸能容纳的数量。 */
+    /** 总览组件：仅启用凭证，按风险优先 + 配置顺序排序后取当前尺寸能容纳的数量。 */
     fun makeOverviewPresentation(
         entries: List<Pair<Credential, UsageSnapshot?>>,
         size: WidgetSizeKind,
-    ): WidgetPresentation = WidgetPresentation(
-        style = WidgetDisplayStyle.SignalTiles,
-        size = size,
-        credentials = entries
+    ): WidgetPresentation {
+        val enabled = entries
             .filter { it.first.isEnabled }
             .sortedWith(compareBy({ riskScore(it.second) }, { it.first.sortOrder }))
-            .take(size.overviewCapacity())
-            .map { (credential, snapshot) -> credentialPresentation(credential, snapshot) },
-    )
+        val visible = enabled.take(size.overviewCapacity())
+        return WidgetPresentation(
+            style = WidgetDisplayStyle.SignalTiles,
+            size = size,
+            credentials = visible.map { (credential, snapshot) ->
+                credentialPresentation(credential, snapshot)
+            },
+            updatedAtText = updatedAtText(visible.mapNotNull { it.second?.fetchedAt }.maxOrNull()),
+            totalCredentialCount = enabled.size,
+        )
+    }
 
     private fun credentialPresentation(
         credential: Credential,
@@ -93,6 +102,9 @@ object WidgetPresentationBuilder {
         if (snapshot.metrics.any { it.healthState == UsageMetricHealthState.Warning }) return 3
         return 4
     }
+
+    private fun updatedAtText(fetchedAt: Instant?): String? =
+        fetchedAt?.atZone(ZoneId.systemDefault())?.let { "更新于 " + RESET_CLOCK_FORMAT.format(it) }
 
     private fun metricDisplay(
         metric: UsageMetric,

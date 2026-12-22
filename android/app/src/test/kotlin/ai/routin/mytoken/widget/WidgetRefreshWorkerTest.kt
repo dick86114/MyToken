@@ -10,6 +10,7 @@ import androidx.work.ExistingWorkPolicy
 import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -83,6 +84,14 @@ class WidgetRefreshWorkerTest {
     @Test
     fun `refresh work is kept instead of replaced while a refresh is running`() {
         assertEquals(ExistingWorkPolicy.KEEP, WidgetRefresher.existingWorkPolicy)
+    }
+
+    @Test
+    fun `manual and periodic refreshes share the worker but not the refresh state flag`() {
+        assertEquals(true, WidgetRefresher.isManualRefresh(WidgetRefresher.manualInputData()))
+        assertEquals(false, WidgetRefresher.isManualRefresh(WidgetRefresher.periodicInputData()))
+        // 手动加急任务与自动周期任务使用不同唯一任务名，互不取消。
+        assertNotEquals(WidgetRefresher.UNIQUE_WORK_NAME, WidgetAutoRefreshScheduler.UNIQUE_WORK_NAME)
     }
 
     @Test

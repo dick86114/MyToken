@@ -24,7 +24,10 @@ internal fun widgetRefreshOutcome(succeeded: Boolean, runAttemptCount: Int): Wid
 
 internal const val MAX_REFRESH_ATTEMPTS = 3
 
-/** 一次刷新所有组件需要的凭证集合，然后只重绘一次。 */
+/**
+ * 一次刷新所有组件需要的凭证集合，然后只重绘一次。
+ * 手动加急任务会结束「正在获取」态；周期自动刷新不点亮也不清除手动刷新态。
+ */
 class WidgetRefreshWorker(
     appContext: Context,
     params: WorkerParameters,
@@ -34,6 +37,7 @@ class WidgetRefreshWorker(
         val graph = (applicationContext as MyTokenApplication).graph
         val refreshStateStore = WidgetRefreshStateStore(applicationContext)
         val store = WidgetConfigStore(applicationContext)
+        val manualRefresh = WidgetRefresher.isManualRefresh(inputData)
         val requiredIds = store.requiredCredentialIds()
         val enabledCredentials = graph.credentialRepository.observeCredentials()
             .first()
@@ -60,15 +64,17 @@ class WidgetRefreshWorker(
             false
         }
 
-        // 先结束刷新态再重绘，避免组件停在“正在获取”且重试前又被清空。
-        refreshStateStore.setRefreshing(false)
+        // 先结束手动刷新态再重绘，避免组件停在“正在获取”且重试前又被清空。
+        if (manualRefresh) {
+            refreshStateStore.setRefreshing(false)
+        }
         runCatching { CredentialWidgetUpdater.updateAll(applicationContext) }
 
         val outcome = widgetRefreshOutcome(succeeded, runAttemptCount)
         ai.routin.mytoken.core.diagnostics.AppLog.log(
             ai.routin.mytoken.core.diagnostics.AppLogLevel.Info,
             "widget_refresh_finished",
-            "credentials=${credentials.size} succeeded=$succeeded attempt=$runAttemptCount outcome=$outcome",
+            "credentials=${credentials.size} succeeded=$succeeded attempt=$runAttemptCount manual=$manualRefresh outcome=$outcome",
         )
         return when (outcome) {
             WidgetRefreshOutcome.Success -> Result.success()

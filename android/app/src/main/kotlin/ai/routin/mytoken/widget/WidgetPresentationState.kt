@@ -51,6 +51,34 @@ object WidgetPresentationStateResolver {
         WidgetPresentationStatus.FixedMetricUnavailable -> "主指标暂不可用"
     }
 
+    /** 组件空间有限时的精简状态文案；正常状态不占文字。 */
+    fun shortCopy(status: WidgetPresentationStatus): String = when (status) {
+        WidgetPresentationStatus.Ready -> ""
+        WidgetPresentationStatus.Loading -> "正在获取"
+        WidgetPresentationStatus.Stale -> "缓存数据"
+        WidgetPresentationStatus.RefreshFailed -> "更新失败"
+        WidgetPresentationStatus.AuthenticationFailed -> "需重新登录"
+        WidgetPresentationStatus.Disabled -> "已停用"
+        WidgetPresentationStatus.MissingCredential -> "凭证不存在"
+        WidgetPresentationStatus.NoMetrics -> "暂无可用指标"
+        WidgetPresentationStatus.FixedMetricUnavailable -> "主指标不可用"
+    }
+
+    /** 状态脚注：精简状态 + 「更新于 HH:mm」；均无时回落到完整文案。 */
+    fun footnote(status: WidgetPresentationStatus, updatedAtText: String?): String =
+        listOfNotNull(
+            shortCopy(status).takeIf { it.isNotBlank() },
+            updatedAtText?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ").ifBlank { copy(status) }
+
     fun usesHighUsageColor(status: WidgetPresentationStatus): Boolean =
         status != WidgetPresentationStatus.Stale
+
+    fun isErrorStatus(status: WidgetPresentationStatus): Boolean = when (status) {
+        WidgetPresentationStatus.RefreshFailed,
+        WidgetPresentationStatus.AuthenticationFailed,
+        WidgetPresentationStatus.MissingCredential,
+        -> true
+        else -> false
+    }
 }

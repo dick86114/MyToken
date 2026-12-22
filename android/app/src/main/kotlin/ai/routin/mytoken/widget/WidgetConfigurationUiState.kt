@@ -1,16 +1,39 @@
 package ai.routin.mytoken.widget
 
 import ai.routin.mytoken.domain.model.Credential
+import ai.routin.mytoken.domain.model.ProviderId
 import ai.routin.mytoken.domain.model.UsageSnapshot
+import ai.routin.mytoken.feature.home.ProviderCatalog
 import java.util.UUID
+
+data class ProviderCredentialGroup(
+    val providerId: ProviderId,
+    val providerName: String,
+    val credentials: List<Credential>,
+)
 
 data class WidgetConfigurationUiState(
     val selectedCredentialId: UUID?,
     val selectedOverviewSource: WidgetOverviewSource,
     val selectableCredentials: List<Credential>,
+    val credentialGroups: List<ProviderCredentialGroup>,
     val overviewCredentials: List<Credential>,
     val preview: WidgetPresentation?,
+    val themeMode: WidgetThemeMode,
+    val autoRefreshInterval: WidgetAutoRefreshInterval,
 )
+
+fun groupCredentialsByProvider(credentials: List<Credential>): List<ProviderCredentialGroup> =
+    credentials
+        .sortedBy(Credential::sortOrder)
+        .groupBy { it.providerId }
+        .map { (providerId, list) ->
+            ProviderCredentialGroup(
+                providerId = providerId,
+                providerName = ProviderCatalog.displayName(providerId),
+                credentials = list,
+            )
+        }
 
 fun resolveConfigurationUiState(
     config: WidgetConfig,
@@ -19,8 +42,9 @@ fun resolveConfigurationUiState(
     size: WidgetSizeKind = WidgetSizeKind.Standard,
 ): WidgetConfigurationUiState {
     val enabledCredentials = credentials.filter(Credential::isEnabled)
+    val selectableCredentials = enabledCredentials.sortedBy(Credential::sortOrder)
     val overviewCredentials = when (config.overviewSource) {
-        WidgetOverviewSource.AllEnabled -> enabledCredentials.sortedBy(Credential::sortOrder)
+        WidgetOverviewSource.AllEnabled -> selectableCredentials
         WidgetOverviewSource.Manual -> {
             val byId = credentials.associateBy(Credential::id)
             config.limitedOverviewCredentialIds
@@ -46,8 +70,11 @@ fun resolveConfigurationUiState(
     return WidgetConfigurationUiState(
         selectedCredentialId = config.credentialId,
         selectedOverviewSource = config.overviewSource,
-        selectableCredentials = enabledCredentials.sortedBy(Credential::sortOrder),
+        selectableCredentials = selectableCredentials,
+        credentialGroups = groupCredentialsByProvider(selectableCredentials),
         overviewCredentials = overviewCredentials,
         preview = preview,
+        themeMode = config.themeMode,
+        autoRefreshInterval = config.autoRefreshInterval,
     )
 }

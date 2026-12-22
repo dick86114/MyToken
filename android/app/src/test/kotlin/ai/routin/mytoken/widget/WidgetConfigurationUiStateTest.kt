@@ -33,11 +33,11 @@ class WidgetConfigurationUiStateTest {
     }
 
     @Test
-    fun `manual selection preserves order and caps at six`() {
-        val credentials = (0 until 8).map { index ->
-            credential("0000000%d-1111-4111-8111-11111111111%d".format(index, index), sortOrder = index)
+    fun `manual selection preserves order and caps at eight`() {
+        val credentials = (0 until 10).map { index ->
+            credential("000000%02d-1111-4111-8111-111111111111".format(index), sortOrder = index)
         }
-        val selected = listOf(5, 1, 7, 0, 3, 2, 6, 4).map { credentials[it].id }
+        val selected = listOf(9, 1, 7, 0, 3, 2, 6, 4, 5, 8).map { credentials[it].id }
 
         val state = resolveConfigurationUiState(
             config = WidgetConfig(
@@ -49,7 +49,40 @@ class WidgetConfigurationUiStateTest {
             snapshots = emptyMap(),
         )
 
-        assertEquals(selected.take(6), state.overviewCredentials.map { it.id })
+        assertEquals(selected.take(8), state.overviewCredentials.map { it.id })
+    }
+
+    @Test
+    fun `configuration state exposes theme auto refresh and provider groups`() {
+        val routinA = credential("11111111-1111-4111-8111-111111111111", providerId = ProviderId.Routin, sortOrder = 1)
+        val deepseek = credential("22222222-2222-4222-8222-222222222222", providerId = ProviderId.DeepSeek, sortOrder = 0)
+        val routinB = credential("33333333-3333-4333-8333-333333333333", providerId = ProviderId.Routin, sortOrder = 2)
+        val disabled = credential("44444444-4444-4444-8444-444444444444", providerId = ProviderId.DeepSeek, sortOrder = 3, enabled = false)
+
+        val defaults = resolveConfigurationUiState(
+            config = WidgetConfig(kind = WidgetKind.Credential, credentialId = routinA.id),
+            credentials = listOf(routinB, disabled, routinA, deepseek),
+            snapshots = emptyMap(),
+        )
+
+        assertEquals(WidgetThemeMode.FollowApp, defaults.themeMode)
+        assertEquals(WidgetAutoRefreshInterval.Min30, defaults.autoRefreshInterval)
+        assertEquals(listOf("DeepSeek", "Routin"), defaults.credentialGroups.map { it.providerName })
+        assertEquals(listOf(deepseek.id), defaults.credentialGroups[0].credentials.map { it.id })
+        assertEquals(listOf(routinA.id, routinB.id), defaults.credentialGroups[1].credentials.map { it.id })
+        assertEquals(listOf(deepseek.id, routinA.id, routinB.id), defaults.selectableCredentials.map { it.id })
+
+        val configured = resolveConfigurationUiState(
+            config = WidgetConfig(
+                kind = WidgetKind.Overview,
+                themeMode = WidgetThemeMode.Dark,
+                autoRefreshInterval = WidgetAutoRefreshInterval.Min15,
+            ),
+            credentials = listOf(routinA),
+            snapshots = emptyMap(),
+        )
+        assertEquals(WidgetThemeMode.Dark, configured.themeMode)
+        assertEquals(WidgetAutoRefreshInterval.Min15, configured.autoRefreshInterval)
     }
 
     @Test
@@ -98,9 +131,10 @@ class WidgetConfigurationUiStateTest {
         rawId: String,
         enabled: Boolean = true,
         sortOrder: Int = 0,
+        providerId: ProviderId = ProviderId.Routin,
     ) = Credential(
         id = UUID.fromString(rawId),
-        providerId = ProviderId.Routin,
+        providerId = providerId,
         credentialKind = CredentialKind.BearerApiKey,
         name = "凭证 $sortOrder",
         isEnabled = enabled,
