@@ -49,7 +49,8 @@ const hook: RuntimeStateHook = {
 describe('server sync options UI', () => {
   it('exposes the server sync entry in the data source section', () => {
     const html = renderToStaticMarkup(<DataSourceSection hook={hook} />)
-    expect(html).toContain('从服务器同步凭证')
+    expect(html).toContain('同步服务器凭证')
+    expect(html).toContain('双向同步凭证')
     expect(html).toContain('aria-expanded="false"')
   })
 
