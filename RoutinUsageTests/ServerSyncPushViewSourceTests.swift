@@ -20,7 +20,7 @@ final class ServerSyncPushViewSourceTests: XCTestCase {
         XCTAssertTrue(pushSource.contains("从服务器拉取"))
         XCTAssertTrue(pushSource.contains("推送到服务器"))
         XCTAssertTrue(viewSource.contains("推送到服务器"))
-        XCTAssertTrue(viewSource.contains("从服务器同步"))
+        XCTAssertTrue(viewSource.contains("从服务器拉取"))
     }
 
     func test推送表单说明只写服务端凭证且不改服务端偏好() throws {

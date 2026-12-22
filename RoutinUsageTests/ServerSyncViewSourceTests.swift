@@ -7,7 +7,8 @@ final class ServerSyncViewSourceTests: XCTestCase {
         ])
 
         XCTAssertTrue(general.contains("服务器同步"))
-        XCTAssertTrue(general.contains("从服务器同步"))
+        XCTAssertTrue(general.contains("同步服务器凭证"))
+        XCTAssertTrue(general.contains("双向同步凭证"))
         XCTAssertTrue(general.contains("ServerSyncView("))
         XCTAssertTrue(general.contains("showsServerSync"))
         XCTAssertTrue(general.contains(".sheet(isPresented: $showsServerSync"))
