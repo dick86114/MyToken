@@ -71,7 +71,13 @@ import {
   normalizeIconColorScheme,
   shouldRedrawForSystemTheme,
 } from '../icon/theme'
-import { mostUrgentCredential, balanceMetric, gaugeMetric } from '../domain/health'
+import {
+  mostUrgentCredential,
+  balanceMetric,
+  formatCompactNumber,
+  gaugeMetric,
+  isUnknownCurrency,
+} from '../domain/health'
 import { runStandaloneRefresh, resetCredentialHealth } from './scheduler'
 import {
   collectNotifications,
@@ -150,9 +156,12 @@ async function ensureThemeObserver(): Promise<void> {
 // Icon + tooltip
 // ---------------------------------------------------------------------------
 
-function balanceIconText(snapshot: AccountSnapshot, hideUnits: boolean): string {
+export function balanceIconText(snapshot: AccountSnapshot, hideUnits: boolean): string {
   const balance = balanceMetric(snapshot.metrics)
   if (!balance || balance.balanceValue === null) return hideUnits ? '—' : '—%'
+  // Unknown units such as Grsai credits are unitless compact numbers; the
+  // toolbar icon is only 16/32px, so raw values would shrink to illegible text.
+  if (isUnknownCurrency(balance.currency)) return formatCompactNumber(balance.balanceValue)
   const rounded = Math.round(balance.balanceValue)
   if (hideUnits) return `${rounded}`
   const symbol =
