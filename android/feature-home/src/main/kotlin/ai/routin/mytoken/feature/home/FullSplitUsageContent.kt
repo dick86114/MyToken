@@ -34,6 +34,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import java.math.BigDecimal
 import java.time.Instant
 
@@ -49,6 +51,7 @@ private data class SplitFact(
     val label: String,
     val value: String,
     val positive: Boolean = false,
+    val contentDescription: String? = null,
 )
 
 private data class SplitCurrencyGroup(
@@ -385,7 +388,9 @@ private fun FullGrsaiBalance(
             )
             Text(
                 text = formatCurrency(balance.value, balance.currencyCode),
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .currencyValueSemantics(balance.value, balance.currencyCode),
                 style = MyTokenType.displayCompact,
                 color = colors.ink,
                 maxLines = 1,
@@ -405,7 +410,9 @@ private fun FullGrsaiBalance(
                     )
                     Text(
                         text = formatCurrency(balance.value, balance.currencyCode),
-                        modifier = Modifier.padding(top = 8.dp),
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .currencyValueSemantics(balance.value, balance.currencyCode),
                         style = MyTokenType.displayCompact,
                         color = colors.ink,
                         maxLines = 1,
@@ -419,6 +426,11 @@ private fun FullGrsaiBalance(
                         SplitFact(
                             label = keyRemaining.label.ifBlank { "本 Key 剩余积分" },
                             value = formatCurrency(keyRemaining.value, keyRemaining.currencyCode),
+                            contentDescription = if (isUnknownCurrencyCode(keyRemaining.currencyCode)) {
+                                formatCurrencyExact(keyRemaining.value, keyRemaining.currencyCode)
+                            } else {
+                                null
+                            },
                         ),
                     ),
                 )
@@ -691,7 +703,15 @@ private fun FullFactsGrid(facts: List<SplitFact>) {
                         )
                         Text(
                             text = fact.value,
-                            modifier = Modifier.padding(top = 2.dp),
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .then(
+                                    if (fact.contentDescription != null) {
+                                        Modifier.semantics { contentDescription = fact.contentDescription }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                             style = MyTokenType.label,
                             color = if (fact.positive) colors.positiveText else colors.ink,
                             maxLines = 1,
@@ -718,6 +738,11 @@ private fun FullFactsGrid(facts: List<SplitFact>) {
                         )
                         Text(
                             text = fact.value,
+                            modifier = if (fact.contentDescription != null) {
+                                Modifier.semantics { contentDescription = fact.contentDescription }
+                            } else {
+                                Modifier
+                            },
                             style = MyTokenType.caption.copy(fontWeight = FontWeight.SemiBold),
                             color = if (fact.positive) colors.positiveText else colors.ink,
                         )
@@ -1219,6 +1244,19 @@ internal fun formatRemaining(metric: UsageMetric): String {
     if (percentQuota) return "${formatGrouped(value)}%"
     return when (metric.unit) {
         UsageMetricUnit.Currency -> formatCurrency(value, metric.currencyCode)
+        UsageMetricUnit.Request -> "${formatGrouped(value)} 次"
+        else -> formatGrouped(value)
+    }
+}
+
+/** 与 [formatRemaining] 同口径的精确值版本，供无障碍朗读使用。 */
+internal fun formatRemainingExact(metric: UsageMetric): String {
+    val value = metric.remaining ?: return "-"
+    val percentQuota = metric.limit?.compareTo(BigDecimal("100")) == 0 &&
+        metric.used?.let { it >= BigDecimal.ZERO && it <= BigDecimal("100") } == true
+    if (percentQuota) return "${formatGrouped(value)}%"
+    return when (metric.unit) {
+        UsageMetricUnit.Currency -> formatCurrencyExact(value, metric.currencyCode)
         UsageMetricUnit.Request -> "${formatGrouped(value)} 次"
         else -> formatGrouped(value)
     }

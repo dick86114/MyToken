@@ -174,14 +174,40 @@ object WidgetPresentationBuilder {
 
     private fun currency(value: BigDecimal?, code: String?): String {
         val amount = value?.setScale(2, RoundingMode.HALF_UP)?.toPlainString() ?: "-"
-        return when (code?.uppercase()) {
+        return when (code?.trim()?.uppercase()) {
             "CNY", "RMB", "¥" -> "¥$amount"
             "USD", "$" -> "\$$amount"
             "EUR", "€" -> "€$amount"
-            null -> amount
-            else -> "$amount $code"
+            else -> compactIntegral(value)
         }
     }
+
+    /** 与 feature-home 的 formatCurrency 同步：未知币种（如「积分」）显示紧凑数字，不带单位。 */
+    private fun compactIntegral(value: BigDecimal?): String {
+        if (value == null) return "-"
+        if (value.signum() == 0) return "0"
+        val negative = value.signum() < 0
+        val abs = value.abs()
+        val prefix = if (negative) "-" else ""
+        val level = COMPACT_UNITS.indexOfLast { abs >= it.first }
+        if (level < 0) {
+            if (abs.setScale(1, RoundingMode.HALF_UP) >= COMPACT_THOUSAND) return "${prefix}1k"
+            return prefix + stripCompactDecimal(abs.setScale(2, RoundingMode.HALF_UP))
+        }
+        var unitLevel = level
+        while (unitLevel < COMPACT_UNITS.lastIndex) {
+            val mantissa = abs.divide(COMPACT_UNITS[unitLevel].first, 1, RoundingMode.HALF_UP)
+            if (mantissa < COMPACT_THOUSAND) {
+                return prefix + stripCompactDecimal(mantissa) + COMPACT_UNITS[unitLevel].second
+            }
+            unitLevel++
+        }
+        val mantissa = abs.divide(COMPACT_UNITS[unitLevel].first, 1, RoundingMode.HALF_UP)
+        return prefix + stripCompactDecimal(mantissa) + COMPACT_UNITS[unitLevel].second
+    }
+
+    private fun stripCompactDecimal(value: BigDecimal): String =
+        if (value.signum() == 0) "0" else value.stripTrailingZeros().toPlainString()
 
     private fun grouped(value: BigDecimal): String {
         val format = DecimalFormat("#,##0.##")
@@ -194,6 +220,13 @@ object WidgetPresentationBuilder {
     /** 单凭证聚焦环最多三个；扫描额度更大的候选集再按进度过滤。 */
     private const val VISIBLE_METRIC_CAPACITY = 3
     private const val METRIC_SCAN_CAPACITY = 6
+
+    private val COMPACT_UNITS = listOf(
+        BigDecimal("1000") to "k",
+        BigDecimal("1000000") to "M",
+        BigDecimal("1000000000") to "B",
+    )
+    private val COMPACT_THOUSAND = BigDecimal("1000")
 
     private val RESET_CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 }

@@ -273,7 +273,8 @@ class CredentialDetailScreenTest {
         }
 
         composeRule.onNodeWithText("账户余额 · 积分", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("3800.00 积分", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("3.8k", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithContentDescription("3,800 积分", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithText("充值", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("赠金", substring = true, useUnmergedTree = true).assertDoesNotExist()
         assertTrue(
@@ -288,7 +289,10 @@ class CredentialDetailScreenTest {
         composeRule.onNodeWithText("本 Key 剩余积分", useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithText("1200.00 积分", useUnmergedTree = true)
+        composeRule.onNodeWithText("1.2k", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("1,200 积分", useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
     }

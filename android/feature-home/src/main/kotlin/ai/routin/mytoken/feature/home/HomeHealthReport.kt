@@ -97,7 +97,7 @@ internal fun homeReportFindings(cards: List<CredentialCardUi>): List<HomeReportF
                 displayedPercent(metric)?.let { "${it.roundToInt()}%" } ?: "—"
 
             metric?.presentation == UsageMetricPresentation.Balance ->
-                formatCurrency(metric.value, metric.currencyCode)
+                formatCurrencyExact(metric.value, metric.currencyCode)
 
             else -> "—"
         }

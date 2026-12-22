@@ -194,6 +194,29 @@ class HomeHealthReportTest {
     }
 
     @Test
+    fun `balance alert uses exact integral value with unit`() {
+        val finding = homeReportFindings(
+            listOf(
+                card(
+                    UsageMetric(
+                        id = "balance",
+                        label = "剩余积分",
+                        value = BigDecimal("3800"),
+                        unit = UsageMetricUnit.Currency,
+                        presentation = UsageMetricPresentation.Balance,
+                        semantic = UsageMetricSemantic.Balance,
+                        currencyCode = "积分",
+                        healthState = UsageMetricHealthState.Warning,
+                    ),
+                ),
+            ),
+        ).single()
+
+        assertEquals("3,800 积分", finding.value)
+        assertEquals("余额", finding.valueLabel)
+    }
+
+    @Test
     fun `stale card with healthy metrics stays out of the alert list`() {
         val stale = card(
             progress("weekly", "周", 20.0, UsageMetricHealthState.Normal),

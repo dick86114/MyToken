@@ -220,16 +220,90 @@ internal fun formatResetCardCompact(instant: Instant): String =
 internal fun formatCommandCodeAmount(value: BigDecimal?): String =
     value?.setScale(2, java.math.RoundingMode.HALF_UP)?.toPlainString() ?: "-"
 
+private val fixedCurrencyCodes = setOf("CNY", "RMB", "¥", "USD", "$", "EUR", "€")
+private val compactUnits = listOf(
+    BigDecimal("1000") to "k",
+    BigDecimal("1000000") to "M",
+    BigDecimal("1000000000") to "B",
+)
+private val compactThousand = BigDecimal("1000")
+
+/** 非货币单位（如 Grsai 的「积分」或未知/无符号币种）走紧凑数字展示；已知货币完全不变。 */
+internal fun isUnknownCurrencyCode(currencyCode: String?): Boolean =
+    currencyCode?.trim()?.uppercase() !in fixedCurrencyCodes
+
 internal fun formatCurrency(value: BigDecimal?, currencyCode: String?): String {
-    val amount = value?.setScale(2, java.math.RoundingMode.HALF_UP)?.toPlainString() ?: "-"
-    return when (currencyCode?.uppercase()) {
+    val amount = value?.setScale(2, RoundingMode.HALF_UP)?.toPlainString() ?: "-"
+    return when (currencyCode?.trim()?.uppercase()) {
         "CNY", "RMB", "¥" -> "¥$amount"
         "USD", "$" -> "\$$amount"
         "EUR", "€" -> "€$amount"
-        null -> amount
-        else -> "$amount $currencyCode"
+        else -> formatCompactIntegral(value)
     }
 }
+
+/**
+ * 紧凑数字（不带单位）：k=10³ / M=10⁶ / B=10⁹。
+ * 尾数四舍五入保留 1 位小数并去掉末尾 .0；舍入后达到 1000 升一级；
+ * < 1000 四舍五入保留最多 2 位小数，舍入（按 1 位小数）达到 1000 进位 1k。
+ */
+internal fun formatCompactIntegral(value: BigDecimal?): String {
+    if (value == null) return "-"
+    if (value.signum() == 0) return "0"
+    val negative = value.signum() < 0
+    val abs = value.abs()
+    val prefix = if (negative) "-" else ""
+    val level = compactUnits.indexOfLast { abs >= it.first }
+    if (level < 0) {
+        if (abs.setScale(1, RoundingMode.HALF_UP) >= compactThousand) return "${prefix}1k"
+        return prefix + stripCompactDecimal(abs.setScale(2, RoundingMode.HALF_UP))
+    }
+    var unitLevel = level
+    while (unitLevel < compactUnits.lastIndex) {
+        val mantissa = abs.divide(compactUnits[unitLevel].first, 1, RoundingMode.HALF_UP)
+        if (mantissa < compactThousand) {
+            return prefix + stripCompactDecimal(mantissa) + compactUnits[unitLevel].second
+        }
+        unitLevel++
+    }
+    val mantissa = abs.divide(compactUnits[unitLevel].first, 1, RoundingMode.HALF_UP)
+    return prefix + stripCompactDecimal(mantissa) + compactUnits[unitLevel].second
+}
+
+private fun stripCompactDecimal(value: BigDecimal): String =
+    if (value.signum() == 0) "0" else value.stripTrailingZeros().toPlainString()
+
+/** 完整精确值 + 单位（如 `30,301,762 积分`），供无障碍朗读、提示与告警文案使用。 */
+internal fun formatCurrencyExact(value: BigDecimal?, currencyCode: String?): String {
+    if (!isUnknownCurrencyCode(currencyCode)) return formatCurrency(value, currencyCode)
+    if (value == null) return "-"
+    val number = formatExactNumber(value)
+    return if (currencyCode.isNullOrBlank()) number else "$number $currencyCode"
+}
+
+private fun formatExactNumber(value: BigDecimal?): String {
+    if (value == null) return "-"
+    if (value.signum() == 0) return "0"
+    val plain = value.abs().stripTrailingZeros().toPlainString()
+    val dot = plain.indexOf('.')
+    val integer = if (dot < 0) plain else plain.substring(0, dot)
+    val fraction = if (dot < 0) "" else plain.substring(dot)
+    val grouped = integer.reversed().chunked(3).joinToString(",").reversed()
+    return (if (value.signum() < 0) "-" else "") + grouped + fraction
+}
+
+/** 未知币种的主数值补上精确值无障碍描述；已知货币保持原样。 */
+internal fun Modifier.currencyValueSemantics(
+    value: BigDecimal?,
+    currencyCode: String?,
+    prefix: String = "",
+    suffix: String = "",
+): Modifier =
+    if (isUnknownCurrencyCode(currencyCode)) {
+        semantics { contentDescription = prefix + formatCurrencyExact(value, currencyCode) + suffix }
+    } else {
+        this
+    }
 
 /** OpenCode 卡片共用策略：固定三窗口顺序，并区分续费与到期时间。 */
 internal object OpenCodeCardPolicy {
@@ -471,6 +545,11 @@ private fun XiaomiMetricCell(metric: UsageMetric?, modifier: Modifier = Modifier
                 metric.unit == ai.routin.mytoken.domain.model.UsageMetricUnit.Currency -> formatCurrency(metric.value, metric.currencyCode)
                 else -> formatGrouped(metric.value)
             },
+            modifier = if (metric?.unit == ai.routin.mytoken.domain.model.UsageMetricUnit.Currency) {
+                Modifier.currencyValueSemantics(metric.value, metric.currencyCode)
+            } else {
+                Modifier
+            },
             style = MyTokenType.numericValue,
             fontWeight = FontWeight.SemiBold,
             color = if (metric?.presentation == ai.routin.mytoken.domain.model.UsageMetricPresentation.Balance) {
@@ -521,7 +600,17 @@ private fun BalanceCell(metric: UsageMetric, colors: StatusColors, modifier: Mod
         else -> metric.label
     }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(formatAmount(metric.value, metric), style = MyTokenType.numericValue, fontWeight = FontWeight.SemiBold, color = statusColor(metric, null, colors))
+        Text(
+            formatAmount(metric.value, metric),
+            modifier = if (metric.unit == ai.routin.mytoken.domain.model.UsageMetricUnit.Currency) {
+                Modifier.currencyValueSemantics(metric.value, metric.currencyCode)
+            } else {
+                Modifier
+            },
+            style = MyTokenType.numericValue,
+            fontWeight = FontWeight.SemiBold,
+            color = statusColor(metric, null, colors),
+        )
         Text(caption, style = MyTokenType.caption, color = MyTokenThemeTokens.colors.muted)
     }
 }
@@ -539,7 +628,17 @@ private fun StatusCell(metric: UsageMetric, colors: StatusColors, modifier: Modi
 @Composable
 private fun ValueCell(metric: UsageMetric, colors: StatusColors, modifier: Modifier = Modifier) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(formatAmount(metric.value, metric), style = MyTokenType.numericValue, fontWeight = FontWeight.SemiBold, color = MyTokenThemeTokens.colors.ink)
+        Text(
+            formatAmount(metric.value, metric),
+            modifier = if (metric.unit == ai.routin.mytoken.domain.model.UsageMetricUnit.Currency) {
+                Modifier.currencyValueSemantics(metric.value, metric.currencyCode)
+            } else {
+                Modifier
+            },
+            style = MyTokenType.numericValue,
+            fontWeight = FontWeight.SemiBold,
+            color = MyTokenThemeTokens.colors.ink,
+        )
         Text(metric.label, style = MyTokenType.caption, color = MyTokenThemeTokens.colors.muted)
     }
 }
@@ -938,6 +1037,7 @@ private fun CommandCodeValueMetric(
         Text(metric.label.ifEmpty { fallbackLabel }, style = MyTokenType.label, color = MyTokenThemeTokens.colors.muted)
         Text(
             text = formatCurrency(metric.value, metric.currencyCode),
+            modifier = Modifier.currencyValueSemantics(metric.value, metric.currencyCode),
             style = MyTokenType.numericValue,
             fontWeight = FontWeight.SemiBold,
             color = statusColor(metric, null, colors),

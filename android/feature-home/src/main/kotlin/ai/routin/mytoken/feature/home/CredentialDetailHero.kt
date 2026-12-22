@@ -54,6 +54,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -218,6 +220,11 @@ private fun QuotaHero(metric: UsageMetric, health: UsageCardHealth) {
             )
             Text(
                 text = "剩余 ${formatRemaining(metric)}",
+                modifier = if (isUnknownCurrencyCode(metric.currencyCode)) {
+                    Modifier.semantics { contentDescription = "剩余 ${formatRemainingExact(metric)}" }
+                } else {
+                    Modifier
+                },
                 style = MyTokenType.detailRemaining,
                 color = colors.ink,
                 maxLines = 1,
@@ -261,6 +268,7 @@ private fun BalanceHero(card: CredentialCardUi, balance: UsageMetric) {
         )
         Text(
             text = formatCurrency(balance.value, balance.currencyCode),
+            modifier = Modifier.currencyValueSemantics(balance.value, balance.currencyCode),
             style = MyTokenType.display,
             color = colors.ink,
             maxLines = 1,
@@ -297,6 +305,7 @@ private fun BalanceLegend(
         )
         Text(
             text = "$label ${formatCurrency(value, currencyCode)}",
+            modifier = Modifier.currencyValueSemantics(value, currencyCode, prefix = "$label "),
             style = MyTokenType.caption,
             color = MyTokenThemeTokens.colors.muted,
             maxLines = 1,
@@ -372,7 +381,15 @@ internal fun DetailMetricsSection(card: CredentialCardUi) {
     ) {
         FactGrid(
             rows = metrics.map { metric ->
-                metric.label.ifBlank { metric.id } to formatDetailMetricValue(metric)
+                FactGridRow(
+                    label = metric.label.ifBlank { metric.id },
+                    value = formatDetailMetricValue(metric),
+                    description = if (metric.unit == UsageMetricUnit.Currency && isUnknownCurrencyCode(metric.currencyCode)) {
+                        formatCurrencyExact(metric.value, metric.currencyCode)
+                    } else {
+                        null
+                    },
+                )
             },
         )
     }
@@ -439,9 +456,15 @@ private fun DetailWindowRow(metric: UsageMetric) {
         ) {
             Text(
                 text = "剩余 ${formatRemaining(metric)}",
+                modifier = if (isUnknownCurrencyCode(metric.currencyCode)) {
+                    Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = "剩余 ${formatRemainingExact(metric)}" }
+                } else {
+                    Modifier.weight(1f)
+                },
                 style = MyTokenType.caption,
                 color = colors.muted,
-                modifier = Modifier.weight(1f),
                 maxLines = 1,
             )
             Text(
@@ -545,21 +568,24 @@ internal fun DetailFactsSection(card: CredentialCardUi) {
     ) {
         FactGrid(
             rows = listOf(
-                "套餐" to snapshot.planName.ifEmpty { planName(card) },
-                "类型" to when (card.credential.providerId) {
-                    ProviderId.Volcengine -> "周期订阅"
-                    ProviderId.StepFun ->
-                        if (snapshot.usageKind == "plan") "Step Plan" else "API 按量"
-                    ProviderId.MiniMax ->
-                        if (snapshot.usageKind == "api") "按量余额" else "M Plan 套餐"
-                    ProviderId.OpenDesign -> "Coding Plan"
-                    ProviderId.Grsai -> "余额查询"
-                    else -> usageType(snapshot.usageKind)
-                },
-                "状态" to (snapshot.statusText ?: subscriptionStatus(card, snapshot.status)),
-                "计费" to (snapshot.billingMode ?: "-"),
-                "开始" to (snapshot.subscriptionStartAt?.let(::formatFullTime) ?: "-"),
-                "结束" to (snapshot.subscriptionEndAt?.let(::formatFullTime) ?: "-"),
+                FactGridRow("套餐", snapshot.planName.ifEmpty { planName(card) }),
+                FactGridRow(
+                    "类型",
+                    when (card.credential.providerId) {
+                        ProviderId.Volcengine -> "周期订阅"
+                        ProviderId.StepFun ->
+                            if (snapshot.usageKind == "plan") "Step Plan" else "API 按量"
+                        ProviderId.MiniMax ->
+                            if (snapshot.usageKind == "api") "按量余额" else "M Plan 套餐"
+                        ProviderId.OpenDesign -> "Coding Plan"
+                        ProviderId.Grsai -> "余额查询"
+                        else -> usageType(snapshot.usageKind)
+                    },
+                ),
+                FactGridRow("状态", snapshot.statusText ?: subscriptionStatus(card, snapshot.status)),
+                FactGridRow("计费", snapshot.billingMode ?: "-"),
+                FactGridRow("开始", snapshot.subscriptionStartAt?.let(::formatFullTime) ?: "-"),
+                FactGridRow("结束", snapshot.subscriptionEndAt?.let(::formatFullTime) ?: "-"),
             ),
         )
         if (card.credential.providerId == ProviderId.CommandCode) {
@@ -626,17 +652,28 @@ internal fun DetailFactsSection(card: CredentialCardUi) {
     }
 }
 
+private data class FactGridRow(
+    val label: String,
+    val value: String,
+    val description: String? = null,
+)
+
 @Composable
-private fun FactGrid(rows: List<Pair<String, String>>) {
+private fun FactGrid(rows: List<FactGridRow>) {
     val colors = MyTokenThemeTokens.colors
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                row.forEach { (label, value) ->
+                row.forEach { item ->
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = label, style = MyTokenType.caption, color = colors.muted)
+                        Text(text = item.label, style = MyTokenType.caption, color = colors.muted)
                         Text(
-                            text = value,
+                            text = item.value,
+                            modifier = if (item.description != null) {
+                                Modifier.semantics { contentDescription = item.description }
+                            } else {
+                                Modifier
+                            },
                             style = MyTokenType.caption,
                             color = colors.ink,
                             maxLines = 2,
