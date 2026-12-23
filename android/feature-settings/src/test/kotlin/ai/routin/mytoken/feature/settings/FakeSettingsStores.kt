@@ -72,9 +72,6 @@ class FakeNotificationSettingsStore(
 class FakeUpdateSettingsStore(initial: UpdateSettings = UpdateSettings()) : UpdateSettingsStore {
     val state = MutableStateFlow(initial)
     override val settings: Flow<UpdateSettings> = state
-
-    override suspend fun setMirrorBase(base: String) =
-        state.update { it.copy(mirrorBase = base) }
 }
 
 class FakeGitHubTokenStore(initialToken: String? = null) : GitHubTokenStore {

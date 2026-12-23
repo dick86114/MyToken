@@ -163,13 +163,6 @@ class AppGraph(context: Context) {
             cacheStore = ai.routin.mytoken.feature.settings.AppPreferencesReleaseNotesCacheStore(
                 AppPreferencesRepository(appContext)
             ),
-            mirrorBaseProvider = {
-                AppPreferencesRepository(appContext)
-                    .updatePreferences
-                    .first()
-                    .updateMirrorBase
-                    .takeIf { it.isNotBlank() }
-            },
             gitHubTokenProvider = { gitHubTokenStore.readToken() },
         )
     }

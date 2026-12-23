@@ -4,9 +4,8 @@ import ai.routin.mytoken.data.preferences.AppPreferencesRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-/** 更新通道偏好：mirrorBase 为空 = GitHub 直连，非空 = CDN 镜像前缀。 */
+/** 更新设置：更新源固定为阿里云分发优先、失败回退 GitHub 官方直连，仅保留可选 GitHub 令牌。 */
 data class UpdateSettings(
-    val mirrorBase: String = "",
     val githubTokenMask: String? = null,
     val githubTokenError: String? = null,
 )
@@ -24,7 +23,6 @@ interface GitHubTokenStore {
 
 interface UpdateSettingsStore {
     val settings: Flow<UpdateSettings>
-    suspend fun setMirrorBase(base: String)
 }
 
 /** 更新日志和错误提示只展示首尾四位，不保留完整令牌。 */
@@ -40,11 +38,7 @@ class AppPreferencesUpdateSettingsStore(
     private val preferencesRepository: AppPreferencesRepository,
 ) : UpdateSettingsStore {
 
-    override val settings: Flow<UpdateSettings> = preferencesRepository.updatePreferences.map { prefs ->
-        UpdateSettings(mirrorBase = prefs.updateMirrorBase)
-    }
-
-    override suspend fun setMirrorBase(base: String) {
-        preferencesRepository.setUpdateMirrorBase(base)
+    override val settings: Flow<UpdateSettings> = preferencesRepository.preferences.map {
+        UpdateSettings()
     }
 }

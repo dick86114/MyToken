@@ -305,10 +305,19 @@ receiver、action、旧组件 id 与 `credential_<id>` 旧配置键，桌面已�
 
 ## 应用内更新
 
-`GitHubAppUpdateController` 按以下顺序检测更新，任一级失败自动进入下一级：
+`GitHubAppUpdateController` 的 stable 通道按以下顺序检测更新，任一级失败自动进入下一级，
+并合并保留国内源与 GitHub 侧的失败原因：
 
-1. **Release 清单**：`https://github.com/dick86114/MyToken/releases/latest/download/latest.json`
-   （配置镜像时按现有规则改写为 `<镜像前缀>/https://github.com/...`）。字段：
+1. **阿里云分发源清单**（仅 stable；preview 不请求）：
+   `https://download.ali.idickies.cc/manifests/mytoken/android/stable/latest.json`。
+   要求 `schemaVersion=1`、product 为 `mytoken`、platform 为 `android`、channel 为
+   `stable`，安装包地址必须是 HTTPS 且主机为 `download.ali.idickies.cc`，`sha256`
+   必填且为 64 位十六进制。成功时直接使用该清单的版本、versionCode、更新说明与安装包
+   地址，不再请求 GitHub。
+
+2. **GitHub 官方 Release 清单**：
+   `https://github.com/dick86114/MyToken/releases/latest/download/latest.json`，
+   直连 GitHub 官方域名，不再提供第三方 CDN 镜像/代理前缀。字段：
 
    | 字段 | 说明 |
    | --- | --- |
@@ -320,19 +329,29 @@ receiver、action、旧组件 id 与 `credential_<id>` 旧配置键，桌面已�
    | `publishedAt` | ISO 8601 时间 |
    | `mandatory` | 可选布尔值，预留给强制更新 |
 
-   清单的 `apkUrl` 必须指向本仓库 Release、`sha256` 必须是 64 位小写十六进制，
-   否则视为清单无效并回退。下载完成后校验不一致会提示「安装包校验失败」，
-   删除临时文件且不调起安装器。
+   清单的 `apkUrl` 必须指向本仓库 Release、`sha256` 存在时必须是 64 位小写十六进制，
+   否则视为清单无效并回退。下载完成后校验不一致会提示「安装包校验失败」，删除临时文件
+   且不调起安装器。
 
-2. **GitHub API**：`api.github.com/repos/.../releases`，沿用 Token / 镜像设置。
-3. **Atom 兜底**：`releases.atom` 不含资产列表，仍按
-   `MyToken-<版本>-android.apk` 命名约定探测下载地址；没有配置镜像时也会
-   直连 `github.com` 回退，不再因 API 匿名限流而完全无法检测更新。
+3. **GitHub API**：`https://api.github.com/repos/dick86114/MyToken/releases`，
+   直连官方地址；可选 GitHub 令牌仅用于官方 API 提额（`Authorization: Bearer`）。
+4. **Atom 兜底**：`https://github.com/dick86114/MyToken/releases.atom` 不含资产列表，
+   仍按 `MyToken-<版本>-android.apk` 命名约定探测 GitHub 官方下载地址，API 匿名限流时
+   仍可完成更新检测。
 
-错误文案：HTTP 403/429 显示「GitHub 接口受限流，可在设置填 Token 或镜像」；
-DNS/连接失败显示「网络不可用，请检查网络连接后重试」；超时与其他错误保留
-原有提示。Token 与镜像前缀设置不会被清空。若 `releases/latest` 指向的是
-仅 macOS 的发布（没有 `latest.json`），客户端会自动按 API → Atom 回退。
+preview 通道只走 GitHub 官方三级链路（Release 清单 → API → Atom），不进入国内分发源。
+下载阶段沿用 512 MiB 大小上限与 SHA-256 强制校验；重定向白名单只允许 HTTPS 同源跳转或
+GitHub 官方域名（`github.com` / `*.github.com` / `*.githubusercontent.com`），拒绝明文
+降级与第三方主机；国内分发源安装包 URL 不会被改写。
+
+设置页「更新设置」只保留可选的 GitHub 令牌配置，并固定说明「更新优先走阿里云分发源，
+失败自动回退 GitHub 官方直连」，不再提供 CDN 镜像选项或镜像源选择。旧版本持久化的
+`updateMirrorBase` 不再被读取，升级后首次读取偏好时自动清理。
+
+错误文案：HTTP 403/429 显示「GitHub 接口受限流，可在更新设置填写 GitHub 令牌」；
+DNS/连接失败显示「网络不可用，请检查网络连接后重试」；超时与其他错误保留原有提示。
+若 `releases/latest` 指向的是仅 macOS 的发布（没有 `latest.json`），客户端会自动按
+API → Atom 回退。
 
 ### 发版时生成 latest.json
 

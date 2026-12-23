@@ -4,8 +4,6 @@ import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -53,13 +51,11 @@ class SettingsScreenTest {
         onOpenTransfer: () -> Unit = {},
         onOpenServerSync: () -> Unit = {},
         updateState: AppUpdateUiState = AppUpdateUiState.Idle,
-        mirrorBase: String = "",
         onOpenInstallPermissionSettings: () -> Unit = {},
         onCheckForUpdates: () -> Unit = {},
         tokenMask: String? = null,
         onDownloadAndInstall: (String, String) -> Unit = { _, _ -> },
         onInstallDownloadedUpdate: () -> Unit = {},
-        onMirrorBaseChange: (String) -> Unit = {},
         onGitHubTokenSave: (String) -> Unit = {},
         onGitHubTokenRemove: () -> Unit = {},
         logExportState: LogExportUiState = LogExportUiState.Idle,
@@ -95,7 +91,6 @@ class SettingsScreenTest {
                         refresh = refreshState,
                         display = displayState,
                         update = UpdateSettings(
-                            mirrorBase = mirrorBase,
                             githubTokenMask = tokenMask,
                         ),
                     ),
@@ -113,7 +108,6 @@ class SettingsScreenTest {
                     onCheckForUpdates = onCheckForUpdates,
                     onDownloadAndInstall = onDownloadAndInstall,
                     onInstallDownloadedUpdate = onInstallDownloadedUpdate,
-                    onMirrorBaseChange = onMirrorBaseChange,
                     onGitHubTokenSave = onGitHubTokenSave,
                     onGitHubTokenRemove = onGitHubTokenRemove,
                     logExportState = logExportState,
@@ -307,6 +301,9 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("查看历史版本").assertIsDisplayed()
         composeRule.onNodeWithText("支持项目").assertIsDisplayed()
         composeRule.onNodeWithText("更新设置").assertIsDisplayed()
+        composeRule.onNodeWithText("阿里云分发优先，回退 GitHub 官方直连").assertIsDisplayed()
+        composeRule.onNodeWithText("CDN 镜像").assertDoesNotExist()
+        composeRule.onNodeWithText("GitHub 直连").assertDoesNotExist()
         composeRule.onNodeWithText("版本").assertDoesNotExist()
         composeRule.onNodeWithText("检查更新").assertDoesNotExist()
         composeRule.onNodeWithText("更新日志").assertDoesNotExist()
@@ -410,13 +407,9 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun updateSettingsDialogChoosesSourceAndSavesToken() {
+    fun updateSettingsDialogOnlyOffersOptionalGitHubTokenAndExplainsFallback() {
         var savedToken: String? = null
-        var savedMirror: String? = null
-        setContent(
-            onMirrorBaseChange = { savedMirror = it },
-            onGitHubTokenSave = { savedToken = it },
-        )
+        setContent(onGitHubTokenSave = { savedToken = it })
 
         scrollToAbout()
         composeRule.onNodeWithTag("settings_update_settings")
@@ -424,34 +417,40 @@ class SettingsScreenTest {
             .performClick()
         composeRule.onNodeWithTag("settings_update_settings_dialog", useUnmergedTree = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("update_source_github").assertIsSelected()
-        composeRule.onNodeWithTag("github_token_input").assertExists()
+        composeRule.onNodeWithTag("update_source_github").assertDoesNotExist()
+        composeRule.onNodeWithTag("update_source_cdn").assertDoesNotExist()
         composeRule.onNodeWithTag("update_mirror_0").assertDoesNotExist()
+        composeRule.onNodeWithText("CDN 镜像").assertDoesNotExist()
+        composeRule.onNodeWithTag("update_source_policy", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "更新优先走阿里云分发源，失败自动回退 GitHub 官方直连",
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("github_token_input").assertExists()
 
         composeRule.onNodeWithTag("github_token_input").performTextInput("ghp_test_token")
         composeRule.onNodeWithTag("update_settings_save").performClick()
 
-        assertEquals("", savedMirror)
         assertEquals("ghp_test_token", savedToken)
         composeRule.onNodeWithTag("settings_update_settings_dialog", useUnmergedTree = true)
             .assertDoesNotExist()
     }
 
     @Test
-    fun updateSettingsDialogSavesCdnMirror() {
-        var savedMirror: String? = null
-        setContent(onMirrorBaseChange = { savedMirror = it })
+    fun updateSettingsDialogSavesEmptyTokenWithoutRequiringInput() {
+        var savedToken: String? = null
+        setContent(onGitHubTokenSave = { savedToken = it })
 
         scrollToAbout()
         composeRule.onNodeWithTag("settings_update_settings")
             .performScrollTo()
             .performClick()
-        composeRule.onNodeWithTag("update_source_cdn").performClick()
-        composeRule.onNodeWithTag("github_token_input").assertDoesNotExist()
-        composeRule.onNodeWithTag("update_mirror_1").performClick()
         composeRule.onNodeWithTag("update_settings_save").performClick()
 
-        assertTrue(savedMirror != null && savedMirror!!.contains("gh-proxy"))
+        assertEquals(null, savedToken)
+        composeRule.onNodeWithTag("settings_update_settings_dialog", useUnmergedTree = true)
+            .assertDoesNotExist()
     }
 
     @Test
