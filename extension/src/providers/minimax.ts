@@ -1,6 +1,7 @@
 import type { AccountSnapshot, Credential, NormalizedMetric } from '../domain/types'
 import { providerMetadata } from '../domain/metadata'
 import { healthForBalance } from '../domain/health'
+import { sanitizeMessage } from '../domain/redact'
 import {
   ProviderRequestError,
   joinURL,
@@ -146,7 +147,7 @@ async function fetchPlanUsage(
   }
   if (statusCode === 1003) throw new Error(PLAN_PERMISSION_DENIED)
   if (statusCode !== 0) {
-    if (statusMessage) throw new Error(`MiniMax：${statusMessage}`)
+    if (statusMessage) throw new Error(`MiniMax：${sanitizeMessage(statusMessage, secret)}`)
     throw new Error(`minimax: plan request failed with base_resp ${statusCode}`)
   }
 

@@ -50,7 +50,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         <p className="mx-auto mb-7 max-w-2xl font-body-large leading-relaxed text-[#c1c6d7]">
           本地运行的 macOS 菜单栏 + Android 用量监控。
           <br className="hidden sm:block" />
-          8 家供应商、7 套配色与 5 种弹窗材质，一次看清额度、余额与重置时间。
+          12 家供应商、7 套配色与 5 种弹窗材质，一次看清额度、余额与重置时间。
         </p>
 
         {/* Primary & Secondary CTAs */}
@@ -83,7 +83,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         <div className="mb-10 grid w-full max-w-3xl grid-cols-2 gap-3 md:grid-cols-4">
           {[
             { icon: CloudOff, label: '本地运行', color: '#10B981' },
-            { icon: LayoutGrid, label: '8 家供应商', color: '#38BDF8' },
+            { icon: LayoutGrid, label: '12 家供应商', color: '#38BDF8' },
             { icon: Layers, label: '7 套配色 × 明暗', color: '#7bd0ff' },
             { icon: History, label: '5 种弹窗材质', color: '#c0c1ff' },
           ].map(({ icon: Icon, label, color }) => (

@@ -41,6 +41,8 @@ concurrency:
 jobs:
   build:
     name: 构建 Android APK v${{ inputs.version }} (${{ inputs.release_channel }})
+    # 仅允许从 master 触发，防止误选功能分支后把其提交推到 master。
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     env:
       RELEASE_VERSION: ${{ inputs.version }}
@@ -158,7 +160,7 @@ jobs:
           rm -f "${tmp_verify}"
       - name: 写入 Android 版本
         run: |
-          sed -i "s/versionCode = [0-9][0-9]*/versionCode = ${{ inputs.version_code }}/" android/app/build.gradle.kts
+          sed -i "s/versionCode = [0-9][0-9]*/versionCode = ${RELEASE_VERSION_CODE}/" android/app/build.gradle.kts
           sed -i "s/versionName = \"[^\"]*\"/versionName = \"${RELEASE_VERSION}\"/" android/app/build.gradle.kts
       - name: 测试并构建 APK
         run: |

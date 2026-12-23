@@ -2,14 +2,45 @@ name: CI
 
 on:
   push:
+    branches: [master]
+    paths:
+      - 'RoutinUsage/**'
+      - 'RoutinUsageWidget/**'
+      - 'RoutinUsageTests/**'
+      - 'android/**'
+      - 'extension/**'
+      - 'docker/**'
+      - 'shared/**'
+      - 'scripts/**'
+      - 'docs/**'
+      - 'project.yml'
+      - '.github/workflows/**'
   pull_request:
+    paths:
+      - 'RoutinUsage/**'
+      - 'RoutinUsageWidget/**'
+      - 'RoutinUsageTests/**'
+      - 'android/**'
+      - 'extension/**'
+      - 'docker/**'
+      - 'shared/**'
+      - 'scripts/**'
+      - 'docs/**'
+      - 'project.yml'
+      - '.github/workflows/**'
 
 permissions:
   contents: read
 
+# 同一分支只保留最新一次 CI；master 上的运行不取消，避免打断主分支验证。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 jobs:
   test-and-package:
     runs-on: macos-15
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:

@@ -1,4 +1,30 @@
-export type ProviderType = 'ROU' | 'DS' | 'GLM' | 'VOL' | 'NEW' | 'CMD' | 'MIMO' | 'OC';
+export type ProviderType =
+  | 'ROU'
+  | 'DS'
+  | 'GLM'
+  | 'VOL'
+  | 'NEW'
+  | 'CMD'
+  | 'MIMO'
+  | 'OC'
+  | 'STP'
+  | 'MMX'
+  | 'OPD'
+  | 'GRS';
+
+export type ProviderId =
+  | 'routin'
+  | 'deepseek'
+  | 'glm'
+  | 'volcengine'
+  | 'newAPI'
+  | 'commandCode'
+  | 'xiaomi'
+  | 'opencode'
+  | 'stepfun'
+  | 'minimax'
+  | 'opendesign'
+  | 'grsai';
 
 export interface ProviderItem {
   id: string;
@@ -29,6 +55,7 @@ export interface ProviderItem {
 }
 
 export interface MatrixRow {
+  providerId: ProviderId;
   provider: string;
   code: ProviderType;
   color: string;

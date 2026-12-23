@@ -31,7 +31,7 @@ export const ProviderMatrixSection: React.FC = () => {
               Providers
             </span>
             <h2 className="font-headline-section tracking-tight text-[#F8FAFC]">
-              8 家供应商，一套用量语义
+              12 家供应商，一套用量语义
             </h2>
             <p className="mt-2 font-body-base text-[#c1c6d7]">
               套餐周期、额度、余额与状态统一展示，桌面与 Android 共用同一套指标。

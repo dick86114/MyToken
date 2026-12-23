@@ -1,4 +1,5 @@
-import type { AccountSnapshot, ExtensionSettings, StoredConfig } from '../domain/types'
+import type { AccountSnapshot, Credential, ExtensionSettings, StoredConfig } from '../domain/types'
+import { isTrustedSender } from '../domain/messages'
 import type {
   BackgroundRequest,
   BackgroundResponse,
@@ -285,7 +286,7 @@ async function runNotifications(config: StoredConfig, snapshots: Record<string, 
   await saveAlertState({ ...state, ...sent })
 }
 
-async function refreshStandalone(): Promise<{ refreshedAt: number; count: number }> {
+async function refreshStandalone(force = false): Promise<{ refreshedAt: number; count: number }> {
   const config = await loadConfig()
   const secrets: Record<string, string | null> = {}
   const knownSecrets: string[] = []
@@ -320,6 +321,7 @@ async function refreshStandalone(): Promise<{ refreshedAt: number; count: number
       return fetchCredentialSnapshot(credential, secret)
     },
     knownSecrets,
+    force,
   })
 
   await saveSnapshots(result.snapshots)
@@ -402,7 +404,7 @@ async function syncDocker(triggerRefresh: boolean): Promise<{ refreshedAt: numbe
   }
 }
 
-async function refreshAll(): Promise<{ refreshedAt: number; count: number }> {
+async function refreshAll(force = false): Promise<{ refreshedAt: number; count: number }> {
   if (refreshInFlight) {
     await refreshInFlight
     return { refreshedAt: await loadLastRefreshAt(), count: 0 }
@@ -410,7 +412,7 @@ async function refreshAll(): Promise<{ refreshedAt: number; count: number }> {
   const run = (async () => {
     const config = await loadConfig()
     if (config.settings.mode === 'docker') return syncDocker(false)
-    return refreshStandalone()
+    return refreshStandalone(force)
   })()
   refreshInFlight = run
   try {
@@ -453,7 +455,13 @@ function installListeners(): void {
     }
   })
   chrome.runtime.onMessage.addListener(
-    (message: BackgroundRequest, _sender, sendResponse: (response: BackgroundResponse) => void) => {
+    (
+      message: BackgroundRequest,
+      sender: chrome.runtime.MessageSender,
+      sendResponse: (response: BackgroundResponse) => void,
+    ) => {
+      // Defense-in-depth: ignore messages from outside this extension.
+      if (!isTrustedSender(sender, chrome.runtime.id)) return false
       if (message.type === 'systemThemeChanged') {
         // The offscreen observer reports a live OS scheme change.
         void handleSystemTheme({ dark: message.dark }).catch(() => undefined)
@@ -511,7 +519,14 @@ async function handleImport(message: Extract<BackgroundRequest, { type: 'importB
   const result = applyImport(parsed, config.credentials, message.mode)
   const encryptedSecrets = { ...config.secrets }
   if (message.mode === 'overwrite') {
-    for (const id of Object.keys(encryptedSecrets)) delete encryptedSecrets[id]
+    // Only credential secrets are replaced; reserved keys such as the Docker
+    // companion token are not part of a backup and must survive an overwrite.
+    const previousCredentialIds = new Set(config.credentials.map((credential) => credential.id))
+    const retainedCredentialIds = new Set(result.credentials.map((credential) => credential.id))
+    for (const id of Object.keys(encryptedSecrets)) {
+      if (id === DOCKER_SECRET_ID) continue
+      if (previousCredentialIds.has(id) && !retainedCredentialIds.has(id)) delete encryptedSecrets[id]
+    }
   }
   for (const [id, plaintext] of Object.entries(result.secretsToEncrypt)) {
     encryptedSecrets[id] = await secretVault.encrypt(plaintext)
@@ -543,13 +558,15 @@ async function handleImport(message: Extract<BackgroundRequest, { type: 'importB
   return success({ preview: { ...preview, dryRun: false }, pendingOrigins, applied: true })
 }
 
-async function handleMessage(message: BackgroundRequest): Promise<BackgroundResponse> {
+export async function handleMessage(message: BackgroundRequest): Promise<BackgroundResponse> {
   switch (message.type) {
     case 'getState':
       return success(await loadRuntimeState())
 
     case 'refresh': {
-      const result = await refreshAll()
+      // The popup refresh button is a manual user action: bypass the 429
+      // cooldown while still honoring disabled/auto_paused credentials.
+      const result = await refreshAll(true)
       return success(result)
     }
 
@@ -631,7 +648,13 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
           error: '',
         })
       } catch (error) {
-        return success({ ok: false, planName: '', healthStatus: '', metricCount: 0, error: redactError(error) })
+        return success({
+          ok: false,
+          planName: '',
+          healthStatus: '',
+          metricCount: 0,
+          error: redactError(error, [message.secret]),
+        })
       }
     }
 
@@ -648,8 +671,9 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
       if (missingPermission) {
         return success({ ok: false, planName: '', healthStatus: '', metricCount: 0, error: missingPermission })
       }
+      let secret = ''
       try {
-        const secret = await secretVault.decrypt(envelope)
+        secret = await secretVault.decrypt(envelope)
         const snapshot = await fetchCredentialSnapshot(credential, secret)
         return success({
           ok: true,
@@ -659,7 +683,13 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
           error: '',
         })
       } catch (error) {
-        return success({ ok: false, planName: '', healthStatus: '', metricCount: 0, error: redactError(error) })
+        return success({
+          ok: false,
+          planName: '',
+          healthStatus: '',
+          metricCount: 0,
+          error: redactError(error, secret ? [secret] : []),
+        })
       }
     }
 
@@ -773,21 +803,40 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
     case 'exportBackup': {
       const config = await loadConfig()
       const secrets: Record<string, string> = {}
-      if (!message.masked) {
+      const exportableCredentials: Credential[] = []
+      const warnings: string[] = []
+      let skippedCredentials = 0
+      if (message.masked) {
+        exportableCredentials.push(...config.credentials)
+      } else {
         for (const credential of config.credentials) {
           const envelope = config.secrets[credential.id]
-          if (!envelope) continue
+          if (!envelope) {
+            skippedCredentials += 1
+            warnings.push(`凭证「${credential.name}」尚未保存密钥，已从完整备份中跳过`)
+            continue
+          }
           try {
-            secrets[credential.id] = await secretVault.decrypt(envelope)
+            const plaintext = await secretVault.decrypt(envelope)
+            if (!plaintext.trim()) {
+              skippedCredentials += 1
+              warnings.push(`凭证「${credential.name}」的密钥为空，已从完整备份中跳过`)
+              continue
+            }
+            secrets[credential.id] = plaintext
+            exportableCredentials.push(credential)
           } catch {
-            secrets[credential.id] = ''
+            // Never write an empty secret into a full backup: skip the row,
+            // count it and surface an explicit warning instead.
+            skippedCredentials += 1
+            warnings.push(`凭证「${credential.name}」的密钥无法解密，已从完整备份中跳过`)
           }
         }
       }
       const document = buildBackup(
         {
           settings: config.settings,
-          credentials: config.credentials,
+          credentials: exportableCredentials,
           displayOrder: config.displayOrder,
           secrets,
           backupSettings: config.backupSettings,
@@ -798,6 +847,8 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
       return success<ExportBackupResult>({
         filename: `mytoken-backup-${stamp}${message.masked ? '-masked' : ''}.json`,
         json: backupToJSON(document),
+        skippedCredentials,
+        warnings,
       })
     }
 

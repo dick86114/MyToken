@@ -6,6 +6,7 @@
  */
 
 const MIN_SECRET_LENGTH = 4
+export const MAX_UPSTREAM_MESSAGE_LENGTH = 200
 
 const TOKEN_PATTERNS: Array<[RegExp, string]> = [
   [/(Bearer\s+)([A-Za-z0-9._~+/=-]{8,})/gi, '$1[pinned]'],
@@ -42,6 +43,26 @@ export function redactError(error: unknown, knownSecrets: Iterable<string> = [])
   const message =
     error instanceof Error ? error.message : typeof error === 'string' ? error : '未知错误'
   return redactSecret(message, knownSecrets)
+}
+
+/**
+ * Normalizes a raw provider error message before it is surfaced to the user:
+ * strips the known credential literally, caps the length and gives empty
+ * messages a stable fallback. Providers must use this for any upstream text.
+ */
+export function sanitizeMessage(
+  raw: unknown,
+  secret: string,
+  maxLength = MAX_UPSTREAM_MESSAGE_LENGTH,
+): string {
+  let text = typeof raw === 'string' ? raw.trim() : ''
+  const value = (secret ?? '').trim()
+  if (value) text = text.split(value).join('***')
+  const characters = Array.from(text)
+  if (characters.length > maxLength) {
+    text = `${characters.slice(0, maxLength).join('')}…`
+  }
+  return text || '请求失败'
 }
 
 export function redactObject<T>(value: T, knownSecrets: Iterable<string> = []): T {

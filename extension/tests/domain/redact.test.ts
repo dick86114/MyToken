@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { maskKnownSecret, redactError, redactObject, redactSecret } from '../../src/domain/redact'
+import {
+  MAX_UPSTREAM_MESSAGE_LENGTH,
+  maskKnownSecret,
+  redactError,
+  redactObject,
+  redactSecret,
+  sanitizeMessage,
+} from '../../src/domain/redact'
 
 const SECRET = 'sk-live-abcdef1234567890'
 
@@ -39,5 +46,17 @@ describe('redaction', () => {
     expect(message).not.toContain(SECRET)
     const object = redactObject({ credentialId: 'x', secret: SECRET, nested: { token: 'zzz' } }, [SECRET])
     expect(JSON.stringify(object)).not.toContain(SECRET)
+  })
+
+  it('sanitizes upstream messages with the exact secret, length cap and fallback', () => {
+    const secret = 'custom-admin-key-123'
+    const output = sanitizeMessage(`upstream rejected ${secret} for ${secret}`, secret)
+    expect(output).toBe('upstream rejected *** for ***')
+    expect(output).not.toContain(secret)
+    expect(sanitizeMessage('   ', secret)).toBe('请求失败')
+    expect(sanitizeMessage(undefined, secret)).toBe('请求失败')
+    const long = sanitizeMessage('长'.repeat(MAX_UPSTREAM_MESSAGE_LENGTH + 20), secret)
+    expect(Array.from(long).length).toBe(MAX_UPSTREAM_MESSAGE_LENGTH + 1)
+    expect(long.endsWith('…')).toBe(true)
   })
 })

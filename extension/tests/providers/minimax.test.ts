@@ -200,6 +200,22 @@ describe('MiniMax plan adapter', () => {
     ).rejects.toThrow(/no model_remains/)
   })
 
+  it('sanitizes a base_resp status_msg that echoes a non-standard credential', async () => {
+    const secret = 'custom-minimax-plan-key-123'
+    mockResponses({
+      '/backend/account/token_plan/remains_percent': {
+        status: 200,
+        body: { base_resp: { status_code: 2001, status_msg: `bad key ${secret}` } },
+      },
+    })
+    await expect(
+      fetchCredentialSnapshot(credential('plan'), secret, { now: NOW }),
+    ).rejects.toThrow('MiniMax：bad key ***')
+    const error = await capture(fetchCredentialSnapshot(credential('plan'), secret, { now: NOW }))
+    const message = (error as Error).message
+    expect(message).not.toContain(secret)
+  })
+
   it('never fabricates absolute quota from bare percentages', async () => {
     mockResponses({
       '/backend/account/token_plan/remains_percent': {

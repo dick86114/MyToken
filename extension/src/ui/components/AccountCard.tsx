@@ -50,6 +50,10 @@ function credentialSubtitle(credential: Credential, snapshot: AccountSnapshot | 
       return credential.metadata.usageKind === 'plan' ? 'Step Plan' : 'API 按量'
     case 'minimax':
       return credential.metadata.usageKind === 'api' ? '按量余额' : 'M Plan 套餐'
+    case 'opendesign':
+      return credential.metadata.workspaceId?.trim()
+        ? `Control Key · ${credential.metadata.workspaceId.trim()}`
+        : 'Control Key'
     default:
       return ''
   }
@@ -67,6 +71,8 @@ function providerLabel(providerId: string): string {
     opencode: 'OpenCode',
     stepfun: '阶跃星辰',
     minimax: 'MiniMax',
+    opendesign: 'OpenDesign',
+    grsai: 'Grsai',
   }
   return labels[providerId] ?? providerId
 }
@@ -103,6 +109,7 @@ export function AccountCard({
   const balanceDetailExact = balance ? balanceDetail(snapshot, now, formatCurrencyExact) : ''
   const gaugeDetailText = gauge && !gauge.resetAt ? gaugeDetail(snapshot) : ''
   const gaugeDetailExact = gauge && !gauge.resetAt ? gaugeDetail(snapshot, formatCurrencyExact) : ''
+  const cooldown = snapshot ? cooldownRemaining(snapshot, now) : 0
 
   return (
     <div className="mt-cred-card" data-active-tab={activeTabMatch ? 'true' : 'false'}>
@@ -189,6 +196,15 @@ export function AccountCard({
         </div>
       )}
 
+      {cooldown > 0 && (
+        <div className="mt-balance-strip">
+          <span className="mt-cred-sub">429 冷却中</span>
+          <span className="mt-cred-right-stat">
+            {formatCooldown(cooldown)}后自动重试 · 可手动刷新
+          </span>
+        </div>
+      )}
+
       {alert && (
         <div className="mt-alert-collapse-row">
           <button
@@ -272,6 +288,21 @@ function formatApproxEnd(unixSeconds: number, now: number): string {
   if (remaining <= 0) return '即将到期'
   const days = Math.ceil(remaining / 86400)
   return `约 ${days} 天`
+}
+
+function cooldownRemaining(snapshot: AccountSnapshot, now: number): number {
+  if (snapshot.autoPaused || !snapshot.cooldownUntil) return 0
+  const remaining = Math.ceil(snapshot.cooldownUntil - now / 1000)
+  return remaining > 0 ? remaining : 0
+}
+
+function formatCooldown(seconds: number): string {
+  if (seconds >= 120) {
+    const minutes = Math.floor(seconds / 60)
+    const remainder = seconds % 60
+    return remainder > 0 ? `${minutes} 分 ${remainder} 秒` : `${minutes} 分钟`
+  }
+  return `${seconds} 秒`
 }
 
 function WarningIcon() {

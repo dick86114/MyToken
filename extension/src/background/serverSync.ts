@@ -353,7 +353,13 @@ async function downloadBackup(
   }
 
   try {
-    return parseBackup(response.body)
+    const parsed = parseBackup(response.body)
+    // The server export is always a full backup; an empty secret means the
+    // server payload is malformed rather than a masked backup to skip.
+    if (parsed.credentials.some((credential) => !credential.secret.trim())) {
+      throw new BackupError('invalid_credential', '服务器导出包含空密钥')
+    }
+    return parsed
   } catch (error) {
     if (error instanceof BackupError && error.code === 'unsupported_schema') {
       throw new ServerSyncError('unsupported_server', SERVER_SYNC_MESSAGES.unsupportedServer)

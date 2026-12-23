@@ -62,7 +62,7 @@ export const FinalCtaSection: React.FC<FinalCtaSectionProps> = () => {
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3 text-[#94A3B8] font-mono text-xs">
             <span>macOS 14+ / Android 10+</span>
             <span>•</span>
-            <span>8 家供应商</span>
+            <span>12 家供应商</span>
             <span>•</span>
             <span className="text-[#10B981]">凭证本机保存</span>
           </div>
