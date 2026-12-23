@@ -91,18 +91,19 @@ sudo chown -R 65532:65532 data
 | `MYTOKEN_ADMIN_PASSWORD` | 空 | 默认管理员 `admin` 的启动引导密码（至少 8 字符）。仅库中没有任何账号时创建 `admin` + 默认 workspace；已有账号时默认保留库中密码（除非同时设置 `MYTOKEN_FORCE_RESET_PASSWORD=true`） |
 | `MYTOKEN_FORCE_RESET_PASSWORD` | `false` | 设为 `true` 时启动允许用非空 `MYTOKEN_ADMIN_PASSWORD` 覆盖库中 `admin` 账号的密码哈希（并递增 `session_version` 使旧会话失效） |
 | `MYTOKEN_COOKIE_SECURE` | `auto` | 会话 Cookie `Secure` 策略：`auto`（识别直接 TLS 或反代 `X-Forwarded-Proto: https`）、`true`、`false` |
+| `MYTOKEN_TRUSTED_PROXIES` | 空 | 可信反向代理 CIDR 列表（英文逗号分隔，如 `127.0.0.1/32` 或 Docker 网桥网段）。仅当直连对端命中这些网段时才解析 `X-Forwarded-For` 可信链取真实客户端 IP（用于登录锁定与匿名限流）；默认空表示忽略 XFF、按直连对端地址 |
 | `MYTOKEN_EMBED_ENABLED` | `false` | 是否启用公开 `/embed`、`/api/v1/embed/summary` 与 `/badge/*.svg`；关闭时统一返回 `404`（不影响 `/share/{token}`） |
 | `MYTOKEN_EMBED_REQUIRE_TOKEN` | `false` | 开启后嵌入与徽章接口要求具备 `embed` Scope 的 Token 并按白名单过滤 |
 | `MYTOKEN_EMBED_FORCE_HIDE_BALANCE` | `true` | 开启后服务端强制忽略 `?hideBalance=false`，剥离所有余额与金额文本 |
 | `MYTOKEN_EMBED_FRAME_ANCESTORS` | `'self'` | 嵌入页 `Content-Security-Policy: frame-ancestors` 策略（严格校验禁止注入；可在 Web 设置持久化覆盖） |
 | `MYTOKEN_REFRESH_COOLDOWN_SEC` | `30` | 手动刷新全局/单账户冷却秒数，`0` 表示关闭 |
 | `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
-| `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（Compose 开发模板默认 `true`，生产默认 `false`；无论真假恒定拦截云元数据与链路本地地址） |
+| `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（Compose 开发模板默认 `true`，生产默认 `false`；无论真假恒定拦截云元数据与链路本地地址）。AI 趋势分析的 LLM 路径恒定放行本机回环、`host.docker.internal` 与 RFC1918 私网（自建 Ollama/局域网模型），同时恒定拦截云元数据/链路本地，不受此变量影响 |
 | `MYTOKEN_UPDATE_IMAGE` | `dick86114/mytoken` | Docker Hub 仓库（`namespace/repo`），用于左上角版本提醒；查询缓存 ≥1 小时、超时 3 秒，失败静默 |
 | `MYTOKEN_LLM_PROVIDER` | 空 | 可选兜底：AI 趋势分析供应商。推荐在网页「系统设置 → AI 分析」配置；仅当网页未保存配置时生效。可选 `deepseek` / `glm` / `xiaomi` / `volcengine` / `newapi` / `openai` / `anthropic` / `gemini` / `moonshot` / `qwen` / `ollama` / `custom` |
 | `MYTOKEN_LLM_API_KEY` | 空 | 可选兜底 Key；网页配置优先。网页保存的 Key 以 AES-256-GCM 加密写入 SQLite，只回传掩码；环境变量 Key 只存在于进程环境。两者都不会写日志 |
 | `MYTOKEN_LLM_MODEL` | 预设默认 | 可选兜底模型名；网页配置优先。`glm` / `xiaomi` / `volcengine` / `newapi` / `custom` 必填 |
-| `MYTOKEN_LLM_BASE_URL` | 预设默认 | 可选兜底 Base URL；网页配置优先。仅允许 `http`/`https`，禁止 URL 内嵌用户名密码 |
+| `MYTOKEN_LLM_BASE_URL` | 预设默认 | 可选兜底 Base URL；网页配置优先。仅允许 `http`/`https`，禁止 URL 内嵌用户名密码；恒定拒绝云元数据/链路本地地址与 metadata 主机名，放行本机回环、`host.docker.internal` 与 RFC1918 私网 |
 | `MYTOKEN_LLM_TIMEOUT_SECONDS` | `120` | 环境变量兜底路径的单次模型 HTTP 请求超时（秒），范围 `1..300`；网页配置路径固定 120 秒。一次分析最多两次调用，整体上限 240 秒；解析失败或思考占满输出上限都会自动重试一次 |
 | `MYTOKEN_LLM_MAX_TOKENS` | `4096` | 环境变量兜底路径的模型输出 token 上限，范围 `64..32000`。思考模型占满上限时内部翻倍重试一次（最高 `32000`） |
 | `MYTOKEN_DATA_DIR` | `/data` | SQLite 与主密钥所在目录 |
@@ -263,6 +264,14 @@ WAL/Schema 迁移、凭证与快照 CRUD、`ConfigurationBackupV1` 解析/预检
 `/healthz`、空库 summary、API Token scope、SSE 初始帧、静态 SPA fallback、
 设置读写与枚举校验、summary 扩展字段（metadata 脱敏/refreshIntervalSec/
 nextRefreshAt/cacheHitRate）与缓存命中统计。
+
+CI（GitHub Actions）：`.github/workflows/docker-ci.yml` 在 PR/push 命中
+`docker/backend/**`、`docker/web/**`、`shared/**` 或相关 workflow 时运行 Go
+`go vet ./...` + `go test -race ./...`（在 `docker/backend`）与 Web
+`pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build`（在
+`docker/web`）。`.github/workflows/docker-publish.yml` 的 `build` / `merge` 依赖
+`test` job，标签或手动发布镜像前必须先通过同一组测试门禁。本地可用相同命令复现
+（见上方「本地开发与测试」）。
 
 8 家供应商的响应夹具位于 `backend/testdata/provider-responses/`（Docker 内测试
 专用，遵守 Phase 1「新增代码只放 docker/」约束）；跨端契约仍以
@@ -446,7 +455,17 @@ mytoken.example.com {
 
 重载 Caddy 后会自动申请并续期证书，且 Caddy 默认转发 `X-Forwarded-Proto: https`，
 后端 `MYTOKEN_COOKIE_SECURE=auto` 会自动为管理员会话 Cookie 加上 `Secure` 属性
-（若使用自定义 Nginx 反代，请确保配置 `proxy_set_header X-Forwarded-Proto $scheme;`）。
+（若使用自定义 Nginx 反代，请确保配置 `proxy_set_header X-Forwarded-Proto $scheme;`
+和 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`）。
+
+反代后直连对端是代理本身，请把代理来源地址加入 `MYTOKEN_TRUSTED_PROXIES`（例如
+生产模板中本机 Caddy/Nginx 到容器的连接通常来自 Docker 网桥网关，可用
+`docker network inspect` 查到精确网段后填写，如 `172.18.0.0/16`；若使用 host 网络
+则填 `127.0.0.1/32`）。只有命中可信网段的请求才会解析 `X-Forwarded-For` 可信链取
+真实客户端 IP，用于登录锁定（`username + clientIP`，5 次失败锁 5 分钟）与匿名
+embed/share/badge 限流；`/api/auth/login` 另有按客户端 IP 的 30 次/分钟限速。
+默认留空时忽略 `X-Forwarded-For`，此时所有经反代客户端会共享代理地址的限流/锁定
+额度，因此公网部署务必配置该变量，且不要把 `0.0.0.0/0` 加入可信列表。
 云主机上 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` 保持 `false`（生产模板已固定），以拒绝
 Adapter、告警 Webhook 与 SMTP 访问内网，同时无论该变量真假，统一 SSRF 防护都会
 恒定拦截云元数据与链路本地地址（`169.254.0.0/16`、`fe80::/10`、`100.100.100.200` 等）；
@@ -486,9 +505,11 @@ docker compose -f docker-compose.prod.yml up -d
   与角色（`owner/admin/member/viewer`）、按 workspace 隔离的会话与 Bearer Token、公开
   share/embed/badge 按各自 workspace 解析；
 - 初始化/登录（用户名+密码；单账号实例兼容仅密码）/切换 workspace/退出/修改密码
-  （`POST /api/v1/auth/password`），bcrypt、按用户名+IP 5 次失败锁 5 分钟、HMAC Cookie
-  （HttpOnly + SameSite=Lax，含 `sub/ws/sv/iat/exp`，改密/禁用/重置后旧会话失效、当前
-  会话自动续签）；
+  （`POST /api/v1/auth/password`），bcrypt（登录/改密校验共享并发信号量）、按用户名+IP
+  5 次失败锁 5 分钟、登录按 IP 30 次/分钟限速、HMAC Cookie
+  （HttpOnly + SameSite=Lax，含 `sub/ws/sv/iat/exp/jti`，改密/禁用/重置后旧会话失效、
+  当前会话自动续签），登出仅撤销当前会话（`revoked_sessions` 表持久化并清理过期项，
+  其他设备会话继续有效）；
 - `ConfigurationBackupV1` 导入预检（added/updated/conflicts）、merge/overwrite、
   7 套主题与密度/阈值/排序/单账户偏好映射、完整与脱敏导出；
 - 只读缓存 API：`/healthz`、`/api/v1/summary`、`/accounts`、`/accounts/:id`、
@@ -548,10 +569,14 @@ docker compose -f docker-compose.prod.yml up -d
 - 登录失败锁定与 `HttpOnly; SameSite=Lax` + `MYTOKEN_COOKIE_SECURE=auto` Cookie
   降低爆破/CSRF 与明文窃听面；公网部署请在前方放置 Nginx/Caddy/Cloudflare
   Tunnel 并启用 HTTPS（转发 `X-Forwarded-Proto: https`）。
-- 统一 SSRF 防护（`netguard`）在 Adapter、告警 Webhook 与 SMTP 拨号前解析全部
-  A/AAAA IP 并直接连接校验后 IP，恒定阻断云元数据与链路本地地址（无论
-  `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` 真假）；当为 `false` 时额外阻断 RFC1918 /
-  ULA / CGNAT / 回环，并禁用 Webhook HTTP 重定向。
+- 统一 SSRF 防护（`netguard`）在 Adapter、告警 Webhook、SMTP、AI 趋势分析 LLM
+  以及模型列表请求拨号前解析全部 A/AAAA IP 并直接连接校验后 IP，恒定阻断云元数据与
+  链路本地地址（无论 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` 真假，并额外拒绝
+  `metadata.google.internal` / `metadata.goog` / `instance-data` 等 metadata 主机名
+  与 IPv4 映射 IPv6 形式）；当 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM=false` 时 Adapter /
+  告警额外阻断 RFC1918 / ULA / CGNAT / 回环，并禁用 Webhook HTTP 重定向。LLM 路径恒
+  定放行本机回环、`host.docker.internal` 与 RFC1918 私网（自建 Ollama 与局域网模型
+  网关可用），同时恒定拒绝云元数据/链路本地，不受该变量影响。
 - 仓库尚未声明开源许可证；Docker Hub 仓库由维护者创建并控制可见性（建议设为
   private），未经维护者许可请勿公开再分发镜像或源码。
 

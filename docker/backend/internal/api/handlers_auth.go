@@ -214,12 +214,18 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusConflict, "setup_required", "admin password has not been initialized")
 		return
 	}
+	ip := s.clientIP(r)
+	if retryAfter, allowed := s.loginLimiter.allow("login:ip:" + ip); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "too many login attempts; try again later")
+		return
+	}
 	var request loginRequest
 	if err := decodeJSON(w, r, &request); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_json", `request body must be {"username":"...","password":"..."}`)
 		return
 	}
-	session, err := s.auth.Login(ctx, request.Username, request.Password, clientIP(r))
+	session, err := s.auth.Login(ctx, request.Username, request.Password, ip)
 	var locked *LockedError
 	switch {
 	case err == nil:
@@ -334,7 +340,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := s.auth.VerifyPassword(ctx, &session.User, request.CurrentPassword, clientIP(r))
+	err := s.auth.VerifyPassword(ctx, &session.User, request.CurrentPassword, s.clientIP(r))
 	var locked *LockedError
 	switch {
 	case err == nil:
@@ -389,7 +395,14 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	s.writeSessionResponse(w, ctx, updated)
 }
 
+// handleLogout revokes only the current session identified by the cookie, then
+// clears the cookie. Sessions on other devices remain signed in.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(sessionCookieName); err == nil && cookie.Value != "" {
+		if revokeErr := s.auth.RevokeSession(r.Context(), cookie.Value); revokeErr != nil && !errors.Is(revokeErr, ErrInvalidSession) {
+			slogError("revoke session failed", revokeErr)
+		}
+	}
 	clearSessionCookie(w, s.isSecureCookie(r))
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

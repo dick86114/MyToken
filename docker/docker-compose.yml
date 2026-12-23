@@ -20,6 +20,9 @@ services:
       MYTOKEN_FORCE_RESET_PASSWORD: "${MYTOKEN_FORCE_RESET_PASSWORD:-false}"
       # auto honors TLS and X-Forwarded-Proto: https; also accepts true | false.
       MYTOKEN_COOKIE_SECURE: "${MYTOKEN_COOKIE_SECURE:-auto}"
+      # Comma-separated CIDR list of trusted reverse proxies. Leave empty when
+      # clients connect directly: X-Forwarded-For is then ignored.
+      MYTOKEN_TRUSTED_PROXIES: "${MYTOKEN_TRUSTED_PROXIES:-}"
       # Public /embed and /badge endpoints stay closed by default (/share/{token} unaffected).
       MYTOKEN_EMBED_ENABLED: "${MYTOKEN_EMBED_ENABLED:-false}"
       MYTOKEN_EMBED_REQUIRE_TOKEN: "${MYTOKEN_EMBED_REQUIRE_TOKEN:-false}"

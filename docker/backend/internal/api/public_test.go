@@ -695,6 +695,27 @@ func TestEmbedRequireTokenScopeAllowlistAndBadgeFormatting(t *testing.T) {
 		t.Fatalf("allowlist accounts = %+v", sum.Accounts)
 	}
 
+	// Browser embed flow: the shell accepts ?token= without echoing the token,
+	// then the SPA fetches the summary with Authorization: Bearer (so the token
+	// is not placed in a second URL or Referer).
+	shell := env.do(http.MethodGet, "/embed?token="+embedToken+"&theme=fjord", nil, nil)
+	if shell.Code != http.StatusOK {
+		t.Fatalf("embed shell with token = %d, body = %s", shell.Code, shell.Body.String())
+	}
+	if !strings.Contains(shell.Body.String(), "__MYTOKEN_EMBED__") {
+		t.Fatalf("embed shell missing injected config: %s", shell.Body.String())
+	}
+	if strings.Contains(shell.Body.String(), embedToken) {
+		t.Fatalf("embed shell must not echo the raw token: %s", shell.Body.String())
+	}
+	bearerSummary := bearerRequest(t, env, http.MethodGet, "/api/v1/embed/summary?theme=fjord", embedToken)
+	if bearerSummary.Code != http.StatusOK {
+		t.Fatalf("embed summary with Authorization Bearer = %d, body = %s", bearerSummary.Code, bearerSummary.Body.String())
+	}
+	if !strings.Contains(bearerSummary.Body.String(), "cred-usd") {
+		t.Fatalf("embed summary missing cred-usd: %s", bearerSummary.Body.String())
+	}
+
 	// Query token works on badge SVG, formats "$12.34" cleanly, sets private no-store, and enforces allowlist.
 	usdBadge := env.do(http.MethodGet, "/badge/cred-usd.svg?token="+embedToken, nil, nil)
 	if usdBadge.Code != http.StatusOK {

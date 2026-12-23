@@ -236,6 +236,17 @@ var migrationV4Statements = []string{
 	`CREATE INDEX IF NOT EXISTS idx_share_links_workspace ON share_links(workspace_id, created_at DESC)`,
 }
 
+// migrationV5Statements persists per-session logout revocations. Only the
+// current session is revoked on logout; other devices keep their sessions.
+// Existing v4 databases gain only this table (no existing column changes).
+var migrationV5Statements = []string{
+	`CREATE TABLE IF NOT EXISTS revoked_sessions (
+		session_id TEXT PRIMARY KEY,
+		expires_at INTEGER NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_revoked_sessions_expires ON revoked_sessions(expires_at)`,
+}
+
 // legacyWorkspaceSettingKeys are the system_settings keys that become
 // workspace-scoped in v4. llm.config and llm.api_key stay instance-level.
 var legacyWorkspaceSettingKeys = []string{
@@ -427,6 +438,19 @@ func (s *Store) migrate(ctx context.Context) error {
 				4, "phase4_multi_tenant", time.Now().Unix(),
 			); err != nil {
 				return fmt.Errorf("record schema version 4: %w", err)
+			}
+		}
+		if current < 5 {
+			for _, statement := range migrationV5Statements {
+				if _, err := tx.ExecContext(ctx, statement); err != nil {
+					return fmt.Errorf("apply schema v5: %w", err)
+				}
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+				5, "phase5_session_revocation", time.Now().Unix(),
+			); err != nil {
+				return fmt.Errorf("record schema version 5: %w", err)
 			}
 		}
 		return nil

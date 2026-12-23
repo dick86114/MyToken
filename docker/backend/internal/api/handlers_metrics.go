@@ -12,10 +12,12 @@ import (
 	"github.com/mytoken/server/internal/model"
 )
 
-// handleMetrics renders the locked Prometheus text exposition. Sessions and
-// public metrics see the instance-level view across workspaces; a bearer token
-// is restricted to its own workspace (and allowedCredentialIds). It reads only
-// latest_snapshots and cache_hit_daily; no scheduler or provider is involved.
+// handleMetrics renders the locked Prometheus text exposition. A session cookie
+// is scoped to the session's active workspace and a bearer token to the token's
+// workspace (plus allowedCredentialIds); explicit public mode
+// (MYTOKEN_METRICS_PUBLIC=true) makes the endpoint anonymous and instance-level
+// across workspaces. It reads only latest_snapshots and cache_hit_daily; no
+// scheduler or provider is involved.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if !s.metricsEnabled {
 		writeAPIError(w, http.StatusNotFound, "not_found", "metrics are disabled; set MYTOKEN_METRICS_ENABLED=true")
@@ -23,30 +25,43 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	var principal *TokenPrincipal
-	session, sessionErr := s.auth.SessionFromRequest(ctx, r)
-	sessionAuthenticated := sessionErr == nil && session != nil
-	if !s.metricsPublic && !sessionAuthenticated {
-		token := bearerToken(r)
-		if token == "" {
-			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login, metrics token or MYTOKEN_METRICS_PUBLIC=true required")
-			return
-		}
-		var err error
-		principal, err = s.auth.AuthenticateToken(ctx, token)
-		if err != nil {
-			writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
-			return
-		}
-		if !principal.HasScope(ScopeMetrics) {
-			writeAPIError(w, http.StatusForbidden, "insufficient_scope", "metrics scope required")
-			return
+	var session *Session
+	sessionAuthenticated := false
+	if !s.metricsPublic {
+		var sessionErr error
+		session, sessionErr = s.auth.SessionFromRequest(ctx, r)
+		sessionAuthenticated = sessionErr == nil && session != nil
+		if !sessionAuthenticated {
+			token := bearerToken(r)
+			if token == "" {
+				writeAPIError(w, http.StatusUnauthorized, "unauthorized", "login, metrics token or MYTOKEN_METRICS_PUBLIC=true required")
+				return
+			}
+			var err error
+			principal, err = s.auth.AuthenticateToken(ctx, token)
+			if err != nil {
+				writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
+				return
+			}
+			if !principal.HasScope(ScopeMetrics) {
+				writeAPIError(w, http.StatusForbidden, "insufficient_scope", "metrics scope required")
+				return
+			}
 		}
 	}
 
 	workspaceIDs := []string{}
-	if principal != nil {
+	cacheHitsVisible := true
+	switch {
+	case principal != nil:
 		workspaceIDs = []string{principal.WorkspaceID}
-	} else {
+		cacheHitsVisible = !principal.Restricted()
+	case sessionAuthenticated:
+		// A session cookie only sees the workspace it is bound to, matching the
+		// bearer-token rule (API.md: tenants are isolated).
+		workspaceIDs = []string{session.Workspace.ID}
+	default:
+		// Anonymous public metrics (MYTOKEN_METRICS_PUBLIC=true) are instance-level.
 		var err error
 		workspaceIDs, err = s.store.ListCredentialWorkspaceIDs(ctx)
 		if err != nil {
@@ -86,7 +101,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	s.recordCacheHitSource(ctx, "metrics")
 	var hits map[string]int64
-	if principal == nil || !principal.Restricted() {
+	if cacheHitsVisible {
 		var err error
 		hits, err = s.store.CacheHitTotalsBySource(ctx, utcDayStart(s.now()))
 		if err != nil {
@@ -180,7 +195,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
-	if principal == nil || !principal.Restricted() {
+	if cacheHitsVisible {
 		builder.WriteString("# HELP mytoken_cache_hits_total Read-path cache hits served today, by source.\n")
 		builder.WriteString("# TYPE mytoken_cache_hits_total counter\n")
 		sources := make([]string, 0, len(hits))

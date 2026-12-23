@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
-import { DEFAULT_EMBED_OPTIONS, normalizeEmbedOptions, parseEmbedSearch } from '../../api/embed'
+import {
+  DEFAULT_EMBED_OPTIONS,
+  normalizeEmbedOptions,
+  parseEmbedSearch,
+  readEmbedToken,
+} from '../../api/embed'
 import type { EmbedOptions, SummaryResponse } from '../../api/types'
 import { ThemeProvider } from '../../theme/ThemeProvider'
 import { describeApiError } from '../../utils/errors'
@@ -113,8 +118,12 @@ function usePublicSummary(
 
 export function EmbedStandalone() {
   const options = useMemo(() => readEmbedOptions(), [])
+  const token = useMemo(
+    () => (typeof window === 'undefined' ? '' : readEmbedToken(window.location.search)),
+    [],
+  )
   const { summary, error } = usePublicSummary(
-    (signal) => api.getEmbedSummary(options, signal),
+    (signal) => api.getEmbedSummary(options, signal, token),
     JSON.stringify(options),
   )
   return (

@@ -76,6 +76,7 @@ func TestSchemaPragmasAndMigration(t *testing.T) {
 		"api_tokens",
 		"system_settings",
 		"share_links",
+		"revoked_sessions",
 		"schema_migrations",
 	}
 	for _, table := range expected {

@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/mytoken/server/internal/netguard"
 )
 
 var (
@@ -315,6 +317,13 @@ func validateBaseURL(raw string) error {
 	if parsed.RawQuery != "" || parsed.Fragment != "" {
 		return errors.New("must not contain a query string or fragment")
 	}
+	// Cloud metadata and link-local addresses are rejected unconditionally.
+	// Loopback, RFC1918 and host.docker.internal stay allowed so self-hosted
+	// Ollama / LAN model servers keep working regardless of
+	// MYTOKEN_ALLOW_PRIVATE_UPSTREAM.
+	if err := netguard.ValidateHostLiteral(parsed.Hostname(), true); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -347,7 +356,7 @@ func NewClient(config Config) (*Client, error) {
 		model:     normalized.Model,
 		baseURL:   normalized.BaseURL,
 		maxTokens: normalized.MaxTokens,
-		http:      &http.Client{Timeout: normalized.Timeout},
+		http:      netguard.NewHTTPClient(true, normalized.Timeout, false),
 		timeout:   normalized.Timeout,
 	}, nil
 }

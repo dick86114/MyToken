@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mytoken/server/internal/transfer"
 )
 
 func transferPullURI(host, port string, expiry time.Time) string {
@@ -37,6 +40,21 @@ func TestTransferPullRequiresAdminSession(t *testing.T) {
 		transferPullBody(transferPullURI("127.0.0.1", "1", time.Now().Add(time.Minute)), ""), nil)
 	if recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, body = %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestLANInvalidPayloadMapsTo422(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	(&Server{}).writeLANTransferError(recorder, &transfer.LANError{
+		Code:    transfer.LANErrorInvalidPayload,
+		Message: "unsupported providerId in transfer package",
+	})
+	if recorder.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", recorder.Code)
+	}
+	payload := decodeResponse[errorPayload](t, recorder)
+	if payload.Error.Code != transfer.LANErrorInvalidPayload {
+		t.Fatalf("code = %q, want %q", payload.Error.Code, transfer.LANErrorInvalidPayload)
 	}
 }
 

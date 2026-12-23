@@ -183,6 +183,7 @@ func run() error {
 		}),
 		AllowPrivateUpstream: cfg.AllowPrivateUpstream,
 		CookieSecure:         cfg.CookieSecure,
+		TrustedProxies:       cfg.TrustedProxies,
 		EmbedPolicy: &api.EmbedPolicy{
 			Enabled:          cfg.EmbedEnabled,
 			RequireToken:     cfg.EmbedRequireToken,

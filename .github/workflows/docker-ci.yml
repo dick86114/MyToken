@@ -1,0 +1,81 @@
+# Docker 后端（Go）与 Web 前端（React）测试门禁。
+# 仅当 docker/backend、docker/web、shared 契约或相关 workflow 变更时运行。
+name: Docker Backend & Web CI
+
+on:
+  push:
+    paths:
+      - 'docker/backend/**'
+      - 'docker/backend/testdata/**'
+      - 'docker/web/**'
+      - 'shared/**'
+      - '.github/workflows/docker-ci.yml'
+      - '.github/workflows/docker-publish.yml'
+  pull_request:
+    paths:
+      - 'docker/backend/**'
+      - 'docker/backend/testdata/**'
+      - 'docker/web/**'
+      - 'shared/**'
+      - '.github/workflows/docker-ci.yml'
+      - '.github/workflows/docker-publish.yml'
+
+permissions:
+  contents: read
+
+# 同一分支只保留最新一次 CI；旧 run 卡死时新推送会自动取消它。
+concurrency:
+  group: docker-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Go vet 与 race 测试
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docker/backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: docker/backend/go.mod
+          cache-dependency-path: docker/backend/go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test -race
+        run: go test -race ./...
+
+  web:
+    name: Web 类型检查、测试与构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docker/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: docker/web/pnpm-lock.yaml
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 类型检查
+        run: pnpm lint
+
+      - name: 单元测试
+        run: pnpm test
+
+      - name: 构建产物
+        run: pnpm build
