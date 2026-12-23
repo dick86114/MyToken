@@ -1001,6 +1001,36 @@ func TestLLMSettingsModelsProviderErrors(t *testing.T) {
 	})
 }
 
+func TestLLMSettingsRejectMetadataBaseURL(t *testing.T) {
+	env := newLLMSettingsEnv(t, llm.Config{})
+	cookie := env.setupAdmin()
+	for _, baseURL := range []string{
+		"http://169.254.169.254/latest",
+		"http://metadata.google.internal/computeMetadata/v1",
+		"http://[::ffff:169.254.169.254]/v1",
+		"http://[fd00:ec2::254]/v1",
+	} {
+		bodies := []struct {
+			method string
+			path   string
+			body   string
+		}{
+			{http.MethodPut, "/api/v1/settings/llm", `{"enabled":true,"provider":"custom","baseUrl":"` + baseURL + `","model":"m","apiKey":"sk-test-key"}`},
+			{http.MethodPost, "/api/v1/settings/llm/test", `{"provider":"custom","baseUrl":"` + baseURL + `","model":"m","apiKey":"sk-test-key"}`},
+			{http.MethodPost, "/api/v1/settings/llm/models", `{"provider":"custom","baseUrl":"` + baseURL + `","apiKey":"sk-test-key"}`},
+		}
+		for _, request := range bodies {
+			recorder := env.do(request.method, request.path, []byte(request.body), cookie)
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("%s %s baseURL %q = %d (%s)", request.method, request.path, baseURL, recorder.Code, recorder.Body.String())
+			}
+			if payload := decodeResponse[errorPayload](t, recorder); payload.Error.Code != "invalid_llm_settings" {
+				t.Fatalf("%s %s code = %q", request.method, request.path, payload.Error.Code)
+			}
+		}
+	}
+}
+
 func TestLLMSettingsModelsValidation(t *testing.T) {
 	env := newLLMSettingsEnv(t, llm.Config{})
 	cookie := env.setupAdmin()

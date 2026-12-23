@@ -108,10 +108,7 @@ func (s *Server) handlePutEmbedPolicy(w http.ResponseWriter, r *http.Request) {
 // single-tenant instance) and applies that workspace's policy.
 func (s *Server) resolveEmbedAccess(w http.ResponseWriter, r *http.Request, jsonErrors bool) (string, *TokenPrincipal, EmbedPolicy, bool) {
 	ctx := r.Context()
-	rawToken := bearerToken(r)
-	if rawToken == "" {
-		rawToken = strings.TrimSpace(r.URL.Query().Get("token"))
-	}
+	rawToken := embedRequestToken(r)
 	deny := func(status int, code, jsonMessage, plainMessage string, wwwAuth bool) (string, *TokenPrincipal, EmbedPolicy, bool) {
 		if wwwAuth {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="mytoken-embed"`)
@@ -486,7 +483,7 @@ func (s *Server) handleEmbedPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.checkAnonymousLimit(w, r, "embed-page", "") {
+	if !s.checkAnonymousLimit(w, r, "embed-page", embedRequestToken(r)) {
 		return
 	}
 	options := s.embedOptions(r, policy, workspaceID)
@@ -502,7 +499,7 @@ func (s *Server) handleEmbedSummary(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.checkAnonymousLimit(w, r, "embed-data", "") {
+	if !s.checkAnonymousLimit(w, r, "embed-data", embedRequestToken(r)) {
 		return
 	}
 	options := s.embedOptions(r, policy, workspaceID)

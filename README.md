@@ -193,6 +193,9 @@ cd android
 
 - `ci.yml`：push 与 PR 触发，使用 Xcode 26.3 跑完整测试并上传 DMG 产物。
 - `android-ci.yml`：`android/` 变更时触发，跑全模块 JVM 测试并编译 instrumented 测试。
+- `docker-ci.yml`：`docker/backend/**`、`docker/web/**`、`shared/**` 或相关 workflow
+  变更时触发，运行 Go `go vet` + `go test -race` 与 Web `pnpm lint` / `pnpm test` /
+  `pnpm build`；`docker-publish.yml` 构建与合并镜像前依赖同一测试门禁。
 - `release-macos.yml` / `release-android.yml`：手动触发，填写版本号与发布说明，
   自动创建标签、生成 GitHub Release 并上传构建产物。
 - `release-android.yml` 提供 `stable` / `preview` 两个发布通道：`preview` 以独立

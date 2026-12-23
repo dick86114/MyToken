@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/mytoken/server/internal/netguard"
 )
 
 // DefaultModelsTimeout bounds the "list available models" request. It is
@@ -80,7 +82,7 @@ func ListModels(ctx context.Context, target ModelsTarget) ([]string, error) {
 		provider: target.Provider,
 		apiKey:   target.APIKey,
 		baseURL:  target.BaseURL,
-		http:     &http.Client{Timeout: target.Timeout},
+		http:     netguard.NewHTTPClient(true, target.Timeout, false),
 		timeout:  target.Timeout,
 	}
 

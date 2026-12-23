@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -228,5 +229,51 @@ func TestDialTLSContextPreservesSNIAndCancels(t *testing.T) {
 	cancel()
 	if _, err := d.DialTLSContext(ctx, "tcp", net.JoinHostPort("smtp.example.test", port), &tls.Config{RootCAs: pool}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+func TestMetadataHostnamesAndResolvedMetadataBlockedEvenWithAllowPrivate(t *testing.T) {
+	for _, host := range []string{
+		"metadata.google.internal",
+		"metadata.goog",
+		"metadata.tencentyun.com",
+		"instance-data",
+		"instance-data.ec2.internal",
+		"metadata.google.internal.",
+	} {
+		if err := ValidateHostLiteral(host, true); err == nil {
+			t.Errorf("ValidateHostLiteral(%q, true) expected metadata block", host)
+		}
+		if _, err := ValidateURL("http://"+host+"/v1", true); err == nil {
+			t.Errorf("ValidateURL(%q, true) expected metadata block", host)
+		}
+	}
+
+	// A public-looking hostname resolving to a metadata IP is blocked at dial
+	// time even when AllowPrivate=true.
+	dialer := &Dialer{
+		AllowPrivate: true,
+		Resolver: stubResolver{records: map[string][]net.IPAddr{
+			"rebind.example": {{IP: net.ParseIP("169.254.169.254")}},
+		}},
+		BaseDialer: func(context.Context, string, string) (net.Conn, error) {
+			t.Error("BaseDialer must not run for a metadata address")
+			return nil, errors.New("unexpected dial")
+		},
+	}
+	if _, err := dialer.DialContext(context.Background(), "tcp", "rebind.example:80"); err == nil {
+		t.Fatal("DialContext to host resolving to 169.254.169.254 should fail")
+	}
+
+	// Resolved private/RFC1918 and loopback addresses remain reachable with
+	// AllowPrivate=true (self-hosted Ollama / LAN model servers).
+	for _, raw := range []string{"127.0.0.1", "10.0.0.5", "192.168.1.20", "::1"} {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil {
+			t.Fatalf("ParseAddr(%q): %v", raw, err)
+		}
+		if err := CheckAddr(addr, true); err != nil {
+			t.Errorf("CheckAddr(%s, true) unexpectedly blocked: %v", raw, err)
+		}
 	}
 }

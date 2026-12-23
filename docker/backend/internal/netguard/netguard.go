@@ -24,36 +24,36 @@ const (
 var (
 	// Unconditionally blocked regardless of AllowPrivate.
 	alwaysBlockedPrefixes = []netip.Prefix{
-		netip.MustParsePrefix("0.0.0.0/8"),         // "This" network / unspecified
-		netip.MustParsePrefix("169.254.0.0/16"),    // IPv4 link-local & AWS/GCP/Azure metadata
+		netip.MustParsePrefix("0.0.0.0/8"),          // "This" network / unspecified
+		netip.MustParsePrefix("169.254.0.0/16"),     // IPv4 link-local & AWS/GCP/Azure metadata
 		netip.MustParsePrefix("100.100.100.200/32"), // Alibaba Cloud metadata
 		netip.MustParsePrefix("fd00:ec2::254/128"),  // AWS EC2 IPv6 metadata
-		netip.MustParsePrefix("fe80::/10"),         // IPv6 link-local
-		netip.MustParsePrefix("224.0.0.0/4"),       // IPv4 multicast
-		netip.MustParsePrefix("ff00::/8"),          // IPv6 multicast
+		netip.MustParsePrefix("fe80::/10"),          // IPv6 link-local
+		netip.MustParsePrefix("224.0.0.0/4"),        // IPv4 multicast
+		netip.MustParsePrefix("ff00::/8"),           // IPv6 multicast
 		netip.MustParsePrefix("255.255.255.255/32"), // Limited broadcast
-		netip.MustParsePrefix("::/128"),            // IPv6 unspecified
+		netip.MustParsePrefix("::/128"),             // IPv6 unspecified
 	}
 
 	// Blocked whenever AllowPrivate is false.
 	privateAndReservedPrefixes = []netip.Prefix{
-		netip.MustParsePrefix("10.0.0.0/8"),       // RFC 1918
-		netip.MustParsePrefix("127.0.0.0/8"),      // Loopback
-		netip.MustParsePrefix("172.16.0.0/12"),    // RFC 1918
-		netip.MustParsePrefix("192.168.0.0/16"),   // RFC 1918
-		netip.MustParsePrefix("100.64.0.0/10"),    // CGNAT / RFC 6598
-		netip.MustParsePrefix("192.0.0.0/24"),     // IETF protocol assignments
-		netip.MustParsePrefix("192.0.2.0/24"),     // TEST-NET-1
-		netip.MustParsePrefix("198.18.0.0/15"),    // Benchmarking
-		netip.MustParsePrefix("198.51.100.0/24"),  // TEST-NET-2
-		netip.MustParsePrefix("203.0.113.0/24"),   // TEST-NET-3
-		netip.MustParsePrefix("240.0.0.0/4"),      // Reserved / future use
-		netip.MustParsePrefix("::1/128"),          // IPv6 loopback
-		netip.MustParsePrefix("fc00::/7"),         // IPv6 unique local
-		netip.MustParsePrefix("fec0::/10"),        // Deprecated site-local
-		netip.MustParsePrefix("2001:db8::/32"),    // Documentation
-		netip.MustParsePrefix("2002::/16"),        // 6to4 (can embed private IPv4)
-		netip.MustParsePrefix("64:ff9b:1::/48"),   // NAT64 local-use
+		netip.MustParsePrefix("10.0.0.0/8"),      // RFC 1918
+		netip.MustParsePrefix("127.0.0.0/8"),     // Loopback
+		netip.MustParsePrefix("172.16.0.0/12"),   // RFC 1918
+		netip.MustParsePrefix("192.168.0.0/16"),  // RFC 1918
+		netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT / RFC 6598
+		netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+		netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1
+		netip.MustParsePrefix("198.18.0.0/15"),   // Benchmarking
+		netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2
+		netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3
+		netip.MustParsePrefix("240.0.0.0/4"),     // Reserved / future use
+		netip.MustParsePrefix("::1/128"),         // IPv6 loopback
+		netip.MustParsePrefix("fc00::/7"),        // IPv6 unique local
+		netip.MustParsePrefix("fec0::/10"),       // Deprecated site-local
+		netip.MustParsePrefix("2001:db8::/32"),   // Documentation
+		netip.MustParsePrefix("2002::/16"),       // 6to4 (can embed private IPv4)
+		netip.MustParsePrefix("64:ff9b:1::/48"),  // NAT64 local-use
 	}
 )
 
@@ -128,6 +128,9 @@ func ValidateHostLiteral(host string, allowPrivate bool) error {
 	if cleaned == "" {
 		return errors.New("host is empty")
 	}
+	if isMetadataHostname(cleaned) {
+		return fmt.Errorf("host %q is a cloud metadata endpoint and is blocked", cleaned)
+	}
 	if !allowPrivate && isLocalhostName(cleaned) {
 		return fmt.Errorf("host %q resolves to loopback and is blocked", cleaned)
 	}
@@ -172,6 +175,9 @@ func (d *Dialer) ResolveAndValidate(ctx context.Context, host string) ([]netip.A
 	cleaned = strings.TrimSuffix(cleaned, "]")
 	if cleaned == "" {
 		return nil, errors.New("host is empty")
+	}
+	if isMetadataHostname(cleaned) {
+		return nil, fmt.Errorf("host %q is a cloud metadata endpoint and is blocked", cleaned)
 	}
 
 	if addr, err := netip.ParseAddr(cleaned); err == nil {
@@ -335,4 +341,21 @@ func NewHTTPClient(allowPrivate bool, timeout time.Duration, blockRedirects bool
 func isLocalhostName(host string) bool {
 	lower := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
 	return lower == "localhost" || strings.HasSuffix(lower, ".localhost")
+}
+
+// metadataHostnames are known cloud instance-metadata hostnames. They are
+// rejected unconditionally, even when AllowPrivate is true, because they
+// resolve to link-local metadata services.
+var metadataHostnames = map[string]bool{
+	"metadata":                   true,
+	"metadata.google.internal":   true,
+	"metadata.goog":              true,
+	"metadata.tencentyun.com":    true,
+	"instance-data":              true,
+	"instance-data.ec2.internal": true,
+}
+
+func isMetadataHostname(host string) bool {
+	lower := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return metadataHostnames[lower]
 }

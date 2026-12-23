@@ -521,13 +521,37 @@ func TestMetricsScopeAndMCPFollowTokenWorkspace(t *testing.T) {
 	_, metricsTokenArestricted := createTokenForTest(t, env, cookieA, `{"name":"Metrics A restricted","scopes":["metrics"],"allowedCredentialIds":["cred-a"]}`)
 	_, tokenB := createTokenForTest(t, env, ownerBCookie, `{"name":"Metrics B","scopes":["metrics"]}`)
 
-	// Session metrics are instance-level and include every workspace.
+	// Session metrics are scoped to the session's active workspace: an admin
+	// session in A sees A's credentials only, never B's.
 	recorder := env.do(http.MethodGet, "/metrics", nil, cookieA)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("session metrics = %d, %s", recorder.Code, recorder.Body.String())
 	}
 	assertBodyContains(t, "session metrics", recorder.Body.Bytes(), `account="Account Alpha"`)
-	assertBodyContains(t, "session metrics", recorder.Body.Bytes(), `account="Account Bravo"`)
+	assertBodyExcludes(t, "session metrics", recorder.Body.Bytes(), "Account Bravo", "cred-b")
+
+	// A viewer session in workspace A is likewise limited to workspace A and
+	// cannot read workspace B's credentials through /metrics.
+	createAccountForTest(t, env, cookieA, "viewerA", false)
+	recorder = env.do(http.MethodPost, "/api/v1/workspace/members", []byte(`{"username":"viewerA","role":"viewer"}`), cookieA)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("add viewerA member = %d, %s", recorder.Code, recorder.Body.String())
+	}
+	viewerCookie, _ := loginSuccess(t, env, "viewerA", testPassword)
+	recorder = env.do(http.MethodPost, "/api/auth/workspace", []byte(`{"workspaceId":"`+wsA+`"}`), viewerCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("viewerA switch to workspace A = %d, %s", recorder.Code, recorder.Body.String())
+	}
+	viewerCookie = sessionCookieFrom(t, recorder)
+	if switched := decodeResponse[sessionResponse](t, recorder); switched.Workspace == nil || switched.Workspace.Role != "viewer" || switched.Workspace.ID != wsA {
+		t.Fatalf("viewerA switched session = %+v", switched)
+	}
+	recorder = env.do(http.MethodGet, "/metrics", nil, viewerCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("viewer session metrics = %d, %s", recorder.Code, recorder.Body.String())
+	}
+	assertBodyContains(t, "viewer session metrics", recorder.Body.Bytes(), `account="Account Alpha"`)
+	assertBodyExcludes(t, "viewer session metrics", recorder.Body.Bytes(), "Account Bravo", "cred-b", `account="Account Bravo"`)
 
 	// Metrics token only exposes its own workspace.
 	recorder = bearerRequest(t, env, http.MethodGet, "/metrics", metricsTokenA)
@@ -551,6 +575,33 @@ func TestMetricsScopeAndMCPFollowTokenWorkspace(t *testing.T) {
 	if recorder := anonymousRequest(env, http.MethodGet, "/metrics", ""); recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous metrics = %d", recorder.Code)
 	}
+
+	// Public metrics (MYTOKEN_METRICS_PUBLIC=true) stay instance-level. The
+	// anonymous request above proves the flag is off here; use the dedicated
+	// public env to prove the anonymous view spans both workspaces.
+	publicEnv := newTestEnvWithMetrics(t, true, true)
+	publicCookie := publicEnv.setupAdmin()
+	publicA := publicEnv.workspaceID
+	createAccountForTest(t, publicEnv, publicCookie, "ownerb", false)
+	_, publicBSession := loginSuccess(t, publicEnv, "ownerb", testPassword)
+	publicB := publicBSession.Workspace.ID
+	seedIsolationAccount(t, publicEnv, publicA, "cred-a", "Account Alpha", "glm", model.HealthNormal, "a",
+		publicPercentMetric("fiveHour", "5 小时", 40))
+	seedIsolationAccount(t, publicEnv, publicB, "cred-b", "Account Bravo", "deepseek", model.HealthNormal, "b",
+		publicPercentMetric("fiveHour", "5 小时", 91))
+	recorder = publicEnv.do(http.MethodGet, "/metrics", nil, nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("public metrics = %d, %s", recorder.Code, recorder.Body.String())
+	}
+	assertBodyContains(t, "public metrics A", recorder.Body.Bytes(), `account="Account Alpha"`)
+	assertBodyContains(t, "public metrics B", recorder.Body.Bytes(), `account="Account Bravo"`)
+	// Public mode is instance-level even when a session cookie is supplied.
+	recorder = publicEnv.do(http.MethodGet, "/metrics", nil, publicCookie)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("public metrics with session = %d, %s", recorder.Code, recorder.Body.String())
+	}
+	assertBodyContains(t, "public metrics session A", recorder.Body.Bytes(), `account="Account Alpha"`)
+	assertBodyContains(t, "public metrics session B", recorder.Body.Bytes(), `account="Account Bravo"`)
 
 	// MCP tools operate in the token's workspace.
 	sessionID := initializeMCP(t, env, metricsTokenA)

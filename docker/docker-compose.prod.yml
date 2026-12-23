@@ -26,6 +26,11 @@ services:
       MYTOKEN_FORCE_RESET_PASSWORD: "${MYTOKEN_FORCE_RESET_PASSWORD:-false}"
       # Cookie Secure 标志：auto（按反代 X-Forwarded-Proto: https 或直连 TLS 自动启用）| true | false
       MYTOKEN_COOKIE_SECURE: "${MYTOKEN_COOKIE_SECURE:-auto}"
+      # 可信反向代理 CIDR（英文逗号分隔）；仅当直连对端命中这些网段时采信 X-Forwarded-For，
+      # 用于登录锁定与匿名限流按真实客户端 IP 分桶。本机 Caddy/Nginx 反代到容器时，
+      # 容器看到的对端通常是 Docker 网桥网关地址（如 172.17.0.0/16 或 compose 网段），
+      # 请用 `docker network inspect` 查证后填写精确网段；不配置则保持按对端地址（默认忽略 XFF）。
+      MYTOKEN_TRUSTED_PROXIES: "${MYTOKEN_TRUSTED_PROXIES:-}"
       # 公开 /embed 与 /badge 安全策略默认关闭（不影响自带高熵令牌的 /share/{token}）
       MYTOKEN_EMBED_ENABLED: "${MYTOKEN_EMBED_ENABLED:-false}"
       MYTOKEN_EMBED_REQUIRE_TOKEN: "${MYTOKEN_EMBED_REQUIRE_TOKEN:-false}"

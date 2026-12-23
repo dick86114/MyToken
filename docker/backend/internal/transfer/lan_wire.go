@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/mytoken/server/internal/model"
 )
 
 // lanMaxLineBytes is the wire framing cap shared with the Swift server and the
@@ -294,12 +296,11 @@ func canonicalLANUUID(value string) (string, error) {
 	return parsed.String(), nil
 }
 
+// validLANProviderID derives the accepted LAN provider ids from the single
+// authoritative list in model.SupportedProviderIDs, which mirrors
+// shared/transfer-schema/wire-contract.md and the desktop/mobile clients.
 func validLANProviderID(value string) bool {
-	switch value {
-	case "routin", "deepseek", "glm", "volcengine", "newAPI", "commandCode", "xiaomi", "opencode", "stepfun":
-		return true
-	}
-	return false
+	return model.IsSupportedProviderID(value)
 }
 
 func validLANCredentialKind(value string) bool {

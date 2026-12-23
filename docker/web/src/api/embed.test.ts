@@ -8,6 +8,7 @@ import {
   buildIframeCode,
   normalizeEmbedOptions,
   parseEmbedSearch,
+  readEmbedToken,
   sanitizeAccountsForHideBalance,
   sanitizeSummaryForHideBalance,
 } from './embed'
@@ -71,6 +72,15 @@ describe('embed options', () => {
     expect(buildBadgeUrl('https://token.example', 'cred-a', true)).toBe(
       'https://token.example/badge/cred-a.svg?hideBalance=true',
     )
+  })
+
+  it('reads the embed token from the shell query without adding it to data URLs', () => {
+    expect(readEmbedToken('?theme=fjord&token=mt_embed_abc')).toBe('mt_embed_abc')
+    expect(readEmbedToken('?token=%20mt_trimmed%20')).toBe('mt_trimmed')
+    expect(readEmbedToken('')).toBe('')
+    expect(readEmbedToken('?theme=fjord')).toBe('')
+    const options = { ...DEFAULT_EMBED_OPTIONS }
+    expect(buildEmbedQuery(options)).not.toContain('token')
   })
 })
 

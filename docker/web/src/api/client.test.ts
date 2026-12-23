@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from './client'
+import { DEFAULT_EMBED_OPTIONS } from './embed'
 import { ApiError } from './errors'
 
 function jsonResponse(body: unknown, status: number, headers: Record<string, string> = {}) {
@@ -43,6 +44,35 @@ describe('API error handling', () => {
       ),
     )
     await expect(api.getSession()).resolves.toEqual({ authenticated: false })
+  })
+})
+
+describe('getEmbedSummary', () => {
+  const emptySummary = { generatedAt: 1, hideBalance: true, accounts: [], kpis: {} }
+
+  it('sends the embed token as an Authorization Bearer header, not in the URL', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(emptySummary, 200))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.getEmbedSummary({ ...DEFAULT_EMBED_OPTIONS, theme: 'fjord' }, undefined, 'mt_embed_token')
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toContain('/api/v1/embed/summary?')
+    expect(url).toContain('theme=fjord')
+    expect(url).not.toContain('mt_embed_token')
+    expect(url).not.toContain('token=')
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer mt_embed_token')
+    expect((init.headers as Record<string, string>).Accept).toBe('application/json')
+  })
+
+  it('omits Authorization when the embed shell has no token', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(emptySummary, 200))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.getEmbedSummary({ ...DEFAULT_EMBED_OPTIONS }, undefined, '')
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined()
   })
 })
 

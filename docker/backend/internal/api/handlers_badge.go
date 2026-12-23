@@ -48,7 +48,7 @@ func (s *Server) handleBadge(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !s.checkAnonymousLimit(w, r, "badge", "") {
+	if !s.checkAnonymousLimit(w, r, "badge", embedRequestToken(r)) {
 		return
 	}
 	name := strings.TrimSpace(chi.URLParam(r, "name"))

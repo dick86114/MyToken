@@ -31,12 +31,15 @@ workspace data.
    attribute follows `MYTOKEN_COOKIE_SECURE` (`auto` by default: sets `Secure`
    when TLS is direct or `X-Forwarded-Proto: https` is present; `true` always
    sets `Secure`; `false` disables it). The value is an HMAC-signed payload
-   `{sub:userID, ws:workspaceID, sv:sessionVersion, iat, exp}`. Every request
-   re-validates the signature/expiry, loads the user and rejects disabled
-   accounts, stale `session_version` values and removed workspace memberships
-   with `401 unauthorized`. `POST /api/v1/auth/password` increments
-   `session_version`, invalidating every other session, and returns a fresh
-   cookie for the caller.
+   `{sub:userID, ws:workspaceID, sv:sessionVersion, iat, exp, jti}` where `jti`
+   is a random per-login session identifier. Every request re-validates the
+   signature/expiry, the `revoked_sessions` logout list (hashed `jti`), loads
+   the user and rejects disabled accounts, stale `session_version` values and
+   removed workspace memberships with `401 unauthorized`.
+   `POST /api/v1/auth/password` increments `session_version`, invalidating
+   every other session, and returns a fresh cookie for the caller. Cookies
+   issued before the `jti`/v5 migration have no `jti` and remain valid until
+   expiry; they cannot be individually revoked by logout.
 2. **Bearer API token** — `Authorization: Bearer mt_...`, created in the UI or
    with `POST /api/v1/tokens`. Tokens belong to the workspace of the session
    that created them (`api_tokens.workspace_id`); all reads/refreshes/MCP/embed
@@ -109,6 +112,17 @@ failures lock that combination for 5 minutes (`429 locked` with `Retry-After`),
 so one client cannot lock out every account. A successful login resets the
 counter. The same lockout applies to the current-password check in
 `POST /api/v1/auth/password`.
+
+The client IP is the direct peer address (`RemoteAddr`) unless that peer
+matches one of the `MYTOKEN_TRUSTED_PROXIES` CIDR prefixes (default empty).
+When the peer is a trusted reverse proxy, `X-Forwarded-For` is walked right to
+left, skipping trusted proxy hops, and the first untrusted address is used;
+malformed headers fall back to the peer. `POST /api/auth/login` additionally
+has a per-client-IP fixed-window limit of 30 attempts per minute (`429
+rate_limited` with `Retry-After`) before any password hashing is scheduled, and
+password comparisons (including the unknown-username dummy hash) share a
+concurrency semaphore so login floods cannot exhaust CPU.
+
 ## Errors
 
 ```json
@@ -199,6 +213,8 @@ Body `{"username?":"...","password":"..."}`. Returns the session response and
 - `403 account_disabled` is returned only after the password matched a disabled
   account.
 - `429 locked` includes `Retry-After`; lockout is per username + IP.
+- `429 rate_limited` includes `Retry-After`; the per-client-IP login attempt
+  budget (30/minute) applies before password verification.
 - `409 setup_required` before first-run setup.
 - A successful login lands in the account's first workspace; use
   `POST /api/auth/workspace` to switch.
@@ -212,7 +228,13 @@ session cookie bound to that workspace and returns the session response.
 
 ### `POST /api/auth/logout`
 
-Clears the cookie and returns `{"ok":true}`.
+Revokes **only the session identified by the current cookie** (`jti` recorded
+in `revoked_sessions` until its original expiry), clears the cookie and
+returns `{"ok":true}`. Other devices/browsers logged into the same account stay
+signed in; use `POST /api/v1/auth/password` or disable the account to
+invalidate every session. Logout is idempotent and safe with missing, tampered
+or already-expired cookies. Expired revocation rows are pruned
+opportunistically (and on each logout).
 
 ### `POST /api/v1/auth/password` (session cookie required)
 
@@ -417,9 +439,12 @@ legacy default workspace there is no anonymous data workspace, so anonymous
 embed/badge requests behave as if the placeholder policy is disabled (`404`).
 Every read is served from the local SQLite cache; no handler can call a
 provider or the scheduler. Each route has an in-memory fixed-window rate limit
-of 120 requests per minute per key (client IP plus, for share routes, the
-hashed share token). Exceeding it returns
-`429 {"error":{"code":"rate_limited",...}}` with `Retry-After`.
+of 120 requests per minute per key: the resolved client IP (honouring
+`X-Forwarded-For` only from `MYTOKEN_TRUSTED_PROXIES`) plus, when an embed or
+share token is supplied (`Authorization` or `?token=`), the hashed token for
+that route scope. Exceeding it returns
+`429 {"error":{"code":"rate_limited",...}}` with `Retry-After`. Raw tokens are
+never stored as limiter keys.
 
 ### `GET /api/v1/embed/policy` and `PUT /api/v1/embed/policy` (session cookie required)
 
@@ -446,7 +471,10 @@ from `MYTOKEN_EMBED_*` env defaults:
 When `policy.enabled=false`, returns `404`. When `policy.requireToken=true`,
 requires a token with the `embed` scope (`Authorization: Bearer mt_...` or
 `?token=...`). Returns the SPA shell with normalized options injected as
-`window.__MYTOKEN_EMBED__.options`. Response headers:
+`window.__MYTOKEN_EMBED__.options`; the raw token is not echoed into the shell.
+The SPA reads `token` from `window.location.search` and forwards it to
+`GET /api/v1/embed/summary` as `Authorization: Bearer ...` (not as a query
+parameter). Response headers:
 
 ```
 Content-Security-Policy: frame-ancestors <policy.frameAncestors>
@@ -1250,11 +1278,17 @@ the endpoint returns `404 not_found` (JSON, never the SPA shell). When enabled,
 authentication is a session cookie (any workspace role), a Bearer token with
 the `metrics` scope, or no auth at all when `MYTOKEN_METRICS_PUBLIC=true`
 (trusted/internal networks only). Missing/invalid credentials return `401`; a
-valid token without `metrics` returns `403 insufficient_scope`. Session and
-public reads are **instance-level** and include every workspace with
-credentials. Bearer token reads are restricted to the token's workspace;
-restricted tokens additionally filter all per-credential series by
-`allowedCredentialIds` and omit the global `mytoken_cache_hits_total` family.
+valid token without `metrics` returns `403 insufficient_scope`. Session reads
+are restricted to the session's active workspace (the same tenant boundary as
+a bearer token on that workspace); a bearer token read is restricted to the
+token's workspace, and restricted tokens additionally filter all per-credential
+series by `allowedCredentialIds` and omit the global `mytoken_cache_hits_total`
+family. `MYTOKEN_METRICS_PUBLIC=true` makes the endpoint anonymous and
+**instance-level** across every workspace with credentials (credentials are
+not consulted, so even a session cookie or token sent to a public metrics
+endpoint sees every workspace). `mytoken_cache_hits_total` is instance-global
+and is emitted for anonymous public reads and unrestricted readers (sessions
+and unrestricted tokens); restricted tokens omit it.
 Reads record one `source="metrics"` hit in `cache_hit_daily` (instance-global).
 
 The exposition reads `latest_snapshots` and `cache_hit_daily` only; it never
@@ -1512,7 +1546,14 @@ A provider/transport failure returns `200` with `ok:false`, a machine-readable
 | `llm_unavailable` | Any other non-2xx response; `message` carries the truncated, scrubbed upstream text. |
 
 Invalid provider/base-URL/model values return `400 invalid_llm_settings`
-(validation happens before any upstream call). Requires a session cookie whose
+(validation happens before any upstream call). Base URLs must be `http`/
+`https` without userinfo/query/fragment; cloud metadata and link-local
+addresses and metadata hostnames (`169.254.0.0/16`, `100.100.100.200`,
+`fd00:ec2::254`, `fe80::/10`, IPv4-mapped variants, `metadata.google.internal`,
+`metadata.goog`, `instance-data.ec2.internal`, ...) are rejected both at
+validation and at connection time. Loopback, RFC 1918 private networks and
+`host.docker.internal` remain allowed (self-hosted Ollama / LAN model servers)
+regardless of `MYTOKEN_ALLOW_PRIVATE_UPSTREAM`. Requires a session cookie whose
 account is an instance administrator (`403 forbidden` for all other sessions,
 including workspace owners).
 
@@ -1881,10 +1922,14 @@ their own frame headers and injected metadata.
 
 The full Docker backend surface is implemented, tested, and wired behind
 `model.Provider`, `scheduler.Scheduler`, `netguard.Dialer`, and SQLite storage
-migrations (schema version `4`, including `alert_dedup`, `users`,
-`workspaces`, `workspace_members` and `workspace_settings`).
+migrations (schema version `5`, including `alert_dedup`, `users`,
+`workspaces`, `workspace_members`, `workspace_settings` and
+`revoked_sessions`).
 
-Schema version 4 migrates legacy single-admin databases in one transaction:
+Schema version 5 adds only `revoked_sessions` (hashed per-login `jti` +
+`expires_at`) for single-session logout revocation; v4 databases upgrade in
+place without rewriting existing columns. Schema version 4 migrates legacy
+single-admin databases in one transaction:
 when `system_settings.admin_password_hash` exists, it creates the `admin`
 account (instance administrator, preserving the bcrypt hash), creates the
 fixed default workspace `00000000-0000-4000-8000-000000000001` (`默认空间`,

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -52,7 +53,10 @@ type Config struct {
 	EmbedForceHideBalance bool
 	EmbedFrameAncestors   string
 	CookieSecure          string
-	UpdateImage           string
+	// TrustedProxies lists reverse proxies whose X-Forwarded-For hops are
+	// trusted. Empty keeps the direct peer address as the client IP.
+	TrustedProxies []netip.Prefix
+	UpdateImage    string
 	// LLM is the read-only AI insights provider configuration. The zero value
 	// (empty provider) means the feature is disabled.
 	LLM llm.Config
@@ -138,6 +142,10 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	trustedProxies, err := ParseTrustedProxies(getenv("MYTOKEN_TRUSTED_PROXIES"))
+	if err != nil {
+		return nil, err
+	}
 
 	llmTimeoutSec, err := intEnv(getenv, "MYTOKEN_LLM_TIMEOUT_SECONDS", 0)
 	if err != nil {
@@ -190,6 +198,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		EmbedForceHideBalance: embedForceHideBalance,
 		EmbedFrameAncestors:   embedFrameAncestors,
 		CookieSecure:          cookieSecure,
+		TrustedProxies:        trustedProxies,
 		UpdateImage:           updateImage,
 		LLM:                   llmConfig,
 	}, nil
@@ -207,6 +216,35 @@ func NormalizeCookieSecure(raw string) (string, error) {
 	default:
 		return "", fmt.Errorf("MYTOKEN_COOKIE_SECURE must be one of auto, true, false")
 	}
+}
+
+const maxTrustedProxyPrefixes = 64
+
+// ParseTrustedProxies parses MYTOKEN_TRUSTED_PROXIES: a comma-separated list
+// of CIDR prefixes for reverse proxies whose X-Forwarded-For entries may be
+// trusted. An empty value disables forwarded-header trust (the default).
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	parts := strings.Split(trimmed, ",")
+	if len(parts) > maxTrustedProxyPrefixes {
+		return nil, fmt.Errorf("MYTOKEN_TRUSTED_PROXIES must contain at most %d CIDR prefixes", maxTrustedProxyPrefixes)
+	}
+	prefixes := make([]netip.Prefix, 0, len(parts))
+	for _, part := range parts {
+		value := strings.TrimSpace(part)
+		if value == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			return nil, fmt.Errorf("MYTOKEN_TRUSTED_PROXIES entry %q must be a CIDR prefix (for example 127.0.0.1/32)", value)
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes, nil
 }
 
 // ValidateFrameAncestors validates and normalizes a CSP frame-ancestors policy

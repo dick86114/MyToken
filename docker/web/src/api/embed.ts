@@ -98,6 +98,14 @@ export function parseEmbedSearch(
   )
 }
 
+/** Reads the embed token from an /embed?token=... query string. It is forwarded
+ * to the summary API as an Authorization header and never appended to data
+ * request URLs, so it stays out of Referer and cache keys. */
+export function readEmbedToken(search: string): string {
+  const params = new URLSearchParams(search)
+  return (params.get('token') ?? '').trim()
+}
+
 export function buildEmbedQuery(options: EmbedOptions): string {
   const search = new URLSearchParams()
   search.set('theme', options.theme)

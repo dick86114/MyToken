@@ -75,9 +75,55 @@ jobs:
             echo "latest=${latest}"
           } >> "${GITHUB_OUTPUT}"
 
+  # 发布镜像前必须先通过后端 Go 与前端 Web 测试门禁（与 docker-ci.yml 相同步骤）。
+  test:
+    name: 后端与前端测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: docker/backend/go.mod
+          cache-dependency-path: docker/backend/go.sum
+
+      - name: go vet
+        working-directory: docker/backend
+        run: go vet ./...
+
+      - name: go test -race
+        working-directory: docker/backend
+        run: go test -race ./...
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: docker/web/pnpm-lock.yaml
+
+      - name: 安装 Web 依赖
+        working-directory: docker/web
+        run: pnpm install --frozen-lockfile
+
+      - name: Web 类型检查
+        working-directory: docker/web
+        run: pnpm lint
+
+      - name: Web 单元测试
+        working-directory: docker/web
+        run: pnpm test
+
+      - name: Web 构建
+        working-directory: docker/web
+        run: pnpm build
+
   build:
     name: 构建 ${{ matrix.arch }} 镜像
-    needs: prepare
+    needs: [prepare, test]
     # 镜像名含 DOCKERHUB_USERNAME secret，不能作为 prepare 的 job output（GitHub 会
     # 跳过含 secret 的 output），因此在需要它的 job 内用 job 级 env 直接构造。
     env:
@@ -139,7 +185,7 @@ jobs:
 
   merge:
     name: 合并多架构 manifest
-    needs: [prepare, build]
+    needs: [prepare, build, test]
     runs-on: ubuntu-latest
     # 同 build：镜像名含 secret，不能从 prepare 的 job output 传递，改由 job 级 env 构造。
     env:

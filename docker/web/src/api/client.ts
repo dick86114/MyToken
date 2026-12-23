@@ -146,6 +146,8 @@ interface RequestOptions {
   body?: unknown
   signal?: AbortSignal
   skipUnauthorizedEvent?: boolean
+  /** Extra request headers (for example an embed Authorization token). */
+  headers?: Record<string, string>
 }
 
 function apiUrl(path: string): string {
@@ -206,6 +208,7 @@ async function toApiError(response: Response): Promise<ApiError> {
 
 async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
+  if (options.headers) Object.assign(headers, options.headers)
   const init: RequestInit = {
     method: options.method ?? 'GET',
     credentials: 'include',
@@ -340,7 +343,7 @@ export const api = {
     return { ...session, authenticated: true }
   },
 
-  /** Clears the session cookie and revokes the current session server-side. */
+  /** Clears the session cookie and revokes this session server-side; other devices stay signed in. */
   async logout(): Promise<void> {
     if (MOCK_MODE) {
       mockLogout()
@@ -478,11 +481,23 @@ export const api = {
     return account
   },
 
-  /** Anonymous cache-only board for the chrome-less /embed page. */
-  async getEmbedSummary(options: EmbedOptions, signal?: AbortSignal): Promise<SummaryResponse> {
+  /**
+   * Anonymous cache-only board for the chrome-less /embed page. When
+   * embed.requireToken is enabled the /embed?token= value is supplied as an
+   * Authorization: Bearer header (never as a query parameter on this request).
+   */
+  async getEmbedSummary(
+    options: EmbedOptions,
+    signal?: AbortSignal,
+    token?: string,
+  ): Promise<SummaryResponse> {
     if (MOCK_MODE) return mockEmbedSummary(options)
+    const headers: Record<string, string> = {}
+    const bearer = token?.trim()
+    if (bearer) headers.Authorization = `Bearer ${bearer}`
     const raw = await requestJson<unknown>(`/api/v1/embed/summary?${buildEmbedQuery(options)}`, {
       signal,
+      headers,
     })
     return normalizeSummary(raw)
   },

@@ -31,6 +31,11 @@ const (
 	minUsernameLength    = 3
 	maxUsernameLength    = 32
 	adminPasswordHashKey = "admin_password_hash"
+	// maxConcurrentBcrypt bounds simultaneous password hash comparisons so
+	// anonymous login attempts (including unknown-username dummy hashes) cannot
+	// exhaust CPU.
+	maxConcurrentBcrypt     = 4
+	revocationPruneInterval = int64(3600) // seconds between opportunistic cleanups
 )
 
 var (
@@ -101,6 +106,9 @@ type Session struct {
 	Workspace  storage.Workspace
 	Role       string
 	SessionVer int64
+	// SessionID is the per-login identifier (jti) carried by the cookie; logout
+	// revokes this identifier only.
+	SessionID string
 }
 
 // Auth owns accounts, password verification, brute-force lockout and signed
@@ -115,6 +123,12 @@ type Auth struct {
 
 	lockMu        sync.Mutex
 	loginFailures map[string]*loginFailure
+
+	// bcryptSem serializes CPU-heavy password hashing; see acquireBcrypt.
+	bcryptSem chan struct{}
+
+	pruneMu             sync.Mutex
+	lastRevocationPrune int64
 
 	tokenUseMu sync.Mutex
 	tokenUse   map[string]int64
@@ -263,6 +277,7 @@ func NewAuth(store *storage.Store, masterKey []byte, envPassword string, options
 		bcryptCost:    bcrypt.DefaultCost,
 		now:           time.Now,
 		loginFailures: make(map[string]*loginFailure),
+		bcryptSem:     make(chan struct{}, maxConcurrentBcrypt),
 	}
 	for _, option := range options {
 		option(auth)
@@ -374,6 +389,20 @@ func ComparePassword(hash []byte, password string) bool {
 	return bcrypt.CompareHashAndPassword(hash, []byte(password)) == nil
 }
 
+// acquireBcrypt waits for a bcrypt comparison slot or the request context.
+func (a *Auth) acquireBcrypt(ctx context.Context) error {
+	select {
+	case a.bcryptSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (a *Auth) releaseBcrypt() {
+	<-a.bcryptSem
+}
+
 func loginLockKey(username, ip string) string {
 	return strings.ToLower(strings.TrimSpace(username)) + "|" + ip
 }
@@ -473,14 +502,22 @@ func (a *Auth) Login(ctx context.Context, username, password, ip string) (*Sessi
 	if err := a.checkLoginLock(key, now); err != nil {
 		return nil, err
 	}
+	// Both the unknown-username dummy comparison and the real password check
+	// run under the same concurrency semaphore.
+	if err := a.acquireBcrypt(ctx); err != nil {
+		return nil, err
+	}
 	if user == nil {
 		// Equalize timing so unknown usernames are indistinguishable from wrong
 		// passwords.
 		_ = bcrypt.CompareHashAndPassword(a.dummyHash, []byte(password))
+		a.releaseBcrypt()
 		a.recordLoginFailure(key, now)
 		return nil, ErrInvalidCredentials
 	}
-	if !ComparePassword(user.PasswordHash, password) {
+	matched := ComparePassword(user.PasswordHash, password)
+	a.releaseBcrypt()
+	if !matched {
 		a.recordLoginFailure(key, now)
 		return nil, ErrInvalidCredentials
 	}
@@ -517,7 +554,12 @@ func (a *Auth) VerifyPassword(ctx context.Context, user *storage.User, password,
 	if err := a.checkLoginLock(key, now); err != nil {
 		return err
 	}
-	if !ComparePassword(user.PasswordHash, password) {
+	if err := a.acquireBcrypt(ctx); err != nil {
+		return err
+	}
+	matched := ComparePassword(user.PasswordHash, password)
+	a.releaseBcrypt()
+	if !matched {
 		a.recordLoginFailure(key, now)
 		return ErrInvalidCredentials
 	}
@@ -531,21 +573,27 @@ type sessionPayload struct {
 	Version   int64  `json:"sv"`
 	IssuedAt  int64  `json:"iat"`
 	Expires   int64  `json:"exp"`
+	// SessionID is a random per-login identifier used for single-session logout
+	// revocation. Cookies issued before the migration have no jti and remain
+	// valid until they expire.
+	SessionID string `json:"jti,omitempty"`
 }
 
-// NewSession returns a signed, stateless session cookie value binding userID,
-// workspaceID and the user's current session_version.
+// NewSession returns a signed session cookie value binding userID, workspaceID,
+// the user's current session_version and a fresh per-login session identifier.
 func (a *Auth) NewSession(userID, workspaceID string, version int64) (string, error) {
 	if userID == "" || workspaceID == "" {
 		return "", ErrInvalidSession
 	}
 	now := a.now()
+	sessionID := uuid.NewString()
 	payload, err := json.Marshal(sessionPayload{
 		Subject:   userID,
 		Workspace: workspaceID,
 		Version:   version,
 		IssuedAt:  now.Unix(),
 		Expires:   now.Add(sessionLifetime).Unix(),
+		SessionID: sessionID,
 	})
 	if err != nil {
 		return "", err
@@ -560,29 +608,91 @@ func (a *Auth) sign(payload string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// AuthenticateSession validates the HMAC signature, expiry, user disabled flag,
-// session_version and workspace membership on every request.
-func (a *Auth) AuthenticateSession(ctx context.Context, value string) (*Session, error) {
-	ctx = context.WithoutCancel(ctx)
+// parseSession validates the HMAC signature, encoding and payload timestamps of
+// a session cookie value without touching the database.
+func (a *Auth) parseSession(value string) (sessionPayload, error) {
 	parts := strings.Split(value, ".")
 	if len(parts) != 2 {
-		return nil, ErrInvalidSession
+		return sessionPayload{}, ErrInvalidSession
 	}
 	expected := a.sign(parts[0])
 	if !hmac.Equal([]byte(expected), []byte(parts[1])) {
-		return nil, ErrInvalidSession
+		return sessionPayload{}, ErrInvalidSession
 	}
 	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return nil, ErrInvalidSession
+		return sessionPayload{}, ErrInvalidSession
 	}
 	var payload sessionPayload
 	if err := json.Unmarshal(payloadBytes, &payload); err != nil {
-		return nil, ErrInvalidSession
+		return sessionPayload{}, ErrInvalidSession
 	}
 	now := a.now().Unix()
 	if payload.Expires <= now || payload.IssuedAt > now+300 || payload.Subject == "" || payload.Workspace == "" {
-		return nil, ErrInvalidSession
+		return sessionPayload{}, ErrInvalidSession
+	}
+	return payload, nil
+}
+
+func sessionRevocationHash(sessionID string) string {
+	return mtcrypto.TokenHash(sessionID)
+}
+
+// RevokeSession records the signed session cookie value as revoked until its
+// expiry. Only this session identifier is revoked; other devices keep their
+// own cookies. Legacy cookies without a jti cannot be individually revoked.
+func (a *Auth) RevokeSession(ctx context.Context, value string) error {
+	payload, err := a.parseSession(value)
+	if err != nil {
+		return err
+	}
+	if payload.SessionID == "" {
+		return nil
+	}
+	now := a.now()
+	if err := a.store.RevokeSession(ctx, sessionRevocationHash(payload.SessionID), payload.Expires); err != nil {
+		return err
+	}
+	if _, err := a.store.DeleteExpiredRevokedSessions(ctx, now.Unix()); err != nil {
+		slog.Warn("prune revoked sessions failed", "error", mtcrypto.Scrub(err.Error()))
+	}
+	return nil
+}
+
+// maybePruneRevokedSessions clears expired logout records at most hourly so the
+// revoked_sessions table does not grow without bound.
+func (a *Auth) maybePruneRevokedSessions(ctx context.Context, now time.Time) {
+	nowUnix := now.Unix()
+	a.pruneMu.Lock()
+	if a.lastRevocationPrune != 0 && nowUnix-a.lastRevocationPrune < revocationPruneInterval {
+		a.pruneMu.Unlock()
+		return
+	}
+	a.lastRevocationPrune = nowUnix
+	a.pruneMu.Unlock()
+	if _, err := a.store.DeleteExpiredRevokedSessions(ctx, nowUnix); err != nil {
+		slog.Warn("prune revoked sessions failed", "error", mtcrypto.Scrub(err.Error()))
+	}
+}
+
+// AuthenticateSession validates the HMAC signature, expiry, revocation list,
+// user disabled flag, session_version and workspace membership on every request.
+func (a *Auth) AuthenticateSession(ctx context.Context, value string) (*Session, error) {
+	ctx = context.WithoutCancel(ctx)
+	payload, err := a.parseSession(value)
+	if err != nil {
+		return nil, err
+	}
+	now := a.now()
+	a.maybePruneRevokedSessions(ctx, now)
+	if payload.SessionID != "" {
+		revoked, err := a.store.IsSessionRevoked(ctx, sessionRevocationHash(payload.SessionID))
+		if err != nil {
+			return nil, err
+		}
+		if revoked {
+			return nil, ErrInvalidSession
+		}
 	}
 	user, err := a.store.GetUserByID(ctx, payload.Subject)
 	if err != nil {
@@ -610,6 +720,7 @@ func (a *Auth) AuthenticateSession(ctx context.Context, value string) (*Session,
 		Workspace:  *workspace,
 		Role:       member.Role,
 		SessionVer: payload.Version,
+		SessionID:  payload.SessionID,
 	}, nil
 }
 

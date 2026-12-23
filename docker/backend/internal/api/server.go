@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -68,6 +69,12 @@ type Deps struct {
 	// AnonymousRateLimit caps anonymous embed/share/badge requests per client
 	// (or share token) in a fixed 60s window. Zero selects the default.
 	AnonymousRateLimit int
+	// LoginRateLimit caps POST /api/auth/login attempts per client IP in a
+	// fixed 60s window. Zero selects the default.
+	LoginRateLimit int
+	// TrustedProxies lists reverse-proxy CIDRs whose X-Forwarded-For chain is
+	// trusted. Empty ignores X-Forwarded-For and keys on RemoteAddr.
+	TrustedProxies []netip.Prefix
 }
 
 // Server holds the dependency set and route handlers.
@@ -97,6 +104,8 @@ type Server struct {
 	mcpSessions          *mcpSessionStore
 	indexHTML            []byte
 	anonymous            *anonymousRateLimiter
+	loginLimiter         *anonymousRateLimiter
+	trustedProxies       []netip.Prefix
 	// selectionCache keeps validated AI selection advice per hashed request
 	// and provider fingerprint; it shares the insights cache TTL settings.
 	selectionCache *selectionCache
@@ -222,6 +231,8 @@ func New(deps Deps) (*Server, error) {
 		embedDefaults:        embedDefaults,
 		mcpSessions:          newMCPSessionStore(),
 		anonymous:            newAnonymousRateLimiter(deps.AnonymousRateLimit, deps.Now),
+		loginLimiter:         newAnonymousRateLimiter(loginRateLimit(deps.LoginRateLimit), deps.Now),
+		trustedProxies:       append([]netip.Prefix(nil), deps.TrustedProxies...),
 	}
 	if provider, ok := deps.Static.(indexHTMLProvider); ok {
 		if index, err := provider.IndexHTML(); err == nil {
