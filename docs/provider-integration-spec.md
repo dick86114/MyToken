@@ -28,7 +28,7 @@ reviewed: 2026-12-16 对照 master 代码
 | Android | `android/{domain,provider,feature-*,core}/` + drawable | ProviderId 枚举、adapter、编辑器、卡片、告警、分享卡 Logo |
 | Go 后端 | `docker/backend/internal/providers/`（含 `metadata.go`）+ `docker/backend/internal/model/model.go` + `docker/backend/testdata/` | adapter、注册、allowlist、能力矩阵、夹具 |
 | Web | `docker/web/src/api/` + `components/` + `pages/credentials/` | providers.ts、表单、卡片、mock |
-| 扩展 | `extension/src/` + manifest host_permissions | types、metadata/capabilities、adapter、Logo |
+| 扩展 | `extension/src/` + manifest `host_permissions` / `optional_host_permissions` | types、metadata/capabilities、adapter、Logo；`defaultBaseURL` origin 必须被 `host_permissions` 或 `optional_host_permissions` 覆盖（`finalize-dist.mjs` 与 `extension/tests/domain/permissions.test.ts` 校验），未进 `host_permissions` 的源（如 StepFun `https://api.stepfun.com/*`）在设置页保存/测连时按需申请 `chrome.permissions.request` |
 
 **节奏**：Phase 1 = shared + macOS 先行打磨（契约是其余端共同依赖）；Phase 2 = 四端并行（目录互斥、各自 PR）。计数/穷尽断言（provider 数 N→N+1、`ProviderCatalogTest` Logo 穷尽、wantProviders 有序列表）必须同 PR 更新，否则 CI 红。
 
@@ -38,7 +38,7 @@ reviewed: 2026-12-16 对照 master 代码
 
 - **credentialKind**：单 Key 用 `apiKey`；AK/SK 对用 `accessKeyPair`；Bearer 页面 Key 用 `bearerAPIKey`。不轻易新增 kind（动 transfer 枚举=跨端大改）。
 - **多把 Key = 多条凭证**（MiniMax 先例）：同一 ProviderID 下按 `usageKind` 区分，各自独立刷新/告警/传输。**不要**用 secondarySecret 塞两把 Key。
-- **metadata 白名单**（新增键需同步 schema+各端 allowlist）：`usageKind`（新供应商 `api`|`plan`；transfer schema 枚举另保留 Routin 遗留的 `periodic`|`tokenPack`）、`workspaceId`（OpenDesign）、`balanceWarningThreshold`（余额预警；带 `usageKind` 的 MiniMax/StepFun/小米仅 `api` 模式保存，OpenDesign/DeepSeek/NewAPI 直接保存）、`baseURL/userID/region/planType/websiteURL`；另有 `accessKeyID`（火山引擎 AK，Go/扩展/本地备份 allowlist 收录；transfer schema v1 不含此 metadata 键，传输时放在 `secretEnvelope.entries[].accessKeyID`）。
+- **metadata 白名单**（新增键需同步 schema+各端 allowlist）：`usageKind`（新供应商 `api`|`plan`；transfer schema 枚举另保留 Routin 遗留的 `periodic`|`tokenPack`）、`workspaceId`（OpenDesign）、`balanceWarningThreshold`（余额预警；带 `usageKind` 的 MiniMax/StepFun/小米仅 `api` 模式保存，OpenDesign/DeepSeek/NewAPI 直接保存）、`baseURL/userID/region/planType/websiteURL`（`planType` 仅火山方舟使用，取值 `agent`|`coding`）；另有 `accessKeyID`（火山引擎 AK，Go/扩展/本地备份 allowlist 收录；transfer schema v1 不含此 metadata 键，传输时放在 `secretEnvelope.entries[].accessKeyID`）。
 - **缺省值（按供应商定义，六端必须一致）**：MiniMax 缺省 `plan`；StepFun/小米 缺省 `api`；OpenDesign 无 usageKind（不读写）。无既有先例可抄的新供应商：显式要求用户选择，不留隐式缺省。
 - **前缀校验**：官方公布前缀才做（小米 tp-/sk-、OpenDesign vela_ctrl_），未公布不硬校验。
 
@@ -92,7 +92,7 @@ reviewed: 2026-12-16 对照 master 代码
 
 - **每模式用例矩阵**（端 × 模式），至少覆盖：正常解析、窗口省略、兜底指标、超额>100%、未开通回退、错误码映射、前缀校验、传输 round-trip（usageKind/新 metadata 键不丢失）
 - **mock 必须走真实推断路径**（#58 教训：手写 kind 的 mock 造成测试盲区）；夹具用共享 `docker/backend/testdata/provider-responses/<provider>.json`（扩展复用，#45 模式）
-- 命令：macOS `scripts/test.sh`；Android `./gradlew test`；Go `go test ./...`；Web `pnpm test && pnpm build`；扩展 `pnpm test`
+- 命令：macOS `scripts/test.sh`；Android `./gradlew test`；Go `go test ./...`；Web `pnpm test && pnpm build`；扩展 `pnpm test`；shared transfer schema 与样例 `node shared/transfer-schema/validate.mjs`
 - **真实 Key 验证流程**（owner 配合）：Key 放 `/tmp/<file>` 不进聊天 → curl 只读探测（current/preflight/summary 式链路）→ 核对字段名/时间戳/币种/多账号归属 → 再入 App。多账号坑：套餐与 Key 必须同账号（OpenDesign 三换 Key 教训）。
 - **帮助文案**：写清 Key 真实来源（OpenDesign 教训：网页 api-keys 页≠Control Key）与两类 Key 区别。
 

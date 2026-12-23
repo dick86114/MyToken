@@ -14,13 +14,15 @@ import {
   parseBackup,
   previewImport,
 } from '../domain/backup'
-import { originPatternFor } from '../domain/metadata'
+import { missingProviderOriginPermission, providerOriginPattern } from '../domain/permissions'
 import { redactError } from '../domain/redact'
 import { ServerSyncError } from '../domain/serverSync'
 import { fetchCredentialSnapshot } from '../providers/registry'
 import {
+  dockerConnectionSettings,
   fetchDockerSummary,
   normalizeDockerSummary,
+  sanitizeDockerSettingsPatch,
   testDockerConnection,
   triggerDockerRefresh,
 } from '../docker/client'
@@ -309,7 +311,14 @@ async function refreshStandalone(): Promise<{ refreshedAt: number; count: number
       secret: secrets[credential.id] ?? null,
     })),
     previous,
-    fetcher: (credential, secret) => fetchCredentialSnapshot(credential, secret),
+    fetcher: async (credential, secret) => {
+      const missingPermission = await missingProviderOriginPermission(
+        credential.providerId,
+        credential.metadata,
+      )
+      if (missingPermission) throw new Error(missingPermission)
+      return fetchCredentialSnapshot(credential, secret)
+    },
     knownSecrets,
   })
 
@@ -337,7 +346,11 @@ async function syncDocker(triggerRefresh: boolean): Promise<{ refreshedAt: numbe
   const baseUrl = config.settings.dockerBaseUrl
   const token = await dockerToken()
   if (!baseUrl || !token) throw new Error('尚未配置 Docker 服务')
-  const credentials = { baseUrl, token }
+  const credentials = {
+    baseUrl,
+    token,
+    allowInsecureLocalHttp: config.settings.allowInsecureLocalHttp === true,
+  }
   let refreshResult: { cooldownRemainingSeconds: number } | null = null
 
   if (triggerRefresh) {
@@ -482,9 +495,8 @@ const serverSyncService = createServerSyncService({
   },
 })
 
-async function ensureOriginPermission(baseURL: string): Promise<boolean> {
-  const pattern = originPatternFor(baseURL)
-  if (!pattern || typeof chrome === 'undefined' || !chrome.permissions) return true
+async function hasOriginPermission(pattern: string): Promise<boolean> {
+  if (typeof chrome === 'undefined' || !chrome.permissions) return true
   return chrome.permissions.contains({ origins: [pattern] })
 }
 
@@ -521,11 +533,10 @@ async function handleImport(message: Extract<BackgroundRequest, { type: 'importB
 
   const pendingOrigins: string[] = []
   for (const credential of result.credentials) {
-    const baseURL = credential.metadata.baseURL
-    if (!baseURL) continue
-    if (!(await ensureOriginPermission(baseURL))) {
-      const pattern = originPatternFor(baseURL)
-      if (pattern && !pendingOrigins.includes(pattern)) pendingOrigins.push(pattern)
+    const pattern = providerOriginPattern(credential.providerId, credential.metadata)
+    if (!pattern) continue
+    if (!(await hasOriginPermission(pattern)) && !pendingOrigins.includes(pattern)) {
+      pendingOrigins.push(pattern)
     }
   }
   await updateToolbarIcon()
@@ -543,8 +554,13 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
     }
 
     case 'saveSettings': {
-      const config = await updateSettings(message.patch)
-      if (message.patch.mode === 'docker') {
+      const currentSettings = (await loadConfig()).settings
+      const patch: Partial<ExtensionSettings> = {
+        ...message.patch,
+        ...sanitizeDockerSettingsPatch(currentSettings, message.patch),
+      }
+      const config = await updateSettings(patch)
+      if (patch.mode === 'docker') {
         await syncDocker(false).catch(() => undefined)
       }
       await armAlarm(config.settings)
@@ -599,6 +615,13 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
 
     case 'testCredential': {
       try {
+        const missingPermission = await missingProviderOriginPermission(
+          message.credential.providerId,
+          message.credential.metadata,
+        )
+        if (missingPermission) {
+          return success({ ok: false, planName: '', healthStatus: '', metricCount: 0, error: missingPermission })
+        }
         const snapshot = await fetchCredentialSnapshot({ ...message.credential, keySuffix: '' }, message.secret)
         return success({
           ok: true,
@@ -618,6 +641,13 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
       if (!credential) return { ok: false, error: '凭证不存在' }
       const envelope = config.secrets[credential.id]
       if (!envelope) return { ok: false, error: '凭证尚未保存密钥' }
+      const missingPermission = await missingProviderOriginPermission(
+        credential.providerId,
+        credential.metadata,
+      )
+      if (missingPermission) {
+        return success({ ok: false, planName: '', healthStatus: '', metricCount: 0, error: missingPermission })
+      }
       try {
         const secret = await secretVault.decrypt(envelope)
         const snapshot = await fetchCredentialSnapshot(credential, secret)
@@ -634,12 +664,21 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
     }
 
     case 'testDocker': {
-      const test = await testDockerConnection({ baseUrl: message.baseUrl, token: message.token })
+      const test = await testDockerConnection({
+        baseUrl: message.baseUrl,
+        token: message.token,
+        allowInsecureLocalHttp: message.allowInsecureLocalHttp === true,
+      })
       return success(test)
     }
 
     case 'connectDocker': {
-      const credentials = { baseUrl: message.baseUrl, token: message.token }
+      const allowInsecureLocalHttp = message.allowInsecureLocalHttp === true
+      const credentials = {
+        baseUrl: message.baseUrl.trim(),
+        token: message.token,
+        allowInsecureLocalHttp,
+      }
       const test = await testDockerConnection(credentials)
       if (!test.ok) {
         return success<ConnectDockerResult>({
@@ -648,13 +687,13 @@ async function handleMessage(message: BackgroundRequest): Promise<BackgroundResp
         })
       }
       const envelope = await secretVault.encrypt(message.token)
+      const connectionSettings = dockerConnectionSettings(message.baseUrl, allowInsecureLocalHttp)
       const config = await mutateConfig((current) => ({
         ...current,
         settings: {
           ...current.settings,
           mode: 'docker',
-          dockerBaseUrl: message.baseUrl.trim().replace(/\/+$/, ''),
-          allowInsecureLocalHttp: message.allowInsecureLocalHttp,
+          ...connectionSettings,
         },
         secrets: { ...current.secrets, [DOCKER_SECRET_ID]: envelope },
       }))

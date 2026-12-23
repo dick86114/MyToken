@@ -14,7 +14,7 @@ export type BackgroundRequest =
   | { type: 'setDisplayOrder'; order: string[] }
   | { type: 'testCredential'; credential: Omit<Credential, 'keySuffix'>; secret: string }
   | { type: 'testSavedCredential'; id: string }
-  | { type: 'testDocker'; baseUrl: string; token: string }
+  | { type: 'testDocker'; baseUrl: string; token: string; allowInsecureLocalHttp: boolean }
   | { type: 'connectDocker'; baseUrl: string; token: string; allowInsecureLocalHttp: boolean }
   | { type: 'refreshDocker' }
   | { type: 'disconnectDocker' }

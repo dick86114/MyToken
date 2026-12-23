@@ -63,6 +63,41 @@ for (const host of hostPermissions) {
   if (!/^https:\/\//.test(host)) errors.push(`host_permissions must be https: ${host}`)
 }
 
+const optionalHostPermissions = manifest.optional_host_permissions ?? []
+for (const optional of optionalHostPermissions) {
+  if (optional.includes('<all_urls>') || optional === '*://*/*') {
+    errors.push(`optional_host_permissions must not be a blanket permission: ${optional}`)
+  }
+  if (!/^https?:\/\//.test(optional)) {
+    errors.push(`optional_host_permissions must be http(s): ${optional}`)
+  }
+}
+
+// Every provider default origin must be requestable from the manifest, either
+// already granted via host_permissions or available for on-demand requests.
+const capabilitiesSource = readFileSync(resolve(root, 'src/domain/capabilities.ts'), 'utf8')
+const requestable = [...hostPermissions, ...optionalHostPermissions]
+for (const match of capabilitiesSource.matchAll(
+  /providerId:\s*'([^']+)'[\s\S]*?defaultBaseURL:\s*'([^']*)'/g,
+)) {
+  const [, providerId, defaultBaseURL] = match
+  if (!defaultBaseURL) continue
+  let parsed
+  try {
+    parsed = new URL(defaultBaseURL)
+  } catch {
+    errors.push(`PROVIDERS.${providerId}.defaultBaseURL is not a valid URL: ${defaultBaseURL}`)
+    continue
+  }
+  const originPattern = `${parsed.origin}/*`
+  const wildcardPattern = `${parsed.protocol}//*/*`
+  if (!requestable.includes(originPattern) && !requestable.includes(wildcardPattern)) {
+    errors.push(
+      `PROVIDERS.${providerId} default origin ${originPattern} is not covered by host_permissions or optional_host_permissions`,
+    )
+  }
+}
+
 if (errors.length) {
   console.error('finalize-dist validation failed:')
   for (const error of errors) console.error(` - ${error}`)

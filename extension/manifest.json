@@ -36,5 +36,5 @@
     "https://amr-api.open-design.ai/*",
     "https://api.grsai.com/*"
   ],
-  "optional_host_permissions": ["http://*/*", "https://*/*"]
+  "optional_host_permissions": ["https://api.stepfun.com/*", "http://*/*", "https://*/*"]
 }
