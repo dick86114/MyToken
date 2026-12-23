@@ -498,7 +498,7 @@ struct PreferredUpdateService: UpdateChecking, Sendable {
         preferenceProvider: @escaping @Sendable () -> UpdateSourcePreference = {
             UpdateSourcePreference.load(from: .standard)
         },
-        logWriter: any AppLogWriting? = nil
+        logWriter: (any AppLogWriting)? = nil
     ) {
         self.github = github
         let resolvedLogWriter = logWriter ?? github.logWriter
