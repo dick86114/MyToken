@@ -228,12 +228,13 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add android/app/build.gradle.kts
           git diff --cached --quiet || git commit -m "chore(release): Android v${RELEASE_VERSION}"
-          # 构建期间远端 master 可能前进，导致发版 commit 不再是快进；
-          # 推送前重新同步 origin/master，并在失败时重试。
+          # 构建期间远端 master 可能前进；推送前重新同步 origin/master 并只允许快进。
+          # 若不能快进，说明被测试/构建的树已落后于远端，必须中止并要求重新触发发布，
+          # 保证 tag/Release 指向被测试的树。
           for attempt in 1 2 3; do
             git fetch origin master
-            if ! git merge --no-edit origin/master; then
-              echo "::error::无法合并 origin/master，请手动处理冲突"
+            if ! git merge --ff-only origin/master; then
+              echo "::error::origin/master 在测试/构建期间前进，请重新触发发布"
               exit 1
             fi
             if git push origin HEAD:master; then
