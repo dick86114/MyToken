@@ -111,7 +111,7 @@ export const InstallSection: React.FC<InstallSectionProps> = ({
             <h4 className="font-semibold text-lg text-[#F8FAFC]">Android 10+ 伴侣应用</h4>
             <p className="text-sm text-[#c1c6d7] leading-relaxed">
               稳定版或预览版 APK。6 套主题、大屏三栏、原版 / 琥珀 / 瓷白图标，
-              支持扫码加密迁移与 WorkManager 后台刷新。
+              支持扫码加密迁移与桌面小组件自动 / 手动刷新（WorkManager 调度）。
             </p>
             <p className="text-xs text-[#94A3B8] leading-relaxed">
               从 Mac「设置 → 迁移到 Android」扫码接收，或在凭证抽屉手动添加。

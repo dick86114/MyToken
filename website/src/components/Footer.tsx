@@ -32,7 +32,7 @@ export const Footer: React.FC = () => {
             <span className="font-semibold text-white text-base">MyToken</span>
           </div>
           <p className="text-xs leading-relaxed text-[#64748B]">
-            本地运行的 macOS 与 Android 用量监控。8 家供应商，7 套配色，5 种材质。
+            本地运行的 macOS 与 Android 用量监控。12 家供应商，7 套配色，5 种材质。
           </p>
 
           <div className="flex items-center gap-3 text-[11px] font-mono text-[#10B981]">

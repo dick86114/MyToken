@@ -1,0 +1,55 @@
+name: Website CI
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'website/**'
+      - 'shared/provider-contracts/**'
+      - '.github/workflows/website-ci.yml'
+  pull_request:
+    paths:
+      - 'website/**'
+      - 'shared/provider-contracts/**'
+      - '.github/workflows/website-ci.yml'
+
+permissions:
+  contents: read
+
+# 同一分支只保留最新一次 CI；master 上的运行不取消，避免打断主分支验证。
+concurrency:
+  group: website-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  build:
+    name: 官网类型检查、供应商契约一致性与构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm lint
+
+      - name: Provider contract check
+        run: pnpm check:providers
+
+      - name: Build
+        run: pnpm build

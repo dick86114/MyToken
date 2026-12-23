@@ -39,10 +39,13 @@ export function shouldSkip(
   credential: Credential,
   previous: AccountSnapshot | undefined,
   nowSeconds: number,
+  force = false,
 ): RefreshOutcome['skipped'] | null {
   if (!credential.isEnabled) return 'disabled'
   if (previous?.autoPaused) return 'auto_paused'
-  if (previous?.cooldownUntil && previous.cooldownUntil > nowSeconds) return 'cooldown'
+  // A manual refresh bypasses only the transient 429 cooldown; a paused
+  // credential (401 circuit breaker) still requires the user to edit or test it.
+  if (!force && previous?.cooldownUntil && previous.cooldownUntil > nowSeconds) return 'cooldown'
   return null
 }
 
@@ -153,7 +156,7 @@ export async function runStandaloneRefresh(
   await runWithConcurrency(options.plans, options.concurrency ?? MAX_CONCURRENCY, async (plan) => {
     const { credential, secret } = plan
     const previous = options.previous[credential.id]
-    const skip = shouldSkip(credential, previous, nowSeconds)
+    const skip = shouldSkip(credential, previous, nowSeconds, options.force === true)
     if (skip) {
       outcomes.push({ credentialId: credential.id, snapshot: previous ?? null, skipped: skip })
       return

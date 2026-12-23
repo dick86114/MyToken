@@ -19,8 +19,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-extension
+  cancel-in-progress: false
+
 jobs:
   release:
+    # 标签推送始终允许；手动触发只允许在 master 上进行。
+    if: github.event_name == 'push' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,9 +46,11 @@ jobs:
 
       - name: Resolve and validate version
         id: version
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.version }}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            VERSION="${VERSION_INPUT}"
           else
             VERSION="${GITHUB_REF_NAME#extension-v}"
           fi

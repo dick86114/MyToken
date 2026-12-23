@@ -151,11 +151,7 @@ export function parseBackup(input: string | ConfigurationBackupV1): ParsedBackup
     if (!isCredentialKind(credentialKind)) {
       throw new BackupError('invalid_credential', `凭证 ${id} 的凭证类型不受支持`)
     }
-    const secret = String(item.secret ?? '')
-    if (!secret.trim()) {
-      throw new BackupError('invalid_credential', `凭证 ${id} 的密钥为空（脱敏导出不可直接导入）`)
-    }
-
+    const secret = String(item.secret ?? '').trim()
     const { kept, dropped } = filterMetadata(item.metadata ?? {})
     if (dropped.length > 0) {
       warnings.push(`凭证 ${id}: 已忽略非白名单 metadata 键 ${dropped.join(', ')}`)
@@ -166,6 +162,9 @@ export function parseBackup(input: string | ConfigurationBackupV1): ParsedBackup
     } catch (error) {
       const message = error instanceof MetadataError ? error.message : 'metadata 无效'
       throw new BackupError('invalid_credential', `凭证 ${id}: ${message}`)
+    }
+    if (!secret) {
+      warnings.push(`凭证 ${id}: 密钥为空，导入时将跳过或保留本地凭证`)
     }
 
     credentials.push({
@@ -203,6 +202,8 @@ export interface ImportPreview {
   added: CredentialPreview[]
   updated: CredentialPreview[]
   conflicts: Array<CredentialPreview & { reason: string }>
+  /** Backup rows without a secret: skipped or kept local, never imported. */
+  skipped: Array<CredentialPreview & { reason: string }>
   settings: {
     appearance: Appearance
     refreshMinutes: number
@@ -274,12 +275,22 @@ export function previewImport(
   const added: CredentialPreview[] = []
   const updated: CredentialPreview[] = []
   const conflicts: Array<CredentialPreview & { reason: string }> = []
+  const skipped: Array<CredentialPreview & { reason: string }> = []
 
   for (const credential of parsed.credentials) {
     const row = previewRow(credential)
     const current = existingById.get(credential.id)
+    if (!credential.secret.trim()) {
+      skipped.push({
+        ...row,
+        reason: current
+          ? '备份中的密钥为空，将保留本地凭证'
+          : '备份中的密钥为空，已跳过',
+      })
+      continue
+    }
     if (!current) added.push(row)
-    else if (current.providerId !== credential.providerId) {
+    else if (mode === 'merge' && current.providerId !== credential.providerId) {
       conflicts.push({ ...row, reason: `现有凭证使用供应商 ${current.providerId}` })
     } else updated.push(row)
   }
@@ -293,6 +304,7 @@ export function previewImport(
     added,
     updated,
     conflicts,
+    skipped,
     settings: {
       appearance: normalizedAppearance(parsed.settings.appearance),
       refreshMinutes: normalizedRefreshMinutes(parsed.settings.refreshMinutes),
@@ -328,10 +340,17 @@ export function applyImport(
   mode: ImportMode = 'merge',
 ): ImportResult {
   const existingById = new Map(existing.map((credential) => [credential.id, credential]))
-  const chosen = parsed.credentials.filter((credential) => {
-    const current = existingById.get(credential.id)
-    return !(mode === 'merge' && current && current.providerId !== credential.providerId)
-  })
+  const emptySecretIds = new Set(
+    parsed.credentials
+      .filter((credential) => !credential.secret.trim())
+      .map((credential) => credential.id),
+  )
+  const chosen = parsed.credentials
+    .filter((credential) => credential.secret.trim().length > 0)
+    .filter((credential) => {
+      const current = existingById.get(credential.id)
+      return !(mode === 'merge' && current && current.providerId !== credential.providerId)
+    })
 
   const importedIds = new Set(chosen.map((credential) => credential.id))
   const importedCredentials: Credential[] = chosen.map((credential, index) => ({
@@ -347,8 +366,15 @@ export function applyImport(
   const secretsToEncrypt: Record<string, string> = {}
   for (const credential of chosen) secretsToEncrypt[credential.id] = credential.secret
 
+  // A backup row without a secret is never imported. In overwrite mode, keep
+  // an existing local credential for that ID (and its stored secret) instead of
+  // deleting it, so a masked/partly damaged backup cannot wipe working data.
   const keptCredentials: Credential[] =
-    mode === 'merge' ? existing.filter((credential) => !importedIds.has(credential.id)) : []
+    mode === 'merge'
+      ? existing.filter((credential) => !importedIds.has(credential.id))
+      : existing.filter(
+          (credential) => !importedIds.has(credential.id) && emptySecretIds.has(credential.id),
+        )
   const credentials = [...importedCredentials, ...keptCredentials]
 
   const allIds = new Set(credentials.map((credential) => credential.id))
@@ -396,7 +422,13 @@ const MENU_BAR_COLOR_RULES = {
 /** Builds a Mac / Docker importable document. Mode `masked` empties secrets. */
 export function buildBackup(input: ExportInput, mode: 'full' | 'masked' = 'full'): ConfigurationBackupV1 {
   const order = orderedForExport(input.credentials, input.displayOrder)
-  const ids = order.map((credential) => canonicalUUID(credential.id))
+  // Full backups must never contain an empty secret: skip credentials whose
+  // secret could not be decrypted instead of writing an unusable row.
+  const exportOrder =
+    mode === 'full'
+      ? order.filter((credential) => Boolean((input.secrets[credential.id] ?? '').trim()))
+      : order
+  const ids = exportOrder.map((credential) => canonicalUUID(credential.id))
   const validIds = new Set(ids)
   const rawPreferences =
     (input.backupSettings?.credentialUsagePreferences as Record<string, unknown> | undefined) ?? {}
@@ -431,7 +463,7 @@ export function buildBackup(input: ExportInput, mode: 'full' | 'masked' = 'full'
     credentialUsagePreferences: preferences,
   }
 
-  const credentials: BackupCredential[] = order.map((credential, index) => {
+  const credentials: BackupCredential[] = exportOrder.map((credential, index) => {
     const { kept } = filterMetadata(credential.metadata)
     return {
       id: canonicalUUID(credential.id),

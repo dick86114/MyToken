@@ -64,6 +64,21 @@ export interface ImportBackupResult {
 export interface ExportBackupResult {
   filename: string
   json: string
+  /** Credentials omitted from a full backup because their secret could not be decrypted. */
+  skippedCredentials: number
+  warnings: string[]
+}
+
+/**
+ * Only messages sent by this extension's own pages/service worker carry the
+ * extension id as `sender.id`. Reject anything else as defense-in-depth in case
+ * an external message surface is added later.
+ */
+export function isTrustedSender(
+  sender: { id?: string } | undefined,
+  runtimeId: string | undefined,
+): boolean {
+  return Boolean(runtimeId) && sender?.id === runtimeId
 }
 
 export interface ConnectDockerResult {

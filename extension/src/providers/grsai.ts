@@ -1,5 +1,6 @@
 import type { AccountSnapshot, Credential, NormalizedMetric } from '../domain/types'
 import { providerMetadata } from '../domain/metadata'
+import { sanitizeMessage } from '../domain/redact'
 import { healthForBalance, worseHealth } from '../domain/health'
 import { ProviderRequestError, joinURL, requestJson, withQuery } from './http'
 import {
@@ -20,20 +21,9 @@ const GRSAI_CREDITS_PATH = '/client/common/getCredits'
 const GRSAI_KEY_CREDITS_PATH = '/client/openapi/getAPIKeyCredits'
 const GRSAI_UNAUTHORIZED_MESSAGE = 'Grsai：API Key 无效或已失效'
 const GRSAI_INVALID_RESPONSE = 'grsai: invalid response'
-const GRSAI_MAX_MESSAGE_LENGTH = 200
 
 function invalidResponse(): ProviderRequestError {
   return new ProviderRequestError('invalid', GRSAI_INVALID_RESPONSE)
-}
-
-function sanitizeMessage(raw: unknown, secret: string): string {
-  let text = typeof raw === 'string' ? raw.trim() : ''
-  if (secret) text = text.split(secret).join('***')
-  const characters = Array.from(text)
-  if (characters.length > GRSAI_MAX_MESSAGE_LENGTH) {
-    text = `${characters.slice(0, GRSAI_MAX_MESSAGE_LENGTH).join('')}…`
-  }
-  return text || '请求失败'
 }
 
 function parseEnvelope(response: unknown, secret: string): Record<string, unknown> {

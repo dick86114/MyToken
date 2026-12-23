@@ -24,6 +24,8 @@ concurrency:
 jobs:
   build:
     name: 构建 macOS DMG v${{ inputs.version }}
+    # 仅允许从 master 触发，防止误选功能分支后把其提交推到 master。
+    if: github.ref == 'refs/heads/master'
     runs-on: macos-15
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -59,18 +61,26 @@ jobs:
           sed -i '' "s/MARKETING_VERSION: \"[^\"]*\"/MARKETING_VERSION: \"${RELEASE_VERSION}\"/" project.yml
       # 把版本号做成发布时刻的发版 commit，Release 的 created_at 取自
       # tag 指向的 commit 时间——这样“最后发布的客户端”一定排在最前。
+      # 先提交在本地，测试与 DMG 构建都成功后才推送，避免失败时污染 master。
       - name: 提交发版 commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add project.yml
           git diff --cached --quiet || git commit -m "chore(release): macOS v${RELEASE_VERSION}"
-          # 构建期间远端 master 可能前进，导致发版 commit 不再是快进；
-          # 推送前重新同步 origin/master，并在失败时重试。
+      - name: 执行单元测试
+        run: scripts/test.sh
+      - name: 构建 DMG
+        run: scripts/build-dmg.sh
+      # 测试与构建全部通过后再推送发版 commit；构建期间远端 master 可能前进，
+      # 推送前重新同步 origin/master 并只允许快进。若不能快进，说明被测试/构建的
+      # 树已落后于远端，必须中止并要求重新触发发布，保证 tag/Release 指向被测试的树。
+      - name: 推送发版 commit
+        run: |
           for attempt in 1 2 3; do
             git fetch origin master
-            if ! git merge --no-edit origin/master; then
-              echo "::error::无法合并 origin/master，请手动处理冲突"
+            if ! git merge --ff-only origin/master; then
+              echo "::error::origin/master 在测试/构建期间前进，请重新触发发布"
               exit 1
             fi
             if git push origin HEAD:master; then
@@ -81,8 +91,6 @@ jobs:
           done
           echo "::error::多次重试后仍无法推送发版 commit"
           exit 1
-      - name: 构建 DMG
-        run: scripts/build-dmg.sh
       - name: 重命名安装包
         run: |
           arch="$(uname -m)"

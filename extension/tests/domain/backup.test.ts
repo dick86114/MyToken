@@ -72,14 +72,23 @@ describe('ConfigurationBackupV1', () => {
     }
     const preview = previewImport(parsed, [conflicting], 'merge', true)
     expect(preview.conflicts).toHaveLength(1)
+    expect(preview.skipped).toHaveLength(0)
     const applied = applyImport(parsed, [conflicting], 'merge')
     // Conflicting provider rows are skipped, so the existing row survives.
     expect(applied.credentials.find((credential) => credential.id === conflicting.id)?.providerId).toBe(
       'deepseek',
     )
     expect(applied.credentials).toHaveLength(3)
+    const overwritePreview = previewImport(parsed, [conflicting], 'overwrite', true)
+    expect(overwritePreview.mode).toBe('overwrite')
+    expect(overwritePreview.conflicts).toHaveLength(0)
+    expect(overwritePreview.updated.some((row) => row.id === conflicting.id)).toBe(true)
+    expect(overwritePreview.updated.find((row) => row.id === conflicting.id)?.providerId).toBe('glm')
     const overwritten = applyImport(parsed, [conflicting], 'overwrite')
     expect(overwritten.credentials).toHaveLength(3)
+    expect(overwritten.credentials.find((credential) => credential.id === conflicting.id)?.providerId).toBe(
+      'glm',
+    )
   })
 
   it('round-trips an exported document with canonical UUIDs and metadata', () => {
@@ -128,7 +137,114 @@ describe('ConfigurationBackupV1', () => {
       'masked',
     )
     expect(masked.credentials[0].secret).toBe('')
-    expect(() => parseBackup(masked)).toThrow(/脱敏/)
+    const parsedMasked = parseBackup(masked)
+    expect(parsedMasked.credentials).toHaveLength(1)
+    expect(parsedMasked.credentials[0].secret).toBe('')
+    expect(parsedMasked.warnings.some((warning) => warning.includes('密钥为空'))).toBe(true)
+  })
+
+  it('tolerates empty or missing secrets, skips those rows and preserves local credentials', () => {
+    const validId = '11111111-1111-4111-8111-111111111111'
+    const emptyId = '22222222-2222-4222-8222-222222222222'
+    const parsed = parseBackup({
+      schemaVersion: 1,
+      exportedAt: '2026-12-01T00:00:00Z',
+      settings: {},
+      credentials: [
+        {
+          id: validId,
+          name: 'Valid',
+          secret: 'sk-valid-secret',
+          sortOrder: 0,
+          isEnabled: true,
+          providerID: 'deepseek',
+          credentialKind: 'apiKey',
+          metadata: {},
+        },
+        {
+          id: emptyId,
+          name: 'Empty',
+          sortOrder: 1,
+          isEnabled: true,
+          providerID: 'deepseek',
+          credentialKind: 'apiKey',
+          metadata: {},
+        },
+      ],
+    } as ConfigurationBackupV1)
+    expect(parsed.credentials).toHaveLength(2)
+    expect(parsed.credentials[1].secret).toBe('')
+    expect(parsed.warnings.some((warning) => warning.includes(emptyId))).toBe(true)
+
+    const existing: Credential[] = [
+      {
+        id: emptyId,
+        name: 'Local Empty',
+        providerId: 'deepseek',
+        credentialKind: 'apiKey',
+        isEnabled: true,
+        sortOrder: 0,
+        metadata: {},
+        keySuffix: 'keep',
+      },
+    ]
+    const preview = previewImport(parsed, existing, 'merge', true)
+    expect(preview.added.map((row) => row.id)).toEqual([validId])
+    expect(preview.updated).toHaveLength(0)
+    expect(preview.skipped).toHaveLength(1)
+    expect(preview.skipped[0].id).toBe(emptyId)
+
+    const applied = applyImport(parsed, existing, 'merge')
+    expect(applied.credentials.find((credential) => credential.id === validId)).toBeDefined()
+    expect(applied.credentials.find((credential) => credential.id === emptyId)?.keySuffix).toBe('keep')
+    expect(applied.secretsToEncrypt).toEqual({ [validId]: 'sk-valid-secret' })
+
+    // An overwrite backup with an empty secret must not delete the local row.
+    const overwritten = applyImport(parsed, existing, 'overwrite')
+    expect(overwritten.credentials.find((credential) => credential.id === emptyId)?.keySuffix).toBe(
+      'keep',
+    )
+    expect(overwritten.secretsToEncrypt[emptyId]).toBeUndefined()
+  })
+
+  it('omits credentials without a secret from full exports instead of writing an empty secret', () => {
+    const keptId = '11111111-1111-4111-8111-111111111111'
+    const droppedId = '22222222-2222-4222-8222-222222222222'
+    const credentials: Credential[] = [
+      {
+        id: keptId,
+        name: 'Kept',
+        providerId: 'deepseek',
+        credentialKind: 'apiKey',
+        isEnabled: true,
+        sortOrder: 0,
+        metadata: {},
+        keySuffix: 'aaaa',
+      },
+      {
+        id: droppedId,
+        name: 'Missing',
+        providerId: 'deepseek',
+        credentialKind: 'apiKey',
+        isEnabled: true,
+        sortOrder: 1,
+        metadata: {},
+        keySuffix: 'bbbb',
+      },
+    ]
+    const document = buildBackup(
+      {
+        settings: DEFAULT_SETTINGS,
+        credentials,
+        displayOrder: [keptId, droppedId],
+        secrets: { [keptId]: 'sk-kept-secret' },
+        now: new Date('2026-12-10T09:30:00Z'),
+      },
+      'full',
+    )
+    expect(document.credentials.map((credential) => credential.id)).toEqual([keptId])
+    expect(document.credentials[0].secret).toBe('sk-kept-secret')
+    expect(document.settings.displayOrder?.popoverCredentialIDs).toEqual([keptId])
   })
 
   it('keeps two MiniMax credentials distinguishable by usageKind across export and import', () => {

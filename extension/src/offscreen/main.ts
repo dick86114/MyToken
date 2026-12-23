@@ -3,6 +3,7 @@ import type {
   SystemThemeQueryMessage,
   SystemThemeQueryResult,
 } from '../domain/messages'
+import { isTrustedSender } from '../domain/messages'
 import { saveSystemTheme } from '../storage/localStore'
 
 /**
@@ -29,7 +30,12 @@ query.addEventListener('change', (event) => {
 })
 
 chrome.runtime.onMessage.addListener(
-  (message: SystemThemeQueryMessage, _sender, sendResponse: (reply: SystemThemeQueryResult) => void) => {
+  (
+    message: SystemThemeQueryMessage,
+    sender: chrome.runtime.MessageSender,
+    sendResponse: (reply: SystemThemeQueryResult) => void,
+  ) => {
+    if (!isTrustedSender(sender, chrome.runtime.id)) return false
     if (message?.type !== 'querySystemTheme') return false
     sendResponse({ dark: query.matches })
     return false

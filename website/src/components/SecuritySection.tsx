@@ -101,7 +101,7 @@ export const SecuritySection: React.FC = () => {
                 直连供应商 API
               </span>
               <span className="mt-2 px-2 py-0.5 rounded-full bg-[#38BDF8]/15 text-[#38BDF8] font-mono text-[10px]">
-                8 家供应商
+                12 家供应商
               </span>
             </div>
           </div>

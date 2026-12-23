@@ -93,6 +93,61 @@ describe('429 backoff ladder', () => {
     expect(fetcher).toHaveBeenCalledTimes(2)
     expect(third.snapshots[target.id].cooldownUntil).toBe(1_121 + 300)
   })
+
+  it('force bypasses 429 cooldown but still honors disabled and auto_paused', async () => {
+    const target = credential(1)
+    const previous = {
+      [target.id]: {
+        ...snapshot(target.id),
+        healthStatus: 'stale' as const,
+        cooldownUntil: 2_000,
+        retryCount: 1,
+        lastError: 'upstream rate limited',
+      },
+    }
+    expect(shouldSkip(target, previous[target.id], 1_500)).toBe('cooldown')
+    expect(shouldSkip(target, previous[target.id], 1_500, true)).toBeNull()
+
+    const fetcher = vi.fn(async (item: Credential) => snapshot(item.id, 300))
+    const forced = await runStandaloneRefresh({
+      plans: [{ credential: target, secret: 'sk-secret' }],
+      previous,
+      fetcher,
+      nowSeconds: 1_500,
+      force: true,
+    })
+    expect(fetcher).toHaveBeenCalledTimes(1)
+    expect(forced.outcomes[0].skipped).toBeUndefined()
+    expect(forced.snapshots[target.id].retryCount).toBe(0)
+    expect(forced.snapshots[target.id].fetchedAt).toBe(300)
+
+    const paused = {
+      ...previous,
+      [target.id]: { ...previous[target.id], autoPaused: true, pauseReason: '401' },
+    }
+    const pausedFetcher = vi.fn(async (item: Credential) => snapshot(item.id, 300))
+    const pausedResult = await runStandaloneRefresh({
+      plans: [{ credential: target, secret: 'sk-secret' }],
+      previous: paused,
+      fetcher: pausedFetcher,
+      nowSeconds: 1_500,
+      force: true,
+    })
+    expect(pausedFetcher).not.toHaveBeenCalled()
+    expect(pausedResult.outcomes[0].skipped).toBe('auto_paused')
+
+    const disabled = { ...target, isEnabled: false }
+    const disabledFetcher = vi.fn(async (item: Credential) => snapshot(item.id, 300))
+    const disabledResult = await runStandaloneRefresh({
+      plans: [{ credential: disabled, secret: 'sk-secret' }],
+      previous: {},
+      fetcher: disabledFetcher,
+      nowSeconds: 1_500,
+      force: true,
+    })
+    expect(disabledFetcher).not.toHaveBeenCalled()
+    expect(disabledResult.outcomes[0].skipped).toBe('disabled')
+  })
 })
 
 describe('401 circuit breaker', () => {

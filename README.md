@@ -4,7 +4,8 @@
 
 不用来回登录各家控制台。MyToken 在本机读取你保存的 API Key，定时请求各供应商接口，
 把格式各异的返回统一成「已用 / 总量 / 剩余 / 重置时间」，在菜单栏常驻显示。
-另有一款 Android 伴侣应用，可通过局域网扫码把 Mac 上的配置加密迁移到手机。
+另有一款 Android 伴侣应用，可通过局域网扫码把 Mac 上的配置加密迁移到手机；
+以及一款 Chrome 扩展，支持单机直连与 Docker 伴侣双模式，在浏览器里查看同一套用量语义。
 
 <p align="center">
   <img src="docs/screenshots/popover-light.png" width="420" alt="MyToken 用量弹窗浅色液态玻璃">
@@ -60,8 +61,15 @@
 - 首页用量卡片、凭证列表与编辑器、卡片详情、设置和单凭证桌面小组件。
 - 列表 / 网格两种密度，6 套主题配色、5 种报告票头装饰，浅色 / 深色 / 跟随系统外观。
 - 大屏自动切换三栏布局；应用图标可选原版、琥珀、瓷白三套。
-- WorkManager 调度后台刷新，用量提醒与凭证失效提醒在本地评估。
+- 已移除通用后台周期刷新；刷新入口保留打开应用、手动刷新与桌面小组件刷新（WorkManager 调度的 `WidgetAutoRefreshScheduler` 自动周期任务与手动一次性任务）；用量提醒与凭证失效提醒仍在本地评估。
 - 从 Mac 扫码迁移凭证：局域网直连、端到端加密、单次会话、用完即毁；也可手动添加。
+
+### Chrome 扩展
+- Manifest V3（Chrome / Edge / Arc / Brave），单机直连与 Docker 伴侣双模式，共用 12 家供应商能力矩阵。
+- 弹窗卡片按指标形态渲染进度环 / 余额条与账户状态；设置页管理凭证、主题、工具栏图标与备份。
+- 凭证密钥使用非导出 AES-256-GCM 密钥加密后存入 `chrome.storage.local`，从不写入 `storage.sync`。
+- 支持导入、导出 Mac / Docker 备份，以及 Docker 服务端凭证双向同步。
+- 手动刷新绕过 429 冷却（仍尊重停用与 401 自动暂停），卡片显示剩余冷却时间。
 
 ### 迁移与诊断
 - 一键把凭证迁移到 Android：二维码不含明文凭证，导入前展示供应商与凭证摘要。
@@ -79,6 +87,10 @@
 | Command Code | API Key | 余额、额度窗口与重置时间 |
 | 小米 MiMo | API Key | `sk-` 读按量余额与近 31 天用量；`tp-` 读 Token Plan Credits 与周期 |
 | OpenCode Go / Go Plus | Console service account Key | 账户级订阅用量与重置时间 |
+| 阶跃星辰 | API Key（`api` / `plan` 计费） | API 按量余额（充值 / 赠金构成）或 Step Plan 本月额度、加油包与订阅状态 |
+| MiniMax | 订阅 Key / Admin Key（两条独立凭证） | M Plan 的 5 小时与每周用量；按量余额及现金 / 代金券构成 |
+| OpenDesign | Control Key（`vela_ctrl_`，可选 Workspace ID） | 5 小时与每周额度、USD 余额 |
+| Grsai | API Key | 账户剩余积分、本 Key 剩余积分 |
 
 指标语义按供应商能力声明，Token、货币、请求次数和账户状态不会被混成同一种单位。
 
@@ -117,9 +129,21 @@ Android 客户端要求 **Android 10（API 29）及以上**。
 </p>
 
 Android 端覆盖首页用量面板、凭证列表与编辑器、卡片详情、设置和单凭证桌面小组件，
-支持 6 套主题配色、5 种报告装饰、列表 / 网格密度、深浅色主题与 8 家供应商。
+支持 6 套主题配色、5 种报告装饰、列表 / 网格密度、深浅色主题与 12 家供应商。
 图文操作说明见 [`docs/android/使用手册.md`](docs/android/使用手册.md)，
 构建与模块结构见 [`docs/android/README.md`](docs/android/README.md)。
+
+### Chrome 扩展
+
+1. 从 [Releases](https://github.com/dick86114/MyToken/releases) 下载 `mytoken-chrome-v<版本>.zip` 并解压（解压后的文件夹根部应直接包含 `manifest.json`）。
+2. 打开 `chrome://extensions`（Edge 为 `edge://extensions`），开启「开发者模式」，点击「加载已解压的扩展程序」并选择解压后的文件夹。
+3. 打开扩展的弹窗与设置页，选择「单机直连」或「连接 Docker」，添加凭证或导入 Mac / Docker 备份。
+
+安装时请求的权限仅用于本地存储、定时刷新、用量提醒、当前标签页匹配（activeTab）与主题观察（offscreen），
+不会注入 `content_scripts`，也不声明 `externally_connectable` 或 `web_accessible_resources`。
+供应商默认站点在安装时授予主机权限，StepFun 等按需站点以及自定义 Base URL 在保存 / 测连时通过
+`chrome.permissions.request` 弹窗申请，用户可逐项拒绝。完整权限与安全说明见
+[`docs/extension.md`](docs/extension.md)。
 
 ## 使用
 
@@ -132,9 +156,11 @@ Android 端覆盖首页用量面板、凭证列表与编辑器、卡片详情、
 ## 隐私与安全
 
 - 没有云端账号，不上传凭证，不做第三方遥测。
-- 所有请求只发往你配置的供应商接口地址。
+- 所有请求只发往你配置的供应商接口地址；填写 `http://` 时界面会显示明文警告，保存前需要显式确认。
 - 诊断日志、错误提示和 Issue 草稿都会脱敏，不包含完整密钥或请求头。
 - Android 端密钥由 Android Keystore 加密，且排除在系统备份之外。
+- Chrome 扩展端凭证密钥由非导出 AES-256-GCM 密钥加密，只存 `chrome.storage.local`，不写入 Google 账号同步；消息处理只接受本扩展内部发送方（校验 `sender.id`）。
+- 扩展导出「完整备份」为含明文密钥的 JSON（仅应保存在可信位置），「脱敏备份」不含密钥、仅用于核对且不可导入；导入与导出遇到无法解密或密钥为空的凭证会跳过并明确告警，不会写空密钥或整包失败。
 - 迁移过程密钥仅以密文经局域网点对点传输，二维码不含明文凭证。
 - 卸载应用不会自动删除本地配置；如需彻底清除，请先在设置中删除所有凭证。
 
@@ -144,7 +170,10 @@ Android 端覆盖首页用量面板、凭证列表与编辑器、卡片详情、
 
 - **macOS**：Swift 5 + SwiftUI / AppKit，部署目标 macOS 14.0，XcodeGen 管理工程。
 - **Android**：Kotlin 多模块（`core`、`data`、`domain`、`provider`、`feature-*`）。
-- **共享契约**：`shared/` 存放迁移 schema、供应商能力矩阵和各供应商响应 fixture，两端共用同一份事实。
+- **Chrome 扩展**：TypeScript + React 18 + Vite 5，Manifest V3（`extension/`）。
+- **Docker 后端 / Web**：Go + SQLite，前端 React + Vite（`docker/`）。
+- **官网**：React 19 + Vite 6 + Tailwind CSS 4（`website/`）。
+- **共享契约**：`shared/` 存放迁移 schema、供应商能力矩阵（`provider-contracts/provider-capabilities.json`）、Widget 用例契约与样例；12 家供应商的真实响应 fixture 以 `docker/backend/testdata/provider-responses/` 为准，扩展、macOS、Android 与 Docker 测试共用同一份事实。
 
 统一指标模型把「怎么显示」（进度 / 余额 / 状态 / 数值）和「是什么」（已用 / 剩余 / 余额）
 分开，因此新增供应商只需实现一个 `UsageProvider`，不必改动视图层。
@@ -154,10 +183,12 @@ RoutinUsage/        macOS 应用源码
 RoutinUsageWidget/  WidgetKit 小组件
 RoutinUsageTests/   macOS 单元测试
 android/            Android 客户端
-shared/             跨端 schema、能力契约与 fixture
-scripts/            测试、DMG 构建、Xcode 版本校验
-docs/               首次运行说明、Android 文档与界面截图
+extension/          Chrome 扩展（src、tests、构建与校验脚本）
+docker/             Docker 后端、Web 前端与接口夹具
+shared/             跨端 schema、能力契约与样例
 website/            官网
+scripts/            测试、DMG 构建、Xcode 版本校验
+docs/               首次运行说明、扩展与 Android 文档、界面截图
 ```
 
 ## 本地开发
@@ -191,18 +222,50 @@ cd android
 ./gradlew :app:assembleDebug   # 构建 Debug APK
 ```
 
+Chrome 扩展（Node 22 + pnpm 12）：
+
+```bash
+cd extension
+pnpm install --frozen-lockfile
+pnpm lint                      # TypeScript 类型检查
+pnpm test                      # Vitest 单元与契约测试
+pnpm build                     # 构建并对 dist/ 执行 manifest 红线校验
+pnpm e2e                       # 首次需先执行 pnpm exec playwright install chromium
+```
+
+Docker 与官网：
+
+```bash
+cd docker/backend && go vet ./... && go test -race ./...
+cd docker/web && pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build
+cd website && pnpm install --frozen-lockfile && pnpm lint && pnpm check:providers && pnpm build
+```
+
 ## CI 与发布
 
-- `ci.yml`：push 与 PR 触发，使用 Xcode 26.3 跑完整测试并上传 DMG 产物。
+- `ci.yml`：master push 与 PR（路径过滤覆盖 macOS / Android / 扩展 / Docker / shared / 脚本 / 文档）
+  触发，使用 Xcode 26.3 跑完整测试并上传 DMG 产物；带并发组与超时限制。
 - `android-ci.yml`：`android/` 变更时触发，跑全模块 JVM 测试并编译 instrumented 测试。
+- `extension-ci.yml`：`extension/**`、`shared/**`、`docker/backend/testdata/**` 或相关 workflow
+  变更时触发，运行扩展类型检查、单元/契约测试、构建、打包校验，以及独立 job 的 Playwright
+  端到端测试（15 个用例，含真实扩展 service worker、offscreen、popup、options 与 zip 布局）。
+- `website-ci.yml`：`website/**` 或 `shared/provider-contracts/**` 变更时触发，运行官网类型检查、
+  供应商列表与共享契约一致性检查（`pnpm check:providers`）与构建。
 - `docker-ci.yml`：`docker/backend/**`、`docker/web/**`、`shared/**` 或相关 workflow
   变更时触发，运行 Go `go vet` + `go test -race` 与 Web `pnpm lint` / `pnpm test` /
   `pnpm build`；`docker-publish.yml` 构建与合并镜像前依赖同一测试门禁。
-- `release-macos.yml` / `release-android.yml`：手动触发，填写版本号与发布说明，
-  自动创建标签、生成 GitHub Release 并上传构建产物。
-- `release-android.yml` 提供 `stable` / `preview` 两个发布通道：`preview` 以独立
-  `android-preview-X-N` 标签发布 GitHub prerelease，不进入应用内更新；测试通过后
-  再用同一版本号选择 `stable` 发布正式版。
+- `release-macos.yml`：手动在 master 上触发，填写版本号与发布说明；先运行 `scripts/test.sh`
+  与 `scripts/build-dmg.sh`，成功后才推送发版 commit 并创建标签与 Release，上传 DMG 与
+  `SHA256SUMS.txt`。
+- `release-android.yml`：手动在 master 上触发，填写版本号与发布说明，运行测试与 APK 构建后
+  创建标签、生成 GitHub Release 并上传构建产物；提供 `stable` / `preview` 两个发布通道：
+  `preview` 以独立 `android-preview-X-N` 标签发布 GitHub prerelease，不进入应用内更新；
+  测试通过后再用同一版本号选择 `stable` 发布正式版。
+- `release-extension.yml`：手动在 master 上触发或推送 `extension-v*` 标签，校验 SemVer、
+  运行测试与构建后打包 zip 并发布 Chrome 扩展 Release。
+- 以上 workflow 均声明最小权限并在并发组内运行；手动发布的 `release-macos.yml` /
+  `release-android.yml` / `release-extension.yml` 仅允许从 `master` 触发（扩展标签推送除外），
+  并在成功构建与测试后才写入版本 commit 或创建 Release。
 
 ## 贡献
 
@@ -210,7 +273,9 @@ cd android
 [Conventional Commits](https://www.conventionalcommits.org/)（如 `feat:`、`fix:`、`docs:`），
 并确保 CI 通过。
 
-新增行为请在 `RoutinUsageTests/` 补充对应测试；不要在日志、测试夹具或提交内容中放入真实 API Key。
+新增行为请在对应端补充测试：macOS 在 `RoutinUsageTests/`，Android 在 `android/**/src/test`，
+扩展在 `extension/tests/`，Docker 后端 / Web 分别在 `docker/backend` 与 `docker/web`，官网在
+`website/`（含共享供应商契约检查）。不要在日志、测试夹具或提交内容中放入真实 API Key。
 
 ## 许可证
 

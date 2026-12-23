@@ -117,7 +117,11 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
       return
     }
     const added = response.data.preview.added.length + response.data.preview.updated.length
-    setBackupFeedback({ tone: 'ok', text: `已导入 ${added} 个凭证` })
+    const skipped = response.data.preview.skipped.length
+    setBackupFeedback({
+      tone: 'ok',
+      text: `已导入 ${added} 个凭证${skipped ? `（跳过 ${skipped} 个密钥为空的凭证）` : ''}`,
+    })
     onDone()
   }
 

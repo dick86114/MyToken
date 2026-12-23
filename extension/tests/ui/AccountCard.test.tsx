@@ -112,6 +112,75 @@ describe('extension OpenDesign AccountCard (docker snapshot shape)', () => {
   })
 })
 
+describe('extension OpenDesign AccountCard labels', () => {
+  it('shows the OpenDesign provider label and Control Key subtitle in both modes', () => {
+    const dockerHtml = renderToStaticMarkup(
+      <AccountCard
+        credential={credential}
+        snapshot={snapshot([balanceMetric], { planName: '' })}
+        thresholds={thresholds}
+        mode="docker"
+        now={now}
+      />,
+    )
+    // Docker falls back to providerLabel instead of showing the raw providerId.
+    expect(dockerHtml).toContain('OpenDesign')
+    expect(dockerHtml).not.toContain('>opendesign<')
+
+    const standaloneHtml = renderToStaticMarkup(
+      <AccountCard
+        credential={credential}
+        snapshot={snapshot([balanceMetric])}
+        thresholds={thresholds}
+        mode="standalone"
+        now={now}
+      />,
+    )
+    expect(standaloneHtml).toContain('Control Key')
+
+    const workspaceHtml = renderToStaticMarkup(
+      <AccountCard
+        credential={{ ...credential, metadata: { workspaceId: 'ws-123' } }}
+        snapshot={snapshot([balanceMetric])}
+        thresholds={thresholds}
+        mode="standalone"
+        now={now}
+      />,
+    )
+    expect(workspaceHtml).toContain('Control Key · ws-123')
+  })
+
+  it('shows the remaining 429 cooldown while reminding that manual refresh is available', () => {
+    const cooldownHtml = renderToStaticMarkup(
+      <AccountCard
+        credential={credential}
+        snapshot={snapshot([balanceMetric], {
+          healthStatus: 'stale',
+          cooldownUntil: Math.floor(now / 1000) + 120,
+          lastError: 'upstream rate limited',
+        })}
+        thresholds={thresholds}
+        mode="standalone"
+        now={now}
+      />,
+    )
+    expect(cooldownHtml).toContain('429 冷却中')
+    expect(cooldownHtml).toContain('2 分钟后自动重试')
+    expect(cooldownHtml).toContain('可手动刷新')
+
+    const expiredHtml = renderToStaticMarkup(
+      <AccountCard
+        credential={credential}
+        snapshot={snapshot([balanceMetric], { cooldownUntil: Math.floor(now / 1000) - 5 })}
+        thresholds={thresholds}
+        mode="standalone"
+        now={now}
+      />,
+    )
+    expect(expiredHtml).not.toContain('429 冷却中')
+  })
+})
+
 describe('extension Grsai balance AccountCard', () => {
   it('renders the raw credit balance strip without inventing a focus ring', () => {
     const grsaiCredential: Credential = {

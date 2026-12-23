@@ -55,6 +55,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         CMD: { color: '#22D3EE', badge: 'rgba(34, 211, 238, 0.1)' },
         MIMO: { color: '#00856F', badge: 'rgba(0, 133, 111, 0.12)' },
         OC: { color: '#CCE833', badge: 'rgba(204, 232, 51, 0.12)' },
+        STP: { color: '#F97316', badge: 'rgba(249, 115, 22, 0.12)' },
+        MMX: { color: '#2DD4BF', badge: 'rgba(45, 212, 191, 0.12)' },
+        OPD: { color: '#A855F7', badge: 'rgba(168, 85, 247, 0.12)' },
+        GRS: { color: '#84CC16', badge: 'rgba(132, 204, 22, 0.12)' },
       };
 
       const masked = `${newKeyValue.slice(0, 3)}***${newKeyValue.slice(-4)}`;
@@ -207,6 +211,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <option value="CMD">Command Code</option>
                         <option value="MIMO">小米 MiMo</option>
                         <option value="OC">OpenCode</option>
+                        <option value="STP">阶跃星辰</option>
+                        <option value="MMX">MiniMax</option>
+                        <option value="OPD">OpenDesign</option>
+                        <option value="GRS">Grsai</option>
                       </select>
                     </div>
 

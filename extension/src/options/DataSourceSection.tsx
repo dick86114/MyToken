@@ -100,20 +100,25 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
       setStatus(response.error)
       return
     }
+    const skipped = response.data.preview.skipped.length
     setStatus(
       `已导入 ${response.data.preview.added.length + response.data.preview.updated.length} 个凭证` +
+        (skipped ? `；跳过 ${skipped} 个密钥为空的凭证` : '') +
         (response.data.pendingOrigins.length ? `；有 ${response.data.pendingOrigins.length} 个站点待授权` : ''),
     )
     await reload()
   }
 
-  async function exportBackup(): Promise<void> {
-    const full = window.confirm(
-      '完整备份包含明文密钥，仅应保存在可信位置。\n\n确定：导出完整备份（含密钥）\n取消：导出脱敏备份（密钥为空）',
-    )
+  async function exportBackup(masked: boolean): Promise<void> {
+    if (!masked) {
+      const confirmed = window.confirm(
+        '完整备份包含明文密钥，仅应保存在可信位置。\n\n确定导出完整备份（含明文密钥）？',
+      )
+      if (!confirmed) return
+    }
     const response = await sendBackgroundMessage<ExportBackupResult>({
       type: 'exportBackup',
-      masked: !full,
+      masked,
     })
     if (!response.ok) {
       setStatus(response.error)
@@ -126,7 +131,10 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
     anchor.download = response.data.filename
     anchor.click()
     URL.revokeObjectURL(url)
-    setStatus(`已导出 ${response.data.filename}`)
+    const warnings = response.data.warnings.length
+      ? `；警告：${response.data.warnings.join('；')}`
+      : ''
+    setStatus(`已导出 ${response.data.filename}${warnings}`)
   }
 
   return (
@@ -204,13 +212,16 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-          <div className="mt-field-label">加密备份</div>
+          <div className="mt-field-label">配置备份</div>
           <div className="mt-btn-row">
             <button type="button" className="mt-btn mt-btn-sm" onClick={() => fileInput.current?.click()}>
               一键导入 Mac / Docker 备份
             </button>
-            <button type="button" className="mt-btn mt-btn-sm" onClick={() => void exportBackup()}>
-              导出加密备份
+            <button type="button" className="mt-btn mt-btn-sm" onClick={() => void exportBackup(false)}>
+              导出完整备份（含明文密钥）
+            </button>
+            <button type="button" className="mt-btn mt-btn-sm" onClick={() => void exportBackup(true)}>
+              导出脱敏备份（不可导入）
             </button>
             <input
               ref={fileInput}
@@ -224,7 +235,9 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
               }}
             />
           </div>
-          <span className="mt-field-hint">兼容 Mac 客户端与 Docker 导出包，AES-GCM 加密。</span>
+          <span className="mt-field-hint">
+            兼容 Mac 客户端与 Docker 导出包；完整备份为明文 JSON（含密钥），仅应保存在可信位置；脱敏备份不含密钥，仅用于核对、不可导入。
+          </span>
         </div>
       </div>
 
