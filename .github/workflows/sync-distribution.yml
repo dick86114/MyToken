@@ -143,8 +143,14 @@ jobs:
           echo "匹配资产：${asset}"
           echo "asset=${asset}" >> "$GITHUB_OUTPUT"
           gh release download "${SYNC_TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${asset}" --dir dist --clobber
-          gh release view "${SYNC_TAG}" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body // ""' > dist/release-notes.md
+          gh release view "${SYNC_TAG}" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body // ""' > dist/release-body.md
+          # 提取单平台纯发布说明（末尾单个换行），与自动发布传出的 notes-file 字节一致，避免幂等 409。
+          if ! node scripts/sync-distribution-release-notes.mjs dist/release-body.md "${SYNC_PLATFORM}" dist/release-notes.md; then
+            echo "::error::无法从 GitHub Release ${SYNC_TAG} 正文提取 ${SYNC_PLATFORM} 发布说明"
+            exit 1
+          fi
           test -s "dist/${asset}"
+          test -s dist/release-notes.md
 
       # 幂等重跑发布：相同版本与相同内容由服务端返回 200；token 只来自 Secrets。
       - name: 发布到国内分发源
@@ -161,7 +167,7 @@ jobs:
           arch: ${{ inputs.arch }}
           file: dist/${{ steps.resolve.outputs.asset }}
           notes-file: dist/release-notes.md
-          release-page-url: https://github.com/${{ github.repository }}/releases/tag/${{ inputs.tag }}
+          release-page-url: https://github.com/${{ github.repository }}/releases/tag/v${{ inputs.version }}
 
       - name: 补发失败提示
         if: failure()
