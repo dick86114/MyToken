@@ -54,7 +54,7 @@
 - 自动刷新间隔 1 / 5 / 15 / 30 分钟可选；登录时自动启动。
 - 按指标维度设置提醒阈值，全局默认告警线 80% 与 95%，同一刷新周期内不重复打扰。
 - 桌面小组件：单凭证组件与总览组件，可选指标与显示样式。
-- macOS 从 GitHub Release 检查更新，支持直连或 CDN 加速源；下载后按 GitHub Release 元数据校验 SHA-256（asset 摘要或同版本 `SHA256SUMS.txt`），校验通过才安装并重启。
+- macOS 从 GitHub 官方直连检查更新（无 CDN 镜像），优先阿里云分发源，失败自动回退 GitHub 官方直连；下载后按 GitHub Release 元数据校验 SHA-256（asset 摘要或同版本 `SHA256SUMS.txt`），校验通过才安装并重启。
 - Android 应用内更新优先读取 latest.json 并校验 SHA-256，清单缺失时回退 GitHub API 与 releases.atom。
 
 ### Android 伴侣

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 更新检测来源偏好：默认国内分发源优先，失败后自动回退 GitHub 直连/镜像。
+/// 更新检测来源偏好：默认国内分发源优先，失败后自动回退 GitHub 官方直连。
 enum UpdateSourcePreference: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
     case domesticPreferred
     case githubPreferred
@@ -24,22 +24,22 @@ enum UpdateSourcePreference: String, Codable, Equatable, Hashable, Sendable, Cas
     var detail: String {
         switch self {
         case .domesticPreferred:
-            return "优先使用国内分发源，失败时自动回退 GitHub 直连/镜像"
+            return "优先使用国内分发源，失败时自动回退 GitHub 官方直连"
         case .githubPreferred:
-            return "优先使用 GitHub 直连/镜像，失败时回退国内分发源"
+            return "优先使用 GitHub 官方直连，失败时回退国内分发源"
         case .githubOnly:
-            return "仅使用 GitHub 直连/镜像，不访问国内分发源"
+            return "仅使用 GitHub 官方直连，不访问国内分发源"
         }
     }
 
     var channelSummary: String {
         switch self {
         case .domesticPreferred:
-            return "国内源优先（失败自动回退 GitHub 直连/镜像）"
+            return "国内源优先（失败自动回退 GitHub 官方直连）"
         case .githubPreferred:
             return "GitHub 优先（失败自动回退国内源）"
         case .githubOnly:
-            return "仅 GitHub（直连/镜像）"
+            return "仅 GitHub（官方直连）"
         }
     }
 

@@ -271,8 +271,7 @@ struct HelpUpdateView: View {
     }
 
     private var updateSection: some View {
-        @Bindable var settings = environment.settings
-        return SettingsGroup(
+        SettingsGroup(
             title: "应用更新",
             subtitle: "选择检查与下载更新时使用的网络通道。"
         ) {
@@ -291,29 +290,6 @@ struct HelpUpdateView: View {
                     .foregroundStyle(.secondary)
 
                 SettingsHintText(text: environment.updateSourcePreferences.preference.detail)
-
-                SettingsRowDivider()
-                    .padding(.vertical, 2)
-
-                SettingsSegmentedControl(
-                    options: UpdateChannel.allCases,
-                    selection: $settings.updateChannel,
-                    title: { channel in
-                        channel == .direct ? "GitHub 直连" : "CDN 加速"
-                    },
-                    accessibilityLabel: "更新通道"
-                )
-
-                if environment.settings.updateChannel == .cdn {
-                    Picker("CDN 源", selection: $settings.updateCDNBase) {
-                        ForEach(AppSettings.cdnBases, id: \.self) { base in
-                            Text(base.replacingOccurrences(of: "https://", with: "")).tag(base)
-                        }
-                    }
-                    .accessibilityLabel("CDN 加速源")
-
-                    SettingsHintText(text: "大陆网络建议选择 CDN 加速；若某镜像不可用可切换其他源。")
-                }
 
                 SettingsRowDivider()
                     .padding(.vertical, 2)
