@@ -122,19 +122,39 @@ object WidgetLayoutPolicy {
     )
 }
 
-/** 将配置页尺寸偏好与实际桌面尺寸合并为唯一排版档位。 */
+/** 将配置页尺寸偏好与实际桌面尺寸合并为唯一排版档位：偏好作为上限，实际更小时按实际降级。 */
 object WidgetSizeResolver {
     fun resolve(
         sizePreference: WidgetSizePreference,
         widthDp: Int,
         heightDp: Int,
-    ): WidgetSizeKind = sizePreference.toSizeKind() ?: when {
-        widthDp <= 0 || heightDp <= 0 -> WidgetSizeKind.Standard
-        else -> WidgetLayoutPolicy.kindFor(widthDp, heightDp)
+    ): WidgetSizeKind {
+        val preferred = sizePreference.toSizeKind()
+        if (widthDp <= 0 || heightDp <= 0) {
+            return preferred ?: WidgetSizeKind.Standard
+        }
+        val actual = WidgetLayoutPolicy.kindFor(widthDp, heightDp)
+        return clampPreference(preferred, actual)
     }
 
     fun resolve(
         sizePreference: WidgetSizePreference,
         desktopSize: WidgetSizeKind,
-    ): WidgetSizeKind = sizePreference.toSizeKind() ?: desktopSize
+    ): WidgetSizeKind = clampPreference(sizePreference.toSizeKind(), desktopSize)
+
+    /** 偏好大于桌面实际可容纳档位时降级到实际档位；偏好小于实际时尊重用户的小档选择。 */
+    private fun clampPreference(
+        preferred: WidgetSizeKind?,
+        actual: WidgetSizeKind,
+    ): WidgetSizeKind {
+        if (preferred == null) return actual
+        return if (preferred.rank() > actual.rank()) actual else preferred
+    }
+
+    private fun WidgetSizeKind.rank(): Int = when (this) {
+        WidgetSizeKind.Compact -> 0
+        WidgetSizeKind.Wide -> 1
+        WidgetSizeKind.Standard -> 2
+        WidgetSizeKind.Expanded -> 3
+    }
 }

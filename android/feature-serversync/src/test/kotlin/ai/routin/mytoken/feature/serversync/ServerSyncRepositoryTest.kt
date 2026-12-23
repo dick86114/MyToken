@@ -16,7 +16,10 @@ import org.junit.Test
 
 class ServerSyncRepositoryTest {
 
-    private fun repository(store: FakeServerSyncCredentialRepository) = ServerSyncRepositoryImpl(
+    private fun repository(
+        store: FakeServerSyncCredentialRepository,
+        deleteCredential: (suspend (UUID) -> Unit)? = null,
+    ) = ServerSyncRepositoryImpl(
         fetcher = object : ServerSyncBackupFetcher {
             override suspend fun fetchBackup(
                 address: ServerSyncAddress,
@@ -26,6 +29,7 @@ class ServerSyncRepositoryTest {
             ): Result<ServerSyncBackup> = Result.failure(ServerSyncFailure.Unreachable)
         },
         credentialRepository = store,
+        deleteCredential = deleteCredential ?: { id -> store.delete(id) },
     )
 
     private fun localWithSecret(
@@ -259,6 +263,54 @@ class ServerSyncRepositoryTest {
         assertTrue(store.credentials.isEmpty())
         assertTrue(store.secrets.isEmpty())
         assertEquals(setOf(firstId, secondId), store.deletedIds.toSet())
+    }
+
+    @Test
+    fun `overwrite localOnly deletions reuse injected delete use case`() = runTest {
+        val store = FakeServerSyncCredentialRepository()
+        val localOnlyId = UUID.randomUUID()
+        localWithSecret(
+            store,
+            ServerSyncFixtures.localCredential(id = localOnlyId, name = "仅本地", sortOrder = 0),
+            CredentialSecret.ApiKey("local-only-secret"),
+        )
+        val deletions = mutableListOf<UUID>()
+        val repo = repository(store) { id ->
+            deletions += id
+            store.delete(id)
+        }
+        val plan = repo.buildPlan(emptyList(), ServerSyncMode.OVERWRITE).getOrThrow()
+
+        val result = repo.apply(plan).getOrThrow()
+
+        assertEquals(ServerSyncApplyResult(added = 0, updated = 0, skipped = 0, removed = 1), result)
+        assertEquals(listOf(localOnlyId), deletions)
+        assertEquals(listOf(localOnlyId), store.deletedIds)
+    }
+
+    @Test
+    fun `overlong websiteURL metadata is rejected before writing anything`() = runTest {
+        val store = FakeServerSyncCredentialRepository()
+        val overlong = "https://x.test/" + "a".repeat(3000)
+        val server = listOf(
+            ServerSyncFixtures.credential(
+                id = UUID.randomUUID(),
+                name = "超长网址",
+                secret = "secret-value",
+                sortOrder = 0,
+                providerId = ProviderId.Routin,
+                metadata = mapOf(CredentialMetadataKey.WebsiteURL to overlong),
+            ),
+        )
+        val repo = repository(store)
+        val plan = repo.buildPlan(server, ServerSyncMode.OVERWRITE).getOrThrow()
+
+        val result = repo.apply(plan)
+
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is AppError.Storage)
+        assertTrue(store.saveAttemptIds.isEmpty())
+        assertTrue(store.credentials.isEmpty())
     }
 
     @Test

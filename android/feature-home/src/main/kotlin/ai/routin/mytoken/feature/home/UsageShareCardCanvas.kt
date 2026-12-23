@@ -509,8 +509,18 @@ private class RootPainter(
             mono = true,
         )
         val qr = UsageShareBitmapFactory.qrCode(128, website)
-        canvas.drawBitmap(qr, null, RectF(left + contentWidth - 60f, top + 10f, left + contentWidth - 16f, top + 54f), paint)
-        qr.recycle()
+        if (qr != null) {
+            try {
+                canvas.drawBitmap(
+                    qr,
+                    null,
+                    RectF(left + contentWidth - 60f, top + 10f, left + contentWidth - 16f, top + 54f),
+                    paint,
+                )
+            } finally {
+                qr.recycle()
+            }
+        }
         return top + 62f
     }
 

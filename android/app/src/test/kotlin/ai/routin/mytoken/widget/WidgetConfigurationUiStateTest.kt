@@ -128,7 +128,7 @@ class WidgetConfigurationUiStateTest {
     }
 
     @Test
-    fun `stored size preference overrides desktop size and drives preview`() {
+    fun `stored size preference is clamped by actual desktop size for preview`() {
         val credential = credential("11111111-1111-4111-8111-111111111111")
         for (preference in listOf(
             WidgetSizePreference.Compact,
@@ -136,7 +136,7 @@ class WidgetConfigurationUiStateTest {
             WidgetSizePreference.Standard,
             WidgetSizePreference.Expanded,
         )) {
-            val state = resolveConfigurationUiState(
+            val compactDesktop = resolveConfigurationUiState(
                 config = WidgetConfig(
                     kind = WidgetKind.Credential,
                     credentialId = credential.id,
@@ -148,19 +148,51 @@ class WidgetConfigurationUiStateTest {
                 ),
                 size = WidgetSizeKind.Compact,
             )
+            // 保存的偏好不变，但实际桌面只有 Compact 时预览必须降级，避免内容被裁剪。
+            assertEquals(preference, compactDesktop.sizePreference)
+            assertEquals(WidgetSizeKind.Compact, compactDesktop.previewSize)
+            assertEquals(WidgetSizeKind.Compact, compactDesktop.preview?.size)
 
-            val expectedSize = preference.toSizeKind()
-            assertEquals(preference, state.sizePreference)
-            assertEquals(expectedSize, state.previewSize)
-            assertEquals(expectedSize, state.preview?.size)
+            val wideDesktop = resolveConfigurationUiState(
+                config = WidgetConfig(
+                    kind = WidgetKind.Credential,
+                    credentialId = credential.id,
+                    sizePreference = preference,
+                ),
+                credentials = listOf(credential),
+                snapshots = mapOf(
+                    credential.id to snapshot(credential.id, UsageMetricHealthState.Normal, 61),
+                ),
+                size = WidgetSizeKind.Wide,
+            )
+            val expectedWide = if (preference == WidgetSizePreference.Compact) {
+                WidgetSizeKind.Compact
+            } else {
+                WidgetSizeKind.Wide
+            }
+            assertEquals(expectedWide, wideDesktop.previewSize)
+            assertEquals(expectedWide, wideDesktop.preview?.size)
         }
     }
 
     @Test
-    fun `overview preview follows explicit size preference`() {
+    fun `overview preview follows explicit size preference when desktop is large enough`() {
         val first = credential("11111111-1111-4111-8111-111111111111")
         val second = credential("22222222-2222-4222-8222-222222222222")
-        val state = resolveConfigurationUiState(
+        val expandedDesktop = resolveConfigurationUiState(
+            config = WidgetConfig(
+                kind = WidgetKind.Overview,
+                sizePreference = WidgetSizePreference.Expanded,
+            ),
+            credentials = listOf(first, second),
+            snapshots = emptyMap(),
+            size = WidgetSizeKind.Expanded,
+        )
+        assertEquals(WidgetSizePreference.Expanded, expandedDesktop.sizePreference)
+        assertEquals(WidgetSizeKind.Expanded, expandedDesktop.previewSize)
+        assertEquals(WidgetSizeKind.Expanded, expandedDesktop.preview?.size)
+
+        val compactDesktop = resolveConfigurationUiState(
             config = WidgetConfig(
                 kind = WidgetKind.Overview,
                 sizePreference = WidgetSizePreference.Expanded,
@@ -169,10 +201,9 @@ class WidgetConfigurationUiStateTest {
             snapshots = emptyMap(),
             size = WidgetSizeKind.Compact,
         )
-
-        assertEquals(WidgetSizePreference.Expanded, state.sizePreference)
-        assertEquals(WidgetSizeKind.Expanded, state.previewSize)
-        assertEquals(WidgetSizeKind.Expanded, state.preview?.size)
+        assertEquals(WidgetSizePreference.Expanded, compactDesktop.sizePreference)
+        assertEquals(WidgetSizeKind.Compact, compactDesktop.previewSize)
+        assertEquals(WidgetSizeKind.Compact, compactDesktop.preview?.size)
     }
 
     @Test

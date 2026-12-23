@@ -122,7 +122,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import ai.routin.mytoken.core.ui.rememberMyTokenMotionEnabled
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -134,8 +136,18 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
+
+/** 外部链接启动失败（无浏览器/精简 ROM）时降级提示，不让设置页崩溃。 */
+private fun openUriOrToast(context: Context, uriHandler: UriHandler, url: String) {
+    runCatching { uriHandler.openUri(url) }.onFailure {
+        Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -190,6 +202,7 @@ fun SettingsScreen(
         onDismiss = onDismissLogExport,
     )
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     val updateDownloading = updateState is AppUpdateUiState.Downloading
     val updateDownloadProgress = (updateState as? AppUpdateUiState.Downloading)?.progress
     val updateDialogVersion = when (val update = updateState) {
@@ -535,7 +548,7 @@ fun SettingsScreen(
                         iconTint = colors.actionFill,
                         iconSize = 22.dp,
                         onClick = {
-                            uriHandler.openUri("https://github.com/dick86114/MyToken")
+                            openUriOrToast(context, uriHandler, "https://github.com/dick86114/MyToken")
                         },
                         modifier = Modifier.testTag("settings_support_project"),
                         trailing = {
@@ -903,7 +916,7 @@ private fun LogExportDialog(
                         )
                         MyTokenDialogRow(
                             label = "文件大小",
-                            detail = String.format("%.1f KB", state.sizeBytes / 1024.0),
+                            detail = String.format(Locale.US, "%.1f KB", state.sizeBytes / 1024.0),
                         )
                     }
                     MyTokenDialogStatus(
@@ -982,6 +995,7 @@ private fun ReleaseHistoryDialog(
 @Composable
 private fun ReleaseHistoryList(releases: List<AppReleaseHistoryItem>) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     LazyColumn(
         modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1024,7 +1038,7 @@ private fun ReleaseHistoryList(releases: List<AppReleaseHistoryItem>) {
                             )
                         }
                         IconButton(
-                            onClick = { uriHandler.openUri(release.releaseUrl) },
+                            onClick = { openUriOrToast(context, uriHandler, release.releaseUrl) },
                             modifier = Modifier.size(40.dp),
                         ) {
                             Icon(

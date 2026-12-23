@@ -10,6 +10,7 @@ import android.text.Html
 import android.util.Xml
 import android.net.Uri
 import androidx.core.content.FileProvider
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.ConnectException
@@ -17,6 +18,7 @@ import java.net.HttpURLConnection
 import java.net.NoRouteToHostException
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.URL
 import java.net.UnknownHostException
 import java.security.MessageDigest
@@ -51,10 +53,14 @@ class GitHubAppUpdateController(
     private val mirrorBaseProvider: suspend () -> String? = { null },
     /** 返回 GitHub API 访问令牌；空值/空白表示匿名请求。 */
     private val gitHubTokenProvider: suspend () -> String? = { null },
-    private val network: suspend (String, Map<String, String>) -> UpdateResponse = ::request,
+    private val network: suspend (String, Map<String, String>) -> UpdateResponse = { url, headers ->
+        request(url, headers)
+    },
     private val probeStatus: (suspend (String) -> Int)? = null,
     /** 测试注入：把 URL 内容写入目标文件；为空时使用真实 HTTP 下载。 */
     private val downloadOverride: (suspend (String, File) -> Unit)? = null,
+    /** APK 下载字节上限（测试可注入更小值）。 */
+    private val maxApkBytes: Long = MAX_APK_BYTES,
 ) : AppUpdateController {
 
     private val probe: suspend (String) -> Int
@@ -223,7 +229,10 @@ class GitHubAppUpdateController(
             if (injector != null) {
                 injector(applyMirror(update.downloadUrl, mirror), temporary)
             } else {
-                connection = openConnection(applyMirror(update.downloadUrl, mirror), headers = emptyMap())
+                connection = openFollowingRedirects(
+                    applyMirror(update.downloadUrl, mirror),
+                    headers = emptyMap(),
+                )
                 if (connection.responseCode !in 200..299) {
                     // 复用 UpdateHttpException，让下载阶段的 403/429 也显示限流提示。
                     throw UpdateHttpException(
@@ -232,6 +241,9 @@ class GitHubAppUpdateController(
                     )
                 }
                 val total = connection.contentLengthLong
+                if (total > maxApkBytes) {
+                    throw IOException("更新包超过大小上限")
+                }
                 val input = connection.inputStream
                 val output = temporary.outputStream()
                 val buffer = ByteArray(64 * 1024)
@@ -243,6 +255,9 @@ class GitHubAppUpdateController(
                         while (true) {
                             val count = source.read(buffer)
                             if (count == -1) break
+                            if (count > maxApkBytes - downloaded) {
+                                throw IOException("更新包超过大小上限")
+                            }
                             destination.write(buffer, 0, count)
                             downloaded += count
                             if (total > 0) {
@@ -591,9 +606,8 @@ class GitHubAppUpdateController(
     }
 
     private suspend fun headStatus(url: String): Int = withContext(Dispatchers.IO) {
-        val connection = URL(url).openConnection() as HttpURLConnection
+        val connection = openFollowingRedirects(url, emptyMap())
         try {
-            connection.requestMethod = "HEAD"
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
             connection.setRequestProperty("User-Agent", "MyToken-Android-Updater")
@@ -848,22 +862,49 @@ class GitHubAppUpdateController(
 
         internal const val RATE_LIMIT_MESSAGE = "GitHub 接口受限流，可在设置填 Token 或镜像"
         internal const val NETWORK_UNAVAILABLE_MESSAGE = "网络不可用，请检查网络连接后重试"
+        internal const val MAX_METADATA_RESPONSE_BYTES = 2 * 1024 * 1024
+        internal const val MAX_APK_BYTES = 512L * 1024 * 1024
+        internal const val MAX_REDIRECTS = 5
         private const val TIMEOUT_MESSAGE = "网络连接超时，请稍后重试"
 
         private val VERSION_NAME_REGEX = Regex("^[0-9]+(?:\\.[0-9]+)+$")
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 
-        private suspend fun request(url: String, headers: Map<String, String>): UpdateResponse =
-            withContext(Dispatchers.IO) {
-                val connection = openConnection(url, headers)
-                try {
-                    val code = connection.responseCode
-                    if (code !in 200..299) throw UpdateHttpException(code)
-                    UpdateResponse(connection.inputStream.bufferedReader().use { it.readText() })
-                } finally {
-                    connection.disconnect()
+        internal suspend fun request(
+            url: String,
+            headers: Map<String, String>,
+            maxResponseBytes: Int = MAX_METADATA_RESPONSE_BYTES,
+        ): UpdateResponse = withContext(Dispatchers.IO) {
+            val connection = openFollowingRedirects(url, headers)
+            try {
+                val code = connection.responseCode
+                if (code !in 200..299) throw UpdateHttpException(code)
+                val bytes = connection.inputStream.use { input ->
+                    readLimitedBytes(input, maxResponseBytes)
                 }
+                UpdateResponse(String(bytes, Charsets.UTF_8))
+            } finally {
+                connection.disconnect()
             }
+        }
+
+        private fun readLimitedBytes(
+            input: java.io.InputStream,
+            maxBytes: Int,
+        ): ByteArray {
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count == -1) break
+                if (count > maxBytes - output.size()) {
+                    throw IOException("更新响应内容过大")
+                }
+                output.write(buffer, 0, count)
+            }
+            return output.toByteArray()
+        }
 
         /** 多级回退都失败时，选出对用户最有诊断价值的错误。 */
         private fun selectFetchError(
@@ -906,11 +947,74 @@ class GitHubAppUpdateController(
             val connection = URL(url).openConnection() as HttpURLConnection
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
-            connection.instanceFollowRedirects = true
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
             connection.setRequestProperty("User-Agent", "MyToken-Android-Updater")
             headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             return connection
         }
+
+        /**
+         * 手动跟随重定向并校验目标：只允许「同源」跳转，或目标为 HTTPS 且命中 GitHub 自有域名，
+         * 避免 API Token 或更新包请求被 30x 带去第三方主机/明文地址。
+         * 跨主机允许镜像（如 ghfast.top）跳转到 GitHub Release 资产域名，但不允许离开同源端口
+         * 或重定向到非 GitHub 第三方主机。
+         */
+        internal fun openFollowingRedirects(
+            url: String,
+            headers: Map<String, String>,
+            maxRedirects: Int = MAX_REDIRECTS,
+        ): HttpURLConnection {
+            var currentUrl = url
+            var redirects = 0
+            while (true) {
+                val connection = openConnection(currentUrl, headers)
+                val code = runCatching { connection.responseCode }.getOrElse { error ->
+                    connection.disconnect()
+                    throw error
+                }
+                if (code !in REDIRECT_CODES) return connection
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw IOException("更新地址重定向缺少目标")
+                }
+                val resolved = runCatching {
+                    URI(currentUrl).resolve(location.trim()).toString()
+                }.getOrNull() ?: throw IOException("更新地址重定向目标无效")
+                if (!isRedirectAllowed(currentUrl, resolved)) {
+                    throw IOException("更新地址重定向不受信任")
+                }
+                redirects++
+                if (redirects > maxRedirects) {
+                    throw IOException("更新地址重定向次数过多")
+                }
+                currentUrl = resolved
+            }
+        }
+
+        internal fun isRedirectAllowed(fromUrl: String, toUrl: String): Boolean {
+            val from = runCatching { URI(fromUrl) }.getOrNull() ?: return false
+            val to = runCatching { URI(toUrl) }.getOrNull() ?: return false
+            val fromHost = from.host?.lowercase(Locale.US) ?: return false
+            val toHost = to.host?.lowercase(Locale.US) ?: return false
+            val toScheme = to.scheme?.lowercase(Locale.US) ?: return false
+            val fromScheme = from.scheme?.lowercase(Locale.US) ?: return false
+            if (fromHost == toHost) {
+                if (from.port != to.port) return false
+                if (fromScheme == toScheme) return true
+                return fromScheme == "http" && toScheme == "https"
+            }
+            if (toScheme != "https") return false
+            return isGitHubOwnedHost(toHost)
+        }
+
+        /** GitHub 自有域名（含 Release 资产 CDN），允许跨主机重定向作为安全目标。 */
+        private fun isGitHubOwnedHost(host: String): Boolean =
+            host == "github.com" ||
+                host.endsWith(".github.com") ||
+                host == "githubusercontent.com" ||
+                host.endsWith(".githubusercontent.com")
 
         private fun Throwable.userMessage(): String = when {
             isNetworkUnavailable() -> NETWORK_UNAVAILABLE_MESSAGE

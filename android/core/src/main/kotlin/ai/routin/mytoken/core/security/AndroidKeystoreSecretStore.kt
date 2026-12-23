@@ -14,6 +14,14 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Raised when the encrypted payload file is truncated/corrupt instead of leaking IndexOutOfBounds. */
+class SecretPayloadFormatException(message: String) : Exception(message)
+
+internal data class ParsedSecretPayload(
+    val iv: ByteArray,
+    val ciphertext: ByteArray,
+)
+
 /**
  * Encrypts secrets with an AES-256-GCM key held in the Android Keystore and persists the
  * ciphertext in a file under the app's noBackupFilesDir. Mirrors the semantics of the
@@ -42,12 +50,14 @@ class AndroidKeystoreSecretStore(
         val file = payloadFile(id)
         if (!file.exists()) return@withContext null
         val payload = file.readBytes()
-        val ivLength = payload[0].toInt()
-        val iv = payload.copyOfRange(1, 1 + ivLength)
-        val ciphertext = payload.copyOfRange(1 + ivLength, payload.size)
+        val parsed = parsePayload(payload)
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(aliasFor(id)), GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
-        cipher.doFinal(ciphertext)
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            getOrCreateKey(aliasFor(id)),
+            GCMParameterSpec(GCM_TAG_LENGTH_BITS, parsed.iv),
+        )
+        cipher.doFinal(parsed.ciphertext)
     }
 
     override suspend fun delete(id: UUID) = withContext(Dispatchers.IO) {
@@ -80,7 +90,34 @@ class AndroidKeystoreSecretStore(
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_LENGTH_BITS = 128
+        private const val GCM_TAG_BYTES = GCM_TAG_LENGTH_BITS / 8
         private const val PAYLOAD_PREFIX = "cred-"
         const val DEFAULT_KEY_ALIAS_PREFIX = "mytoken.cred."
+
+        /**
+         * 校验并拆分 `[1-byte ivLength][iv][ciphertext+tag]` 负载；任何截断/非法长度都抛出
+         * 明确的 [SecretPayloadFormatException]，避免越界异常被误认为未知错误。
+         */
+        internal fun parsePayload(payload: ByteArray): ParsedSecretPayload {
+            if (payload.isEmpty()) {
+                throw SecretPayloadFormatException("secret payload is empty")
+            }
+            val ivLength = payload[0].toInt() and 0xFF
+            if (ivLength == 0) {
+                throw SecretPayloadFormatException("secret payload has an empty IV")
+            }
+            val ciphertextOffset = 1 + ivLength
+            if (ciphertextOffset >= payload.size) {
+                throw SecretPayloadFormatException("secret payload is truncated")
+            }
+            val ciphertextLength = payload.size - ciphertextOffset
+            if (ciphertextLength < GCM_TAG_BYTES) {
+                throw SecretPayloadFormatException("secret payload ciphertext is too short")
+            }
+            return ParsedSecretPayload(
+                iv = payload.copyOfRange(1, ciphertextOffset),
+                ciphertext = payload.copyOfRange(ciphertextOffset, payload.size),
+            )
+        }
     }
 }

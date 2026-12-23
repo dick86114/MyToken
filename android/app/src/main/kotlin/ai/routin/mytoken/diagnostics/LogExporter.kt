@@ -1,6 +1,7 @@
 package ai.routin.mytoken.diagnostics
 
 import ai.routin.mytoken.core.diagnostics.AppLog
+import ai.routin.mytoken.core.diagnostics.LogRedactor
 import android.content.ContentValues
 import android.content.Context
 import android.os.Build
@@ -47,10 +48,16 @@ class LogExporter(
         val fileName = "MyToken-logs-${timestamp()}.zip"
         val entries = linkedMapOf<String, ByteArray>()
 
-        AppLog.recentText().takeIf(String::isNotEmpty)?.let { entries["app.log"] = it.toByteArray() }
-        entries["device.txt"] = deviceSummary().toByteArray()
-        crashLog()?.let { entries["crash_log.txt"] = it.toByteArray() }
-        logcatReader().takeIf(String::isNotBlank)?.let { entries["logcat.txt"] = it.toByteArray() }
+        AppLog.recentText()
+            .takeIf(String::isNotEmpty)
+            ?.let { entries["app.log"] = LogRedactor.redact(it).toByteArray() }
+        entries["device.txt"] = LogRedactor.redact(deviceSummary()).toByteArray()
+        crashLog()
+            ?.takeIf(String::isNotBlank)
+            ?.let { entries["crash_log.txt"] = LogRedactor.redact(it).toByteArray() }
+        logcatReader()
+            .takeIf(String::isNotBlank)
+            ?.let { entries["logcat.txt"] = LogRedactor.redact(it).toByteArray() }
 
         val bytes = zip(entries)
         val shareDirectory = File(context.getExternalFilesDir(null) ?: context.filesDir, LOG_DIRECTORY)
@@ -90,8 +97,14 @@ class LogExporter(
     }.getOrNull() ?: "未知"
 
     private fun crashLog(): String? {
-        val file = File(context.getExternalFilesDir(null) ?: context.filesDir, CRASH_FILE)
-        return runCatching { file.takeIf(File::exists)?.readText() }.getOrNull()
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        val file = File(dir, CrashLogWriter.FILE_NAME)
+        return runCatching {
+            file.takeIf(File::exists)
+                ?.readText()
+                ?.let(LogRedactor::redact)
+                ?.takeLast(CRASH_CHAR_LIMIT)
+        }.getOrNull()
     }
 
     private fun timestamp(): String =
@@ -114,9 +127,9 @@ class LogExporter(
 
     private companion object {
         const val LOG_DIRECTORY = "logs"
-        const val CRASH_FILE = "crash_log.txt"
         const val LOGCAT_LINE_LIMIT = 3000
         const val LOGCAT_CHAR_LIMIT = 200_000
+        const val CRASH_CHAR_LIMIT = 200_000
 
         /** 应用只能读到自己的日志，这里拿最近一段用于排查启动/网络问题。 */
         fun readOwnLogcat(): String = runCatching {
@@ -125,7 +138,8 @@ class LogExporter(
             ).redirectErrorStream(true).start()
             val text = process.inputStream.bufferedReader().use { it.readText() }
             process.destroy()
-            text.takeLast(LOGCAT_CHAR_LIMIT)
+            // 先脱敏再截尾，避免截断点把敏感字段切成半截后绕过正则。
+            LogRedactor.redact(text).takeLast(LOGCAT_CHAR_LIMIT)
         }.getOrDefault("")
 
         /** 发布到「下载」目录，用户在文件管理器里能直接找到。 */

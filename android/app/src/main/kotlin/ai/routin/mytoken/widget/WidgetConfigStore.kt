@@ -50,6 +50,52 @@ class WidgetConfigStore(context: Context) {
             .apply()
     }
 
+    /**
+     * 清除指向已删除凭证的组件配置：
+     * - 单凭证组件把失效的 credentialId 置空（组件显示“点击选择凭证”，不残留旧数据）；
+     * - 总览手动选择列表过滤掉失效 ID；
+     * - 旧版 `credential_<id>` 键指向失效凭证时直接移除。
+     */
+    fun pruneMissingCredentials(existingIds: Set<UUID>) {
+        val editor = preferences.edit()
+        var changed = false
+        preferences.all.keys.toList().forEach { key ->
+            when {
+                key.startsWith(CONFIG_PREFIX) -> {
+                    val raw = preferences.getString(key, null) ?: return@forEach
+                    val json = runCatching { JSONObject(raw) }.getOrNull() ?: return@forEach
+                    val config = runCatching { decode(json) }.getOrNull() ?: return@forEach
+                    val pruned = pruneConfig(config, existingIds)
+                    if (pruned != config) {
+                        editor.putString(key, encode(pruned).toString())
+                        changed = true
+                    }
+                }
+                key.startsWith(LEGACY_PREFIX) -> {
+                    val raw = preferences.getString(key, null) ?: return@forEach
+                    val credentialId = runCatching { UUID.fromString(raw) }.getOrNull()
+                    if (credentialId != null && credentialId !in existingIds) {
+                        editor.remove(key)
+                        changed = true
+                    }
+                }
+            }
+        }
+        if (changed) editor.apply()
+    }
+
+    private fun pruneConfig(config: WidgetConfig, existingIds: Set<UUID>): WidgetConfig {
+        val credentialId = config.credentialId?.takeIf { it in existingIds }
+        val overviewIds = config.limitedOverviewCredentialIds.filter { it in existingIds }
+        if (credentialId == config.credentialId && overviewIds == config.overviewCredentialIds) {
+            return config
+        }
+        return config.copy(
+            credentialId = credentialId,
+            overviewCredentialIds = overviewIds,
+        )
+    }
+
     /** 读取全部已配置（含仅剩旧版 `credential_<id>` 键）的组件配置，供调度与刷新汇总。 */
     fun loadAll(): List<WidgetConfig> {
         val entries = preferences.all

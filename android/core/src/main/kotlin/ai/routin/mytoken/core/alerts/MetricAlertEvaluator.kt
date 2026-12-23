@@ -127,7 +127,10 @@ data class MetricAlert(
                     "$credentialName · " +
                         if (level == AlertLevel.High) "余额已用尽" else "余额偏低"
                 } else {
-                    "$credentialName · ${metricLabel}状态异常"
+                    val label = metricLabel.trim()
+                    // 状态类指标的 label 常已含「状态」（账户状态/订阅状态），避免拼出「状态状态异常」。
+                    val anomaly = if (label.endsWith("状态")) "${label}异常" else "${label}状态异常"
+                    "$credentialName · $anomaly"
                 }
         }
         if (source == MetricAlertSource.HealthState || windowEnd == null) return base
@@ -366,14 +369,24 @@ class MetricAlertEvaluator {
             )
         }
         UsageMetricSemantic.Balance, UsageMetricSemantic.Status -> {
-            // No balance-threshold key exists in the Android metadata allowlist, so
-            // balance alerts follow the macOS fallback: health-state based.
+            // Balance/status alerts are health-state based:
+            // - Warning → Low「余额偏低」/状态异常；
+            // - Critical/Unavailable → High「余额已用尽」，并使用独立 key 让
+            //   Warning → Critical/Unavailable 在同窗口内升级提醒。
             val unhealthy = metric.healthState in UNHEALTHY_STATES
+            val critical = metric.healthState in CRITICAL_HEALTH_STATES
             listOf(
                 ThresholdMatch(
-                    key = HEALTH_KEY,
+                    key = HEALTH_WARNING_KEY,
                     level = AlertLevel.Low,
                     matched = unhealthy,
+                    displayPercent = 0,
+                    source = MetricAlertSource.HealthState,
+                ),
+                ThresholdMatch(
+                    key = HEALTH_CRITICAL_KEY,
+                    level = AlertLevel.High,
+                    matched = critical,
                     displayPercent = 0,
                     source = MetricAlertSource.HealthState,
                 ),
@@ -388,7 +401,14 @@ class MetricAlertEvaluator {
             UsageMetricHealthState.Critical,
             UsageMetricHealthState.Unavailable,
         )
-        const val HEALTH_KEY = 0
+        val CRITICAL_HEALTH_STATES = setOf(
+            UsageMetricHealthState.Critical,
+            UsageMetricHealthState.Unavailable,
+        )
+        // Threshold keys stay outside the 1..99 alert-percent range; 0 remains
+        // compatible with previously persisted warning-only bookkeeping.
+        const val HEALTH_WARNING_KEY = 0
+        const val HEALTH_CRITICAL_KEY = 100
     }
 }
 

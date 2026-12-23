@@ -3,6 +3,8 @@ package ai.routin.mytoken
 import ai.routin.mytoken.feature.settings.AppIconVariant
 import ai.routin.mytoken.feature.settings.DisplaySettings
 import android.content.ComponentName
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -111,6 +113,14 @@ class LauncherIconControllerTest {
         controller.apply(AppIconVariant.YELLOW)
 
         assertEquals("状态已一致时不应重复写入", 0, fake.writes)
+    }
+
+    @Test
+    fun contextConstructorUsesMainActivityPackageNotApplicationIdAsNamespace() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val contextController = LauncherIconController(context)
+
+        assertEquals("ai.routin.mytoken", contextController.componentNamespace)
     }
 
     private class FakeAliasStateEditor : AliasStateEditor {

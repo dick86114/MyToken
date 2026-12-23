@@ -97,7 +97,7 @@ class GrsaiUsageProviderTest {
 
         assertEquals(credential().id, snapshot.credentialId)
         assertEquals(fixedClock.instant(), snapshot.fetchedAt)
-        assertEquals("", snapshot.planName)
+        assertEquals("Grsai", snapshot.planName)
         assertTrue(snapshot.allowedModels.isEmpty())
         assertNull(snapshot.statusText)
         assertEquals(listOf("balance"), snapshot.metrics.map { it.id })
@@ -192,6 +192,22 @@ class GrsaiUsageProviderTest {
         assertEquals(listOf("balance", "key-remaining"), metrics.map { it.id })
         assertEquals(0, metrics[0].value!!.compareTo(BigDecimal("3800")))
         assertEquals(0, metrics[1].value!!.compareTo(BigDecimal("1200")))
+    }
+
+    @Test
+    fun fetchUsage_acceptsCommaGroupedStringCreditsLikeMacOS() = runTest {
+        transport.responses += ok(
+            """{"code":0,"data":{"credits":"1,234.56"},"msg":"success"}""",
+        )
+        transport.responses += ok(
+            """{"code":0,"data":{"credits":"12,345","type":"1"},"msg":"success"}""",
+        )
+
+        val metrics = provider.fetchUsage(credential(), secret).getOrThrow().metrics
+
+        assertEquals(listOf("balance", "key-remaining"), metrics.map { it.id })
+        assertEquals(0, metrics[0].value!!.compareTo(BigDecimal("1234.56")))
+        assertEquals(0, metrics[1].value!!.compareTo(BigDecimal("12345")))
     }
 
     @Test

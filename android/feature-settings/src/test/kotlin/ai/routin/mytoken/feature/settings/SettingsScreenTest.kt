@@ -24,7 +24,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.testTag
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,6 +37,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w400dp-h1100dp")
@@ -62,7 +67,10 @@ class SettingsScreenTest {
         onShareLogs: () -> Unit = {},
         drawerMode: Boolean = false,
         onClose: (() -> Unit)? = null,
+        uriHandler: UriHandler? = null,
     ) {
+        val refreshState = refreshStore.state.value
+        val displayState = displayStore.state.value
         val releaseHistoryState = AppReleaseHistoryUiState.Loaded(
             listOf(
                 AppReleaseHistoryItem(
@@ -79,13 +87,13 @@ class SettingsScreenTest {
                 ),
             ),
         )
-        composeRule.setContent {
+        val screen: @androidx.compose.runtime.Composable () -> Unit = {
             MaterialTheme {
                 SettingsScreen(
                     state = SettingsUiState(
                         isLoading = false,
-                        refresh = refreshStore.state.value,
-                        display = displayStore.state.value,
+                        refresh = refreshState,
+                        display = displayState,
                         update = UpdateSettings(
                             mirrorBase = mirrorBase,
                             githubTokenMask = tokenMask,
@@ -114,6 +122,15 @@ class SettingsScreenTest {
                     drawerMode = drawerMode,
                     onClose = onClose,
                 )
+            }
+        }
+        composeRule.setContent {
+            if (uriHandler != null) {
+                CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+                    screen()
+                }
+            } else {
+                screen()
             }
         }
     }
@@ -488,6 +505,42 @@ class SettingsScreenTest {
             .performClick()
 
         assertEquals(1, installCalls)
+    }
+
+    @Test
+    fun exportedLogSizeAlwaysUsesUsDecimalPoint() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.GERMANY)
+            setContent(
+                logExportState = LogExportUiState.Done(
+                    fileName = "MyToken-logs.zip",
+                    savedLocation = "下载/MyToken/MyToken-logs.zip",
+                    sizeBytes = 2048,
+                ),
+            )
+            composeRule.onNodeWithText("2.0 KB").assertIsDisplayed()
+            composeRule.onNodeWithText("2,0 KB").assertDoesNotExist()
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun supportProjectLinkFailureShowsToastInsteadOfCrashing() {
+        val failingHandler = object : UriHandler {
+            override fun openUri(uri: String) {
+                throw IllegalArgumentException("no browser")
+            }
+        }
+        setContent(uriHandler = failingHandler)
+        scrollToAbout()
+
+        composeRule.onNodeWithTag("settings_support_project")
+            .performScrollTo()
+            .performClick()
+
+        assertEquals("无法打开浏览器", ShadowToast.getTextOfLatestToast())
     }
 
     private fun scrollToAbout() {

@@ -630,9 +630,96 @@ class MetricAlertEvaluatorTest {
 
         val alert = evaluation.usageAlerts.single()
         assertEquals(MetricAlertSource.HealthState, alert.source)
-        // 与既有余额健康告警一致：健康态触发 Low 级别，保留「余额偏低」文案。
-        assertEquals("余额偏低", alert.notificationTitle)
-        assertEquals("MiniMax Admin · 余额偏低", alert.notificationBody())
+        // Critical 余额应升级为 High 并提示「余额已用尽」，而不是「余额偏低」。
+        assertEquals(AlertLevel.High, alert.level)
+        assertEquals("余额已用尽", alert.notificationTitle)
+        assertEquals("MiniMax Admin · 余额已用尽", alert.notificationBody())
+    }
+
+    @Test
+    fun balanceHealthStateTableDrivesLevelsUpgradeAndReArm() {
+        fun balance(health: UsageMetricHealthState) = UsageMetric(
+            id = "balance",
+            label = "余额",
+            value = BigDecimal("1.5"),
+            unit = UsageMetricUnit.Currency,
+            presentation = UsageMetricPresentation.Balance,
+            semantic = UsageMetricSemantic.Balance,
+            currencyCode = "CNY",
+            healthState = health,
+        )
+        fun evaluate(health: UsageMetricHealthState, state: AlertNotificationState) =
+            evaluator.evaluate(credential(), readyState(balance(health)), MetricAlertSettings(), state)
+
+        // Normal → Warning: Low。
+        val warning = evaluate(UsageMetricHealthState.Warning, emptyState)
+        val warningAlert = warning.usageAlerts.single()
+        assertEquals(AlertLevel.Low, warningAlert.level)
+        assertEquals("余额偏低", warningAlert.notificationTitle)
+
+        // Warning → Critical: 同窗口内升级为 High。
+        val critical = evaluate(UsageMetricHealthState.Critical, warning.state)
+        val criticalAlert = critical.usageAlerts.single()
+        assertEquals(AlertLevel.High, criticalAlert.level)
+        assertEquals("余额已用尽", criticalAlert.notificationTitle)
+
+        // Critical → Unavailable: 两个健康态都已是 High 级别，不重复轰炸。
+        val unavailable = evaluate(UsageMetricHealthState.Unavailable, critical.state)
+        assertTrue(unavailable.usageAlerts.isEmpty())
+
+        // Normal 直接跳到 Critical: 只发一条 High。
+        val directCritical = evaluate(UsageMetricHealthState.Critical, emptyState)
+        assertEquals(listOf(AlertLevel.High), directCritical.usageAlerts.map { it.level })
+
+        // 恢复 Normal 后两个 key 都重新武装，再次 Critical 会重新提醒。
+        val recovered = evaluate(UsageMetricHealthState.Normal, critical.state)
+        assertTrue(recovered.usageAlerts.isEmpty())
+        val rearmed = evaluate(UsageMetricHealthState.Critical, recovered.state)
+        assertEquals(AlertLevel.High, rearmed.usageAlerts.single().level)
+    }
+
+    @Test
+    fun statusHealthAlertsMapCriticalToHighAndAvoidDuplicatedStatusWording() {
+        fun status(label: String, health: UsageMetricHealthState) = UsageMetric(
+            id = "status",
+            label = label,
+            value = BigDecimal.ONE,
+            unit = UsageMetricUnit.Boolean_,
+            presentation = UsageMetricPresentation.Status,
+            semantic = UsageMetricSemantic.Status,
+            healthState = health,
+        )
+        val warning = evaluator.evaluate(
+            credential(),
+            readyState(status("账户状态", UsageMetricHealthState.Warning)),
+            MetricAlertSettings(),
+            emptyState,
+        )
+        val warningAlert = warning.usageAlerts.single()
+        assertEquals(AlertLevel.Low, warningAlert.level)
+        assertEquals("测试凭证 · 账户状态异常", warningAlert.notificationBody())
+
+        val critical = evaluator.evaluate(
+            credential(),
+            readyState(status("账户状态", UsageMetricHealthState.Critical)),
+            MetricAlertSettings(),
+            warning.state,
+        )
+        val criticalAlert = critical.usageAlerts.single()
+        assertEquals(AlertLevel.High, criticalAlert.level)
+        assertEquals("测试凭证 · 账户状态异常", criticalAlert.notificationBody())
+
+        val directUnavailable = evaluator.evaluate(
+            credential(),
+            readyState(status("订阅状态", UsageMetricHealthState.Unavailable)),
+            MetricAlertSettings(),
+            emptyState,
+        )
+        assertEquals(AlertLevel.High, directUnavailable.usageAlerts.single().level)
+        assertEquals(
+            "测试凭证 · 订阅状态异常",
+            directUnavailable.usageAlerts.single().notificationBody(),
+        )
     }
 
     // ---- window key encoding --------------------------------------------------

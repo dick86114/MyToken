@@ -28,10 +28,12 @@
         <!-- MainActivity 不再直接挂 LAUNCHER 入口：桌面图标由下面三个
              activity-alias 提供，主题设置里的「应用图标」只切换 alias 的
              启用状态。组件名使用相对包名，debug 的 applicationId 后缀不会
-             影响解析。默认启用「原版」，与 DisplaySettings 的默认值一致。 -->
+             影响解析。默认启用「原版」，与 DisplaySettings 的默认值一致。
+             MainActivity 仅接收本应用通知/组件显式 Intent，不对外导出；
+             桌面入口由显式导出的 activity-alias 转发。 -->
         <activity
             android:name=".MainActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTop"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
 

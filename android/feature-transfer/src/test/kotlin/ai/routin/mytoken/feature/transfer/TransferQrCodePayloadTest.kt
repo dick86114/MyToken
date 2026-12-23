@@ -88,6 +88,34 @@ class TransferQrCodePayloadTest {
     }
 
     @Test
+    fun `host matrix accepts only loopback and RFC1918 IPv4 literals`() {
+        listOf(
+            "127.0.0.1",
+            "10.0.0.1",
+            "192.168.1.10",
+            "172.16.0.1",
+            "172.31.255.254",
+            "localhost",
+        ).forEach { host ->
+            assertEquals(host, validPayload(host = host).host)
+        }
+
+        listOf(
+            "8.8.8.8", // public
+            "169.254.169.254", // link-local / metadata
+            "169.254.1.1", // link-local
+            "100.64.0.1", // CGNAT
+            "100.100.100.200", // CGNAT metadata
+            "0.0.0.0", // unspecified
+            "224.0.0.1", // multicast
+            "172.32.0.1", // just outside RFC1918
+            "192.169.0.1",
+        ).forEach { host ->
+            assertInvalid(validUri(host = host))
+        }
+    }
+
+    @Test
     fun `rejects out of range port`() {
         assertInvalid(validUri(port = 0))
         assertInvalid(validUri(port = 65_536))

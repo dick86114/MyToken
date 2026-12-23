@@ -92,8 +92,15 @@ internal fun UsageShareDialog(
         scope.launch {
             if (isExporting) return@launch
             isExporting = true
-            val message = exportUsageShareImage(context, currentRendered, action)
-            isExporting = false
+            val message = try {
+                exportUsageShareImage(context, currentRendered, action)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                "导出失败"
+            } finally {
+                isExporting = false
+            }
             message?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
         }
     }

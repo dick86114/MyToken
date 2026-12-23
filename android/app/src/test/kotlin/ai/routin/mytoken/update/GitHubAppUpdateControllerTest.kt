@@ -4,8 +4,12 @@ import ai.routin.mytoken.feature.settings.AppUpdateUiState
 import ai.routin.mytoken.feature.settings.AppReleaseHistoryUiState
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
@@ -777,6 +781,256 @@ class GitHubAppUpdateControllerTest {
         val target = File(directory, "MyToken-6.3.0.apk")
         assertTrue("安装包应保留：${directory.listFiles()?.toList()}", target.isFile)
         assertTrue(target.readBytes().contentEquals(apkBytes))
+    }
+
+    /** 轻量本地 HTTP mock；Android 单测编译 classpath 不含 JDK 的 com.sun.net.httpserver。 */
+    private class LocalHttpServer(
+        private val handler: (LocalHttpServer, String) -> RawResponse,
+    ) : Closeable {
+        data class RawResponse(
+            val status: Int,
+            val body: ByteArray = ByteArray(0),
+            val headers: Map<String, String> = emptyMap(),
+        )
+
+        private val serverSocket = ServerSocket(0, 16, InetAddress.getLoopbackAddress())
+        private val thread = Thread({ acceptLoop() }, "local-http-mock").apply {
+            isDaemon = true
+            start()
+        }
+        val port: Int get() = serverSocket.localPort
+        val baseUrl: String get() = "http://127.0.0.1:$port"
+
+        override fun close() {
+            runCatching { serverSocket.close() }
+            thread.join(1_000)
+        }
+
+        private fun acceptLoop() {
+            while (!serverSocket.isClosed) {
+                try {
+                    serverSocket.accept().use { socket -> handle(socket) }
+                } catch (_: IOException) {
+                    if (serverSocket.isClosed) return
+                }
+            }
+        }
+
+        private fun handle(socket: Socket) {
+            val reader = socket.getInputStream().bufferedReader()
+            val requestLine = reader.readLine() ?: return
+            val path = requestLine.split(" ").getOrNull(1) ?: "/"
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+            }
+            val response = handler(this, path)
+            val out = socket.getOutputStream()
+            val reason = when (response.status) {
+                200 -> "OK"
+                302 -> "Found"
+                else -> "Mock"
+            }
+            val head = buildString {
+                append("HTTP/1.1 ${response.status} $reason\r\n")
+                response.headers.forEach { (name, value) -> append("$name: $value\r\n") }
+                append("Content-Length: ${response.body.size}\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            out.write(head.toByteArray(Charsets.US_ASCII))
+            out.write(response.body)
+            out.flush()
+        }
+    }
+
+    private fun startHttpServer(handler: (LocalHttpServer, String) -> LocalHttpServer.RawResponse): LocalHttpServer =
+        LocalHttpServer(handler)
+
+    @Test
+    fun 更新响应超过大小上限时拒绝读取() = runBlocking {
+        val server = startHttpServer { _, path ->
+            if (path == "/huge") {
+                LocalHttpServer.RawResponse(200, ByteArray(256) { 'x'.code.toByte() })
+            } else {
+                LocalHttpServer.RawResponse(404)
+            }
+        }
+        try {
+            val error = runCatching {
+                GitHubAppUpdateController.request(
+                    url = "${server.baseUrl}/huge",
+                    headers = emptyMap(),
+                    maxResponseBytes = 64,
+                )
+            }.exceptionOrNull()
+
+            assertTrue("应抛出 IOException：$error", error is IOException)
+            assertTrue(error!!.message!!.contains("过大"))
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun 同源HTTPS重定向会被跟随() = runBlocking {
+        val server = startHttpServer { server, path ->
+            when (path) {
+                "/from" -> LocalHttpServer.RawResponse(
+                    302,
+                    headers = mapOf("Location" to "${server.baseUrl}/to"),
+                )
+                "/to" -> LocalHttpServer.RawResponse(200, "redirected-ok".toByteArray())
+                else -> LocalHttpServer.RawResponse(404)
+            }
+        }
+        try {
+            val response = GitHubAppUpdateController.request(
+                url = "${server.baseUrl}/from",
+                headers = emptyMap(),
+            )
+            assertEquals("redirected-ok", response.body)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun 跨主机重定向被拒绝且不访问目标() = runBlocking {
+        val targetHits = AtomicInteger()
+        val server = startHttpServer { _, path ->
+            if (path == "/from") {
+                LocalHttpServer.RawResponse(
+                    302,
+                    headers = mapOf("Location" to "https://evil.example/steal"),
+                )
+            } else {
+                targetHits.incrementAndGet()
+                LocalHttpServer.RawResponse(200, "should-not-hit".toByteArray())
+            }
+        }
+        try {
+            val error = runCatching {
+                GitHubAppUpdateController.request(
+                    url = "${server.baseUrl}/from",
+                    headers = mapOf("Authorization" to "Bearer secret"),
+                )
+            }.exceptionOrNull()
+            assertTrue("跨主机重定向应被拒绝：$error", error is IOException)
+            assertTrue(error!!.message!!.contains("不受信任"))
+            assertEquals(0, targetHits.get())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun 重定向策略只允许HTTPS同源或GitHub自有域名() {
+        assertTrue(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
+                "https://objects.githubusercontent.com/github-production-release-asset/1",
+            ),
+        )
+        assertTrue(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/x",
+                "https://ghfast.top/https://github.com/x?mirror=1",
+            ),
+        )
+        assertTrue(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://api.github.com/repos/x/y/releases",
+                "https://api.github.com/repos/x/y/releases?page=2",
+            ),
+        )
+        assertTrue(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
+                "https://release-assets.githubusercontent.com/github-production-release-asset/1",
+            ),
+        )
+        assertTrue(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
+                "https://objects.githubusercontent.com/github-production-release-asset/1",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://api.github.com/repos/x/y",
+                "https://evil.example/collect",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/x",
+                "https://evil.example/steal",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/x",
+                "http://objects.githubusercontent.com/github-production-release-asset/1",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://github.com/x/y",
+                "http://github.com/x/y",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/x",
+                "https://other-cdn.example/x",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top:443/https://github.com/x",
+                "https://ghfast.top:8443/https://github.com/x",
+            ),
+        )
+    }
+
+    @Test
+    fun APK下载超过大小上限时报错并清理临时文件() = runBlocking {
+        val server = startHttpServer { _, _ ->
+            LocalHttpServer.RawResponse(200, ByteArray(100) { 'a'.code.toByte() })
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val base = server.baseUrl
+        try {
+            val controller = GitHubAppUpdateController(
+                context = context,
+                currentVersionName = "6.2.3",
+                currentVersionCode = 623,
+                mirrorBaseProvider = { base },
+                network = { url, _ ->
+                    if (url.endsWith("/latest.json")) {
+                        UpdateResponse(manifestJson(versionName = "9.9.1", versionCode = 991))
+                    } else {
+                        UpdateResponse("[]")
+                    }
+                },
+                maxApkBytes = 50,
+            )
+            controller.checkForUpdates()
+            val available = withTimeout(5_000) {
+                controller.state.first { it is AppUpdateUiState.Available }
+            } as AppUpdateUiState.Available
+            controller.downloadAndInstall(available.version, available.downloadUrl)
+            val state = withTimeout(5_000) {
+                controller.state.first { it is AppUpdateUiState.Error }
+            } as AppUpdateUiState.Error
+
+            assertTrue("应提示更新包过大：${state.message}", state.message.contains("大小上限"))
+            val directory = context.getExternalFilesDir("updates") ?: File(context.filesDir, "updates")
+            assertFalse(File(directory, "MyToken-9.9.1.apk.part").exists())
+            assertFalse(File(directory, "MyToken-9.9.1.apk").exists())
+        } finally {
+            server.close()
+        }
     }
 
     private suspend fun awaitUpdateState(

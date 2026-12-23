@@ -236,7 +236,7 @@ class GrsaiUsageProvider(
         return UsageSnapshot(
             credentialId = credential.id,
             fetchedAt = clock.instant(),
-            planName = "",
+            planName = "Grsai",
             allowedModels = emptyList(),
             metrics = metrics,
         )

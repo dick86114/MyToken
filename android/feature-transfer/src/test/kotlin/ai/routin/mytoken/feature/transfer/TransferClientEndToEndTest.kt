@@ -131,6 +131,71 @@ class TransferClientEndToEndTest {
     }
 
     @Test
+    fun `hostname resolving to validated loopback IP connects without resolving twice`() = runTestBlocking {
+        var resolverCalls = 0
+        val rawUri = TransferFixtures.QR_URI
+            .replace("192.168.1.10", "macbook.local")
+            .replace("port=52888", "port=${server.port}")
+        val client = TransferClient(
+            clock = clock,
+            addressResolver = { host ->
+                resolverCalls++
+                assertEquals("macbook.local", host)
+                listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+            },
+        )
+
+        val encrypted = client.connect(TransferQrCodePayload.decode(rawUri, now)).getOrThrow()
+
+        assertEquals(1, resolverCalls)
+        assertEquals(TransferFixtures.SESSION_ID, encrypted.sessionId)
+        assertTrue(server.receivedHandshake.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `mixed private and public DNS answers are rejected before connecting`() = runTestBlocking {
+        val rawUri = TransferFixtures.QR_URI
+            .replace("192.168.1.10", "dual.local")
+            .replace("port=52888", "port=${server.port}")
+        val client = TransferClient(
+            clock = clock,
+            addressResolver = {
+                listOf(
+                    InetAddress.getByAddress(byteArrayOf(192.toByte(), 168.toByte(), 1, 10)),
+                    InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8)),
+                )
+            },
+        )
+
+        val result = client.connect(TransferQrCodePayload.decode(rawUri, now))
+        val error = result.exceptionOrNull()
+
+        assertTrue("expected Decode rejection but was $error", error is AppError.Decode)
+        assertEquals(0, server.connectionCount.get())
+    }
+
+    @Test
+    fun `link local single DNS answer is rejected before connecting`() = runTestBlocking {
+        val rawUri = TransferFixtures.QR_URI
+            .replace("192.168.1.10", "metadata.local")
+            .replace("port=52888", "port=${server.port}")
+        val client = TransferClient(
+            clock = clock,
+            addressResolver = {
+                listOf(
+                    InetAddress.getByAddress(
+                        byteArrayOf(169.toByte(), 254.toByte(), 169.toByte(), 254.toByte()),
+                    ),
+                )
+            },
+        )
+
+        val result = client.connect(TransferQrCodePayload.decode(rawUri, now))
+        assertTrue(result.exceptionOrNull() is AppError.Decode)
+        assertEquals(0, server.connectionCount.get())
+    }
+
+    @Test
     fun `wrong connection code gets no ack and fails`() {
         server.acceptScenario = FakeMacServer.Scenario.WRONG_CODE
         val client = TransferClient(clock)

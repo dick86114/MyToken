@@ -5,6 +5,7 @@ import ai.routin.mytoken.core.crypto.EphemeralKeyPair
 import ai.routin.mytoken.domain.model.AppError
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -30,7 +31,11 @@ class TransferClient(
     private val connectTimeoutMillis: Int = 10_000,
     private val readTimeoutMillis: Int = 15_000,
     // 生产默认工厂显式绑定 CryptoSession 的 SecureRandom 默认随机源；测试可注入固定密钥对。
-    private val keyPairFactory: () -> EphemeralKeyPair = { CryptoSession.generateEphemeralKeyPair() }
+    private val keyPairFactory: () -> EphemeralKeyPair = { CryptoSession.generateEphemeralKeyPair() },
+    /** 可注入 DNS 解析器用于 Host 策略矩阵测试；生产使用系统解析。 */
+    private val addressResolver: (String) -> List<InetAddress> = { host ->
+        InetAddress.getAllByName(host).toList()
+    },
 ) {
     suspend fun connect(payload: TransferQrCodePayload): Result<EncryptedTransferPackage> =
         withContext(Dispatchers.IO) {
@@ -44,14 +49,13 @@ class TransferClient(
     private fun connectInternal(payload: TransferQrCodePayload): EncryptedTransferPackage {
         payload.validate(clock.instant())
 
-        Socket().use { socket ->
-            try {
-                socket.connect(InetSocketAddress(payload.host, payload.port), connectTimeoutMillis)
-                socket.soTimeout = readTimeoutMillis
-            } catch (cause: IOException) {
-                // Re-map below so unreachable hosts surface as network errors.
-                throw cause
-            }
+        // 解析一次 host 并校验全部答案，随后只连接已验证的 InetAddress，防止 DNS rebinding。
+        val validatedAddresses = TransferAddressPolicy.validateResolved(
+            host = payload.host,
+            addresses = addressResolver(payload.host),
+        )
+        openValidatedSocket(payload.port, validatedAddresses).use { socket ->
+            socket.soTimeout = readTimeoutMillis
 
             val output = socket.getOutputStream()
             val input = socket.getInputStream()
@@ -90,8 +94,25 @@ class TransferClient(
         }
     }
 
+    /** 按验证顺序尝试实际 IP；使用 InetSocketAddress(InetAddress, port) 不再触发 DNS 查询。 */
+    private fun openValidatedSocket(port: Int, addresses: List<InetAddress>): Socket {
+        var lastError: IOException? = null
+        for (address in addresses) {
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(address, port), connectTimeoutMillis)
+                return socket
+            } catch (cause: IOException) {
+                runCatching { socket.close() }
+                lastError = cause
+            }
+        }
+        throw lastError ?: IOException("no reachable transfer address")
+    }
+
     private fun mapIoError(cause: Throwable): Exception = when (cause) {
         is AppError -> cause
+        is TransferAddressRejectedException -> AppError.Decode(cause.message ?: "invalid transfer host")
         is TransferQrCodePayloadException ->
             if (cause.reason == TransferQrCodePayload.Reason.EXPIRED) {
                 AppError.Authentication("transfer session expired")

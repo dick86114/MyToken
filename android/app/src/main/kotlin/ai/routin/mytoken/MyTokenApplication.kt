@@ -1,12 +1,15 @@
 package ai.routin.mytoken
 
 import ai.routin.mytoken.core.notifications.NotificationChannels
-import ai.routin.mytoken.core.refresh.RefreshScheduling
+import ai.routin.mytoken.core.refresh.LegacyRefreshCleanup
 import ai.routin.mytoken.core.diagnostics.AppLog
 import ai.routin.mytoken.core.diagnostics.AppLogLevel
+import ai.routin.mytoken.diagnostics.CrashLogWriter
 import ai.routin.mytoken.widget.CredentialWidgetUpdater
 import ai.routin.mytoken.widget.WidgetAutoRefreshScheduler
+import ai.routin.mytoken.widget.WidgetConfigStore
 import ai.routin.mytoken.widget.WidgetPresence
+import ai.routin.mytoken.widget.syncWidgetsOnCredentialChanges
 import ai.routin.mytoken.widget.syncWidgetsOnUsageChanges
 import android.app.Application
 import kotlinx.coroutines.CancellationException
@@ -33,17 +36,16 @@ class MyTokenApplication : Application() {
         // 应用内日志：用户长按「关于」即可导出，交给开发者排查。
         AppLog.init(this)
 
-        // 崩溃日志写到外部文件，方便无 adb 时定位
+        // 崩溃日志写到外部文件，方便无 adb 时定位；写前统一脱敏并限制大小。
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             AppLog.logThrowable("uncaught_exception", throwable)
             try {
                 val dir = getExternalFilesDir(null) ?: filesDir
-                val file = java.io.File(dir, "crash_log.txt")
-                file.appendText("\n=== ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())} ===\n")
-                file.appendText("Thread: ${thread.name}\n")
-                file.appendText(throwable.stackTraceToString() + "\n")
-                throwable.cause?.let { file.appendText("Caused by:\n${it.stackTraceToString()}\n") }
+                CrashLogWriter.append(
+                    directory = dir,
+                    entry = CrashLogWriter.formatEntry(thread.name, throwable),
+                )
             } catch (_: Exception) {}
             defaultHandler?.uncaughtException(thread, throwable)
         }
@@ -55,7 +57,7 @@ class MyTokenApplication : Application() {
             "package=${packageName}",
         )
         appScope.launch {
-            runCatching { RefreshScheduling.apply(this@MyTokenApplication, null) }
+            runCatching { LegacyRefreshCleanup.cancel(this@MyTokenApplication) }
         }
         // 启动时按已保存组件配置同步自动刷新周期任务。
         appScope.launch {
@@ -104,6 +106,17 @@ class MyTokenApplication : Application() {
         appScope.syncWidgetsOnUsageChanges(
             states = graph.refreshUseCase.states,
             redrawAll = { ai.routin.mytoken.widget.CredentialWidgetUpdater.updateAll(this@MyTokenApplication) },
+        )
+        // 凭证删除/启停/改名后清理失效的组件配置并立即重绘（含删除最后一条的场景）。
+        val widgetConfigStore = WidgetConfigStore(this)
+        appScope.syncWidgetsOnCredentialChanges(
+            credentials = graph.credentialRepository.observeCredentials(),
+            pruneConfig = { existingIds -> widgetConfigStore.pruneMissingCredentials(existingIds) },
+            redrawAll = {
+                if (WidgetPresence.hasAnyWidgets(this@MyTokenApplication)) {
+                    CredentialWidgetUpdater.updateAll(this@MyTokenApplication)
+                }
+            },
         )
     }
 }

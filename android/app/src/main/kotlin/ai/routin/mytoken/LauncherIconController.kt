@@ -51,7 +51,7 @@ internal class PackageManagerAliasStateEditor(
 class LauncherIconController internal constructor(
     private val aliasStateEditor: AliasStateEditor,
     private val applicationPackage: String,
-    private val componentNamespace: String,
+    internal val componentNamespace: String,
 ) : AppIconChanger {
 
     constructor(context: Context) : this(
@@ -59,7 +59,7 @@ class LauncherIconController internal constructor(
             context.applicationContext.packageManager
         ),
         applicationPackage = context.applicationContext.packageName,
-        componentNamespace = MainActivity::class.java.packageName,
+        componentNamespace = MainActivity::class.java.name.substringBeforeLast('.'),
     )
 
     override fun apply(variant: AppIconVariant) {

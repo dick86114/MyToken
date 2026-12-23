@@ -162,6 +162,26 @@ class CredentialListScreenTest {
     }
 
     @Test
+    fun deleteFailureShowsErrorBannerAndKeepsRow() {
+        val key = credential("00000001", "主力 Key")
+        repository.credentials.value = listOf(key)
+        repository.deleteError = ai.routin.mytoken.domain.model.AppError.Storage("corrupted secret")
+        advanceVm()
+        setContent()
+
+        composeRule.onNodeWithContentDescription("更多操作 主力 Key").performClick()
+        composeRule.onNodeWithText("删除 主力 Key").performClick()
+        waitUntilVm { viewModel.state.value.pendingDeletion != null }
+        composeRule.onNodeWithText("删除").performClick()
+        waitUntilVm { viewModel.state.value.errorMessage != null }
+
+        composeRule.onNodeWithTag("credential_list_error").assertIsDisplayed()
+        composeRule.onNodeWithText("删除失败，请重试").assertIsDisplayed()
+        composeRule.onNodeWithText("主力 Key").assertIsDisplayed()
+        assertTrue("删除失败不应从列表移除", repository.credentials.value.any { it.id == key.id })
+    }
+
+    @Test
     fun deleteCancelKeepsCredential() {
         val key = credential("00000001", "主力 Key")
         repository.credentials.value = listOf(key)

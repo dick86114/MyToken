@@ -1,5 +1,8 @@
 package ai.routin.mytoken.widget
 
+import ai.routin.mytoken.domain.model.UsageSnapshot
+import ai.routin.mytoken.domain.usage.CredentialUsageState
+
 enum class WidgetPresentationStatus {
     Ready,
     Loading,
@@ -81,4 +84,43 @@ object WidgetPresentationStateResolver {
         -> true
         else -> false
     }
+}
+
+/** 冷进程 Widget 解析后的快照来源：进程内实时快照，或按当前阈值归一化后的缓存兜底。 */
+data class WidgetSnapshotResolution(
+    val snapshot: UsageSnapshot?,
+    val isStale: Boolean,
+    val usedCacheFallback: Boolean,
+)
+
+/**
+ * Widget 冷启动时 `refreshUseCase.states` 可能为空；此时回退 `cachedSnapshot`
+ * 必须视为 stale，并用当前阈值重新归一化健康状态，避免把缓存误标为「数据已更新」。
+ */
+fun resolveWidgetUsageSnapshot(
+    usageState: CredentialUsageState?,
+    cachedSnapshot: UsageSnapshot?,
+    normalize: (UsageSnapshot) -> UsageSnapshot,
+): WidgetSnapshotResolution {
+    val liveSnapshot = usageState?.snapshot
+    if (liveSnapshot != null) {
+        return WidgetSnapshotResolution(
+            snapshot = liveSnapshot,
+            isStale = usageState.isStale,
+            usedCacheFallback = false,
+        )
+    }
+    if (cachedSnapshot != null) {
+        val normalized = runCatching { normalize(cachedSnapshot) }.getOrDefault(cachedSnapshot)
+        return WidgetSnapshotResolution(
+            snapshot = normalized,
+            isStale = true,
+            usedCacheFallback = true,
+        )
+    }
+    return WidgetSnapshotResolution(
+        snapshot = null,
+        isStale = usageState?.isStale == true,
+        usedCacheFallback = false,
+    )
 }

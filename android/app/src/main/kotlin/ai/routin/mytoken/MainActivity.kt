@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
             NotificationManagerCompat.from(this).areNotificationsEnabled()
         val graph = (application as MyTokenApplication).graph
         graph.appUpdateController.checkForUpdatesOnLaunch()
-        pendingCredentialId.value = intent?.getStringExtra(EXTRA_CREDENTIAL_ID)?.let(UUID::fromString)
+        pendingCredentialId.value = parseCredentialId(intent)
         debugForceUpdate.value = readDebugForceUpdate(intent)
         debugSuppressUpdate.value = readDebugSuppressUpdate(intent)
         debugThemeMode.value = readDebugThemeMode(intent)
@@ -123,7 +123,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingCredentialId.value = intent.getStringExtra(EXTRA_CREDENTIAL_ID)?.let(UUID::fromString)
+        pendingCredentialId.value = parseCredentialId(intent)
         debugForceUpdate.value = readDebugForceUpdate(intent)
         debugSuppressUpdate.value = readDebugSuppressUpdate(intent)
         debugThemeMode.value = readDebugThemeMode(intent)
@@ -170,6 +170,17 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_OPEN_CREDENTIAL = "ai.routin.mytoken.action.OPEN_CREDENTIAL"
         const val EXTRA_CREDENTIAL_ID = "credentialId"
+
+        /**
+         * 安全解析 `credentialId` extra：通知/组件/旧版启动器可能传入畸形值，
+         * 解析失败一律忽略，绝不让异常逃逸到 onCreate/onNewIntent。
+         */
+        internal fun parseCredentialId(intent: Intent?): UUID? = runCatching {
+            intent?.getStringExtra(EXTRA_CREDENTIAL_ID)
+                ?.trim()
+                ?.takeIf(String::isNotEmpty)
+                ?.let(UUID::fromString)
+        }.getOrNull()
         const val EXTRA_DEBUG_FORCE_UPDATE = "debugForceUpdate"
         const val EXTRA_DEBUG_SUPPRESS_UPDATE = "debugSuppressUpdate"
         const val EXTRA_DEBUG_THEME_MODE = "debugThemeMode"

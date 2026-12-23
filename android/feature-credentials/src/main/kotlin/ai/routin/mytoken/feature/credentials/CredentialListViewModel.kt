@@ -26,6 +26,11 @@ class CredentialListViewModel(
     private val repository: ai.routin.mytoken.domain.repository.CredentialRepository,
     private val orderStore: CredentialOrderStore,
     private val alertThresholdStore: CredentialAlertThresholdStore,
+    private val deletionUseCase: CredentialDeletionUseCase = CredentialDeletionUseCase(
+        repository = repository,
+        orderStore = orderStore,
+        alertThresholdStore = alertThresholdStore,
+    ),
 ) : ViewModel() {
 
     private val pendingDeletion = MutableStateFlow<Credential?>(null)
@@ -70,25 +75,13 @@ class CredentialListViewModel(
         pendingDeletion.value = null
         viewModelScope.launch {
             try {
-                repository.delete(target.id)
-                orderStore.pruneCredential(target.id)
-                clearAlertThreshold(target.id)
+                deletionUseCase.delete(target.id)
+                errorMessage.value = null
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Throwable) {
                 errorMessage.value = "删除失败，请重试"
             }
-        }
-    }
-
-    /** Deletion already succeeded, so a stale override prune failure stays silent. */
-    private suspend fun clearAlertThreshold(credentialId: java.util.UUID) {
-        try {
-            alertThresholdStore.clearOverride(credentialId)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Throwable) {
-            // Non-fatal: an orphan UUID-keyed override is never surfaced to the user.
         }
     }
 
@@ -107,6 +100,7 @@ class CredentialListViewModel(
             }
             try {
                 repository.save(credential.copy(isEnabled = !credential.isEnabled), secret)
+                errorMessage.value = null
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Throwable) {
@@ -124,6 +118,7 @@ class CredentialListViewModel(
         viewModelScope.launch {
             try {
                 orderStore.saveOrder(orderIds)
+                errorMessage.value = null
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Throwable) {

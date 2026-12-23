@@ -72,13 +72,8 @@ class AppLogStore(
         file.writeText(if (firstBreak >= 0) kept.substring(firstBreak + 1) else kept)
     }
 
-    private fun sanitize(raw: String): String {
-        var result = raw.take(MAX_DETAIL_CHARS)
-        SECRET_PATTERNS.forEach { pattern ->
-            result = pattern.replace(result, "$1=<redacted>")
-        }
-        return result
-    }
+    private fun sanitize(raw: String): String =
+        LogRedactor.redact(raw.take(MAX_DETAIL_CHARS))
 
     companion object {
         const val FILE_NAME = "app.log"
@@ -91,19 +86,6 @@ class AppLogStore(
             override fun initialValue(): SimpleDateFormat =
                 SimpleDateFormat(TIMESTAMP_PATTERN, Locale.getDefault())
         }
-
-        /** 命名凭证：apiKey=…、sessionToken=…、cookie=…、sign=… 等统一只留字段名。 */
-        private val SECRET_PATTERNS = listOf(
-            Regex(
-                """(?i)\b([A-Za-z0-9_-]*(?:apikey|api[_-]?key|token|secret|password|passwd|cookie))""" +
-                    """\s*[:=]\s*[^\s;&,"']+""",
-            ),
-            Regex(
-                """(?i)\b(api-platform_servicetoken|api-platform_ph|api-platform_slh|servicetoken|""" +
-                    """passtoken|cuserid|userid|authorization|signature|sign)\s*[:=]\s*[^\s;&,"']+""",
-            ),
-            Regex("""(?i)\b(bearer)\s+[A-Za-z0-9._~+/-]+=*"""),
-        )
     }
 }
 

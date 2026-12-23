@@ -56,15 +56,23 @@ class CredentialRepositoryContractTest {
     private class FakeSecretStore : SecretStore {
         val storage = mutableMapOf<UUID, ByteArray>()
         var nextSaveError: Throwable? = null
+        var nextReadError: Throwable? = null
+        var nextDeleteError: Throwable? = null
+        var deleteAttempts = 0
 
         override suspend fun save(id: UUID, secret: ByteArray) {
             nextSaveError?.let { throw it }
             storage[id] = secret
         }
 
-        override suspend fun read(id: UUID): ByteArray? = storage[id]
+        override suspend fun read(id: UUID): ByteArray? {
+            nextReadError?.let { throw it }
+            return storage[id]
+        }
 
         override suspend fun delete(id: UUID) {
+            deleteAttempts++
+            nextDeleteError?.let { throw it }
             storage.remove(id)
         }
     }
@@ -196,6 +204,83 @@ class CredentialRepositoryContractTest {
         }
 
         assertFalse(secretStore.storage.containsKey(credentialId))
+    }
+
+    @Test
+    fun save_whenOverwriteMetadataWriteFails_restoresPreviousSecret() = runTest {
+        val original = credential(name = "original-credential")
+        val originalSecret = CredentialSecret.BearerToken(token = "test-fixture-original-token")
+        repository.save(original, originalSecret)
+
+        val failingDatabase = Mockito.mock(MyTokenDatabase::class.java)
+        Mockito.`when`(failingDatabase.credentialDao())
+            .thenReturn(Mockito.mock(CredentialDao::class.java))
+        Mockito.doThrow(RuntimeException("simulated metadata write failure"))
+            .`when`(failingDatabase).beginTransaction()
+        val failingRepository = CredentialRepositoryImpl(
+            database = failingDatabase,
+            secretStore = secretStore,
+        )
+
+        val replacement = original.copy(name = "renamed-credential")
+        val replacementSecret = CredentialSecret.BearerToken(token = "test-fixture-replacement-token")
+        assertThrows(AppError.Storage::class.java) {
+            kotlinx.coroutines.runBlocking {
+                failingRepository.save(replacement, replacementSecret)
+            }
+        }
+
+        // 旧元数据仍在 Room 中，因此旧 secret 必须恢复，而不是被直接删除。
+        assertEquals(originalSecret, repository.readSecret(credentialId))
+        assertEquals(original, repository.observeCredentials().first().single())
+    }
+
+    @Test
+    fun delete_whenSecretReadFails_stillDeletesMetadataAndSnapshot() = runTest {
+        val credential = credential()
+        repository.save(credential, bearerSecret())
+        repository.cacheSnapshot(snapshot())
+        secretStore.nextReadError = IllegalStateException("corrupted secret payload")
+
+        repository.delete(credentialId)
+
+        assertEquals(emptyList<Credential>(), repository.observeCredentials().first())
+        assertNull(database.usageSnapshotDao().findById(credentialId.toString()))
+        assertFalse(secretStore.storage.containsKey(credentialId))
+    }
+
+    @Test
+    fun delete_whenSecretDeleteFails_stillDeletesMetadata() = runTest {
+        val credential = credential()
+        repository.save(credential, bearerSecret())
+        secretStore.nextDeleteError = AppError.Storage("simulated keystore failure")
+
+        repository.delete(credentialId)
+
+        assertEquals(emptyList<Credential>(), repository.observeCredentials().first())
+        assertEquals(1, secretStore.deleteAttempts)
+    }
+
+    @Test
+    fun readSecret_whenSecretStoreFails_wrapsAsStorageError() = runTest {
+        secretStore.nextReadError = IllegalStateException("corrupt payload")
+        assertThrows(AppError.Storage::class.java) {
+            kotlinx.coroutines.runBlocking { repository.readSecret(credentialId) }
+        }
+    }
+
+    @Test
+    fun save_rejectsOversizedWebsiteURLMetadata() = runTest {
+        val credential = credential().copy(
+            metadata = mapOf(
+                CredentialMetadataKey.WebsiteURL to "https://x.test/" + "a".repeat(3000),
+            )
+        )
+        assertThrows(AppError.Storage::class.java) {
+            kotlinx.coroutines.runBlocking { repository.save(credential, bearerSecret()) }
+        }
+        assertEquals(emptyList<Credential>(), repository.observeCredentials().first())
+        assertTrue(secretStore.storage.isEmpty())
     }
 
     @Test

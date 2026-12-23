@@ -9,11 +9,13 @@ class FakeCredentialOrderStore : CredentialOrderStore {
     val orderState = MutableStateFlow<List<String>>(emptyList())
     val pinnedState = MutableStateFlow<Set<String>>(emptySet())
     var savedOrders = 0
+    var saveOrderError: Throwable? = null
 
     override val order: Flow<List<String>> = orderState
     override val pinnedIds: Flow<Set<String>> = pinnedState
 
     override suspend fun saveOrder(ids: List<String>) {
+        saveOrderError?.let { throw it }
         savedOrders++
         orderState.value = ids
     }

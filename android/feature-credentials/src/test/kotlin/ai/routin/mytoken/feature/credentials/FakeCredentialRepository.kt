@@ -16,10 +16,13 @@ class FakeCredentialRepository : CredentialRepository {
     val savedSecrets = MutableStateFlow<Map<UUID, CredentialSecret>>(emptyMap())
     val deletedIds = MutableStateFlow<List<UUID>>(emptyList())
     var readSecretError: AppError? = null
+    var deleteError: Throwable? = null
+    var saveError: Throwable? = null
 
     override fun observeCredentials(): Flow<List<Credential>> = credentials
 
     override suspend fun save(credential: Credential, secret: CredentialSecret) {
+        saveError?.let { throw it }
         savedSecrets.update { it + (credential.id to secret) }
         secrets.update { it + (credential.id to secret) }
         credentials.update { current ->
@@ -29,6 +32,7 @@ class FakeCredentialRepository : CredentialRepository {
     }
 
     override suspend fun delete(id: UUID) {
+        deleteError?.let { throw it }
         deletedIds.update { it + id }
         secrets.update { it - id }
         credentials.update { current -> current.filterNot { it.id == id } }

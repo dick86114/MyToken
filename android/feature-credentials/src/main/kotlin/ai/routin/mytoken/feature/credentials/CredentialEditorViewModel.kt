@@ -60,6 +60,27 @@ data class CredentialEditorUiState(
     val usesPlainHttpNewAPI: Boolean
         get() = providerId == ProviderId.NewAPI &&
             CredentialEditorValidation.isPlainHttpBaseURL(baseURL)
+
+    /** 状态可能被调试/异常报告打印，secret 字段一律以占位符输出，绝不在 toString 中暴露明文。 */
+    override fun toString(): String = "CredentialEditorUiState(" +
+        "isLoading=$isLoading, isNew=$isNew, providerId=$providerId, " +
+        "credentialKind=$credentialKind, name=$name, " +
+        "apiKey=${apiKey.redactedOrEmpty()}, accessKeyID=${accessKeyID.redactedOrEmpty()}, " +
+        "secretAccessKey=${secretAccessKey.redactedOrEmpty()}, region=$region, baseURL=$baseURL, " +
+        "userID=$userID, xiaomiUsageKind=$xiaomiUsageKind, websiteURL=$websiteURL, " +
+        "balanceWarningThreshold=$balanceWarningThreshold, workspaceId=$workspaceId, " +
+        "customAlertThresholdEnabled=$customAlertThresholdEnabled, " +
+        "alertThresholdLowPercent=$alertThresholdLowPercent, " +
+        "alertThresholdHighPercent=$alertThresholdHighPercent, " +
+        "globalAlertThresholdLowPercent=$globalAlertThresholdLowPercent, " +
+        "globalAlertThresholdHighPercent=$globalAlertThresholdHighPercent, " +
+        "isSecretVisible=$isSecretVisible, isSaving=$isSaving, " +
+        "isTestingConnection=$isTestingConnection, testResultMessage=$testResultMessage, " +
+        "testSucceeded=$testSucceeded, validationError=$validationError, " +
+        "saveCompleted=$saveCompleted, pendingPlainHttpConfirmation=$pendingPlainHttpConfirmation" +
+        ")"
+
+    private fun String.redactedOrEmpty(): String = if (isEmpty()) "" else "<redacted>"
 }
 
 /**

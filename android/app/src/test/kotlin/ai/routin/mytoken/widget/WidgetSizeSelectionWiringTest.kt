@@ -19,7 +19,7 @@ class WidgetSizeSelectionWiringTest {
         )
         assertTrue(source.contains("组件尺寸"))
         assertTrue(source.contains("自动（随桌面）"))
-        assertTrue(source.contains("「自动」随桌面拉伸切换排版；指定尺寸后组件固定按该档排版。"))
+        assertTrue(source.contains("「自动」随桌面拉伸切换排版；指定尺寸作为上限，桌面缩小时自动降级。"))
         assertFalse(source.contains("预览尺寸"))
         // 预览配置与保存结果两处都要把当前选择写回 WidgetConfig。
         assertEquals(2, Regex("sizePreference\\s*=\\s*sizePreference").findAll(source).count())
