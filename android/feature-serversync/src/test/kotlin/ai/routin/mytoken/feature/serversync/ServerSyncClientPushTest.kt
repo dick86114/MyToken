@@ -457,6 +457,12 @@ class ServerSyncClientPushTest {
             applyRequest.headers["Cookie"],
         )
         assertTrue(applyRequest.body!!.contentEquals(preparedForApply.uploadDocumentData))
+        // 两次 prepare 的 exportedAt 截断到秒，跨秒时会不同；其余字段必须与预览上传完全一致。
+        val previewDocument = json.parseToJsonElement(String(importRequest.body!!, Charsets.UTF_8))
+            .jsonObject.toMutableMap().apply { remove("exportedAt") }
+        val appliedDocument = json.parseToJsonElement(String(applyRequest.body!!, Charsets.UTF_8))
+            .jsonObject.toMutableMap().apply { remove("exportedAt") }
+        assertEquals(previewDocument, appliedDocument)
         assertFalse(applied.dryRun)
         assertEquals("overwrite", applied.mode)
         assertEquals(listOf("本机新增"), applied.added.map { it.name })
