@@ -184,7 +184,7 @@ final class DistributionUpdateServiceTests: XCTestCase {
         )
         XCTAssertEqual(
             UpdateSourcePreference.githubPreferred.channelSummary,
-            "GitHub 优先（失败自动回退国内源）"
+            "GitHub 优先（官方直连，失败自动回退国内源）"
         )
         XCTAssertEqual(
             UpdateSourcePreference.githubOnly.channelSummary,

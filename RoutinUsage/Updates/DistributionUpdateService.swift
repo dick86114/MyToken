@@ -37,7 +37,7 @@ enum UpdateSourcePreference: String, Codable, Equatable, Hashable, Sendable, Cas
         case .domesticPreferred:
             return "国内源优先（失败自动回退 GitHub 官方直连）"
         case .githubPreferred:
-            return "GitHub 优先（失败自动回退国内源）"
+            return "GitHub 优先（官方直连，失败自动回退国内源）"
         case .githubOnly:
             return "仅 GitHub（官方直连）"
         }
