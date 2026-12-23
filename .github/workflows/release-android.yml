@@ -54,7 +54,7 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: 同步发布基线
@@ -64,7 +64,7 @@ jobs:
           git fetch origin master
           git merge --no-edit origin/master
       - name: 配置 JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "17"
@@ -212,7 +212,7 @@ jobs:
             --output android/build/dist/latest.json
       - name: 留存 R8 mapping
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mytoken-android-mapping-${{ inputs.version }}-${{ inputs.release_channel }}-${{ inputs.preview_iteration }}
           path: android/app/build/outputs/mapping/release/mapping.txt
@@ -247,7 +247,7 @@ jobs:
           exit 1
       - name: 创建 / 追加 Android 资产到 vX Release
         if: inputs.release_channel == 'stable'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           target_commitish: master
           tag_name: v${{ inputs.version }}
@@ -267,7 +267,7 @@ jobs:
       # tag 故意不含 v 前缀：即使旧版更新器的正则只做宽松匹配，也无法把它解析成正式版本号。
       - name: 创建 Android 预览版 Release
         if: inputs.release_channel == 'preview'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           target_commitish: master
           tag_name: android-preview-${{ inputs.version }}-${{ inputs.preview_iteration }}
@@ -286,7 +286,7 @@ jobs:
       # 等大部分用户升到内置双 tag 更新器的版本后可移除此步骤。
       - name: 创建旧版 android-v 兼容 Release
         if: inputs.release_channel == 'stable'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           target_commitish: master
           tag_name: android-v${{ inputs.version }}
@@ -295,3 +295,43 @@ jobs:
           generate_release_notes: false
           make_latest: false
           files: android/build/dist/*.apk
+      - name: 准备分发源发布说明
+        if: inputs.release_channel == 'stable'
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          notes_file="${RUNNER_TEMP}/android-release-notes.md"
+          printf '%s\n' "${RELEASE_NOTES}" > "${notes_file}"
+          echo "dist_notes_file=${notes_file}" >> "$GITHUB_ENV"
+      # GitHub Release（含稳定版与旧版兼容 Release）创建后，仅 stable 通道同步国内分发源。
+      # preview 不进入国内分发平台；token 只从 Secrets 传入，不落日志。
+      - name: 同步发布到国内分发源
+        if: inputs.release_channel == 'stable'
+        id: publish_dist
+        uses: dick86114/app-update-platform/actions/publish-dist@acd68cb6acac594a7a166f3bcc2334653de3160d # commit acd68cb6
+        with:
+          base-url: https://download.ali.idickies.cc
+          token: ${{ secrets.DIST_PUBLISH_TOKEN }}
+          product: mytoken
+          platform: android
+          channel: stable
+          version: ${{ inputs.version }}
+          version-code: ${{ inputs.version_code }}
+          arch: universal
+          file: android/build/dist/${{ env.apk_name }}
+          notes-file: ${{ env.dist_notes_file }}
+          release-page-url: https://github.com/dick86114/MyToken/releases/tag/v${{ inputs.version }}
+      - name: 国内分发源同步失败提示
+        if: failure() && steps.publish_dist.outcome == 'failure'
+        run: |
+          echo "::error::GitHub Release 已成功，国内分发源同步失败，需手动补发（使用 sync-distribution.yml）"
+          {
+            echo "## 国内分发源同步失败"
+            echo
+            echo "GitHub Release 已成功，国内分发源同步失败，需手动补发（使用 sync-distribution.yml）。"
+            echo
+            echo "- 产品：mytoken"
+            echo "- 平台：android"
+            echo "- 版本：v${RELEASE_VERSION}（versionCode ${RELEASE_VERSION_CODE}）"
+            echo "- 手动补发：运行 sync-distribution.yml，填写 platform=android、tag=v${RELEASE_VERSION}、arch=universal、version=${RELEASE_VERSION}、versionCode=${RELEASE_VERSION_CODE}"
+          } >> "$GITHUB_STEP_SUMMARY"

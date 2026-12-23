@@ -1,0 +1,174 @@
+name: 手动补发国内分发源
+
+on:
+  workflow_dispatch:
+    inputs:
+      product:
+        description: '产品 ID（例如 mytoken）'
+        required: true
+        default: 'mytoken'
+        type: string
+      platform:
+        description: '目标平台'
+        required: true
+        type: choice
+        options:
+          - mac
+          - android
+      tag:
+        description: '已有 GitHub Release 的 tag（例如 v6.5.8、macos-v6.5.8、android-v6.5.8）'
+        required: true
+        type: string
+      channel:
+        description: '分发通道（stable / beta / preview）'
+        required: true
+        default: 'stable'
+        type: string
+      arch:
+        description: '资产架构（mac: arm64 或 x86_64；android: universal）'
+        required: true
+        type: string
+      version:
+        description: '语义版本号（例如 6.5.8）'
+        required: true
+        type: string
+      version-code:
+        description: 'Android versionCode（platform=android 时必填）'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+# 对同一产品与平台的手动补发串行执行，避免并发覆盖 latest.json。
+concurrency:
+  group: sync-distribution-${{ inputs.product }}-${{ inputs.platform }}-${{ inputs.channel }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: 补发 ${{ inputs.product }} ${{ inputs.platform }} v${{ inputs.version }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: 校验补发输入
+        env:
+          SYNC_PRODUCT: ${{ inputs.product }}
+          SYNC_PLATFORM: ${{ inputs.platform }}
+          SYNC_TAG: ${{ inputs.tag }}
+          SYNC_CHANNEL: ${{ inputs.channel }}
+          SYNC_ARCH: ${{ inputs.arch }}
+          SYNC_VERSION: ${{ inputs.version }}
+          SYNC_VERSION_CODE: ${{ inputs['version-code'] }}
+        run: |
+          set -euo pipefail
+          [[ "${SYNC_PRODUCT}" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || {
+            echo "::error::product 格式非法"
+            exit 1
+          }
+          case "${SYNC_PLATFORM}" in
+            mac|android) ;;
+            *)
+              echo "::error::platform 只能是 mac 或 android"
+              exit 1
+              ;;
+          esac
+          [[ "${SYNC_CHANNEL}" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || {
+            echo "::error::channel 格式非法"
+            exit 1
+          }
+          [[ "${SYNC_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::version 必须形如 6.5.8"
+            exit 1
+          }
+          [[ "${SYNC_TAG}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
+            echo "::error::tag 格式非法"
+            exit 1
+          }
+          if [[ "${SYNC_PLATFORM}" == "mac" ]]; then
+            if [[ "${SYNC_ARCH}" != "arm64" && "${SYNC_ARCH}" != "x86_64" ]]; then
+              echo "::error::mac 平台的 arch 只能是 arm64 或 x86_64"
+              exit 1
+            fi
+          else
+            if [[ "${SYNC_ARCH}" != "universal" ]]; then
+              echo "::error::android 平台的 arch 必须是 universal"
+              exit 1
+            fi
+            if [[ ! "${SYNC_VERSION_CODE}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::platform=android 时 version-code 必须是正整数"
+              exit 1
+            fi
+          fi
+
+      - name: 从 GitHub Release 下载匹配资产
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SYNC_PLATFORM: ${{ inputs.platform }}
+          SYNC_TAG: ${{ inputs.tag }}
+          SYNC_ARCH: ${{ inputs.arch }}
+          SYNC_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [[ "${SYNC_PLATFORM}" == "mac" ]]; then
+            preferred="MyToken-${SYNC_VERSION}-${SYNC_ARCH}.dmg"
+            candidates=("${preferred}" "MyToken.dmg")
+          else
+            preferred="MyToken-${SYNC_VERSION}-android.apk"
+            candidates=("${preferred}" "MyToken-${SYNC_VERSION}-android-debug.apk")
+          fi
+
+          if ! assets="$(gh release view "${SYNC_TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"; then
+            echo "::error::无法读取 GitHub Release ${SYNC_TAG}，请确认 tag 存在且工作流有读取权限"
+            exit 1
+          fi
+          asset=""
+          for candidate in "${candidates[@]}"; do
+            if printf '%s\n' "${assets}" | grep -Fxq -- "${candidate}"; then
+              asset="${candidate}"
+              break
+            fi
+          done
+          if [[ -z "${asset}" ]]; then
+            echo "::error::Release ${SYNC_TAG} 中未找到 ${SYNC_VERSION} 对应的 ${SYNC_PLATFORM} 安装包资产"
+            printf '%s\n' "${assets}"
+            exit 1
+          fi
+          echo "匹配资产：${asset}"
+          echo "asset=${asset}" >> "$GITHUB_OUTPUT"
+          gh release download "${SYNC_TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${asset}" --dir dist --clobber
+          gh release view "${SYNC_TAG}" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body // ""' > dist/release-notes.md
+          test -s "dist/${asset}"
+
+      # 幂等重跑发布：相同版本与相同内容由服务端返回 200；token 只来自 Secrets。
+      - name: 发布到国内分发源
+        id: publish_dist
+        uses: dick86114/app-update-platform/actions/publish-dist@acd68cb6acac594a7a166f3bcc2334653de3160d # commit acd68cb6
+        with:
+          base-url: https://download.ali.idickies.cc
+          token: ${{ secrets.DIST_PUBLISH_TOKEN }}
+          product: ${{ inputs.product }}
+          platform: ${{ inputs.platform }}
+          channel: ${{ inputs.channel }}
+          version: ${{ inputs.version }}
+          version-code: ${{ inputs['version-code'] }}
+          arch: ${{ inputs.arch }}
+          file: dist/${{ steps.resolve.outputs.asset }}
+          notes-file: dist/release-notes.md
+          release-page-url: https://github.com/${{ github.repository }}/releases/tag/${{ inputs.tag }}
+
+      - name: 补发失败提示
+        if: failure()
+        run: |
+          echo "::error::国内分发源手动补发失败，请检查输入、Release 资产与 DIST_PUBLISH_TOKEN 后重试"
+          {
+            echo "## 国内分发源手动补发失败"
+            echo
+            echo "本次未完成发布；修复原因后可重新运行本工作流（相同版本与相同内容为幂等）。"
+          } >> "$GITHUB_STEP_SUMMARY"

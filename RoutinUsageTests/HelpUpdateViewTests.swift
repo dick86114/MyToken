@@ -55,4 +55,29 @@ final class HelpUpdateViewTests: XCTestCase {
         XCTAssertFalse(source.contains("startRoutinCheckIn"))
         XCTAssertFalse(source.contains("startCodexGroupDetection"))
     }
+
+    func test更新设置展示国内更新源与GitHub通道切换() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "HelpUpdateView.swift"
+        ])
+        let preferences = try TestSourceReader.read([
+            "RoutinUsage", "Updates", "DistributionUpdateService.swift"
+        ])
+        let environment = try TestSourceReader.read([
+            "RoutinUsage", "App", "AppEnvironment.swift"
+        ])
+
+        XCTAssertTrue(source.contains("UpdateSourcePreference.allCases"))
+        XCTAssertTrue(source.contains("updateSourcePreferenceBinding"))
+        XCTAssertTrue(source.contains("setPreference"))
+        XCTAssertTrue(source.contains("当前更新通道"))
+        XCTAssertTrue(source.contains("channelSummary"))
+        XCTAssertTrue(preferences.contains("国内源优先"))
+        XCTAssertTrue(preferences.contains("GitHub 优先"))
+        XCTAssertTrue(preferences.contains("仅 GitHub"))
+        XCTAssertTrue(preferences.contains("https://download.ali.idickies.cc/manifests/mytoken/mac/stable/latest.json"))
+        XCTAssertTrue(environment.contains("PreferredUpdateService("))
+        XCTAssertTrue(environment.contains("DistributionUpdateService("))
+        XCTAssertTrue(environment.contains("UpdateSourcePreferenceReader(defaults: defaults)"))
+    }
 }

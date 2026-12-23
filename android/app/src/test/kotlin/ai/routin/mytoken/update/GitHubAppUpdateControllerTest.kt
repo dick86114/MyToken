@@ -69,8 +69,9 @@ class GitHubAppUpdateControllerTest {
                     it is AppUpdateUiState.Error
             }
         }
-        // 检查链首先请求 latest.json（失败后回退 API），两次启动调用只应产生一轮请求。
-        assertEquals(2, requests.get())
+        // 检查链首先请求国内分发源清单，再请求 latest.json（失败后回退 API），
+        // 两次启动调用只应产生一轮请求。
+        assertEquals(3, requests.get())
     }
 
     @Test
@@ -476,7 +477,10 @@ class GitHubAppUpdateControllerTest {
         assertEquals("清单更新说明", available.releaseNotes)
         assertEquals(apkUrl, available.downloadUrl)
         assertEquals(
-            listOf("https://github.com/dick86114/MyToken/releases/latest/download/latest.json"),
+            listOf(
+                DistributionUpdateSource.DEFAULT_MANIFEST_URL,
+                "https://github.com/dick86114/MyToken/releases/latest/download/latest.json",
+            ),
             requested,
         )
     }
@@ -616,8 +620,15 @@ class GitHubAppUpdateControllerTest {
 
         assertTrue("state=$state", state is AppUpdateUiState.Available)
         assertEquals(
-            "https://ghfast.top/https://github.com/dick86114/MyToken/releases/latest/download/latest.json",
-            requested.single(),
+            listOf(
+                DistributionUpdateSource.DEFAULT_MANIFEST_URL,
+                "https://ghfast.top/https://github.com/dick86114/MyToken/releases/latest/download/latest.json",
+            ),
+            requested,
+        )
+        assertFalse(
+            "国内分发源地址不应套用 GitHub 镜像",
+            requested.first().startsWith("https://ghfast.top"),
         )
         assertEquals(
             "https://ghfast.top/$apkUrl",
@@ -1033,6 +1044,345 @@ class GitHubAppUpdateControllerTest {
         }
     }
 
+    @Test
+    fun 国内源清单可用时返回可用更新且不请求GitHub() = runBlocking {
+        val requested = mutableListOf<String>()
+        val sha = "a".repeat(64)
+        val controller = GitHubAppUpdateController(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            currentVersionName = "6.5.7",
+            currentVersionCode = 6507,
+            mirrorBaseProvider = { "https://ghfast.top" },
+            network = { url, _ ->
+                requested += url
+                UpdateResponse(distributionManifestJson(version = "6.6.0", versionCode = 6600, sha256 = sha))
+            },
+        )
+
+        controller.checkForUpdates()
+        val state = awaitUpdateState(controller)
+
+        assertTrue("state=$state", state is AppUpdateUiState.Available)
+        val available = state as AppUpdateUiState.Available
+        assertEquals("6.6.0", available.version)
+        assertEquals("国内源更新说明", available.releaseNotes)
+        assertEquals(distributionApkUrl, available.downloadUrl)
+        assertEquals(listOf(DistributionUpdateSource.DEFAULT_MANIFEST_URL), requested)
+    }
+
+    @Test
+    fun 国内源versionCode不高于本地时判定为最新() = runBlocking {
+        val requested = mutableListOf<String>()
+        val controller = GitHubAppUpdateController(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            currentVersionName = "6.5.7",
+            currentVersionCode = 6600,
+            network = { url, _ ->
+                requested += url
+                UpdateResponse(distributionManifestJson(version = "6.6.0", versionCode = 6600))
+            },
+        )
+
+        controller.checkForUpdates()
+        val state = awaitUpdateState(controller)
+
+        assertTrue("state=$state", state is AppUpdateUiState.UpToDate)
+        assertEquals(listOf(DistributionUpdateSource.DEFAULT_MANIFEST_URL), requested)
+    }
+
+    @Test
+    fun 国内源失败时回退GitHub清单且保持检测顺序() = runBlocking {
+        val requested = mutableListOf<String>()
+        val sha = "b".repeat(64)
+        val controller = GitHubAppUpdateController(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            currentVersionName = "6.5.7",
+            currentVersionCode = 6507,
+            network = { url, _ ->
+                requested += url
+                when {
+                    url == DistributionUpdateSource.DEFAULT_MANIFEST_URL -> throw UpdateHttpException(503)
+                    url.endsWith("/latest.json") -> UpdateResponse(
+                        manifestJson(versionName = "6.6.0", versionCode = 6600, sha256 = sha)
+                    )
+                    else -> throw IOException("不应请求其他地址：$url")
+                }
+            },
+        )
+
+        controller.checkForUpdates()
+        val state = awaitUpdateState(controller)
+
+        assertTrue("state=$state", state is AppUpdateUiState.Available)
+        assertEquals("6.6.0", (state as AppUpdateUiState.Available).version)
+        assertEquals(
+            listOf(
+                DistributionUpdateSource.DEFAULT_MANIFEST_URL,
+                "https://github.com/dick86114/MyToken/releases/latest/download/latest.json",
+            ),
+            requested,
+        )
+    }
+
+    @Test
+    fun 国内源清单字段非法或超限时回退GitHubAPI并保留顺序() = runBlocking {
+        val apiBody = """
+        [
+          {"tag_name":"v6.6.0","assets":[
+            {"name":"MyToken-6.6.0-android.apk","browser_download_url":"https://example.com/api.apk"}
+          ]}
+        ]
+        """.trimIndent()
+        val invalidBodies = listOf(
+            "{broken json",
+            distributionManifestJson(platform = "mac"),
+            distributionManifestJson(channel = "beta"),
+            distributionManifestJson(schemaVersion = 2),
+            distributionManifestJson(apkUrl = "https://evil.example.com/MyToken.apk"),
+            distributionManifestJson(sha256 = "not-a-sha256"),
+            distributionManifestJson().replace("\"versionCode\": 6600,", ""),
+            "x".repeat(GitHubAppUpdateController.MAX_METADATA_RESPONSE_BYTES + 1),
+        )
+        for (body in invalidBodies) {
+            val requested = mutableListOf<String>()
+            val controller = GitHubAppUpdateController(
+                context = ApplicationProvider.getApplicationContext<Context>(),
+                currentVersionName = "6.5.7",
+                currentVersionCode = 6507,
+                network = { url, _ ->
+                    requested += url
+                    when {
+                        url == DistributionUpdateSource.DEFAULT_MANIFEST_URL -> UpdateResponse(body)
+                        url.endsWith("/latest.json") -> throw UpdateHttpException(404)
+                        url.startsWith("https://api.github.com") -> UpdateResponse(apiBody)
+                        else -> throw IOException("不应请求 Atom：$url")
+                    }
+                },
+            )
+
+            controller.checkForUpdates()
+            val state = awaitUpdateState(controller)
+
+            assertTrue("body=${body.take(40)} state=$state", state is AppUpdateUiState.Available)
+            assertEquals(
+                "https://example.com/api.apk",
+                (state as AppUpdateUiState.Available).downloadUrl,
+            )
+            assertEquals(
+                DistributionUpdateSource.DEFAULT_MANIFEST_URL,
+                requested.first(),
+            )
+            assertTrue(requested.any { it.endsWith("/latest.json") })
+            assertTrue(requested.any { it.startsWith("https://api.github.com") })
+        }
+    }
+
+    @Test
+    fun 国内源与GitHub全部失败时合并保留两侧失败原因() = runBlocking {
+        val controller = GitHubAppUpdateController(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            currentVersionName = "6.5.7",
+            currentVersionCode = 6507,
+            network = { url, _ ->
+                when {
+                    url == DistributionUpdateSource.DEFAULT_MANIFEST_URL ->
+                        throw IOException("国内源错误A")
+                    url.endsWith("/latest.json") -> throw IOException("清单错误B")
+                    url.startsWith("https://api.github.com") -> throw IOException("API错误C")
+                    else -> throw IOException("Atom错误D")
+                }
+            },
+        )
+
+        controller.checkForUpdates()
+        val state = awaitUpdateState(controller)
+
+        assertTrue("state=$state", state is AppUpdateUiState.Error)
+        val message = (state as AppUpdateUiState.Error).message
+        assertTrue("message=$message", message.contains("国内更新源：国内源错误A"))
+        assertTrue("message=$message", message.contains("GitHub：API错误C"))
+    }
+
+    @Test
+    fun preview通道不访问国内分发源() = runBlocking {
+        val requested = mutableListOf<String>()
+        val apiBody = """
+        [
+          {"tag_name":"v6.6.0","assets":[
+            {"name":"MyToken-6.6.0-android.apk","browser_download_url":"https://example.com/api.apk"}
+          ]}
+        ]
+        """.trimIndent()
+        val controller = GitHubAppUpdateController(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            currentVersionName = "6.5.7",
+            currentVersionCode = 6507,
+            releaseChannel = "preview",
+            network = { url, _ ->
+                requested += url
+                when {
+                    url.startsWith("https://api.github.com") -> UpdateResponse(apiBody)
+                    else -> throw UpdateHttpException(404)
+                }
+            },
+        )
+
+        controller.checkForUpdates()
+        val state = awaitUpdateState(controller)
+
+        assertTrue("state=$state", state is AppUpdateUiState.Available)
+        assertTrue(
+            "preview 通道不应请求国内源：$requested",
+            requested.none { it.startsWith("https://download.ali.idickies.cc") },
+        )
+    }
+
+    @Test
+    fun 国内源下载校验失败时删除临时包且不安装() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = GitHubAppUpdateController(
+            context = context,
+            currentVersionName = "6.5.7",
+            currentVersionCode = 6507,
+            network = { url, _ ->
+                if (url == DistributionUpdateSource.DEFAULT_MANIFEST_URL) {
+                    UpdateResponse(distributionManifestJson(sha256 = "0".repeat(64)))
+                } else {
+                    throw UpdateHttpException(404)
+                }
+            },
+            downloadOverride = { _, file -> file.writeBytes("tampered-apk".toByteArray()) },
+        )
+
+        controller.checkForUpdates()
+        val available = withTimeout(5_000) {
+            controller.state.first { it is AppUpdateUiState.Available }
+        } as AppUpdateUiState.Available
+        controller.downloadAndInstall(available.version, available.downloadUrl)
+        val state = withTimeout(5_000) {
+            controller.state.first {
+                it is AppUpdateUiState.NeedsInstallPermission ||
+                    it is AppUpdateUiState.ReadyToInstall ||
+                    it is AppUpdateUiState.Error
+            }
+        }
+
+        assertTrue("应拒绝安装：$state", state is AppUpdateUiState.Error)
+        assertEquals("安装包校验失败", (state as AppUpdateUiState.Error).message)
+        val directory = context.getExternalFilesDir("updates") ?: File(context.filesDir, "updates")
+        assertTrue(
+            "临时文件应被删除：${directory.listFiles()?.toList()}",
+            directory.listFiles().isNullOrEmpty(),
+        )
+    }
+
+    @Test
+    fun 国内源下载校验通过时进入安装流程且镜像不改写国内地址() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val apkBytes = "real-domestic-apk".toByteArray()
+        val sha256 = MessageDigest.getInstance("SHA-256")
+            .digest(apkBytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val controller = GitHubAppUpdateController(
+            context = context,
+            currentVersionName = "6.5.7",
+            currentVersionCode = 6507,
+            mirrorBaseProvider = { "https://ghfast.top" },
+            network = { url, _ ->
+                if (url == DistributionUpdateSource.DEFAULT_MANIFEST_URL) {
+                    UpdateResponse(distributionManifestJson(sha256 = sha256))
+                } else {
+                    throw UpdateHttpException(404)
+                }
+            },
+            downloadOverride = { _, file -> file.writeBytes(apkBytes) },
+        )
+
+        controller.checkForUpdates()
+        val available = withTimeout(5_000) {
+            controller.state.first { it is AppUpdateUiState.Available }
+        } as AppUpdateUiState.Available
+        assertEquals(distributionApkUrl, available.downloadUrl)
+        controller.downloadAndInstall(available.version, available.downloadUrl)
+        val state = withTimeout(5_000) {
+            controller.state.first {
+                it is AppUpdateUiState.NeedsInstallPermission ||
+                    it is AppUpdateUiState.ReadyToInstall ||
+                    it is AppUpdateUiState.Error
+            }
+        }
+
+        assertTrue(
+            "下载完成后应进入安装流程：$state",
+            state is AppUpdateUiState.NeedsInstallPermission || state is AppUpdateUiState.ReadyToInstall,
+        )
+        val directory = context.getExternalFilesDir("updates") ?: File(context.filesDir, "updates")
+        val target = File(directory, "MyToken-6.6.0.apk")
+        assertTrue("安装包应保留：${directory.listFiles()?.toList()}", target.isFile)
+        assertTrue(target.readBytes().contentEquals(apkBytes))
+    }
+
+    @Test
+    fun 国内源APK超过大小上限时拒绝并清理临时文件() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val controller = GitHubAppUpdateController(
+            context = context,
+            currentVersionName = "6.5.7",
+            currentVersionCode = 6507,
+            network = { url, _ ->
+                if (url == DistributionUpdateSource.DEFAULT_MANIFEST_URL) {
+                    UpdateResponse(distributionManifestJson(sha256 = "a".repeat(64)))
+                } else {
+                    throw UpdateHttpException(404)
+                }
+            },
+            downloadOverride = { _, file -> file.writeBytes(ByteArray(100) { 'a'.code.toByte() }) },
+            maxApkBytes = 50,
+        )
+
+        controller.checkForUpdates()
+        val available = withTimeout(5_000) {
+            controller.state.first { it is AppUpdateUiState.Available }
+        } as AppUpdateUiState.Available
+        controller.downloadAndInstall(available.version, available.downloadUrl)
+        val state = withTimeout(5_000) {
+            controller.state.first { it is AppUpdateUiState.Error }
+        } as AppUpdateUiState.Error
+
+        assertTrue("应提示更新包过大：${state.message}", state.message.contains("大小上限"))
+        val directory = context.getExternalFilesDir("updates") ?: File(context.filesDir, "updates")
+        assertFalse(File(directory, "MyToken-6.6.0.apk.part").exists())
+        assertFalse(File(directory, "MyToken-6.6.0.apk").exists())
+    }
+
+    @Test
+    fun 国内源下载沿用重定向白名单与拒绝HTTPS降级() {
+        assertTrue(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://download.ali.idickies.cc/files/mytoken/android/6.6.0/a.apk",
+                "https://download.ali.idickies.cc/files/mytoken/android/6.6.0/a.apk?e=1",
+            ),
+        )
+        assertTrue(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://download.ali.idickies.cc/files/mytoken/android/6.6.0/a.apk",
+                "https://objects.githubusercontent.com/github-production-release-asset/1",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://download.ali.idickies.cc/files/mytoken/android/6.6.0/a.apk",
+                "http://download.ali.idickies.cc/files/mytoken/android/6.6.0/a.apk",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://download.ali.idickies.cc/files/mytoken/android/6.6.0/a.apk",
+                "https://evil.example/files/a.apk",
+            ),
+        )
+    }
+
     private suspend fun awaitUpdateState(
         controller: GitHubAppUpdateController,
     ): AppUpdateUiState = withTimeout(5_000) {
@@ -1042,6 +1392,43 @@ class GitHubAppUpdateControllerTest {
                 it is AppUpdateUiState.UpToDate
         }
     }
+
+    private val distributionApkUrl =
+        "https://download.ali.idickies.cc/files/mytoken/android/6.6.0/MyToken-6.6.0-android.apk"
+
+    private fun distributionManifestJson(
+        schemaVersion: Int = 1,
+        platform: String = "android",
+        channel: String = "stable",
+        version: String = "6.6.0",
+        versionCode: Long = 6600,
+        sha256: String = "a".repeat(64),
+        notes: String = "国内源更新说明",
+        apkUrl: String = distributionApkUrl,
+    ): String = """
+        {
+          "schemaVersion": $schemaVersion,
+          "product": "mytoken",
+          "platform": "$platform",
+          "channel": "$channel",
+          "version": "$version",
+          "versionCode": $versionCode,
+          "publishedAt": "2026-12-23T12:00:00Z",
+          "notes": "$notes",
+          "mandatory": false,
+          "minSupportedVersion": null,
+          "releasePageURL": "https://github.com/dick86114/MyToken/releases/tag/v$version",
+          "assets": [
+            {
+              "arch": "universal",
+              "filename": "MyToken-$version-android.apk",
+              "url": "$apkUrl",
+              "sha256": "$sha256",
+              "size": 12345
+            }
+          ]
+        }
+    """.trimIndent()
 
     private fun manifestJson(
         versionName: String = "6.3.0",
