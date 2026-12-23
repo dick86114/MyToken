@@ -246,6 +246,21 @@ object CredentialEditorValidation {
         return mapOf(CredentialMetadataKey.BalanceWarningThreshold to trimmed)
     }
 
+    /**
+     * 输入是否为可解析的明文 `http://` 地址（用于编辑页「连接未加密」警告与保存前确认）。
+     * 与 [normalizeNewAPIBaseURL] 保持同一判定：仅 http/https 且 host 非空才算有效，
+     * 解析失败或其它 scheme 返回 false。
+     */
+    internal fun isPlainHttpBaseURL(raw: String): Boolean {
+        val uri = try {
+            URI(raw.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        return uri.scheme?.lowercase() == "http" && !uri.host.isNullOrBlank()
+    }
+
+    /** 仅接受 http/https（协议仅允许这两种）；明文 http 由编辑页警告并在保存前显式确认。 */
     private fun normalizeNewAPIBaseURL(raw: String): String {
         val trimmed = raw.trim()
         val uri = try {

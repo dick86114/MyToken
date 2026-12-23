@@ -239,6 +239,28 @@ class CredentialEditorValidationTest {
     }
 
     @Test
+    fun plainHttpNewAPIBaseURLIsAcceptedAndDetectedForWarning() {
+        // 协议仅允许 http/https：http 仍可规范化保存（已有/新增凭证不失效），
+        // 但编辑页需据此显示「连接未加密」警告并在保存前要求显式确认。
+        val input = validate(
+            ProviderId.NewAPI,
+            name = "中转",
+            apiKey = "sk-1",
+            newAPIBaseURL = "http://192.168.1.10:3000/api/",
+            newAPIUserID = "42",
+        )
+        assertEquals("http://192.168.1.10:3000", input.metadata[CredentialMetadataKey.BaseURL])
+
+        assertTrue(CredentialEditorValidation.isPlainHttpBaseURL("http://192.168.1.10:3000"))
+        assertTrue(CredentialEditorValidation.isPlainHttpBaseURL("  HTTP://api.example.com/v1  "))
+        assertFalse(CredentialEditorValidation.isPlainHttpBaseURL("https://api.example.com"))
+        assertFalse(CredentialEditorValidation.isPlainHttpBaseURL("ftp://api.example.com"))
+        assertFalse(CredentialEditorValidation.isPlainHttpBaseURL("not-a-url"))
+        assertFalse(CredentialEditorValidation.isPlainHttpBaseURL(""))
+        assertFalse(CredentialEditorValidation.isPlainHttpBaseURL("http://"))
+    }
+
+    @Test
     fun onlyAllowlistedMetadataKeysAreEmitted() {
         val allowlist = CredentialMetadataKey.entries.map { it.rawValue }.toSet()
         val input = validate(ProviderId.NewAPI, name = "中转", apiKey = "sk-1", newAPIBaseURL = "https://api.example.com", newAPIUserID = "42")

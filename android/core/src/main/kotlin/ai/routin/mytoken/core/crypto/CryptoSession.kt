@@ -1,11 +1,13 @@
 package ai.routin.mytoken.core.crypto
 
 import com.google.crypto.tink.subtle.X25519
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.random.Random
+import kotlin.random.asKotlinRandom
 
 /**
  * X25519 + HKDF-SHA256 + AES-256-GCM primitives for the MyToken transfer
@@ -19,6 +21,11 @@ import kotlin.random.Random
  * - AEAD AAD: "mytoken-transfer/v{n}|{sessionID}" (same UUID format).
  * - AES-256-GCM with a random 12-byte nonce; ciphertext and the 16-byte
  *   authentication tag are carried as separate fields (CryptoKit layout).
+ *
+ * Randomness: production defaults use [SecureRandom] via [defaultRandom].
+ * Callers must never pass Kotlin's default non-cryptographic `Random` (or
+ * another weak source) for ephemeral keys or GCM nonces; the injectable
+ * `random` parameters exist only so deterministic tests can reproduce vectors.
  */
 object CryptoSession {
     const val PROTOCOL_VERSION = 1
@@ -26,6 +33,12 @@ object CryptoSession {
     const val TAG_BYTE_SIZE = 16
     const val KEY_BYTE_SIZE = 32
     const val PUBLIC_KEY_BYTE_SIZE = 32
+
+    /** 生产默认随机源：密码学安全随机数（`java.security.SecureRandom`）。 */
+    private val secureRandom: SecureRandom = SecureRandom()
+
+    /** 供默认参数与测试使用的 SecureRandom 包装；测试可断言其底层为 SecureRandom。 */
+    internal val defaultRandom: Random = secureRandom.asKotlinRandom()
 
     /** HKDF shared info; includes the protocol version so key material is version-bound. */
     fun hkdfInfo(protocolVersion: Int): ByteArray =
@@ -47,7 +60,8 @@ object CryptoSession {
         length = KEY_BYTE_SIZE
     )
 
-    fun generateEphemeralKeyPair(random: Random = Random.Default): EphemeralKeyPair {
+    /** 默认使用 [defaultRandom]（SecureRandom）；测试可注入固定随机源复现向量。 */
+    fun generateEphemeralKeyPair(random: Random = defaultRandom): EphemeralKeyPair {
         val privateKey = ByteArray(PUBLIC_KEY_BYTE_SIZE).also(random::nextBytes)
         return EphemeralKeyPair(privateKey = privateKey, publicKey = X25519.publicFromPrivate(privateKey))
     }
@@ -62,12 +76,14 @@ object CryptoSession {
      * Seals plaintext with a fresh random 12-byte nonce. Returns the nonce,
      * ciphertext and authentication tag as separate parts so they can be
      * encoded exactly like the macOS `TransferEncryptedMessage`.
+     * The default nonce source is [defaultRandom] (SecureRandom); pass an
+     * injected `random` only in tests.
      */
     fun seal(
         plaintext: ByteArray,
         key: ByteArray,
         associatedData: ByteArray,
-        random: Random = Random.Default
+        random: Random = defaultRandom
     ): GcmSealed {
         val nonce = ByteArray(NONCE_BYTE_SIZE).also(random::nextBytes)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
