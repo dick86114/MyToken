@@ -426,7 +426,7 @@ export const FAQS: FaqItem[] = [
   {
     id: 'faq-android',
     question: 'Android 端有什么特色？',
-    answer: '6 套主题、5 种报告装饰、大屏三栏、原版 / 琥珀 / 瓷白图标；支持扫码加密迁移与 WorkManager 后台刷新。',
+    answer: '6 套主题、5 种报告装饰、大屏三栏、原版 / 琥珀 / 瓷白图标；支持扫码加密迁移与桌面小组件自动 / 手动刷新（WorkManager 调度）。',
   },
   {
     id: 'faq-clean',
