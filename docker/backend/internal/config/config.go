@@ -30,8 +30,10 @@ const (
 	DefaultEmbedFrameAncestors = "'self'"
 	DefaultCookieSecure        = "auto"
 	DefaultUpdateImage         = "dick86114/mytoken"
-	maxFrameAncestorsBytes     = 512
-	maxFrameAncestorsTokens    = 16
+	// MaxFrameAncestorsBytes is the shared byte limit for the frame-ancestors
+	// policy, mirrored by docker/web/src/utils/embedPolicy.ts and API.md.
+	MaxFrameAncestorsBytes  = 512
+	MaxFrameAncestorsTokens = 16
 )
 
 // Config is the fully resolved runtime configuration.
@@ -46,6 +48,7 @@ type Config struct {
 	RefreshCooldown       time.Duration
 	SyncWorkers           int
 	AllowPrivateUpstream  bool
+	LANAllowLoopback      bool
 	MetricsEnabled        bool
 	MetricsPublic         bool
 	EmbedEnabled          bool
@@ -101,6 +104,10 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 	}
 
 	allowPrivate, err := boolEnv(getenv, "MYTOKEN_ALLOW_PRIVATE_UPSTREAM", false)
+	if err != nil {
+		return nil, err
+	}
+	lanAllowLoopback, err := boolEnv(getenv, "MYTOKEN_LAN_ALLOW_LOOPBACK", false)
 	if err != nil {
 		return nil, err
 	}
@@ -191,6 +198,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		RefreshCooldown:       time.Duration(cooldownSec) * time.Second,
 		SyncWorkers:           workers,
 		AllowPrivateUpstream:  allowPrivate,
+		LANAllowLoopback:      lanAllowLoopback,
 		MetricsEnabled:        metricsEnabled,
 		MetricsPublic:         metricsPublic,
 		EmbedEnabled:          embedEnabled,
@@ -251,8 +259,8 @@ func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
 // value, blocking header injection characters (CR, LF, NUL, semicolons, quotes,
 // paths, and unsafe schemes).
 func ValidateFrameAncestors(raw string) (string, error) {
-	if len(raw) > maxFrameAncestorsBytes {
-		return "", fmt.Errorf("frame-ancestors exceeds %d bytes", maxFrameAncestorsBytes)
+	if len(raw) > MaxFrameAncestorsBytes {
+		return "", fmt.Errorf("frame-ancestors exceeds %d bytes", MaxFrameAncestorsBytes)
 	}
 	for i := 0; i < len(raw); i++ {
 		ch := raw[i]
@@ -265,8 +273,8 @@ func ValidateFrameAncestors(raw string) (string, error) {
 		return "", errors.New("frame-ancestors cannot be empty")
 	}
 	tokens := strings.Fields(trimmed)
-	if len(tokens) == 0 || len(tokens) > maxFrameAncestorsTokens {
-		return "", fmt.Errorf("frame-ancestors must contain between 1 and %d sources", maxFrameAncestorsTokens)
+	if len(tokens) == 0 || len(tokens) > MaxFrameAncestorsTokens {
+		return "", fmt.Errorf("frame-ancestors must contain between 1 and %d sources", MaxFrameAncestorsTokens)
 	}
 
 	hasNone := false

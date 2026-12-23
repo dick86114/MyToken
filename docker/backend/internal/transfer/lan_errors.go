@@ -10,6 +10,8 @@ const (
 	LANErrorInvalidURI            = "invalid_uri"
 	LANErrorExpired               = "expired"
 	LANErrorUnreachable           = "unreachable"
+	LANErrorTimeout               = "timeout"
+	LANErrorRateLimited           = "rate_limited"
 	LANErrorPublicAddressRejected = "public_address_rejected"
 	LANErrorHandshakeRejected     = "handshake_rejected"
 	LANErrorDecryptFailed         = "decrypt_failed"

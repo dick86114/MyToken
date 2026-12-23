@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,6 +46,44 @@ func writeInsightLLMError(w http.ResponseWriter, kind llm.ErrorKind, message str
 		Code:    code,
 		Message: message,
 	})
+}
+
+// normalizeInsightsScope enforces the closed scope vocabulary so arbitrary
+// client text never reaches the insights cache key or prompt. The only values
+// are "all" (cross-account) and "account" (the target account_id); an omitted
+// scope means "account" when account_id is supplied and "all" otherwise.
+func normalizeInsightsScope(raw, accountID string) (string, string) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		if accountID != "" {
+			return "account", ""
+		}
+		return "all", ""
+	case "all":
+		return "all", ""
+	case "account":
+		if accountID == "" {
+			return "", "account_id is required when scope=account"
+		}
+		return "account", ""
+	default:
+		return "", "scope must be one of all, account"
+	}
+}
+
+// writeInsightsRateLimitError maps a model-call admission rejection to
+// 429 rate_limited with Retry-After.
+func writeInsightsRateLimitError(w http.ResponseWriter, err error) {
+	var rateErr *insights.RateLimitError
+	if !errors.As(err, &rateErr) {
+		return
+	}
+	retryAfter := int(math.Ceil(rateErr.RetryAfter.Seconds()))
+	if retryAfter < 1 {
+		retryAfter = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "too many AI analysis requests; try again later")
 }
 
 // handleInsights serves GET /api/v1/insights. It aggregates local trend data,
@@ -101,7 +140,11 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	accountID := trendQueryValue(r, "account_id", "accountId")
-	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope")))
+	scope, scopeErr := normalizeInsightsScope(r.URL.Query().Get("scope"), accountID)
+	if scopeErr != "" {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", scopeErr)
+		return
+	}
 	principal := tokenPrincipalFrom(r.Context())
 	refresh := trendFlag(r.URL.Query().Get("refresh"))
 	workspaceID := workspaceIDFromContext(r.Context())
@@ -156,24 +199,30 @@ func (s *Server) handleInsights(w http.ResponseWriter, r *http.Request) {
 	cacheKey := fmt.Sprintf("%s|%s|%d|%s|%s%s%s", workspaceID, window.key, window.windowMinutes, scope, accountID, configFingerprint, restrictionFingerprint)
 	cacheTTL := time.Duration(cacheTTLMinutes) * time.Minute
 	if cacheTTLMinutes == 0 {
-		// Manual refresh: keep the cached analysis indefinitely and regenerate
-		// only when the browser sends refresh=1.
+		// Manual refresh: regenerate only on refresh=1 (or once the maximum
+		// retention window passes). A negative TTL selects manual mode inside
+		// the insights service, which bounds the entry by ManualCacheRetention.
 		cacheTTL = -1
 	}
 	var result insights.Result
 	analysisRequest := insights.Request{
-		Key:      cacheKey,
-		Payload:  payload,
-		Refresh:  refresh,
-		CacheTTL: cacheTTL,
-		Provider: providerName,
-		Model:    modelName,
+		Key:         cacheKey,
+		WorkspaceID: workspaceID,
+		Payload:     payload,
+		Refresh:     refresh,
+		CacheTTL:    cacheTTL,
+		Provider:    providerName,
+		Model:       modelName,
 	}
 	if runtimeClient != nil {
 		analysisRequest.Client = runtimeClient
 	}
 	result, err = s.insights.AnalyzeRequest(context.WithoutCancel(r.Context()), analysisRequest)
 	if err != nil {
+		if errors.Is(err, insights.ErrRateLimited) {
+			writeInsightsRateLimitError(w, err)
+			return
+		}
 		if errors.Is(err, insights.ErrInvalidOutput) {
 			slog.Warn("insights model response invalid", "error", mtcrypto.Scrub(err.Error()))
 			writeInsightLLMError(w, llm.KindInvalidResponse, "模型返回内容无法解析，请稍后重试或更换模型")
@@ -351,7 +400,7 @@ func (s *Server) buildInsightsPayload(
 	}
 
 	filter := insightsFilter{Scope: "all"}
-	if accountID != "" && scope != "all" {
+	if scope == "account" {
 		filter.Scope = "account"
 		filter.AccountID = accountID
 	}
@@ -359,7 +408,7 @@ func (s *Server) buildInsightsPayload(
 	accounts := make([]insightAccount, 0, len(visible))
 	skippedAccounts := make([]insightSkippedAccount, 0)
 	for _, credential := range visible {
-		if accountID != "" && scope != "all" && credential.ID != accountID {
+		if scope == "account" && credential.ID != accountID {
 			continue
 		}
 		if len(accounts) >= insightMaxAccounts {

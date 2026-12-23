@@ -32,6 +32,10 @@ func TestStaticHandler(t *testing.T) {
 	if csp := recorder.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") {
 		t.Fatalf("SPA CSP missing frame-ancestors 'none': %q", csp)
 	}
+	if csp := recorder.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") ||
+		strings.Contains(csp, "script-src 'self' 'unsafe-inline'") {
+		t.Fatalf("SPA CSP must not allow inline scripts: %q", csp)
+	}
 
 	recorder = httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/nested/route", nil))

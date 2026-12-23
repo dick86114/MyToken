@@ -1,6 +1,6 @@
 /* Phase 1 service worker: cache the static shell only. Never cache /api, SSE or /mcp. */
-const CACHE_NAME = 'mytoken-shell-v1'
-const SHELL_ASSETS = ['/', '/manifest.webmanifest', '/icon.svg']
+const CACHE_NAME = 'mytoken-shell-v2'
+const SHELL_ASSETS = ['/', '/theme-init.js', '/manifest.webmanifest', '/icon.svg']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

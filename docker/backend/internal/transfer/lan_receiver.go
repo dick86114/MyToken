@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -17,11 +18,19 @@ import (
 )
 
 const (
-	// lanMaxPendingPulls caps held plaintext payloads per process.
+	// lanMaxPendingPulls caps held plaintext payloads per workspace bucket.
+	// Eviction only ever removes an entry from the same workspace, so one
+	// tenant cannot displace another tenant's pending transfer.
 	lanMaxPendingPulls = 8
 	// lanConnectionDeadline bounds one handshake including the Mac building
 	// and sealing the package.
 	lanConnectionDeadline = 20 * time.Second
+	// lanMaxPullsPerWindow bounds preview attempts per workspace and fixed
+	// lanPullWindow-second window before any DNS lookup or dial happens.
+	lanMaxPullsPerWindow = 10
+	lanPullWindowSeconds = 60
+	// lanMaxConcurrentPulls bounds simultaneous outbound handshakes per process.
+	lanMaxConcurrentPulls = 2
 )
 
 // LANReceiver is the Docker-side receiver for mytoken-transfer://v1. The
@@ -33,8 +42,19 @@ type LANReceiver struct {
 	cipher *mtcrypto.Cipher
 	now    func() time.Time
 
+	allowLoopback bool
+
 	mu      sync.Mutex
-	pending map[string]*lanPendingPull
+	pending map[string]map[string]*lanPendingPull
+
+	pullMu      sync.Mutex
+	pullWindows map[string]lanPullWindowState
+	pullSlots   chan struct{}
+}
+
+type lanPullWindowState struct {
+	windowStart int64
+	count       int
 }
 
 type lanPendingPull struct {
@@ -46,13 +66,31 @@ type lanPendingPull struct {
 }
 
 // NewLANReceiver wires the LAN receiver to storage and the credential cipher.
+// Loopback targets are denied by default; production enables them only through
+// MYTOKEN_LAN_ALLOW_LOOPBACK (tests use SetAllowLoopback explicitly).
 func NewLANReceiver(store *storage.Store, cipher *mtcrypto.Cipher) *LANReceiver {
 	return &LANReceiver{
-		store:   store,
-		cipher:  cipher,
-		now:     time.Now,
-		pending: make(map[string]*lanPendingPull),
+		store:       store,
+		cipher:      cipher,
+		now:         time.Now,
+		pending:     make(map[string]map[string]*lanPendingPull),
+		pullWindows: make(map[string]lanPullWindowState),
+		pullSlots:   make(chan struct{}, lanMaxConcurrentPulls),
 	}
+}
+
+// SetAllowLoopback enables or disables loopback (127.0.0.0/8, ::1, localhost)
+// as a transfer target. It must be set before concurrent use.
+func (r *LANReceiver) SetAllowLoopback(allow bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.allowLoopback = allow
+}
+
+func (r *LANReceiver) loopbackAllowed() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.allowLoopback
 }
 
 // SetClock injects a clock for deterministic tests.
@@ -62,10 +100,52 @@ func (r *LANReceiver) SetClock(now func() time.Time) {
 	}
 }
 
+// admitPull enforces the per-workspace fixed-window pull budget and the
+// process-wide handshake concurrency semaphore. The returned release function
+// must be called when the pull finishes.
+func (r *LANReceiver) admitPull(workspaceID string) (func(), *LANError) {
+	now := r.now()
+	windowStart := now.Unix() / lanPullWindowSeconds * lanPullWindowSeconds
+	r.pullMu.Lock()
+	if r.pullWindows == nil {
+		r.pullWindows = make(map[string]lanPullWindowState)
+	}
+	entry := r.pullWindows[workspaceID]
+	if entry.windowStart != windowStart {
+		entry = lanPullWindowState{windowStart: windowStart}
+	}
+	if entry.count >= lanMaxPullsPerWindow {
+		r.pullMu.Unlock()
+		return nil, lanErrorf(LANErrorRateLimited, "too many transfer pull attempts; try again later")
+	}
+	entry.count++
+	r.pullWindows[workspaceID] = entry
+	if len(r.pullWindows) > 4096 {
+		for key, window := range r.pullWindows {
+			if window.windowStart < windowStart {
+				delete(r.pullWindows, key)
+			}
+		}
+	}
+	r.pullMu.Unlock()
+
+	select {
+	case r.pullSlots <- struct{}{}:
+		return func() { <-r.pullSlots }, nil
+	default:
+		return nil, lanErrorf(LANErrorRateLimited, "too many concurrent transfer pulls; try again later")
+	}
+}
+
 // Pull validates the pasted URI, connects to the Mac exactly once, performs
 // hello → ack → handshake → encrypted payload, and returns the six-digit code
 // plus a preview. It never writes credentials.
 func (r *LANReceiver) Pull(ctx context.Context, workspaceID, rawURI string) (*LANPullPreview, error) {
+	release, limitErr := r.admitPull(workspaceID)
+	if limitErr != nil {
+		return nil, limitErr
+	}
+	defer release()
 	uri, err := ParseLANTransferURI(rawURI)
 	if err != nil {
 		return nil, err
@@ -74,7 +154,7 @@ func (r *LANReceiver) Pull(ctx context.Context, workspaceID, rawURI string) (*LA
 	if uri.Expired(now) {
 		return nil, lanErrorf(LANErrorExpired, "transfer session has expired; generate a new code on the Mac")
 	}
-	ips, addressErr := resolveLANTransferIPs(ctx, uri.Host)
+	ips, addressErr := resolveLANTransferIPs(ctx, uri.Host, r.loopbackAllowed())
 	if addressErr != nil {
 		return nil, addressErr
 	}
@@ -126,7 +206,7 @@ func (r *LANReceiver) Confirm(ctx context.Context, workspaceID, rawURI string, c
 	if subtle.ConstantTimeCompare([]byte(confirmCode), []byte(uri.ConnectionCode)) != 1 {
 		return nil, lanErrorf(LANErrorCodeMismatch, "confirmation code does not match the transfer URI")
 	}
-	pending, ok := r.takePending(uri.SessionID, now)
+	pending, ok := r.takePending(workspaceID, uri.SessionID, now)
 	if !ok {
 		return nil, lanErrorf(LANErrorExpired, "the pending transfer expired; connect to the Mac again")
 	}
@@ -148,7 +228,7 @@ func (r *LANReceiver) receivePackage(ctx context.Context, uri *LANTransferURI, i
 	}
 	conn, err := dialLANTransfer(ctx, ips, uri.Port)
 	if err != nil {
-		return nil, lanErrorf(LANErrorUnreachable, "could not connect to the Mac transfer service")
+		return nil, lanTransferIOError(err, "could not connect to the Mac transfer service")
 	}
 	defer conn.Close()
 	if err := conn.SetDeadline(time.Now().Add(lanConnectionDeadline)); err != nil {
@@ -162,11 +242,11 @@ func (r *LANReceiver) receivePackage(ctx context.Context, uri *LANTransferURI, i
 		MacEphemeralPublicKey: encodeLANStdBase64(uri.PublicKey),
 	}
 	if err := writeLANLine(conn, request); err != nil {
-		return nil, lanErrorf(LANErrorUnreachable, "could not send the transfer hello")
+		return nil, lanTransferIOError(err, "could not send the transfer hello")
 	}
 	ackLine, err := readLANLine(reader)
 	if err != nil {
-		return nil, lanErrorf(LANErrorUnreachable, "the Mac closed the connection before acknowledging")
+		return nil, lanTransferIOError(err, "the Mac closed the connection before acknowledging")
 	}
 	var ack lanAck
 	if err := json.Unmarshal(ackLine, &ack); err != nil || !ack.OK || ack.ProtocolVersion != LANProtocolVersion {
@@ -178,11 +258,11 @@ func (r *LANReceiver) receivePackage(ctx context.Context, uri *LANTransferURI, i
 		AndroidEphemeralPublicKey: encodeLANStdBase64(keyPair.public),
 	}
 	if err := writeLANLine(conn, handshake); err != nil {
-		return nil, lanErrorf(LANErrorUnreachable, "could not send the transfer handshake")
+		return nil, lanTransferIOError(err, "could not send the transfer handshake")
 	}
 	payloadLine, err := readLANLine(reader)
 	if err != nil {
-		return nil, lanErrorf(LANErrorUnreachable, "the Mac did not deliver the transfer payload")
+		return nil, lanTransferIOError(err, "the Mac did not deliver the transfer payload")
 	}
 	var message lanEncryptedMessage
 	if err := json.Unmarshal(payloadLine, &message); err != nil {
@@ -211,49 +291,94 @@ func (r *LANReceiver) receivePackage(ctx context.Context, uri *LANTransferURI, i
 	return parseLANTransferPackage(plaintext)
 }
 
+// lanTransferIOError maps every timeout (dial, handshake deadline, context
+// deadline) to the single timeout code and other transport failures to
+// unreachable, so callers cannot distinguish port states through differing
+// timeout responses.
+func lanTransferIOError(err error, fallback string) *LANError {
+	if isLANTimeout(err) {
+		return lanErrorf(LANErrorTimeout, "timed out waiting for the Mac transfer service")
+	}
+	return lanErrorf(LANErrorUnreachable, fallback)
+}
+
+func isLANTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
 func (r *LANReceiver) storePending(pending *lanPendingPull) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.pending == nil {
+		r.pending = make(map[string]map[string]*lanPendingPull)
+	}
 	now := r.now()
-	for sessionID, entry := range r.pending {
+	bucket := r.pending[pending.workspaceID]
+	if bucket == nil {
+		bucket = make(map[string]*lanPendingPull)
+		r.pending[pending.workspaceID] = bucket
+	}
+	for sessionID, entry := range bucket {
 		if !now.Before(entry.expiresAt) {
-			delete(r.pending, sessionID)
+			delete(bucket, sessionID)
 		}
 	}
-	if len(r.pending) >= lanMaxPendingPulls {
+	if len(bucket) >= lanMaxPendingPulls {
 		oldestID := ""
 		var oldest time.Time
-		for sessionID, entry := range r.pending {
+		for sessionID, entry := range bucket {
 			if oldestID == "" || entry.createdAt.Before(oldest) {
 				oldestID, oldest = sessionID, entry.createdAt
 			}
 		}
 		if oldestID != "" {
-			delete(r.pending, oldestID)
+			delete(bucket, oldestID)
 		}
 	}
-	r.pending[pending.uri.SessionID] = pending
+	bucket[pending.uri.SessionID] = pending
 }
 
-func (r *LANReceiver) takePending(sessionID string, now time.Time) (*lanPendingPull, bool) {
+func (r *LANReceiver) takePending(workspaceID, sessionID string, now time.Time) (*lanPendingPull, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for id, entry := range r.pending {
-		if !now.Before(entry.expiresAt) {
-			delete(r.pending, id)
-		}
-	}
-	pending, exists := r.pending[sessionID]
-	if !exists {
+	bucket := r.pending[workspaceID]
+	if bucket == nil {
 		return nil, false
 	}
-	delete(r.pending, sessionID)
+	for id, entry := range bucket {
+		if !now.Before(entry.expiresAt) {
+			delete(bucket, id)
+		}
+	}
+	pending, exists := bucket[sessionID]
+	if !exists {
+		if len(bucket) == 0 {
+			delete(r.pending, workspaceID)
+		}
+		return nil, false
+	}
+	delete(bucket, sessionID)
+	if len(bucket) == 0 {
+		delete(r.pending, workspaceID)
+	}
 	return pending, true
 }
 
-// PendingSessions reports the number of held previews (tests and diagnostics).
+// PendingSessions reports the number of held previews across all workspaces
+// (tests and diagnostics).
 func (r *LANReceiver) PendingSessions() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.pending)
+	total := 0
+	for _, bucket := range r.pending {
+		total += len(bucket)
+	}
+	return total
 }

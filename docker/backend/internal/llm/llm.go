@@ -905,7 +905,11 @@ func (c *Client) thinkingExhaustedError(maxTokens int) *Error {
 // sanitize strips the API key and URL-shaped content from provider text and
 // bounds its length before it can reach a log line or the HTTP response.
 func (c *Client) sanitize(message string) string {
-	message = strings.ReplaceAll(message, c.apiKey, "[redacted]")
+	// ReplaceAll with an empty old string inserts the replacement between every
+	// rune; keyless providers such as Ollama must leave the message untouched.
+	if c.apiKey != "" {
+		message = strings.ReplaceAll(message, c.apiKey, "[redacted]")
+	}
 	message = urlInError.ReplaceAllString(message, "[url]")
 	message = keyQueryInError.ReplaceAllString(message, "${1}[redacted]")
 	message = strings.Join(strings.Fields(message), " ")

@@ -35,7 +35,12 @@ func (h *Handler) IndexHTML() ([]byte, error) {
 	return io.ReadAll(file)
 }
 
-const spaCSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+// spaCSP deliberately keeps script-src free of 'unsafe-inline': the SPA shell's
+// only inline script was moved to /theme-init.js. style-src keeps
+// 'unsafe-inline' because React uses inline style attributes throughout the UI.
+// /embed and /share wrap the shell with their own headers (frame-ancestors +
+// no-store) because they inject a server-generated inline config script.
+const spaCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 // ServeHTTP serves an existing file, falls back to index.html for SPA routes,
 // and returns 404 for missing asset files and reserved API paths.

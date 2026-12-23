@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_FRAME_ANCESTORS_BYTES,
+  MAX_FRAME_ANCESTORS_TOKENS,
   formatFrameAncestorsSummary,
   parseFrameAncestorsPolicy,
   serializeFrameAncestorsPolicy,
@@ -77,5 +79,37 @@ describe('embedPolicy helpers', () => {
         "'self' https://a.example.com https://b.example.com https://c.example.com",
       ),
     ).toBe('仅允许指定网站（https://a.example.com、https://b.example.com 等 3 个站点）')
+  })
+
+  it('enforces the shared 512-byte frameAncestors limit at the boundary', () => {
+    expect(MAX_FRAME_ANCESTORS_BYTES).toBe(512)
+    expect(MAX_FRAME_ANCESTORS_TOKENS).toBe(16)
+
+    const customInputOfSerializedBytes = (bytes: number): string => {
+      const tokenCount = 5
+      // Serialized value is "'self' " + origins joined by single spaces.
+      const remaining = bytes - "'self' ".length - (tokenCount - 1)
+      const per = Math.floor(remaining / tokenCount)
+      const extra = remaining % tokenCount
+      const origins: string[] = []
+      for (let index = 0; index < tokenCount; index += 1) {
+        const length = per + (index < extra ? 1 : 0)
+        const hostLength = length - 'https://'.length
+        const filler = hostLength - '.example.com'.length
+        // Keep each origin unique while preserving the exact byte length.
+        origins.push(`https://${'a'.repeat(filler - 1)}${index}.example.com`)
+      }
+      return origins.join(' ')
+    }
+
+    const atLimit = customInputOfSerializedBytes(MAX_FRAME_ANCESTORS_BYTES)
+    const accepted = serializeFrameAncestorsPolicy('custom', atLimit)
+    expect(accepted.error).toBeNull()
+    expect(new TextEncoder().encode(accepted.value).length).toBe(MAX_FRAME_ANCESTORS_BYTES)
+
+    const overLimit = customInputOfSerializedBytes(MAX_FRAME_ANCESTORS_BYTES + 1)
+    const rejected = serializeFrameAncestorsPolicy('custom', overLimit)
+    expect(rejected.value).toBe('')
+    expect(rejected.error).toContain('总长度超出限制')
   })
 })

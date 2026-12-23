@@ -103,6 +103,12 @@ func TestMetadataValidation(t *testing.T) {
 			secret:     "sk-test",
 		},
 		{
+			name:       "minimax_bad_usageKind",
+			providerID: "minimax",
+			credential: model.Credential{CredentialKind: "apiKey", Metadata: map[string]string{"usageKind": "plan2"}},
+			secret:     "sk-test",
+		},
+		{
 			name:       "opendesign_unknown_metadata",
 			providerID: "opendesign",
 			credential: model.Credential{CredentialKind: "apiKey", Metadata: map[string]string{"usageKind": "plan", "evil": "x"}},
@@ -140,6 +146,31 @@ func TestMetadataValidation(t *testing.T) {
 				t.Fatalf("error = %v (kind %q, typed %v), want invalid_credential", err, kind, typed)
 			}
 		})
+	}
+}
+
+func TestMinimaxUsageKindValidatedInProviderAdapter(t *testing.T) {
+	for _, usageKind := range []string{"", "api", "plan"} {
+		credential := model.Credential{
+			ID:             "minimax-credential",
+			ProviderID:     "minimax",
+			CredentialKind: "apiKey",
+			Metadata:       map[string]string{"usageKind": usageKind},
+		}
+		if _, err := providerMetadata(credential, false); err != nil {
+			t.Fatalf("minimax usageKind %q rejected: %v", usageKind, err)
+		}
+	}
+	credential := model.Credential{
+		ID:             "minimax-credential",
+		ProviderID:     "minimax",
+		CredentialKind: "apiKey",
+		Metadata:       map[string]string{"usageKind": "plan2"},
+	}
+	_, err := providerMetadata(credential, false)
+	kind, typed := model.KindOf(err)
+	if !typed || kind != model.ErrorInvalidCredential || !strings.Contains(err.Error(), "minimax usageKind must be api|plan") {
+		t.Fatalf("error = %v (kind %q typed %v)", err, kind, typed)
 	}
 }
 

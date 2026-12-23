@@ -96,18 +96,24 @@ type selectionAdviceResponse struct {
 }
 
 // selectionCache is the in-memory TTL cache for selection advice. Keys are
-// SHA-256 hashes of the normalized request plus the provider configuration
-// fingerprint, so no request text is retained as a map key.
+// SHA-256 hashes of the workspace, normalized request and provider
+// configuration fingerprint, so no request text is retained as a map key.
+// Entries are bounded by selectionCacheMaxEntries (LRU) and every entry
+// expires, including manual mode (bounded by ManualCacheRetention).
 type selectionCache struct {
 	mu      sync.Mutex
 	entries map[string]selectionCacheEntry
+	seq     uint64
 }
 
 type selectionCacheEntry struct {
 	sections    selectionAdviceSections
 	generatedAt int64
 	expiresAt   time.Time
+	lastAccess  uint64
 }
+
+const selectionCacheMaxEntries = 256
 
 func newSelectionCache() *selectionCache {
 	return &selectionCache{entries: make(map[string]selectionCacheEntry)}
@@ -120,12 +126,13 @@ func (c *selectionCache) lookup(key string, now time.Time) (selectionCacheEntry,
 	if !ok {
 		return selectionCacheEntry{}, false
 	}
-	// A zero expiry is manual mode: the entry stays until a settings change
-	// clears the cache or a request asks for a refresh.
-	if !entry.expiresAt.IsZero() && !entry.expiresAt.After(now) {
+	if entry.expiresAt.IsZero() || !entry.expiresAt.After(now) {
 		delete(c.entries, key)
 		return selectionCacheEntry{}, false
 	}
+	c.seq++
+	entry.lastAccess = c.seq
+	c.entries[key] = entry
 	return entry, true
 }
 
@@ -133,11 +140,36 @@ func (c *selectionCache) store(key string, entry selectionCacheEntry, now time.T
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for existingKey, existing := range c.entries {
-		if !existing.expiresAt.IsZero() && !existing.expiresAt.After(now) {
+		if existing.expiresAt.IsZero() || !existing.expiresAt.After(now) {
 			delete(c.entries, existingKey)
 		}
 	}
+	if _, exists := c.entries[key]; !exists {
+		for len(c.entries) >= selectionCacheMaxEntries {
+			if !c.evictLeastRecentLocked() {
+				break
+			}
+		}
+	}
+	c.seq++
+	entry.lastAccess = c.seq
 	c.entries[key] = entry
+}
+
+func (c *selectionCache) evictLeastRecentLocked() bool {
+	var victimKey string
+	var victimAccess uint64
+	found := false
+	for key, entry := range c.entries {
+		if !found || entry.lastAccess < victimAccess {
+			victimKey, victimAccess, found = key, entry.lastAccess, true
+		}
+	}
+	if !found {
+		return false
+	}
+	delete(c.entries, victimKey)
+	return true
 }
 
 func (c *selectionCache) clear() {
@@ -237,7 +269,8 @@ func (s *Server) handleSelectionAdvice(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := s.now()
-	cacheKey := selectionCacheKey(normalized, configFingerprint)
+	workspaceID := workspaceIDFromContext(r.Context())
+	cacheKey := selectionCacheKey(workspaceID, normalized, configFingerprint)
 	refresh := trendFlag(r.URL.Query().Get("refresh"))
 	if !refresh {
 		if entry, ok := s.selectionCache.lookup(cacheKey, now); ok {
@@ -252,6 +285,15 @@ func (s *Server) handleSelectionAdvice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// Admission control applies only to cache misses, right before the paid
+	// generation, and is released when this handler returns.
+	release, admitErr := s.llmAdmission.Admit(r.Context(), workspaceID)
+	if admitErr != nil {
+		writeInsightsRateLimitError(w, admitErr)
+		return
+	}
+	defer release()
 
 	system, user, promptErr := buildSelectionPrompt(normalized)
 	if promptErr != nil {
@@ -278,9 +320,14 @@ func (s *Server) handleSelectionAdvice(w http.ResponseWriter, r *http.Request) {
 
 	generatedAt := now.Unix()
 	entry := selectionCacheEntry{sections: sections, generatedAt: generatedAt}
+	ttl := insights.ManualCacheRetention
 	if cacheTTLMinutes > 0 {
-		entry.expiresAt = now.Add(time.Duration(cacheTTLMinutes) * time.Minute)
+		ttl = time.Duration(cacheTTLMinutes) * time.Minute
+		if ttl > insights.ManualCacheRetention {
+			ttl = insights.ManualCacheRetention
+		}
 	}
+	entry.expiresAt = now.Add(ttl)
 	s.selectionCache.store(cacheKey, entry, now)
 
 	writeJSON(w, http.StatusOK, selectionAdviceResponse{
@@ -297,6 +344,8 @@ func (s *Server) handleSelectionAdvice(w http.ResponseWriter, r *http.Request) {
 // instead of the global 10 MiB limit. Oversized bodies report 413; malformed
 // or wrong-typed JSON reports 400 invalid_json.
 func decodeSelectionRequest(w http.ResponseWriter, r *http.Request) (selectionAdviceRequest, bool) {
+	clearDeadline := armBodyReadDeadline(w, bodyReadTimeout)
+	defer clearDeadline()
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, selectionMaxRequestBytes))
 	if err != nil {
 		var maxErr *http.MaxBytesError
@@ -599,14 +648,15 @@ func selectionTruncateRunes(value string, max int) string {
 	return string(runes[:max])
 }
 
-// selectionCacheKey hashes the normalized request together with the provider
+// selectionCacheKey hashes the workspace, normalized request and provider
 // configuration fingerprint. Normalized requests serialize deterministically,
-// so identical semantic input hits the same entry without storing request text.
-func selectionCacheKey(request selectionAdviceRequest, configFingerprint string) string {
+// so identical semantic input hits the same entry without storing request text,
+// and cached advice is never shared across workspaces.
+func selectionCacheKey(workspaceID string, request selectionAdviceRequest, configFingerprint string) string {
 	canonical, err := json.Marshal(request)
 	if err != nil {
 		canonical = []byte(fmt.Sprintf("%+v", request))
 	}
-	sum := sha256.Sum256([]byte("selection-v1|" + string(canonical) + configFingerprint))
+	sum := sha256.Sum256([]byte("selection-v1|" + workspaceID + "|" + string(canonical) + configFingerprint))
 	return hex.EncodeToString(sum[:])
 }

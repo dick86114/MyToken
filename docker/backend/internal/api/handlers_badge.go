@@ -233,8 +233,26 @@ func providerBadgeLabel(providerID string) string {
 	return providerID
 }
 
+// badgeKnownCurrencies mirrors the known-currency set in
+// docker/web/src/utils/format.ts. Known currencies keep their symbol/prefix and
+// two-decimal formatting; unknown credit-like units (for example Grsai「积分」)
+// render as a compact k/M/B number without a unit label.
+var badgeKnownCurrencies = map[string]bool{
+	"CNY": true, "RMB": true, "¥": true,
+	"USD": true, "$": true, "US$": true,
+	"EUR": true, "€": true,
+	"GBP": true, "£": true,
+	"JPY": true, "HKD": true,
+	"￥": true, "人民币": true, "单位": true,
+}
+
 func badgeMoney(amount float64, currency string) string {
-	return badgeCurrencySymbol(currency) + strconv.FormatFloat(amount, 'f', 2, 64)
+	trimmed := strings.TrimSpace(currency)
+	// An empty unit keeps the legacy two-decimal number without a prefix.
+	if trimmed == "" || badgeKnownCurrencies[strings.ToUpper(trimmed)] {
+		return badgeCurrencySymbol(trimmed) + strconv.FormatFloat(amount, 'f', 2, 64)
+	}
+	return formatBadgeCompact(amount)
 }
 
 func badgeCurrencySymbol(currency string) string {
@@ -247,12 +265,74 @@ func badgeCurrencySymbol(currency string) string {
 		return "€"
 	case "GBP", "£":
 		return "£"
+	case "JPY":
+		return "JP¥"
+	case "HKD":
+		return "HK$"
 	}
 	trimmed := strings.TrimSpace(currency)
 	if trimmed == "" {
 		return ""
 	}
 	return trimmed + " "
+}
+
+// formatBadgeCompact mirrors formatCompactNumber in web/src/utils/format.ts:
+// k=10^3 / M=10^6 / B=10^9 with one decimal (half-up) for >=1000 and up to two
+// decimals for <1000, trimming trailing zeros and promoting the unit when the
+// mantissa rounds to 1000.
+func formatBadgeCompact(value float64) string {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return strconv.FormatFloat(value, 'f', -1, 64)
+	}
+	sign := ""
+	if value < 0 {
+		sign = "-"
+		value = -value
+	}
+	if value < 1000 {
+		hundredths := math.Round(value * 100)
+		if hundredths == 0 {
+			return "0"
+		}
+		if hundredths >= 99999 {
+			return sign + "1k"
+		}
+		return sign + formatBadgeScaled(int64(hundredths), 2)
+	}
+	unitPower := 3
+	switch {
+	case value >= 1e9:
+		unitPower = 9
+	case value >= 1e6:
+		unitPower = 6
+	}
+	for {
+		tenths := math.Round(value / math.Pow10(unitPower-1))
+		if tenths >= 10000 && unitPower < 9 {
+			unitPower += 3
+			continue
+		}
+		unit := map[int]string{3: "k", 6: "M", 9: "B"}[unitPower]
+		return sign + formatBadgeScaled(int64(tenths), 1) + unit
+	}
+}
+
+func formatBadgeScaled(scaled int64, decimals int) string {
+	if decimals <= 0 {
+		return strconv.FormatInt(scaled, 10)
+	}
+	divisor := int64(math.Pow10(decimals))
+	whole := scaled / divisor
+	fraction := strconv.FormatInt(scaled%divisor, 10)
+	for len(fraction) < decimals {
+		fraction = "0" + fraction
+	}
+	fraction = strings.TrimRight(fraction, "0")
+	if fraction == "" {
+		return strconv.FormatInt(whole, 10)
+	}
+	return strconv.FormatInt(whole, 10) + "." + fraction
 }
 
 func formatBadgeNumber(value float64) string {
