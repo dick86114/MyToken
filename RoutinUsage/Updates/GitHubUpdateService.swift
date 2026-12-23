@@ -14,7 +14,7 @@ struct AppUpdate: Equatable, Sendable {
     let releaseTag: String?
     /// 来自 `api.github.com` release 元数据的 SHA-256（64 位十六进制），优先于校验和资产。
     let expectedSHA256: String?
-    /// 同一 release 的 `SHA256SUMS.txt` 资产地址；来自 API 元数据且不经过 CDN 镜像。
+    /// 同一 release 的 `SHA256SUMS.txt` 资产地址；来自 API 元数据，直连 GitHub 官方地址。
     let checksumAssetURL: URL?
 
     init(
@@ -160,8 +160,6 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
     let currentVersion: String
     let logWriter: any AppLogWriting
     let maxDownloadBytes: Int64
-    /// 返回当前镜像前缀（如 `https://ghfast.top`）；nil 表示 GitHub 直连。
-    let mirrorBaseProvider: @Sendable () -> String?
     /// 返回用户设置的 GitHub API 令牌；nil 表示匿名访问。
     let tokenProvider: @Sendable () -> String?
 
@@ -169,43 +167,14 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         session: URLSession = .shared,
         currentVersion: String? = nil,
         logWriter: any AppLogWriting = NoopAppLogWriter(),
-        mirrorBaseProvider: @escaping @Sendable () -> String? = {
-            UserDefaults.standard.string(forKey: "updateMirrorBase")
-        },
         tokenProvider: @escaping @Sendable () -> String? = { nil },
         maxDownloadBytes: Int64 = GitHubUpdateService.defaultMaxDownloadBytes
     ) {
         self.session = session
         self.currentVersion = currentVersion ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0")
         self.logWriter = logWriter
-        self.mirrorBaseProvider = mirrorBaseProvider
         self.tokenProvider = tokenProvider
         self.maxDownloadBytes = max(1, maxDownloadBytes)
-    }
-
-    /// CDN 模式下把 `https://github.com/...` 地址套上镜像前缀；其余地址原样返回。
-    private func rewritten(_ url: URL, mirror: String?) -> URL {
-        guard let mirror,
-              !mirror.isEmpty,
-              Self.isHTTPSMirror(mirror),
-              url.scheme == "https",
-              url.host == "github.com" else {
-            return url
-        }
-        return URL(string: "\(mirror)/\(url.absoluteString)") ?? url
-    }
-
-    private static func isHTTPSMirror(_ raw: String) -> Bool {
-        guard let components = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-              components.scheme?.lowercased() == "https",
-              let host = components.host,
-              !host.isEmpty else { return false }
-        return true
-    }
-
-    private func rewrittenString(_ value: String, mirror: String?) -> String {
-        guard let url = URL(string: value) else { return value }
-        return rewritten(url, mirror: mirror).absoluteString
     }
 
     /// 把底层网络错误翻译成用户能判断的原因；未覆盖的情况保留系统描述。
@@ -295,18 +264,17 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         await logWriter.log(
             level: .info,
             event: "update_check_started",
-            details: "version=\(currentVersion) mirror=\(mirrorBaseProvider() ?? "direct")"
+            details: "version=\(currentVersion) source=github"
         )
-        let mirror = mirrorBaseProvider()
         let releases: [ReleaseDTO]
         do {
-            releases = try await fetchReleases(mirror: mirror)
+            releases = try await fetchReleases()
         } catch is CancellationError {
             throw CancellationError()
         } catch let apiError as UpdateServiceError {
-            // GitHub API 可能限流，Atom 源无论是否启用镜像都应作为回退路径。
+            // GitHub API 可能限流，Atom 源作为回退路径。
             do {
-                return try await checkForUpdateFromAtom(mirror: mirror)
+                return try await checkForUpdateFromAtom()
             } catch is CancellationError {
                 throw CancellationError()
             } catch let atomError as UpdateServiceError {
@@ -323,7 +291,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
                 )
             }
         } catch {
-            return try await checkForUpdateFromAtom(mirror: mirror)
+            return try await checkForUpdateFromAtom()
         }
         let macOSReleases = releases
             .filter { Self.isMacOSRelease(tagName: $0.tagName) }
@@ -342,11 +310,11 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
             return nil
         }
         guard let asset = release.assets.first(where: { $0.name.hasSuffix(".dmg") }),
-              let downloadURL = URL(string: rewrittenString(asset.browserDownloadURL, mirror: mirror)) else {
+              let downloadURL = URL(string: asset.browserDownloadURL) else {
             await logWriter.log(level: .error, event: "update_check_asset_missing", details: "version=\(version)")
             throw UpdateServiceError.invalidResponse("版本 \(version) 未提供可安装的 DMG 安装包")
         }
-        guard let releaseURL = URL(string: rewrittenString(release.htmlURL ?? "", mirror: mirror)) else {
+        guard let releaseURL = URL(string: release.htmlURL ?? "") else {
             await logWriter.log(level: .error, event: "update_check_release_url_invalid", details: "version=\(version)")
             throw UpdateServiceError.invalidResponse("版本 \(version) 的发布页地址无效")
         }
@@ -366,19 +334,18 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
     }
 
     func fetchReleaseHistory() async throws -> [AppReleaseHistoryItem] {
-        let mirror = mirrorBaseProvider()
         await logWriter.log(
             level: .info,
             event: "release_history_started",
-            details: "version=\(currentVersion) mirror=\(mirror ?? "direct")"
+            details: "version=\(currentVersion) source=github"
         )
         let releases: [ReleaseDTO]
         do {
-            releases = try await fetchAllReleases(mirror: mirror)
+            releases = try await fetchAllReleases()
         } catch {
             await logWriter.log(level: .warning, event: "release_history_html_fallback", details: nil)
             do {
-                let history = try await fetchReleaseHistoryFromHTML(mirror: mirror)
+                let history = try await fetchReleaseHistoryFromHTML()
                 if !history.isEmpty {
                     return history
                 }
@@ -392,7 +359,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
                 )
             }
             await logWriter.log(level: .warning, event: "release_history_atom_fallback", details: nil)
-            return try await fetchReleaseHistoryFromAtom(mirror: mirror)
+            return try await fetchReleaseHistoryFromAtom()
         }
         var seen = Set<String>()
         // 主发布 vX 由双端共用：仅 Android 单独发布过的 vX 没有 DMG，
@@ -405,7 +372,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
             .compactMap { release -> AppReleaseHistoryItem? in
                 let version = Self.normalize(release.tagName)
                 guard !version.isEmpty, seen.insert(version).inserted,
-                      let releaseURL = URL(string: rewrittenString(release.htmlURL ?? "", mirror: mirror)) else {
+                      let releaseURL = URL(string: release.htmlURL ?? "") else {
                     return nil
                 }
                 return AppReleaseHistoryItem(
@@ -426,11 +393,11 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         return history
     }
 
-    private func fetchAllReleases(mirror: String?) async throws -> [ReleaseDTO] {
+    private func fetchAllReleases() async throws -> [ReleaseDTO] {
         var allReleases: [ReleaseDTO] = []
         var page = 1
         while page <= 50 {
-            let releases = try await fetchReleases(mirror: mirror, page: page)
+            let releases = try await fetchReleases(page: page)
             allReleases.append(contentsOf: releases)
             guard releases.count == 100 else { break }
             page += 1
@@ -438,7 +405,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         return allReleases
     }
 
-    private func fetchReleases(mirror: String?, page: Int = 1) async throws -> [ReleaseDTO] {
+    private func fetchReleases(page: Int = 1) async throws -> [ReleaseDTO] {
         var request = URLRequest(
             url: Self.releasesURL(page: page),
             cachePolicy: .reloadIgnoringLocalCacheData,
@@ -504,8 +471,8 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         }
     }
 
-    private func checkForUpdateFromAtom(mirror: String?) async throws -> AppUpdate? {
-        let releases = try await fetchAtomReleases(mirror: mirror)
+    private func checkForUpdateFromAtom() async throws -> AppUpdate? {
+        let releases = try await fetchAtomReleases()
         // Atom 只给标题和链接，没有资产清单，所以按“新版本优先”逐个探测 DMG：
         // 只发布了 Android 包的主版本（无 DMG）必须跳过，不能当作 macOS 更新或失败。
         let candidates = releases
@@ -526,16 +493,12 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
             guard let assetName = try await Self.resolveDMGAssetName(
                     version: version,
                     tag: tag,
-                    session: session,
-                    mirror: mirror
+                    session: session
                   ),
                   let downloadURL = URL(
-                    string: rewrittenString(
-                      "https://github.com/\(Self.repository)/releases/download/\(tag)/\(assetName)",
-                      mirror: mirror
-                    )
+                    string: "https://github.com/\(Self.repository)/releases/download/\(tag)/\(assetName)"
                   ),
-                  let releaseURL = URL(string: rewrittenString(release.releaseURL, mirror: mirror)) else {
+                  let releaseURL = URL(string: release.releaseURL) else {
                 await logWriter.log(
                     level: .warning,
                     event: "update_check_atom_asset_missing",
@@ -568,11 +531,11 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
     }
 
     /// GitHub Releases HTML 仍有分页；Atom 只给最近 10 条，不能作为完整历史来源。
-    private func fetchReleaseHistoryFromHTML(mirror: String?) async throws -> [AppReleaseHistoryItem] {
+    private func fetchReleaseHistoryFromHTML() async throws -> [AppReleaseHistoryItem] {
         var page = 1
         var parsedReleases: [HTMLRelease] = []
         while page <= 50 {
-            let url = rewritten(Self.releasesPageURL(page: page), mirror: mirror)
+            let url = Self.releasesPageURL(page: page)
             var request = URLRequest(
                 url: url,
                 cachePolicy: .reloadIgnoringLocalCacheData,
@@ -612,10 +575,9 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
             .compactMap { release -> AppReleaseHistoryItem? in
                 let version = Self.normalize(release.tagName)
                 guard !version.isEmpty, seen.insert(version).inserted,
-                      let releaseURL = URL(string: rewrittenString(
-                        "https://github.com/\(Self.repository)/releases/tag/\(release.tagName)",
-                        mirror: mirror
-                      )) else {
+                      let releaseURL = URL(string:
+                        "https://github.com/\(Self.repository)/releases/tag/\(release.tagName)"
+                      ) else {
                     return nil
                 }
                 return AppReleaseHistoryItem(
@@ -693,8 +655,8 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         return nil
     }
 
-    private func fetchReleaseHistoryFromAtom(mirror: String?) async throws -> [AppReleaseHistoryItem] {
-        let releases = try await fetchAtomReleases(mirror: mirror)
+    private func fetchReleaseHistoryFromAtom() async throws -> [AppReleaseHistoryItem] {
+        let releases = try await fetchAtomReleases()
         await logWriter.log(
             level: .info,
             event: "release_history_atom_parsed",
@@ -706,7 +668,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
                 guard Self.isMacOSRelease(tagName: release.version) else { return nil }
                 let version = Self.normalize(release.version)
                 guard !version.isEmpty, seen.insert(version).inserted,
-                      let releaseURL = URL(string: rewrittenString(release.releaseURL, mirror: mirror)) else {
+                      let releaseURL = URL(string: release.releaseURL) else {
                     return nil
                 }
                 return AppReleaseHistoryItem(
@@ -727,10 +689,10 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         return history
     }
 
-    private func fetchAtomReleases(mirror: String?) async throws -> [AtomRelease] {
+    private func fetchAtomReleases() async throws -> [AtomRelease] {
         await logWriter.log(level: .info, event: "update_check_atom_started", details: nil)
         var request = URLRequest(
-            url: rewritten(Self.releasesAtomURL, mirror: mirror),
+            url: Self.releasesAtomURL,
             cachePolicy: .reloadIgnoringLocalCacheData,
             timeoutInterval: 30
         )
@@ -776,8 +738,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
     private static func resolveDMGAssetName(
         version: String,
         tag: String,
-        session: URLSession,
-        mirror: String?
+        session: URLSession
     ) async throws -> String? {
         let baseURL = "https://github.com/\(repository)/releases/download/\(tag)"
         let candidates = [
@@ -788,10 +749,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         for candidate in candidates {
             guard let url = URL(string: "\(baseURL)/\(candidate)") else { continue }
             var request = URLRequest(
-                url: {
-                    guard let mirror, url.host == "github.com" else { return url }
-                    return URL(string: "\(mirror)/\(url.absoluteString)") ?? url
-                }(),
+                url: url,
                 timeoutInterval: 30
             )
             request.httpMethod = "HEAD"
@@ -813,24 +771,22 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         _ update: AppUpdate,
         progress: @escaping @Sendable (Double?) async -> Void
     ) async throws -> URL {
-        let mirror = mirrorBaseProvider()
-        let downloadURL = rewritten(update.downloadURL, mirror: mirror)
         await logWriter.log(
             level: .info,
             event: "update_download_started",
-            details: "version=\(update.version) mirror=\(mirror ?? "direct")"
+            details: "version=\(update.version) source=github"
         )
         do {
             let finalURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("MyToken-\(update.version).dmg")
             let downloadedURL = try await streamDownload(
-                from: downloadURL,
+                from: update.downloadURL,
                 to: finalURL,
                 progress: progress
             )
             do {
                 // 完整性校验：校验基准只来自 api.github.com 的 release 元数据，
-                // CDN 镜像只负责传输 DMG 字节，不能决定或改写期望的 SHA-256。
+                // 传输通道（国内分发源或 GitHub 官方直连）不能决定或改写期望的 SHA-256。
                 let baseline = try await resolveVerificationBaseline(for: update)
                 let actualSHA256 = try Self.sha256Hex(ofFileAt: downloadedURL)
                 guard actualSHA256 == baseline.sha256 else {
@@ -1041,7 +997,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         )
         request.setValue("text/plain", forHTTPHeaderField: "Accept")
         request.setValue("MyToken/\(currentVersion)", forHTTPHeaderField: "User-Agent")
-        // 校验和资产直接向 GitHub 获取，不经过 CDN 镜像，也不向 github.com 发送 GitHub 令牌。
+        // 校验和资产直接向 GitHub 官方获取，也不向 github.com 发送 GitHub 令牌。
         let data: Data
         let response: URLResponse
         do {

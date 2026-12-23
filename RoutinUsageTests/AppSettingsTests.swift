@@ -445,20 +445,56 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertTrue(reloaded.launchAtLogin)
     }
 
-    func test更新通道和CDN源以备份往返() throws {
+    func test旧CDN更新偏好升级后归一化为官方直连并清理遗留键() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        context.defaults.set(UpdateChannel.cdn.rawValue, forKey: "updateChannel")
+        context.defaults.set("https://ghfast.top", forKey: "updateCDNBase")
+        context.defaults.set("https://ghfast.top", forKey: "updateMirrorBase")
+
+        let settings = AppSettings(defaults: context.defaults)
+
+        XCTAssertEqual(settings.updateChannel, .direct)
+        XCTAssertEqual(settings.updateCDNBase, AppSettings.cdnBases[0])
+        XCTAssertNil(context.defaults.object(forKey: "updateMirrorBase"))
+        XCTAssertNil(context.defaults.object(forKey: "updateChannel"))
+        XCTAssertNil(context.defaults.object(forKey: "updateCDNBase"))
+        XCTAssertEqual(settings.backupSettings.updateChannel, .direct)
+        XCTAssertEqual(settings.backupSettings.updateCDNBase, AppSettings.cdnBases[0])
+    }
+
+    func test旧备份中的CDN更新通道导入后归一化为官方直连() throws {
         let context = try makeContext()
         defer { context.cleanUp() }
         let settings = AppSettings(defaults: context.defaults)
-        settings.updateChannel = .cdn
-        settings.updateCDNBase = AppSettings.cdnBases[1]
+        var backup = settings.backupSettings
+        backup.updateChannel = .cdn
+        backup.updateCDNBase = "https://ghfast.top"
 
-        let backup = settings.backupSettings
         let restored = AppSettings(defaults: context.defaults)
         restored.applyBackup(backup)
 
-        XCTAssertEqual(restored.updateChannel, .cdn)
-        XCTAssertEqual(restored.updateCDNBase, AppSettings.cdnBases[1])
-        XCTAssertEqual(restored.updateMirrorBase, AppSettings.cdnBases[1])
+        XCTAssertEqual(restored.updateChannel, .direct)
+        XCTAssertEqual(restored.updateCDNBase, AppSettings.cdnBases[0])
+        XCTAssertNil(context.defaults.object(forKey: "updateMirrorBase"))
+        XCTAssertEqual(restored.backupSettings.updateChannel, .direct)
+        XCTAssertEqual(restored.backupSettings.updateCDNBase, AppSettings.cdnBases[0])
+    }
+
+    func test本地偏好中的明文CDN源载入时清理并回退官方直连默认值() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        context.defaults.set(UpdateChannel.cdn.rawValue, forKey: "updateChannel")
+        context.defaults.set("http://evil.example.com", forKey: "updateCDNBase")
+        context.defaults.set("http://evil.example.com", forKey: "updateMirrorBase")
+
+        let settings = AppSettings(defaults: context.defaults)
+
+        XCTAssertEqual(settings.updateChannel, .direct)
+        XCTAssertEqual(settings.updateCDNBase, AppSettings.cdnBases[0])
+        XCTAssertNil(context.defaults.object(forKey: "updateMirrorBase"))
+        XCTAssertNil(context.defaults.object(forKey: "updateChannel"))
+        XCTAssertNil(context.defaults.object(forKey: "updateCDNBase"))
     }
 
     func test旧备份缺少更新设置时使用安全默认值() throws {
@@ -479,7 +515,7 @@ final class AppSettingsTests: XCTestCase {
         settings.applyBackup(backup)
 
         XCTAssertEqual(settings.updateChannel, .direct)
-        XCTAssertEqual(settings.updateMirrorBase, nil)
+        XCTAssertEqual(settings.updateCDNBase, AppSettings.cdnBases[0])
     }
 
     func test独立展示顺序可持久化并迁移旧配置() throws {
@@ -636,50 +672,21 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(legacyBackup.globalShortcut, GlobalShortcut.defaultShortcut)
     }
 
-    func test更新CDN源强制HTTPS且拒绝明文与非法地址() throws {
+    func test旧备份导入CDN更新设置后仍保持官方直连默认值() throws {
         let context = try makeContext()
         defer { context.cleanUp() }
         let settings = AppSettings(defaults: context.defaults)
-        settings.updateChannel = .cdn
-        let initial = settings.updateCDNBase
-        XCTAssertEqual(initial, AppSettings.cdnBases[0])
-
-        settings.updateCDNBase = "http://insecure.example.com"
-        XCTAssertEqual(settings.updateCDNBase, initial)
-        XCTAssertEqual(settings.updateMirrorBase, initial)
-
-        settings.updateCDNBase = "  https://mirror.example.com/  "
-        XCTAssertEqual(settings.updateCDNBase, "https://mirror.example.com")
-        XCTAssertEqual(settings.updateMirrorBase, "https://mirror.example.com")
-
-        settings.updateCDNBase = "https://user:pass@mirror.example.com"
-        XCTAssertEqual(settings.updateCDNBase, "https://mirror.example.com")
+        XCTAssertEqual(settings.updateChannel, .direct)
+        XCTAssertEqual(settings.updateCDNBase, AppSettings.cdnBases[0])
 
         var backup = settings.backupSettings
+        backup.updateChannel = .cdn
         backup.updateCDNBase = "http://insecure.example.com"
         let restored = AppSettings(defaults: context.defaults)
         restored.applyBackup(backup)
-        XCTAssertEqual(restored.updateCDNBase, "https://mirror.example.com")
+        XCTAssertEqual(restored.updateChannel, .direct)
+        XCTAssertEqual(restored.updateCDNBase, AppSettings.cdnBases[0])
         XCTAssertNotEqual(restored.updateCDNBase, "http://insecure.example.com")
-        XCTAssertEqual(
-            AppSettings.sanitizedCDNBase("http://insecure.example.com", fallback: "https://fallback.example.com"),
-            "https://fallback.example.com"
-        )
-    }
-
-    func test本地偏好中的明文CDN源载入时回退默认HTTPS源() throws {
-        let context = try makeContext()
-        defer { context.cleanUp() }
-        context.defaults.set(UpdateChannel.cdn.rawValue, forKey: "updateChannel")
-        context.defaults.set("http://evil.example.com", forKey: "updateCDNBase")
-        context.defaults.set("http://evil.example.com", forKey: "updateMirrorBase")
-
-        let settings = AppSettings(defaults: context.defaults)
-
-        XCTAssertEqual(settings.updateCDNBase, AppSettings.cdnBases[0])
-        XCTAssertEqual(settings.updateMirrorBase, AppSettings.cdnBases[0])
-        XCTAssertFalse(AppSettings.isValidCDNBase("http://evil.example.com"))
-        XCTAssertTrue(AppSettings.isValidCDNBase("https://ghfast.top"))
     }
 }
 

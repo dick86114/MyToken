@@ -19,6 +19,9 @@ final class HelpUpdateViewTests: XCTestCase {
         XCTAssertTrue(source.contains("应用更新"))
         XCTAssertFalse(source.contains("updateChannelSection"))
         XCTAssertFalse(source.contains("updateStatusSection"))
+        XCTAssertFalse(source.contains("CDN 加速"))
+        XCTAssertFalse(source.contains("CDN 源"))
+        XCTAssertFalse(source.contains("GitHub 直连"))
         XCTAssertTrue(source.contains("ProgressView"))
         XCTAssertTrue(source.contains("UpdateNotesView"))
         XCTAssertTrue(source.contains("CurrentReleaseNotesView"))
@@ -56,7 +59,7 @@ final class HelpUpdateViewTests: XCTestCase {
         XCTAssertFalse(source.contains("startCodexGroupDetection"))
     }
 
-    func test更新设置展示国内更新源与GitHub通道切换() throws {
+    func test更新设置移除CDN加速控件并保留更新来源三段与官方直连文案() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "HelpUpdateView.swift"
         ])
@@ -72,12 +75,28 @@ final class HelpUpdateViewTests: XCTestCase {
         XCTAssertTrue(source.contains("setPreference"))
         XCTAssertTrue(source.contains("当前更新通道"))
         XCTAssertTrue(source.contains("channelSummary"))
+        XCTAssertTrue(source.contains("preference.detail"))
+        XCTAssertTrue(source.contains("accessibilityLabel: \"更新来源\""))
+        XCTAssertFalse(source.contains("CDN"))
+        XCTAssertFalse(source.contains("镜像"))
+        XCTAssertFalse(source.contains("UpdateChannel"))
+        XCTAssertFalse(source.contains("updateChannel"))
+        XCTAssertFalse(source.contains("updateCDNBase"))
+        XCTAssertFalse(source.contains("cdnBases"))
+        XCTAssertFalse(source.contains("Picker("))
         XCTAssertTrue(preferences.contains("国内源优先"))
         XCTAssertTrue(preferences.contains("GitHub 优先"))
         XCTAssertTrue(preferences.contains("仅 GitHub"))
+        XCTAssertTrue(preferences.contains("优先使用国内分发源，失败时自动回退 GitHub 官方直连"))
+        XCTAssertTrue(preferences.contains("GitHub 官方直连"))
+        XCTAssertFalse(preferences.contains("直连/镜像"))
+        XCTAssertFalse(preferences.contains("CDN 加速"))
         XCTAssertTrue(preferences.contains("https://download.ali.idickies.cc/manifests/mytoken/mac/stable/latest.json"))
         XCTAssertTrue(environment.contains("PreferredUpdateService("))
         XCTAssertTrue(environment.contains("DistributionUpdateService("))
         XCTAssertTrue(environment.contains("UpdateSourcePreferenceReader(defaults: defaults)"))
+        XCTAssertTrue(environment.contains("GitHubUpdateService("))
+        XCTAssertFalse(environment.contains("mirrorBaseProvider"))
+        XCTAssertFalse(environment.contains("updateMirrorBase"))
     }
 }

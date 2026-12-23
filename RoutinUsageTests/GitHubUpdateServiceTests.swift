@@ -300,8 +300,7 @@ final class GitHubUpdateServiceTests: XCTestCase {
         }
         let service = GitHubUpdateService(
             session: stub.session,
-            currentVersion: "1.0.0",
-            mirrorBaseProvider: { nil }
+            currentVersion: "1.0.0"
         )
         let update = AppUpdate(
             version: "1.1.0",
@@ -342,7 +341,6 @@ final class GitHubUpdateServiceTests: XCTestCase {
             let service = GitHubUpdateService(
                 session: stub.session,
                 currentVersion: "1.0.0",
-                mirrorBaseProvider: { nil },
                 maxDownloadBytes: 1024
             )
             let update = AppUpdate(
@@ -395,8 +393,7 @@ final class GitHubUpdateServiceTests: XCTestCase {
         let service = GitHubUpdateService(
             session: stub.session,
             currentVersion: "1.1.0",
-            logWriter: logger,
-            mirrorBaseProvider: { nil }
+            logWriter: logger
         )
 
         let checked = try await service.checkForUpdate()
@@ -413,12 +410,13 @@ final class GitHubUpdateServiceTests: XCTestCase {
         XCTAssertTrue(events.contains("update_verification_succeeded"))
     }
 
-    func testCDN镜像返回被篡改安装包时按API摘要拒绝安装() async throws {
+    func testGitHub官方下载返回被篡改安装包时按API摘要拒绝安装() async throws {
         let payload = Data("trusted-dmg-bytes".utf8)
         let tampered = Data("tampered-dmg-bytes".utf8)
         let digest = Self.sha256Hex(payload)
+        let downloadURL = "https://github.com/dick86114/MyToken/releases/download/v1.2.0/MyToken-1.2.0-arm64.dmg"
         let release = """
-        [{"tag_name":"v1.2.0","html_url":"https://github.com/dick86114/MyToken/releases/tag/v1.2.0","body":"说明","assets":[{"name":"MyToken-1.2.0-arm64.dmg","browser_download_url":"https://github.com/dick86114/MyToken/releases/download/v1.2.0/MyToken-1.2.0-arm64.dmg","digest":"sha256:\(digest)"}]}]
+        [{"tag_name":"v1.2.0","html_url":"https://github.com/dick86114/MyToken/releases/tag/v1.2.0","body":"说明","assets":[{"name":"MyToken-1.2.0-arm64.dmg","browser_download_url":"\(downloadURL)","digest":"sha256:\(digest)"}]}]
         """
         let stub = URLProtocolStub.makeSession { request in
             let url = try XCTUnwrap(request.url)
@@ -428,7 +426,7 @@ final class GitHubUpdateServiceTests: XCTestCase {
             if url == GitHubUpdateService.releasesURL {
                 return (response, Data(release.utf8))
             }
-            if url.host == "ghfast.top" {
+            if url.absoluteString == downloadURL {
                 return (response, tampered)
             }
             XCTFail("不应请求未预期的地址：\(url.absoluteString)")
@@ -438,20 +436,19 @@ final class GitHubUpdateServiceTests: XCTestCase {
         let service = GitHubUpdateService(
             session: stub.session,
             currentVersion: "1.1.0",
-            logWriter: logger,
-            mirrorBaseProvider: { "https://ghfast.top" }
+            logWriter: logger
         )
 
         let checked = try await service.checkForUpdate()
         let update = try XCTUnwrap(checked)
-        XCTAssertTrue(update.downloadURL.absoluteString.hasPrefix("https://ghfast.top/https://github.com/"))
+        XCTAssertEqual(update.downloadURL.absoluteString, downloadURL)
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("MyToken-\(update.version).dmg")
         try? FileManager.default.removeItem(at: outputURL)
 
         do {
             _ = try await service.download(update) { _ in }
-            XCTFail("镜像篡改安装包时应拒绝下载")
+            XCTFail("安装包被篡改时应拒绝下载")
         } catch let error as UpdateServiceError {
             guard case let .verificationFailed(reason) = error else {
                 return XCTFail("应抛出 verificationFailed，实际为 \(error)")
@@ -485,8 +482,7 @@ final class GitHubUpdateServiceTests: XCTestCase {
         let service = GitHubUpdateService(
             session: stub.session,
             currentVersion: "1.1.0",
-            logWriter: logger,
-            mirrorBaseProvider: { nil }
+            logWriter: logger
         )
 
         let checked = try await service.checkForUpdate()
@@ -513,11 +509,14 @@ final class GitHubUpdateServiceTests: XCTestCase {
         XCTAssertTrue(events.contains("update_verification_failed"))
     }
 
-    func testasset无摘要时回退读取GitHub原站SHA256SUMS校验和() async throws {
+    func testasset无摘要时回退读取GitHub官方SHA256SUMS校验和() async throws {
         let payload = Data("trusted-dmg-bytes".utf8)
         let digest = Self.sha256Hex(payload)
+        let downloadURL = URL(
+            string: "https://github.com/dick86114/MyToken/releases/download/v1.2.0/MyToken-1.2.0-arm64.dmg"
+        )!
         let release = """
-        [{"tag_name":"v1.2.0","html_url":"https://github.com/dick86114/MyToken/releases/tag/v1.2.0","body":"说明","assets":[{"name":"MyToken-1.2.0-arm64.dmg","browser_download_url":"https://github.com/dick86114/MyToken/releases/download/v1.2.0/MyToken-1.2.0-arm64.dmg"},{"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/dick86114/MyToken/releases/download/v1.2.0/SHA256SUMS.txt"}]}]
+        [{"tag_name":"v1.2.0","html_url":"https://github.com/dick86114/MyToken/releases/tag/v1.2.0","body":"说明","assets":[{"name":"MyToken-1.2.0-arm64.dmg","browser_download_url":"\(downloadURL.absoluteString)"},{"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/dick86114/MyToken/releases/download/v1.2.0/SHA256SUMS.txt"}]}]
         """
         let checksumURL = URL(string: "https://github.com/dick86114/MyToken/releases/download/v1.2.0/SHA256SUMS.txt")!
         let manifest = "\(digest)  MyToken.dmg\n\(digest)  MyToken-1.2.0-arm64.dmg\n"
@@ -535,7 +534,7 @@ final class GitHubUpdateServiceTests: XCTestCase {
                 XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
                 return (response, Data(manifest.utf8))
             }
-            if url.host == "ghfast.top" {
+            if url == downloadURL {
                 return (response, payload)
             }
             XCTFail("不应请求未预期的地址：\(url.absoluteString)")
@@ -545,28 +544,26 @@ final class GitHubUpdateServiceTests: XCTestCase {
         let service = GitHubUpdateService(
             session: stub.session,
             currentVersion: "1.1.0",
-            logWriter: logger,
-            mirrorBaseProvider: { "https://ghfast.top" }
+            logWriter: logger
         )
 
         let checked = try await service.checkForUpdate()
         let update = try XCTUnwrap(checked)
         XCTAssertNil(update.expectedSHA256)
         XCTAssertEqual(update.checksumAssetURL, checksumURL)
+        XCTAssertEqual(update.downloadURL, downloadURL)
 
         let url = try await service.download(update) { _ in }
         defer { try? FileManager.default.removeItem(at: url) }
 
         XCTAssertEqual(try Data(contentsOf: url), payload)
         let recorded = recorder.urls
-        XCTAssertTrue(recorded.contains {
-            $0.absoluteString.hasPrefix("https://ghfast.top/https://github.com/")
-                && $0.absoluteString.hasSuffix("MyToken-1.2.0-arm64.dmg")
-        })
+        XCTAssertTrue(recorded.contains(downloadURL))
         XCTAssertTrue(recorded.contains(checksumURL))
-        XCTAssertFalse(recorded.contains {
-            $0.absoluteString.contains("ghfast.top") && $0.lastPathComponent == "SHA256SUMS.txt"
-        })
+        XCTAssertTrue(recorded.allSatisfy {
+            let host = $0.host ?? ""
+            return $0.scheme == "https" && (host == "github.com" || host == "api.github.com")
+        }, "所有请求都应直连 GitHub 官方域名：\(recorded)")
         let events = await logger.events
         XCTAssertTrue(events.contains("update_verification_succeeded"))
     }
@@ -627,8 +624,7 @@ final class GitHubUpdateServiceTests: XCTestCase {
         }
         let service = GitHubUpdateService(
             session: stub.session,
-            currentVersion: "4.9.0",
-            mirrorBaseProvider: { nil }
+            currentVersion: "4.9.0"
         )
 
         let checked = try await service.checkForUpdate()
@@ -669,8 +665,7 @@ final class GitHubUpdateServiceTests: XCTestCase {
         }
         let service = GitHubUpdateService(
             session: stub.session,
-            currentVersion: "1.1.0",
-            mirrorBaseProvider: { nil }
+            currentVersion: "1.1.0"
         )
 
         let checked = try await service.checkForUpdate()
@@ -714,32 +709,96 @@ final class GitHubUpdateServiceTests: XCTestCase {
         XCTAssertEqual(manifest.count, 2)
     }
 
-    func test非HTTPS镜像前缀不会被用于更新地址改写() async throws {
+    func test旧updateMirrorBase偏好存在时仍使用GitHub官方直连地址() async throws {
+        let legacyDefaults = UserDefaults.standard
+        let originalMirror = legacyDefaults.object(forKey: "updateMirrorBase")
+        let originalChannel = legacyDefaults.object(forKey: "updateChannel")
+        let originalCDNBase = legacyDefaults.object(forKey: "updateCDNBase")
+        legacyDefaults.set("https://ghfast.top", forKey: "updateMirrorBase")
+        legacyDefaults.set("cdn", forKey: "updateChannel")
+        legacyDefaults.set("https://ghfast.top", forKey: "updateCDNBase")
+        defer {
+            legacyDefaults.set(originalMirror, forKey: "updateMirrorBase")
+            legacyDefaults.set(originalChannel, forKey: "updateChannel")
+            legacyDefaults.set(originalCDNBase, forKey: "updateCDNBase")
+        }
+
+        let downloadURL = "https://github.com/dick86114/MyToken/releases/download/macos-v5.2.0/MyToken-5.2.0-arm64.dmg"
         let body = """
-        [{"tag_name":"macos-v5.2.0","html_url":"https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0","assets":[{"name":"MyToken-5.2.0-arm64.dmg","browser_download_url":"https://github.com/dick86114/MyToken/releases/download/macos-v5.2.0/MyToken-5.2.0-arm64.dmg"}],"body":""}]
+        [{"tag_name":"macos-v5.2.0","html_url":"https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0","assets":[{"name":"MyToken-5.2.0-arm64.dmg","browser_download_url":"\(downloadURL)"}],"body":""}]
         """
         let stub = URLProtocolStub.makeSession { request in
+            let url = try XCTUnwrap(request.url)
+            let host = url.host ?? ""
+            XCTAssertEqual(url.scheme, "https", "不应请求非 HTTPS 地址：\(url)")
+            XCTAssertTrue(
+                host == "api.github.com" || host == "github.com",
+                "旧镜像配置不应改写请求地址：\(url)"
+            )
             let response = try XCTUnwrap(
-                HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
             )
             return (response, Data(body.utf8))
         }
-        let service = GitHubUpdateService(
-            session: stub.session,
-            currentVersion: "5.1.0",
-            mirrorBaseProvider: { "http://ghfast.top" }
-        )
+        let service = GitHubUpdateService(session: stub.session, currentVersion: "5.1.0")
 
         let update = try await service.checkForUpdate()
+        let history = try await service.fetchReleaseHistory()
 
-        XCTAssertEqual(
-            update?.downloadURL.absoluteString,
-            "https://github.com/dick86114/MyToken/releases/download/macos-v5.2.0/MyToken-5.2.0-arm64.dmg"
-        )
+        XCTAssertEqual(update?.downloadURL.absoluteString, downloadURL)
         XCTAssertEqual(
             update?.releaseURL.absoluteString,
             "https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0"
         )
+        XCTAssertEqual(
+            history.first?.releaseURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0"
+        )
+    }
+
+    func test更新检查与历史请求全部直连GitHub官方域名() async throws {
+        let downloadURL = "https://github.com/dick86114/MyToken/releases/download/macos-v5.2.0/MyToken-5.2.0-arm64.dmg"
+        let body = """
+        [
+          {"tag_name":"v5.3.0","html_url":"https://github.com/dick86114/MyToken/releases/tag/v5.3.0","assets":[{"name":"MyToken-5.3.0-arm64.dmg","browser_download_url":"https://github.com/dick86114/MyToken/releases/download/v5.3.0/MyToken-5.3.0-arm64.dmg"}],"body":"当前版本"},
+          {"tag_name":"macos-v5.2.0","html_url":"https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0","assets":[{"name":"MyToken-5.2.0-arm64.dmg","browser_download_url":"\(downloadURL)"}],"body":"旧版本"}
+        ]
+        """
+        let recorder = UpdateRequestRecorder()
+        let stub = URLProtocolStub.makeSession { request in
+            let url = try XCTUnwrap(request.url)
+            recorder.append(url)
+            let response = try XCTUnwrap(
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            )
+            return (response, Data(body.utf8))
+        }
+        let logger = UpdateLogWriter()
+        let service = GitHubUpdateService(
+            session: stub.session,
+            currentVersion: "5.1.0",
+            logWriter: logger
+        )
+
+        let update = try await service.checkForUpdate()
+        let history = try await service.fetchReleaseHistory()
+
+        XCTAssertEqual(update?.version, "5.3.0")
+        XCTAssertTrue(update?.downloadURL.absoluteString.hasPrefix("https://github.com/") == true)
+        XCTAssertTrue(update?.releaseURL.absoluteString.hasPrefix("https://github.com/") == true)
+        XCTAssertEqual(history.map(\.version), ["5.3.0", "5.2.0"])
+        XCTAssertTrue(history.allSatisfy {
+            $0.releaseURL.absoluteString.hasPrefix("https://github.com/dick86114/MyToken/releases/tag/")
+        })
+        let recorded = recorder.urls
+        XCTAssertFalse(recorded.isEmpty)
+        XCTAssertTrue(recorded.allSatisfy {
+            let host = $0.host ?? ""
+            return $0.scheme == "https" && (host == "api.github.com" || host == "github.com")
+        }, "不应请求任何镜像或第三方主机：\(recorded)")
+        let recordedDetails = await logger.details
+        XCTAssertFalse(recordedDetails.contains { $0.contains("mirror") }, "日志不应再输出 mirror 字段")
+        XCTAssertTrue(recordedDetails.contains { $0.contains("source=github") })
     }
 
     func test历史版本只保留macOS发布并按版本倒序去重() async throws {
@@ -947,35 +1006,58 @@ final class GitHubUpdateServiceTests: XCTestCase {
         XCTAssertNil(UpdateCompletionNotice.consume(defaults: defaults))
     }
 
-    func testCDN模式给下载与发布页地址套镜像前缀() async throws {
+    func test下载更新直连GitHub官方地址() async throws {
+        let payload = Data("trusted-dmg-bytes".utf8)
+        let digest = Self.sha256Hex(payload)
+        let downloadURL = "https://github.com/dick86114/MyToken/releases/download/macos-v5.2.0/MyToken-5.2.0-arm64.dmg"
+        let releaseURL = "https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0"
         let body = """
         [
-          {"tag_name":"macos-v5.2.0","html_url":"https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0","assets":[{"name":"MyToken-5.2.0-arm64.dmg","browser_download_url":"https://github.com/dick86114/MyToken/releases/download/macos-v5.2.0/MyToken-5.2.0-arm64.dmg"}],"body":""}
+          {"tag_name":"macos-v5.2.0","html_url":"\(releaseURL)","assets":[{"name":"MyToken-5.2.0-arm64.dmg","browser_download_url":"\(downloadURL)","digest":"sha256:\(digest)"}],"body":""}
         ]
         """
+        let recorder = UpdateRequestRecorder()
         let stub = URLProtocolStub.makeSession { request in
+            let url = try XCTUnwrap(request.url)
+            recorder.append(url)
             let response = try XCTUnwrap(
-                HTTPURLResponse(url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil, headerFields: nil)
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
             )
-            return (response, Data(body.utf8))
+            if url == GitHubUpdateService.releasesURL {
+                return (response, Data(body.utf8))
+            }
+            if url.absoluteString == downloadURL {
+                return (response, payload)
+            }
+            XCTFail("不应请求未预期的地址：\(url.absoluteString)")
+            return (response, Data())
         }
+        let logger = UpdateLogWriter()
         let service = GitHubUpdateService(
             session: stub.session,
             currentVersion: "5.1.0",
-            mirrorBaseProvider: { "https://ghfast.top" }
+            logWriter: logger
         )
 
-        let update = try await service.checkForUpdate()
+        let checked = try await service.checkForUpdate()
+        let update = try XCTUnwrap(checked)
+        XCTAssertEqual(update.downloadURL.absoluteString, downloadURL)
+        XCTAssertEqual(update.releaseURL.absoluteString, releaseURL)
 
-        XCTAssertEqual(update?.version, "5.2.0")
-        XCTAssertEqual(
-            update?.downloadURL.absoluteString,
-            "https://ghfast.top/https://github.com/dick86114/MyToken/releases/download/macos-v5.2.0/MyToken-5.2.0-arm64.dmg"
-        )
-        XCTAssertEqual(
-            update?.releaseURL.absoluteString,
-            "https://ghfast.top/https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0"
-        )
+        let url = try await service.download(update) { _ in }
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        XCTAssertEqual(try Data(contentsOf: url), payload)
+        let recorded = recorder.urls
+        XCTAssertTrue(recorded.contains {
+            $0.absoluteString == downloadURL
+        })
+        XCTAssertTrue(recorded.allSatisfy {
+            let host = $0.host ?? ""
+            return $0.scheme == "https" && (host == "api.github.com" || host == "github.com")
+        }, "不应请求任何镜像或第三方主机：\(recorded)")
+        let recordedDetails = await logger.details
+        XCTAssertFalse(recordedDetails.contains { $0.contains("mirror") })
     }
 
     func testGitHubAPI请求携带用户令牌() async throws {
@@ -1004,7 +1086,7 @@ final class GitHubUpdateServiceTests: XCTestCase {
         XCTAssertNil(GitHubTokenMask.mask(nil))
     }
 
-    func testCDN模式下API不可用时走镜像Atom检测() async throws {
+    func testAPI不可用时回退GitHub官方Atom检测() async throws {
         struct NetworkUnavailable: Error {}
         let atom = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -1014,23 +1096,30 @@ final class GitHubUpdateServiceTests: XCTestCase {
             <updated>2026-09-08T08:48:28Z</updated>
             <link rel="alternate" href="https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0" />
             <title>MyToken v5.2.0</title>
-            <content type="html">CDN 检测</content>
+            <content type="html">Atom 检测</content>
           </entry>
         </feed>
         """
-        let mirror = "https://ghfast.top"
-        let mirroredAtomURL = URL(string: "\(mirror)/\(GitHubUpdateService.releasesAtomURL.absoluteString)")
+        let recorder = UpdateRequestRecorder()
         let stub = URLProtocolStub.makeSession { request in
             let url = try XCTUnwrap(request.url)
+            recorder.append(url)
+            let host = url.host ?? ""
+            XCTAssertEqual(url.scheme, "https", "不应请求非 HTTPS 地址：\(url)")
+            XCTAssertTrue(
+                host == "api.github.com" || host == "github.com",
+                "Atom 回退也应直连 GitHub 官方域名：\(url)"
+            )
             if url.host == "api.github.com" {
                 throw NetworkUnavailable()
             }
-            if url == mirroredAtomURL {
+            if url == GitHubUpdateService.releasesAtomURL {
                 let response = try XCTUnwrap(
                     HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
                 )
                 return (response, Data(atom.utf8))
             }
+            XCTAssertEqual(request.httpMethod, "HEAD")
             let response = try XCTUnwrap(
                 HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
             )
@@ -1038,15 +1127,24 @@ final class GitHubUpdateServiceTests: XCTestCase {
         }
         let service = GitHubUpdateService(
             session: stub.session,
-            currentVersion: "5.1.0",
-            mirrorBaseProvider: { mirror }
+            currentVersion: "5.1.0"
         )
 
         let update = try await service.checkForUpdate()
 
         XCTAssertEqual(update?.version, "5.2.0")
-        XCTAssertTrue(update?.downloadURL.absoluteString.hasPrefix("\(mirror)/https://github.com/") == true)
-        XCTAssertTrue(update?.releaseURL.absoluteString.hasPrefix("\(mirror)/https://github.com/") == true)
+        XCTAssertEqual(
+            update?.downloadURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/download/macos-v5.2.0/MyToken-5.2.0-arm64.dmg"
+        )
+        XCTAssertEqual(
+            update?.releaseURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/macos-v5.2.0"
+        )
+        XCTAssertTrue(recorder.urls.contains(GitHubUpdateService.releasesAtomURL))
+        XCTAssertTrue(recorder.urls.contains {
+            $0.host == "github.com" && $0.path.contains("/releases/download/")
+        })
     }
 
     // MARK: - 测试夹具
@@ -1116,9 +1214,13 @@ private actor DownloadProgressCapture {
 
 private actor UpdateLogWriter: AppLogWriting {
     private(set) var events: [String] = []
+    private(set) var details: [String] = []
 
     func log(level: AppLogLevel, event: String, details: String?) async {
         events.append(event)
+        if let details {
+            self.details.append(details)
+        }
     }
 
     func recentText(maxCharacters: Int) async -> String {

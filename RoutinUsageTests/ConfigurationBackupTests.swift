@@ -58,23 +58,40 @@ final class ConfigurationBackupTests: XCTestCase {
     }
 
     @MainActor
-    func test配置备份保留更新通道和CDN源() throws {
+    func test旧备份携带CDN更新设置时导出归一化为官方直连默认值() throws {
         let context = try makeContext()
         let settings = AppSettings(defaults: context.defaults)
-        settings.updateChannel = .cdn
-        settings.updateCDNBase = AppSettings.cdnBases[2]
-
-        let backup = try ConfigurationBackupService.makeBackup(
-            settings: settings,
-            credentials: context.repository.list(),
-            secretReader: { _ in nil }
+        var legacySettings = settings.backupSettings
+        legacySettings.updateChannel = .cdn
+        legacySettings.updateCDNBase = "https://ghfast.top"
+        let legacyBackup = ConfigurationBackupV1(
+            schemaVersion: ConfigurationBackupV1.schemaVersion,
+            exportedAt: .now,
+            settings: legacySettings,
+            credentials: []
         )
-        let decoded = try ConfigurationBackupService.backup(
-            from: ConfigurationBackupService.data(for: backup)
+        let decodedLegacy = try ConfigurationBackupService.backup(
+            from: ConfigurationBackupService.data(for: legacyBackup)
         )
+        XCTAssertEqual(decodedLegacy.settings.updateChannel, .cdn)
 
-        XCTAssertEqual(decoded.settings.updateChannel, .cdn)
-        XCTAssertEqual(decoded.settings.updateCDNBase, AppSettings.cdnBases[2])
+        settings.applyBackup(decodedLegacy.settings)
+        XCTAssertEqual(settings.updateChannel, .direct)
+        XCTAssertEqual(settings.updateCDNBase, AppSettings.cdnBases[0])
+
+        let exported = try ConfigurationBackupService.data(
+            for: ConfigurationBackupService.makeBackup(
+                settings: settings,
+                credentials: context.repository.list(),
+                secretReader: { _ in nil }
+            )
+        )
+        let root = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: exported) as? [String: Any]
+        )
+        let settingsObject = try XCTUnwrap(root["settings"] as? [String: Any])
+        XCTAssertEqual(settingsObject["updateChannel"] as? String, "direct")
+        XCTAssertEqual(settingsObject["updateCDNBase"] as? String, "https://ghfast.top")
     }
 
     @MainActor

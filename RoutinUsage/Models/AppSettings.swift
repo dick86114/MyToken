@@ -19,7 +19,8 @@ struct AlertThresholds: Codable, Equatable, Sendable {
     }
 }
 
-enum UpdateChannel: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+/// 仅用于兼容旧版 `ConfigurationBackupV1.settings.updateChannel` 的解码；更新链路已固定直连，不再读取该值。
+enum UpdateChannel: String, Codable, Equatable, Sendable {
     case direct
     case cdn
 }
@@ -28,7 +29,8 @@ enum UpdateChannel: String, Codable, Equatable, Hashable, Sendable, CaseIterable
 final class AppSettings {
     static let presetRefreshMinutes = [1, 5, 15, 30]
     static let refreshMinutesRange = 1...1440
-    static let cdnBases = ["https://ghfast.top", "https://gh-proxy.com", "https://ghproxy.net"]
+    /// 旧版备份 schema 的兼容占位值，仅用于编解码 `updateCDNBase`，不再参与更新逻辑。
+    static let cdnBases = ["https://ghfast.top"]
 
     @ObservationIgnored private let defaults: UserDefaults
     private var credentialUsagePreferences: [String: CredentialUsagePreferences]
@@ -112,52 +114,11 @@ final class AppSettings {
         }
     }
 
-    var updateChannel: UpdateChannel {
-        didSet {
-            guard updateChannel != oldValue || defaults.string(forKey: Keys.updateChannel) != updateChannel.rawValue else {
-                return
-            }
-            defaults.set(updateChannel.rawValue, forKey: Keys.updateChannel)
-            if updateChannel == .cdn, updateCDNBase.isEmpty {
-                updateCDNBase = Self.cdnBases[0]
-            }
-            syncUpdateMirrorBase()
-        }
-    }
+    /// 兼容 `ConfigurationBackupV1.settings.updateChannel` 的只读字段：旧 CDN 通道已废弃，始终归一化为直连。
+    var updateChannel: UpdateChannel { .direct }
 
-    var updateCDNBase: String {
-        didSet {
-            let fallback = Self.isValidCDNBase(oldValue) ? oldValue : Self.cdnBases[0]
-            let sanitized = Self.sanitizedCDNBase(updateCDNBase, fallback: fallback)
-            if sanitized != updateCDNBase {
-                updateCDNBase = sanitized
-            }
-            defaults.set(updateCDNBase, forKey: Keys.updateCDNBase)
-            syncUpdateMirrorBase()
-        }
-    }
-
-    /// 更新 CDN 源只允许 HTTPS；去掉空白与末尾 `/`，非法值回退到 `fallback`。
-    static func sanitizedCDNBase(_ raw: String, fallback: String) -> String {
-        let trimmed = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return isValidCDNBase(trimmed) ? trimmed : fallback
-    }
-
-    static func isValidCDNBase(_ value: String) -> Bool {
-        guard let components = URLComponents(string: value),
-              components.scheme?.lowercased() == "https",
-              let host = components.host,
-              !host.isEmpty,
-              components.user == nil,
-              components.password == nil,
-              components.query == nil,
-              components.fragment == nil else {
-            return false
-        }
-        return true
-    }
+    /// 兼容 `ConfigurationBackupV1.settings.updateCDNBase` 的只读字段：只为满足备份契约保留占位值，不再参与更新。
+    var updateCDNBase: String { Self.cdnBases[0] }
 
     var usageCardDensity: UsageCardDensity {
         didSet {
@@ -192,19 +153,6 @@ final class AppSettings {
     var progressStyle: AppProgressStyle {
         didSet {
             defaults.set(progressStyle.rawValue, forKey: Keys.progressStyle)
-        }
-    }
-
-    /// nil = 直连 GitHub；非空 = 走该 HTTPS 镜像前缀下载和检测。
-    var updateMirrorBase: String? {
-        updateChannel == .cdn && Self.isValidCDNBase(updateCDNBase) ? updateCDNBase : nil
-    }
-
-    private func syncUpdateMirrorBase() {
-        if let mirror = updateMirrorBase {
-            defaults.set(mirror, forKey: "updateMirrorBase")
-        } else {
-            defaults.removeObject(forKey: "updateMirrorBase")
         }
     }
 
@@ -289,11 +237,7 @@ final class AppSettings {
         launchAtLogin = backup.launchAtLogin
         globalShortcutEnabled = backup.globalShortcutEnabled
         globalShortcut = backup.globalShortcut
-        updateChannel = backup.updateChannel
-        updateCDNBase = backup.updateChannel == .cdn
-            && AppSettings.cdnBases.contains(backup.updateCDNBase)
-            ? backup.updateCDNBase
-            : updateCDNBase
+        // 旧版备份中的 updateChannel / updateCDNBase 不再生效，统一归一化为官方直连默认值。
         displayOrder = backup.displayOrder
         credentialUsagePreferences = backup.credentialUsagePreferences
         persistCredentialUsagePreferences()
@@ -341,6 +285,8 @@ final class AppSettings {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        // 旧版 CDN 镜像/更新通道配置已废弃：启动时清理遗留键，更新链路只走 GitHub 官方直连。
+        Self.removeLegacyUpdatePreferences(from: defaults)
 
         // 旧版本已经写入过偏好键即为升级用户；空域视为全新安装。
         // 主题新默认值只作用于全新安装，升级用户缺省时保持旧外观。
@@ -400,12 +346,6 @@ final class AppSettings {
         } else {
             globalShortcut = .defaultShortcut
         }
-        updateChannel = defaults.string(forKey: Keys.updateChannel)
-            .flatMap(UpdateChannel.init(rawValue:)) ?? .direct
-        updateCDNBase = Self.sanitizedCDNBase(
-            defaults.string(forKey: Keys.updateCDNBase) ?? Self.cdnBases[0],
-            fallback: Self.cdnBases[0]
-        )
 
         if let data = defaults.data(forKey: Self.displayOrderKey),
            let decoded = try? JSONDecoder().decode(CredentialDisplayOrder.self, from: data) {
@@ -469,8 +409,6 @@ final class AppSettings {
                 defaults.set(initialProgress.rawValue, forKey: Keys.progressStyle)
             }
         }
-
-        syncUpdateMirrorBase()
     }
 }
 
@@ -487,8 +425,9 @@ private extension AppSettings {
         static let launchAtLogin = "launchAtLogin"
         static let globalShortcutEnabled = "globalShortcutEnabled"
         static let globalShortcut = "globalShortcut.v1"
-        static let updateChannel = "updateChannel"
-        static let updateCDNBase = "updateCDNBase"
+        static let legacyUpdateMirrorBase = "updateMirrorBase"
+        static let legacyUpdateChannel = "updateChannel"
+        static let legacyUpdateCDNBase = "updateCDNBase"
         static let selectedCredentialIDs = "selectedCredentialIDs"
         static let availableCredentialIDs = "availableCredentialIDs"
         static let usageCardDensity = "usageCardDensity"
@@ -502,6 +441,13 @@ private extension AppSettings {
     static let displayOrderKey = "displayOrder.v1"
     static let credentialUsagePreferencesKey = "credentialUsagePreferences.v1"
     static let migratedUsagePreferenceIDsKey = "credentialUsagePreferencesMigratedCredentialIDs.v1"
+
+    /// 清理旧版本写入的 CDN 镜像前缀与更新通道键；只做一次性迁移清理，不保留读取入口。
+    static func removeLegacyUpdatePreferences(from defaults: UserDefaults) {
+        defaults.removeObject(forKey: Keys.legacyUpdateMirrorBase)
+        defaults.removeObject(forKey: Keys.legacyUpdateChannel)
+        defaults.removeObject(forKey: Keys.legacyUpdateCDNBase)
+    }
 
     func persistDisplayOrder() {
         if let data = try? JSONEncoder().encode(displayOrder) {

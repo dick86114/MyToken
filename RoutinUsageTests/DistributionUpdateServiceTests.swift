@@ -165,7 +165,43 @@ final class DistributionUpdateServiceTests: XCTestCase {
 
     // MARK: - 国内源检测与回退
 
-    func test国内源优先成功时不访问GitHub且不套用镜像() async throws {
+    func test更新来源偏好文案统一说明GitHub官方直连() {
+        XCTAssertEqual(
+            UpdateSourcePreference.domesticPreferred.detail,
+            "优先使用国内分发源，失败时自动回退 GitHub 官方直连"
+        )
+        XCTAssertEqual(
+            UpdateSourcePreference.githubPreferred.detail,
+            "优先使用 GitHub 官方直连，失败时回退国内分发源"
+        )
+        XCTAssertEqual(
+            UpdateSourcePreference.githubOnly.detail,
+            "仅使用 GitHub 官方直连，不访问国内分发源"
+        )
+        XCTAssertEqual(
+            UpdateSourcePreference.domesticPreferred.channelSummary,
+            "国内源优先（失败自动回退 GitHub 官方直连）"
+        )
+        XCTAssertEqual(
+            UpdateSourcePreference.githubPreferred.channelSummary,
+            "GitHub 优先（官方直连，失败自动回退国内源）"
+        )
+        XCTAssertEqual(
+            UpdateSourcePreference.githubOnly.channelSummary,
+            "仅 GitHub（官方直连）"
+        )
+        for preference in UpdateSourcePreference.allCases {
+            XCTAssertTrue(preference.detail.contains("GitHub 官方直连"), preference.rawValue)
+            XCTAssertFalse(preference.detail.contains("镜像"), preference.rawValue)
+            XCTAssertFalse(preference.channelSummary.contains("镜像"), preference.rawValue)
+            XCTAssertFalse(preference.detail.contains("直连/镜像"), preference.rawValue)
+            XCTAssertFalse(preference.channelSummary.contains("直连/镜像"), preference.rawValue)
+        }
+        XCTAssertEqual(UpdateSourcePreference.defaultValue, .domesticPreferred)
+        XCTAssertEqual(UpdateSourcePreference.allCases, [.domesticPreferred, .githubPreferred, .githubOnly])
+    }
+
+    func test国内源优先成功时不访问GitHub() async throws {
         let payload = """
         {"schemaVersion":1,"product":"mytoken","platform":"mac","channel":"stable","version":"6.5.8","publishedAt":"2026-12-23T12:00:00Z","notes":"修复更新检查","releasePageURL":"https://github.com/dick86114/MyToken/releases/tag/v6.5.8","assets":[{"arch":"arm64","filename":"MyToken-6.5.8-arm64.dmg","url":"\(Self.domesticDownloadURL)","sha256":"\(Self.validSHA)","size":123}]}
         """
@@ -180,8 +216,7 @@ final class DistributionUpdateServiceTests: XCTestCase {
         let github = GitHubUpdateService(
             session: stub.session,
             currentVersion: "6.5.7",
-            logWriter: logger,
-            mirrorBaseProvider: { "https://ghfast.top" }
+            logWriter: logger
         )
         let service = PreferredUpdateService(
             github: github,
@@ -500,7 +535,7 @@ final class DistributionUpdateServiceTests: XCTestCase {
 
     // MARK: - 下载校验复用既有 SHA-256 与流式上限
 
-    func test国内源更新沿用SHA256校验且镜像不改写下载地址() async throws {
+    func test国内源更新沿用SHA256校验且不改写下载地址() async throws {
         let payload = Data("trusted-domestic-dmg".utf8)
         let digest = Self.sha256Hex(payload)
         let update = AppUpdate(
@@ -530,8 +565,7 @@ final class DistributionUpdateServiceTests: XCTestCase {
             github: GitHubUpdateService(
                 session: stub.session,
                 currentVersion: "6.5.7",
-                logWriter: logger,
-                mirrorBaseProvider: { "https://ghfast.top" }
+                logWriter: logger
             ),
             logWriter: logger
         )
