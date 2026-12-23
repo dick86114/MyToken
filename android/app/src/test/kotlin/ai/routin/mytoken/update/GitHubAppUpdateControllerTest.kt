@@ -943,10 +943,34 @@ class GitHubAppUpdateControllerTest {
                 "https://api.github.com/repos/x/y/releases?page=2",
             ),
         )
+        assertTrue(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
+                "https://release-assets.githubusercontent.com/github-production-release-asset/1",
+            ),
+        )
+        assertTrue(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
+                "https://objects.githubusercontent.com/github-production-release-asset/1",
+            ),
+        )
         assertFalse(
             GitHubAppUpdateController.isRedirectAllowed(
                 "https://api.github.com/repos/x/y",
                 "https://evil.example/collect",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/x",
+                "https://evil.example/steal",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top/https://github.com/x",
+                "http://objects.githubusercontent.com/github-production-release-asset/1",
             ),
         )
         assertFalse(
@@ -959,6 +983,12 @@ class GitHubAppUpdateControllerTest {
             GitHubAppUpdateController.isRedirectAllowed(
                 "https://ghfast.top/https://github.com/x",
                 "https://other-cdn.example/x",
+            ),
+        )
+        assertFalse(
+            GitHubAppUpdateController.isRedirectAllowed(
+                "https://ghfast.top:443/https://github.com/x",
+                "https://ghfast.top:8443/https://github.com/x",
             ),
         )
     }

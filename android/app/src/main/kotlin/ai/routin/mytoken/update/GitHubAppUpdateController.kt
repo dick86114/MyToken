@@ -955,8 +955,10 @@ class GitHubAppUpdateController(
         }
 
         /**
-         * 手动跟随重定向并校验目标：只允许 HTTPS 的「同源」或 GitHub 自有域名跳转，
+         * 手动跟随重定向并校验目标：只允许「同源」跳转，或目标为 HTTPS 且命中 GitHub 自有域名，
          * 避免 API Token 或更新包请求被 30x 带去第三方主机/明文地址。
+         * 跨主机允许镜像（如 ghfast.top）跳转到 GitHub Release 资产域名，但不允许离开同源端口
+         * 或重定向到非 GitHub 第三方主机。
          */
         internal fun openFollowingRedirects(
             url: String,
@@ -998,16 +1000,17 @@ class GitHubAppUpdateController(
             val toHost = to.host?.lowercase(Locale.US) ?: return false
             val toScheme = to.scheme?.lowercase(Locale.US) ?: return false
             val fromScheme = from.scheme?.lowercase(Locale.US) ?: return false
-            if (fromHost == toHost && from.port == to.port) {
+            if (fromHost == toHost) {
+                if (from.port != to.port) return false
                 if (fromScheme == toScheme) return true
-                if (fromScheme == "http" && toScheme == "https") return true
-                return false
+                return fromScheme == "http" && toScheme == "https"
             }
             if (toScheme != "https") return false
-            return isGitHubHost(fromHost) && isGitHubHost(toHost)
+            return isGitHubOwnedHost(toHost)
         }
 
-        private fun isGitHubHost(host: String): Boolean =
+        /** GitHub 自有域名（含 Release 资产 CDN），允许跨主机重定向作为安全目标。 */
+        private fun isGitHubOwnedHost(host: String): Boolean =
             host == "github.com" ||
                 host.endsWith(".github.com") ||
                 host == "githubusercontent.com" ||
