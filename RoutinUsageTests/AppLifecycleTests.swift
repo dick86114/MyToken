@@ -782,6 +782,39 @@ final class AppLifecycleTests: XCTestCase {
         XCTAssertTrue(events.contains { $0.event == "update_install_failed" })
     }
 
+    func test更新包校验失败时展示明确错误且不尝试安装() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let logger = LifecycleLogWriter()
+        let update = AppUpdate(
+            version: "1.3.0",
+            releaseURL: URL(string: "https://example.com/release")!,
+            downloadURL: URL(string: "https://example.com/download")!,
+            notes: ""
+        )
+        let service = LifecycleUpdateService(
+            result: .available(update),
+            downloadError: .verificationFailed("更新包 SHA-256 与发布摘要不一致")
+        )
+        let environment = context.makeEnvironment(
+            updateService: service,
+            updateCheckScheduler: LifecycleUpdateSchedulerSpy(),
+            logWriter: logger
+        )
+
+        await environment.start()
+        await 等待条件 { environment.updateStatus == .available(update) }
+        await environment.installAvailableUpdate()
+
+        XCTAssertEqual(
+            environment.updateStatus,
+            .failed("更新包完整性校验失败：更新包 SHA-256 与发布摘要不一致。已取消安装，请前往 GitHub 手动下载")
+        )
+        let events = await logger.events
+        XCTAssertTrue(events.contains { $0.event == "update_install_started" })
+        XCTAssertTrue(events.contains { $0.event == "update_install_failed" })
+    }
+
     func test停止与启动在通知让出执行器竞争时不会重新启动更新检查() async throws {
         let context = try makeContext(notificationsEnabled: true)
         defer { context.cleanUp() }
@@ -1190,14 +1223,17 @@ private actor LifecycleUpdateService: UpdateChecking {
     }
 
     private var results: [Result]
+    private let downloadError: UpdateServiceError?
     private(set) var checkCount = 0
 
-    init(result: Result) {
+    init(result: Result, downloadError: UpdateServiceError? = nil) {
         results = [result]
+        self.downloadError = downloadError
     }
 
-    init(results: [Result]) {
+    init(results: [Result], downloadError: UpdateServiceError? = nil) {
         self.results = results
+        self.downloadError = downloadError
     }
 
     func checkForUpdate() async throws -> AppUpdate? {
@@ -1218,6 +1254,9 @@ private actor LifecycleUpdateService: UpdateChecking {
         _: AppUpdate,
         progress: @escaping @Sendable (Double?) async -> Void
     ) async throws -> URL {
+        if let downloadError {
+            throw downloadError
+        }
         throw UpdateServiceError.unavailable("更新服务未配置")
     }
 

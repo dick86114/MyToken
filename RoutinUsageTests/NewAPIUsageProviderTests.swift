@@ -175,4 +175,108 @@ final class NewAPIUsageProviderTests: XCTestCase {
         XCTAssertEqual(result.metadata["userID"], "7")
         XCTAssertEqual(result.metadata["balanceWarningThreshold"], "100000")
     }
+
+    func test明文HTTP与HTTPS地址均有效且仅允许这两种协议() throws {
+        let httpResult = try CredentialEditorValidation.validate(
+            providerID: .newAPI,
+            name: "局域网 New API",
+            apiKey: "personal-access-token",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "",
+            newAPIBaseURL: "  http://192.168.1.10:3000/api/  ",
+            newAPIUserID: "7"
+        )
+        XCTAssertEqual(httpResult.metadata["baseURL"], "http://192.168.1.10:3000")
+        XCTAssertTrue(CredentialEditorValidation.isPlainHTTPNewAPIBaseURL("http://192.168.1.10:3000"))
+        XCTAssertFalse(CredentialEditorValidation.isPlainHTTPNewAPIBaseURL("https://newapi.example.com"))
+
+        for invalid in ["ftp://newapi.example.com", "ws://newapi.example.com", "newapi.example.com", "http://"] {
+            XCTAssertThrowsError(try CredentialEditorValidation.validate(
+                providerID: .newAPI,
+                name: "非法地址",
+                apiKey: "personal-access-token",
+                accessKeyID: "",
+                secretAccessKey: "",
+                region: "",
+                balanceWarningThreshold: "",
+                newAPIBaseURL: invalid,
+                newAPIUserID: "7"
+            )) { error in
+                XCTAssertEqual(error as? UsageStoreError, .invalidSecret)
+            }
+            XCTAssertNil(NewAPIBaseURL.parse(invalid))
+        }
+    }
+
+    func test明文HTTP保存前确认仅针对新增或改动的http地址() {
+        XCTAssertTrue(CredentialEditorValidation.requiresPlainHTTPConfirmation(
+            providerID: .newAPI,
+            newAPIBaseURL: "http://192.168.1.10:3000/",
+            savedNewAPIBaseURL: nil
+        ))
+        XCTAssertTrue(CredentialEditorValidation.requiresPlainHTTPConfirmation(
+            providerID: .newAPI,
+            newAPIBaseURL: "http://192.168.1.11:3000",
+            savedNewAPIBaseURL: "https://newapi.example.com"
+        ))
+        XCTAssertTrue(CredentialEditorValidation.requiresPlainHTTPConfirmation(
+            providerID: .newAPI,
+            newAPIBaseURL: "http://192.168.1.11:3000",
+            savedNewAPIBaseURL: "http://192.168.1.10:3000"
+        ))
+        // 已有 http 凭证地址未变时不重复要求确认，继续有效。
+        XCTAssertFalse(CredentialEditorValidation.requiresPlainHTTPConfirmation(
+            providerID: .newAPI,
+            newAPIBaseURL: "http://192.168.1.10:3000/api/",
+            savedNewAPIBaseURL: "http://192.168.1.10:3000"
+        ))
+        XCTAssertFalse(CredentialEditorValidation.requiresPlainHTTPConfirmation(
+            providerID: .newAPI,
+            newAPIBaseURL: "https://newapi.example.com",
+            savedNewAPIBaseURL: nil
+        ))
+        XCTAssertFalse(CredentialEditorValidation.requiresPlainHTTPConfirmation(
+            providerID: .deepseek,
+            newAPIBaseURL: "http://192.168.1.10:3000",
+            savedNewAPIBaseURL: nil
+        ))
+    }
+
+    func testNewAPIProvider拒绝非http或https协议地址() async {
+        let stub = URLProtocolStub.makeSession { _ in
+            XCTFail("非法协议地址不应发起请求")
+            throw URLError(.badURL)
+        }
+        let provider = NewAPIUsageProvider(session: stub.session)
+        let credential = ProviderCredential(
+            providerID: .newAPI,
+            kind: .bearerAPIKey,
+            secret: "personal-access-token",
+            metadata: ["baseURL": "ftp://newapi.test", "userID": "42"]
+        )
+        do {
+            _ = try await provider.fetchUsage(credential, now: .now)
+            XCTFail("非 http/https 地址应被拒绝")
+        } catch {
+            XCTAssertEqual(error as? UsageProviderError, .invalidCredential)
+        }
+    }
+
+    func test编辑器为NewAPI明文HTTP提供警告与保存前确认() throws {
+        let editor = try TestSourceReader.read([
+            "RoutinUsage", "Views", "CredentialEditorView.swift"
+        ])
+
+        XCTAssertTrue(editor.contains("CredentialEditorValidation.isPlainHTTPNewAPIBaseURL(newAPIBaseURL)"))
+        XCTAssertTrue(editor.contains("连接未加密"))
+        XCTAssertTrue(editor.contains("http:// 会以明文传输用户访问令牌和用量数据"))
+        XCTAssertTrue(editor.contains("systemImage: \"exclamationmark.shield.fill\""))
+        XCTAssertTrue(editor.contains("requiresPlainHTTPConfirmation("))
+        XCTAssertTrue(editor.contains("savedNewAPIBaseURL: initialMetadata[\"baseURL\"]"))
+        XCTAssertTrue(editor.contains("继续使用明文 HTTP 保存？"))
+        XCTAssertTrue(editor.contains("仍然保存"))
+        XCTAssertTrue(editor.contains("仅支持 http:// 或 https://"))
+    }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 
 struct AppUpdate: Equatable, Sendable {
@@ -7,19 +8,35 @@ struct AppUpdate: Equatable, Sendable {
     let downloadURL: URL
     let notes: String
     let publishedAt: Date?
+    /// 安装包资产名，用于在 `SHA256SUMS.txt` 中查找对应校验和。
+    let assetName: String?
+    /// Release tag，用于 Atom 回退路径在下载时向 `api.github.com` 回查校验元数据。
+    let releaseTag: String?
+    /// 来自 `api.github.com` release 元数据的 SHA-256（64 位十六进制），优先于校验和资产。
+    let expectedSHA256: String?
+    /// 同一 release 的 `SHA256SUMS.txt` 资产地址；来自 API 元数据且不经过 CDN 镜像。
+    let checksumAssetURL: URL?
 
     init(
         version: String,
         releaseURL: URL,
         downloadURL: URL,
         notes: String,
-        publishedAt: Date? = nil
+        publishedAt: Date? = nil,
+        assetName: String? = nil,
+        releaseTag: String? = nil,
+        expectedSHA256: String? = nil,
+        checksumAssetURL: URL? = nil
     ) {
         self.version = version
         self.releaseURL = releaseURL
         self.downloadURL = downloadURL
         self.notes = notes
         self.publishedAt = publishedAt
+        self.assetName = assetName
+        self.releaseTag = releaseTag
+        self.expectedSHA256 = expectedSHA256
+        self.checksumAssetURL = checksumAssetURL
     }
 }
 
@@ -106,6 +123,7 @@ enum UpdateServiceError: Error, Equatable, Sendable {
     case unavailable(String)
     case invalidResponse(String)
     case downloadFailed(String)
+    case verificationFailed(String)
     case installFailed(String)
 }
 
@@ -132,6 +150,7 @@ struct NoUpdateService: UpdateChecking {
 
 struct GitHubUpdateService: UpdateChecking, Sendable {
     static let repository = "dick86114/MyToken"
+    static let checksumAssetName = "SHA256SUMS.txt"
     static let releasesURL = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=100")!
     static let releasesPageURL = URL(string: "https://github.com/\(repository)/releases")!
     static let releasesAtomURL = URL(string: "https://github.com/\(repository)/releases.atom")!
@@ -164,11 +183,20 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
     private func rewritten(_ url: URL, mirror: String?) -> URL {
         guard let mirror,
               !mirror.isEmpty,
+              Self.isHTTPSMirror(mirror),
               url.scheme == "https",
               url.host == "github.com" else {
             return url
         }
         return URL(string: "\(mirror)/\(url.absoluteString)") ?? url
+    }
+
+    private static func isHTTPSMirror(_ raw: String) -> Bool {
+        guard let components = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              components.scheme?.lowercased() == "https",
+              let host = components.host,
+              !host.isEmpty else { return false }
+        return true
     }
 
     private func rewrittenString(_ value: String, mirror: String?) -> String {
@@ -223,6 +251,8 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         case let .invalidResponse(reason):
             return reason
         case let .downloadFailed(reason):
+            return reason
+        case let .verificationFailed(reason):
             return reason
         case let .installFailed(message):
             return message
@@ -316,13 +346,18 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
             await logWriter.log(level: .error, event: "update_check_release_url_invalid", details: "version=\(version)")
             throw UpdateServiceError.invalidResponse("版本 \(version) 的发布页地址无效")
         }
+        let checksumAsset = release.assets.first(where: { $0.name == Self.checksumAssetName })
         await logWriter.log(level: .info, event: "update_check_succeeded", details: "version=\(version)")
         return AppUpdate(
             version: version,
             releaseURL: releaseURL,
             downloadURL: downloadURL,
             notes: release.body ?? "",
-            publishedAt: Self.parseISO8601(release.publishedAt)
+            publishedAt: Self.parseISO8601(release.publishedAt),
+            assetName: asset.name,
+            releaseTag: release.tagName,
+            expectedSHA256: Self.normalizedSHA256Digest(asset.digest),
+            checksumAssetURL: checksumAsset.flatMap { Self.trustedGitHubURL($0.browserDownloadURL) }
         )
     }
 
@@ -514,7 +549,9 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
                 releaseURL: releaseURL,
                 downloadURL: downloadURL,
                 notes: release.notes,
-                publishedAt: release.publishedAt
+                publishedAt: release.publishedAt,
+                assetName: assetName,
+                releaseTag: tag
             )
         }
 
@@ -825,6 +862,22 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
                 )
                 throw UpdateServiceError.downloadFailed("更新包下载内容为空")
             }
+
+            // 完整性校验：校验基准只来自 api.github.com 的 release 元数据，
+            // CDN 镜像只负责传输 DMG 字节，不能决定或改写期望的 SHA-256。
+            let baseline = try await resolveVerificationBaseline(for: update)
+            let actualSHA256 = Self.sha256Hex(of: data)
+            guard actualSHA256 == baseline.sha256 else {
+                throw UpdateServiceError.verificationFailed(
+                    "更新包 SHA-256 与发布摘要不一致（期望 \(Self.shortHash(baseline.sha256))，实际 \(Self.shortHash(actualSHA256))）"
+                )
+            }
+            await logWriter.log(
+                level: .info,
+                event: "update_verification_succeeded",
+                details: "version=\(update.version) source=\(baseline.source)"
+            )
+
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("MyToken-\(update.version).dmg")
             try data.write(to: url, options: .atomic)
             await logWriter.log(
@@ -837,11 +890,19 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
             await logWriter.log(level: .warning, event: "update_download_cancelled", details: "version=\(update.version)")
             throw CancellationError()
         } catch let error as UpdateServiceError {
-            await logWriter.log(
-                level: .error,
-                event: "update_download_failed",
-                details: "version=\(update.version) error=\(String(describing: error))"
-            )
+            if case let .verificationFailed(reason) = error {
+                await logWriter.log(
+                    level: .error,
+                    event: "update_verification_failed",
+                    details: "version=\(update.version) reason=\(reason)"
+                )
+            } else {
+                await logWriter.log(
+                    level: .error,
+                    event: "update_download_failed",
+                    details: "version=\(update.version) error=\(String(describing: error))"
+                )
+            }
             throw error
         } catch {
             await logWriter.log(
@@ -851,6 +912,172 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
             )
             throw UpdateServiceError.downloadFailed("网络传输失败：\(Self.errorReason(for: error))")
         }
+    }
+
+    private struct VerificationBaseline {
+        let sha256: String
+        let source: String
+    }
+
+    private func resolveVerificationBaseline(for update: AppUpdate) async throws -> VerificationBaseline {
+        if let digest = update.expectedSHA256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           Self.isSHA256Hex(digest) {
+            return VerificationBaseline(sha256: digest, source: "digest")
+        }
+        if let checksumURL = update.checksumAssetURL, let assetName = update.assetName {
+            return try await manifestBaseline(checksumURL: checksumURL, assetName: assetName)
+        }
+        // Atom 回退路径没有资产元数据：下载时直接向 api.github.com 回查同一 release 的元数据。
+        if let tag = update.releaseTag, let assetName = update.assetName {
+            let release = try await fetchReleaseMetadata(tag: tag)
+            guard let asset = release.assets.first(where: { $0.name == assetName }) else {
+                throw UpdateServiceError.verificationFailed("发布信息中未找到安装包 \(assetName) 的校验信息")
+            }
+            if let digest = Self.normalizedSHA256Digest(asset.digest) {
+                return VerificationBaseline(sha256: digest, source: "digest")
+            }
+            if let checksumAsset = release.assets.first(where: { $0.name == Self.checksumAssetName }),
+               let checksumURL = Self.trustedGitHubURL(checksumAsset.browserDownloadURL) {
+                return try await manifestBaseline(checksumURL: checksumURL, assetName: assetName)
+            }
+        }
+        throw UpdateServiceError.verificationFailed(
+            "无法获取更新包校验信息（发布未提供 SHA-256 摘要，且缺少 SHA256SUMS.txt）"
+        )
+    }
+
+    private func fetchReleaseMetadata(tag: String) async throws -> ReleaseDTO {
+        guard let url = Self.releaseMetadataURL(tag: tag) else {
+            throw UpdateServiceError.verificationFailed("发布 tag 无法构造校验信息查询地址")
+        }
+        var request = URLRequest(
+            url: url,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: 30
+        )
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("MyToken/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        if let token = tokenProvider()?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw UpdateServiceError.verificationFailed(
+                "无法从 GitHub API 获取发布校验信息：\(Self.errorReason(for: error))"
+            )
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw UpdateServiceError.verificationFailed("GitHub API 返回了非 HTTP 响应，无法获取发布校验信息")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            throw UpdateServiceError.verificationFailed(
+                "GitHub API 返回 HTTP \(http.statusCode)，无法获取发布校验信息"
+            )
+        }
+        do {
+            return try JSONDecoder().decode(ReleaseDTO.self, from: data)
+        } catch {
+            throw UpdateServiceError.verificationFailed("GitHub API 发布校验信息解析失败")
+        }
+    }
+
+    private func manifestBaseline(checksumURL: URL, assetName: String) async throws -> VerificationBaseline {
+        guard Self.isTrustedChecksumURL(checksumURL) else {
+            throw UpdateServiceError.verificationFailed("更新包校验和地址不受信任")
+        }
+        var request = URLRequest(
+            url: checksumURL,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: 30
+        )
+        request.setValue("text/plain", forHTTPHeaderField: "Accept")
+        request.setValue("MyToken/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        // 校验和资产直接向 GitHub 获取，不经过 CDN 镜像，也不向 github.com 发送 GitHub 令牌。
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw UpdateServiceError.verificationFailed(
+                "无法读取 SHA256SUMS.txt：\(Self.errorReason(for: error))"
+            )
+        }
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            if let http = response as? HTTPURLResponse {
+                throw UpdateServiceError.verificationFailed(
+                    "读取 SHA256SUMS.txt 失败（HTTP \(http.statusCode)）"
+                )
+            }
+            throw UpdateServiceError.verificationFailed("读取 SHA256SUMS.txt 失败（非 HTTP 响应）")
+        }
+        let manifest = Self.parseChecksumManifest(String(decoding: data, as: UTF8.self))
+        guard let expected = manifest[assetName], Self.isSHA256Hex(expected) else {
+            throw UpdateServiceError.verificationFailed(
+                "SHA256SUMS.txt 中未找到 \(assetName) 的校验和"
+            )
+        }
+        return VerificationBaseline(sha256: expected.lowercased(), source: "sha256sums")
+    }
+
+    /// 解析 GitHub Release API asset 的 `digest`（形如 `sha256:<64 位十六进制>`）。
+    static func normalizedSHA256Digest(_ raw: String?) -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              raw.hasPrefix("sha256:") else { return nil }
+        let hex = String(raw.dropFirst("sha256:".count))
+        return isSHA256Hex(hex) ? hex : nil
+    }
+
+    static func isSHA256Hex(_ value: String) -> Bool {
+        guard value.count == 64 else { return false }
+        return value.allSatisfy { "0123456789abcdefABCDEF".contains($0) }
+    }
+
+    static func sha256Hex(of data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func shortHash(_ value: String) -> String {
+        "\(value.prefix(12))…"
+    }
+
+    /// 解析 `shasum -a 256` 生成的校验和清单（`<sha256>  <文件名>`），返回文件名到小写摘要的映射。
+    static func parseChecksumManifest(_ text: String) -> [String: String] {
+        var manifest: [String: String] = [:]
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            guard parts.count >= 2, isSHA256Hex(parts[0]) else { continue }
+            var name = parts[1...].joined(separator: " ")
+            if name.hasPrefix("*") { name.removeFirst() }
+            while name.hasPrefix("./") { name.removeFirst(2) }
+            guard !name.isEmpty else { continue }
+            manifest[name] = parts[0].lowercased()
+        }
+        return manifest
+    }
+
+    static func releaseMetadataURL(tag: String) -> URL? {
+        let encoded = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag
+        return URL(string: "https://api.github.com/repos/\(repository)/releases/tags/\(encoded)")
+    }
+
+    static func isTrustedChecksumURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased() else { return false }
+        return host == "github.com" || host == "api.github.com"
+    }
+
+    private static func trustedGitHubURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw), isTrustedChecksumURL(url) else { return nil }
+        return url
     }
 
     private struct ReleaseDTO: Decodable {
@@ -870,7 +1097,12 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
     private struct AssetDTO: Decodable {
         let name: String
         let browserDownloadURL: String
-        enum CodingKeys: String, CodingKey { case name, browserDownloadURL = "browser_download_url" }
+        let digest: String?
+        enum CodingKeys: String, CodingKey {
+            case name
+            case browserDownloadURL = "browser_download_url"
+            case digest
+        }
     }
     private static func normalize(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)

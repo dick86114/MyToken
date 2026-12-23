@@ -1055,6 +1055,8 @@ private extension AppEnvironment {
             return "更新信息无效：\(reason)。请前往 GitHub 手动下载"
         case let .downloadFailed(reason):
             return "下载更新失败：\(reason)"
+        case let .verificationFailed(reason):
+            return "更新包完整性校验失败：\(reason)。已取消安装，请前往 GitHub 手动下载"
         case let .installFailed(message):
             return "安装更新失败：\(message)。请从 GitHub 手动安装"
         }

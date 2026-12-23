@@ -29,9 +29,11 @@ targets:
           - en
           - zh-Hans
         LSUIElement: true
-        # 服务器同步的服务端地址由用户自行填写（含 DDNS 域名 + 明文 HTTP 的自建场景），
-        # 无法逐域名列 ATS 白名单；NSAllowsLocalNetworking 只覆盖本地网络资源，不覆盖公网域名，
-        # 故整体放行。App 其余流量均为固定供应商 HTTPS，不受影响；UI 对 http:// 已有明文警告。
+        # 用户自填地址支持明文 HTTP：服务器同步地址（含 DDNS 域名 + http 自建场景）与
+        # New API 的 baseURL（局域网自建实例）。NSAllowsLocalNetworking 只覆盖本地网络资源，
+        # 不覆盖公网域名，无法逐域名列 ATS 白名单，故整体放行。
+        # 这两处 http:// 在界面都会展示明文警告，New API 新增/修改为 http:// 时保存前还需用户确认；
+        # 固定供应商与更新 CDN 镜像仅允许 HTTPS，更新包下载后还需通过 GitHub Release 的 SHA-256 校验。
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "MyToken 需要访问本地网络，以便连接局域网中的 MyToken 服务端同步凭证，或向 Android 客户端一次性加密迁移凭证。"
