@@ -89,6 +89,11 @@ jobs:
           dmg_name="MyToken-${RELEASE_VERSION}-${arch}.dmg"
           cp "build/dist/MyToken.dmg" "build/dist/${dmg_name}"
           echo "dmg_name=${dmg_name}" >> "$GITHUB_ENV"
+      - name: 生成 SHA256 校验和清单
+        run: |
+          cd build/dist
+          shasum -a 256 MyToken.dmg "${dmg_name}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - name: 创建 macOS Release
         uses: softprops/action-gh-release@v2
         with:
@@ -105,3 +110,4 @@ jobs:
           files: |
             build/dist/MyToken.dmg
             build/dist/${{ env.dmg_name }}
+            build/dist/SHA256SUMS.txt

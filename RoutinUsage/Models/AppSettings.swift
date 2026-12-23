@@ -127,15 +127,36 @@ final class AppSettings {
 
     var updateCDNBase: String {
         didSet {
-            let trimmed = updateCDNBase
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            defaults.set(trimmed, forKey: Keys.updateCDNBase)
-            if trimmed != updateCDNBase {
-                updateCDNBase = trimmed
+            let fallback = Self.isValidCDNBase(oldValue) ? oldValue : Self.cdnBases[0]
+            let sanitized = Self.sanitizedCDNBase(updateCDNBase, fallback: fallback)
+            if sanitized != updateCDNBase {
+                updateCDNBase = sanitized
             }
+            defaults.set(updateCDNBase, forKey: Keys.updateCDNBase)
             syncUpdateMirrorBase()
         }
+    }
+
+    /// 更新 CDN 源只允许 HTTPS；去掉空白与末尾 `/`，非法值回退到 `fallback`。
+    static func sanitizedCDNBase(_ raw: String, fallback: String) -> String {
+        let trimmed = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return isValidCDNBase(trimmed) ? trimmed : fallback
+    }
+
+    static func isValidCDNBase(_ value: String) -> Bool {
+        guard let components = URLComponents(string: value),
+              components.scheme?.lowercased() == "https",
+              let host = components.host,
+              !host.isEmpty,
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil else {
+            return false
+        }
+        return true
     }
 
     var usageCardDensity: UsageCardDensity {
@@ -174,9 +195,9 @@ final class AppSettings {
         }
     }
 
-    /// nil = 直连 GitHub；非空 = 走该镜像前缀下载和检测。
+    /// nil = 直连 GitHub；非空 = 走该 HTTPS 镜像前缀下载和检测。
     var updateMirrorBase: String? {
-        updateChannel == .cdn && !updateCDNBase.isEmpty ? updateCDNBase : nil
+        updateChannel == .cdn && Self.isValidCDNBase(updateCDNBase) ? updateCDNBase : nil
     }
 
     private func syncUpdateMirrorBase() {
@@ -381,7 +402,10 @@ final class AppSettings {
         }
         updateChannel = defaults.string(forKey: Keys.updateChannel)
             .flatMap(UpdateChannel.init(rawValue:)) ?? .direct
-        updateCDNBase = defaults.string(forKey: Keys.updateCDNBase) ?? Self.cdnBases[0]
+        updateCDNBase = Self.sanitizedCDNBase(
+            defaults.string(forKey: Keys.updateCDNBase) ?? Self.cdnBases[0],
+            fallback: Self.cdnBases[0]
+        )
 
         if let data = defaults.data(forKey: Self.displayOrderKey),
            let decoded = try? JSONDecoder().decode(CredentialDisplayOrder.self, from: data) {

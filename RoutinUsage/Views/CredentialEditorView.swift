@@ -102,18 +102,8 @@ enum CredentialEditorValidation {
             guard !secret.isEmpty,
                   let parsedUserID = Int(userID),
                   parsedUserID > 0,
-                  let url = URL(string: rawBaseURL),
-                  url.scheme != nil,
-                  url.host != nil
+                  let normalizedURL = NewAPIBaseURL.parse(rawBaseURL)
             else { throw UsageStoreError.invalidSecret }
-            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            while components?.path.hasSuffix("/") == true {
-                components?.path.removeLast()
-            }
-            if components?.path == "/api" {
-                components?.path = ""
-            }
-            guard let normalizedURL = components?.url else { throw UsageStoreError.invalidSecret }
             var metadata = [
                 "baseURL": normalizedURL.absoluteString,
                 "userID": userID
@@ -295,6 +285,25 @@ enum CredentialEditorValidation {
         }
     }
 
+    /// New API 地址只允许 http/https；`http://` 为明文传输。
+    static func isPlainHTTPNewAPIBaseURL(_ rawValue: String) -> Bool {
+        NewAPIBaseURL.isPlainHTTP(rawValue)
+    }
+
+    /// 保存 `http://` 的 New API 地址前是否需要用户显式确认：
+    /// 新增凭证，或把已保存地址改成另一个 `http://` 地址时需要；
+    /// 已有 `http://` 凭证（地址未变）继续有效，不重复拦截。
+    static func requiresPlainHTTPConfirmation(
+        providerID: ProviderID,
+        newAPIBaseURL: String,
+        savedNewAPIBaseURL: String?
+    ) -> Bool {
+        guard providerID == .newAPI, isPlainHTTPNewAPIBaseURL(newAPIBaseURL) else { return false }
+        let normalizedNew = NewAPIBaseURL.parse(newAPIBaseURL)?.absoluteString
+        let normalizedSaved = savedNewAPIBaseURL.flatMap { NewAPIBaseURL.parse($0)?.absoluteString }
+        return normalizedNew != normalizedSaved
+    }
+
     static func websiteMetadata(from rawValue: String) throws -> [String: String] {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [:] }
@@ -358,6 +367,8 @@ struct CredentialEditorView: View {
     @State private var autoSuggestedWebsiteURL: String
     @State private var hasAttemptedSubmit = false
     @State private var showsDiscardConfirmation = false
+    @State private var pendingPlainHTTPConfirmation: ValidatedCredentialInput?
+    @State private var showsPlainHTTPConfirmation = false
     @State private var requestedScrollField: Field?
 
     init(
@@ -629,10 +640,20 @@ struct CredentialEditorView: View {
                 label: "New API 地址",
                 text: $newAPIBaseURL,
                 prompt: "https://your-new-api.com",
+                helpText: "仅支持 http:// 或 https://；自建实例使用 http:// 时，访问令牌和用量数据会以明文传输。",
                 errorText: fieldErrors[.newAPIBaseURL],
                 accentColor: providerAccent
             )
             .id(Field.newAPIBaseURL)
+
+            if CredentialEditorValidation.isPlainHTTPNewAPIBaseURL(newAPIBaseURL) {
+                SettingsNotice(
+                    tone: .warning,
+                    message: "http:// 会以明文传输用户访问令牌和用量数据。建议改用 HTTPS，或仅在可信局域网中使用。",
+                    title: "连接未加密",
+                    systemImage: "exclamationmark.shield.fill"
+                )
+            }
 
             SettingsLabeledTextField(
                 label: "数字用户 ID",
@@ -945,6 +966,22 @@ struct CredentialEditorView: View {
             .liquidGlassButton(prominent: true)
             .disabled(isSaving)
         }
+        .confirmationDialog(
+            "继续使用明文 HTTP 保存？",
+            isPresented: $showsPlainHTTPConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("仍然保存", role: .destructive) {
+                guard let input = pendingPlainHTTPConfirmation else { return }
+                pendingPlainHTTPConfirmation = nil
+                Task { await performSave(input) }
+            }
+            Button("取消", role: .cancel) {
+                pendingPlainHTTPConfirmation = nil
+            }
+        } message: {
+            Text("http:// 会以明文传输用户访问令牌和用量数据。建议改用 HTTPS，或仅在可信局域网中使用。")
+        }
     }
 
     private var fieldErrors: [Field: String] {
@@ -993,10 +1030,10 @@ struct CredentialEditorView: View {
             }
         case .newAPI:
             let rawURL = newAPIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let url = URL(string: rawURL), url.scheme != nil, url.host != nil {
+            if NewAPIBaseURL.parse(rawURL) != nil {
                 errors.removeValue(forKey: .newAPIBaseURL)
             } else {
-                errors[.newAPIBaseURL] = "请输入有效的 API 地址"
+                errors[.newAPIBaseURL] = "请输入有效的 HTTP(S) API 地址"
             }
 
             let userID = newAPIUserID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1170,8 +1207,9 @@ struct CredentialEditorView: View {
             return
         }
 
+        let input: ValidatedCredentialInput
         do {
-            let input = try CredentialEditorValidation.validate(
+            input = try CredentialEditorValidation.validate(
                 providerID: providerID,
                 name: name,
                 apiKey: apiKey,
@@ -1186,6 +1224,25 @@ struct CredentialEditorView: View {
                 websiteURL: websiteURL,
                 workspaceId: workspaceId
             )
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+
+        if CredentialEditorValidation.requiresPlainHTTPConfirmation(
+            providerID: providerID,
+            newAPIBaseURL: newAPIBaseURL,
+            savedNewAPIBaseURL: initialMetadata["baseURL"]
+        ) {
+            pendingPlainHTTPConfirmation = input
+            showsPlainHTTPConfirmation = true
+            return
+        }
+        await performSave(input)
+    }
+
+    private func performSave(_ input: ValidatedCredentialInput) async {
+        do {
             isSaving = true
             errorMessage = nil
             _ = try await save(input)
@@ -1201,16 +1258,12 @@ struct CredentialEditorView: View {
     }
 
     private var newAPIProfileURL: URL? {
-        var components = URLComponents(string: newAPIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines))
-        guard components?.scheme != nil, components?.host != nil else { return nil }
-        while components?.path.hasSuffix("/") == true {
-            components?.path.removeLast()
+        guard let base = NewAPIBaseURL.parse(newAPIBaseURL),
+              var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+            return nil
         }
-        if components?.path == "/api" {
-            components?.path = ""
-        }
-        components?.path += "/profile"
-        return components?.url
+        components.path += "/profile"
+        return components.url
     }
 
     private func close() {

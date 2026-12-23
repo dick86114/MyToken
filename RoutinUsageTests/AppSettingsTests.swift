@@ -635,6 +635,52 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertFalse(legacyBackup.globalShortcutEnabled)
         XCTAssertEqual(legacyBackup.globalShortcut, GlobalShortcut.defaultShortcut)
     }
+
+    func test更新CDN源强制HTTPS且拒绝明文与非法地址() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let settings = AppSettings(defaults: context.defaults)
+        settings.updateChannel = .cdn
+        let initial = settings.updateCDNBase
+        XCTAssertEqual(initial, AppSettings.cdnBases[0])
+
+        settings.updateCDNBase = "http://insecure.example.com"
+        XCTAssertEqual(settings.updateCDNBase, initial)
+        XCTAssertEqual(settings.updateMirrorBase, initial)
+
+        settings.updateCDNBase = "  https://mirror.example.com/  "
+        XCTAssertEqual(settings.updateCDNBase, "https://mirror.example.com")
+        XCTAssertEqual(settings.updateMirrorBase, "https://mirror.example.com")
+
+        settings.updateCDNBase = "https://user:pass@mirror.example.com"
+        XCTAssertEqual(settings.updateCDNBase, "https://mirror.example.com")
+
+        var backup = settings.backupSettings
+        backup.updateCDNBase = "http://insecure.example.com"
+        let restored = AppSettings(defaults: context.defaults)
+        restored.applyBackup(backup)
+        XCTAssertEqual(restored.updateCDNBase, "https://mirror.example.com")
+        XCTAssertNotEqual(restored.updateCDNBase, "http://insecure.example.com")
+        XCTAssertEqual(
+            AppSettings.sanitizedCDNBase("http://insecure.example.com", fallback: "https://fallback.example.com"),
+            "https://fallback.example.com"
+        )
+    }
+
+    func test本地偏好中的明文CDN源载入时回退默认HTTPS源() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        context.defaults.set(UpdateChannel.cdn.rawValue, forKey: "updateChannel")
+        context.defaults.set("http://evil.example.com", forKey: "updateCDNBase")
+        context.defaults.set("http://evil.example.com", forKey: "updateMirrorBase")
+
+        let settings = AppSettings(defaults: context.defaults)
+
+        XCTAssertEqual(settings.updateCDNBase, AppSettings.cdnBases[0])
+        XCTAssertEqual(settings.updateMirrorBase, AppSettings.cdnBases[0])
+        XCTAssertFalse(AppSettings.isValidCDNBase("http://evil.example.com"))
+        XCTAssertTrue(AppSettings.isValidCDNBase("https://ghfast.top"))
+    }
 }
 
 final class LoginItemManagerTests: XCTestCase {

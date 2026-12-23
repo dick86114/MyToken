@@ -227,13 +227,21 @@ final class ServerSyncViewSourceTests: XCTestCase {
             "project.yml 的全局设置与 target info 都应更新本地网络说明"
         )
         XCTAssertTrue(infoPlist.contains(description))
-        // 服务器同步允许用户自填服务端地址（含 DDNS 域名 + 明文 HTTP），
+        // 服务器同步与 New API 自建实例允许用户自填明文 HTTP 地址，
         // 无法逐域名列 ATS 白名单，因此 project.yml 与 Info.plist 必须一致放行。
         XCTAssertTrue(project.contains("NSAppTransportSecurity"))
         XCTAssertTrue(project.contains("NSAllowsArbitraryLoads: true"))
         XCTAssertTrue(infoPlist.contains("<key>NSAppTransportSecurity</key>"))
         XCTAssertTrue(infoPlist.contains("<key>NSAllowsArbitraryLoads</key>"))
         XCTAssertTrue(infoPlist.contains("<true/>"))
+        // 注释说明真实范围：ServerSync 与 New API 的 http:// 均有明文警告，New API 保存前需确认。
+        XCTAssertTrue(project.contains("New API 的 baseURL"))
+        XCTAssertTrue(project.contains("明文警告"))
+        XCTAssertTrue(project.contains("保存前还需用户确认"))
+        XCTAssertTrue(project.contains("固定供应商与更新 CDN 镜像仅允许 HTTPS"))
+        XCTAssertFalse(project.contains("App 其余流量均为固定供应商 HTTPS，不受影响"))
+        XCTAssertTrue(infoPlist.contains("New API 的 baseURL"))
+        XCTAssertTrue(infoPlist.contains("保存前还需用户确认"))
     }
 
     func test同步后弹窗与状态栏读取同一实时displayOrder观察链() throws {

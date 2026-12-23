@@ -704,6 +704,14 @@ final class ProjectBootstrapTests: XCTestCase {
         XCTAssertFalse(releaseWorkflow.contains("Routin Usage"))
     }
 
+    func test发布工作流生成并上传SHA256校验和清单() throws {
+        let workflow = try sourceText(at: ".github/workflows/release-macos.yml")
+
+        XCTAssertTrue(workflow.contains("SHA256SUMS.txt"))
+        XCTAssertTrue(workflow.contains("shasum -a 256 MyToken.dmg \"${dmg_name}\""))
+        XCTAssertTrue(workflow.contains("build/dist/SHA256SUMS.txt"))
+    }
+
     func test发布工作流要求手动Markdown更新日志() throws {
         let workflow = try sourceText(at: ".github/workflows/release-macos.yml")
         let androidWorkflow = try sourceText(at: ".github/workflows/release-android.yml")

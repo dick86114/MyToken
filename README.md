@@ -53,7 +53,7 @@
 - 自动刷新间隔 1 / 5 / 15 / 30 分钟可选；登录时自动启动。
 - 按指标维度设置提醒阈值，全局默认告警线 80% 与 95%，同一刷新周期内不重复打扰。
 - 桌面小组件：单凭证组件与总览组件，可选指标与显示样式。
-- macOS 从 GitHub Release 检查更新，支持直连或 CDN 加速源，下载后自动安装并重启。
+- macOS 从 GitHub Release 检查更新，支持直连或 CDN 加速源；下载后按 GitHub Release 元数据校验 SHA-256（asset 摘要或同版本 `SHA256SUMS.txt`），校验通过才安装并重启。
 - Android 应用内更新优先读取 latest.json 并校验 SHA-256，清单缺失时回退 GitHub API 与 releases.atom。
 
 ### Android 伴侣
@@ -81,6 +81,8 @@
 | OpenCode Go / Go Plus | Console service account Key | 账户级订阅用量与重置时间 |
 
 指标语义按供应商能力声明，Token、货币、请求次数和账户状态不会被混成同一种单位。
+
+New API 自建接口地址仅支持 `http://` 或 `https://`；填写 `http://` 时界面会显示明文警告，新增凭证或把地址改为另一个 `http://` 地址时保存前需要用户确认。已有 `http://` 凭证继续有效。
 
 ## 安装
 

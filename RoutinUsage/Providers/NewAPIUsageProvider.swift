@@ -1,5 +1,28 @@
 import Foundation
 
+/// New API 自建实例地址：只允许 `http`/`https`，去掉末尾 `/` 与 `/api` 后缀。
+enum NewAPIBaseURL {
+    static func parse(_ rawValue: String?) -> URL? {
+        guard let rawValue else { return nil }
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host,
+              !host.isEmpty,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return nil }
+        while components.path.hasSuffix("/") { components.path.removeLast() }
+        if components.path == "/api" { components.path = "" }
+        return components.url
+    }
+
+    /// 地址为明文 `http://`：界面展示警告并在保存前要求用户确认。
+    static func isPlainHTTP(_ rawValue: String?) -> Bool {
+        parse(rawValue)?.scheme?.lowercased() == "http"
+    }
+}
+
 struct NewAPIUsageProvider: UsageProvider {
     let descriptor: ProviderDescriptor
     private let session: URLSession
@@ -370,14 +393,7 @@ struct NewAPIUsageProvider: UsageProvider {
     }
 
     private static func baseURL(from rawValue: String?) -> URL? {
-        guard let rawValue,
-              var components = URLComponents(string: rawValue.trimmingCharacters(in: .whitespacesAndNewlines)),
-              components.scheme != nil,
-              components.host != nil
-        else { return nil }
-        while components.path.hasSuffix("/") { components.path.removeLast() }
-        if components.path == "/api" { components.path = "" }
-        return components.url
+        NewAPIBaseURL.parse(rawValue)
     }
 
     private static func valueMetric(
