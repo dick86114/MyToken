@@ -96,17 +96,18 @@ type lanTransferPackage struct {
 
 // lanMetadataAllowlist mirrors TransferCredential.metadataAllowlist in Swift.
 // accessKeyID is intentionally absent: it travels in the secret envelope entry
-// for accessKeyPair credentials.
-var lanMetadataAllowlist = map[string]bool{
-	"baseURL":                 true,
-	"userID":                  true,
-	"region":                  true,
-	"planType":                true,
-	"usageKind":               true,
-	"websiteURL":              true,
-	"balanceWarningThreshold": true,
-	"workspaceId":             true,
-}
+// for accessKeyPair credentials. Every other key is derived from the single
+// authoritative provider metadata allowlist in model.
+var lanMetadataAllowlist = func() map[string]bool {
+	allowed := make(map[string]bool, len(model.ProviderMetadataAllowlist))
+	for _, key := range model.ProviderMetadataAllowlist {
+		if key == "accessKeyID" {
+			continue
+		}
+		allowed[key] = true
+	}
+	return allowed
+}()
 
 // lanParsedCredential is a schema-validated credential plus its decoded uuid.
 type lanParsedCredential struct {

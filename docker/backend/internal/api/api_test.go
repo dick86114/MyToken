@@ -143,10 +143,13 @@ func newTestEnvWithOptions(t *testing.T, metricsEnabled, metricsPublic bool, con
 		Static: web.New(fstest.MapFS{
 			"index.html": &fstest.MapFile{Data: []byte("<html><head><title>MyToken</title></head><body>my-token-app<div id=\"root\"></div></body></html>")},
 		}),
-		StartedAt:      env.now,
-		Now:            func() time.Time { return env.now },
-		MetricsEnabled: metricsEnabled,
-		MetricsPublic:  metricsPublic,
+		StartedAt: env.now,
+		Now:       func() time.Time { return env.now },
+		// Test transfer fixtures bind loopback stub servers; production keeps
+		// the default (loopback denied) and tests that need it override this.
+		LANAllowLoopback: true,
+		MetricsEnabled:   metricsEnabled,
+		MetricsPublic:    metricsPublic,
 	}
 	for _, apply := range configure {
 		apply(&deps)

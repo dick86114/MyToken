@@ -92,6 +92,10 @@ func (s *Server) handleBackupExport(w http.ResponseWriter, r *http.Request) {
 }
 
 func readBackupUpload(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	// Uploads may legitimately be large and slow, so this path explicitly gets
+	// a longer read deadline than the default JSON body budget.
+	clearDeadline := armBodyReadDeadline(w, backupUploadReadTimeout)
+	defer clearDeadline()
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
 	contentType := r.Header.Get("Content-Type")
 	if mediaType, _, err := mime.ParseMediaType(contentType); err == nil && mediaType == "multipart/form-data" {

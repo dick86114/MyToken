@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,6 +56,30 @@ type Engine struct {
 	now            func() time.Time
 	loc            *time.Location
 	globalCooldown time.Duration
+
+	// createMu serializes the count-then-insert quota checks for channels/rules.
+	createMu                sync.Mutex
+	maxChannelsPerWorkspace int
+	maxRulesPerWorkspace    int
+
+	// deliverySem bounds concurrent outbound notifier calls across the process.
+	deliverySem chan struct{}
+	// deliveryMu guards the per-workspace fixed-window delivery counters.
+	deliveryMu             sync.Mutex
+	deliveryWindows        map[string]deliveryWindow
+	maxDeliveriesPerWindow int
+	deliveryWindow         int64
+}
+
+const (
+	defaultMaxConcurrentDeliveries      = 4
+	defaultDeliveriesPerWindowWorkspace = 60
+	defaultDeliveryWindowSeconds        = 60
+)
+
+type deliveryWindow struct {
+	windowStart int64
+	count       int
 }
 
 // New validates dependencies and builds the engine.
@@ -78,15 +103,21 @@ func New(options Options) (*Engine, error) {
 		globalCooldown = DefaultGlobalCooldown
 	}
 	return &Engine{
-		store:          options.Store,
-		cipher:         options.Cipher,
-		publisher:      options.Publisher,
-		eta:            options.ETA,
-		notifiers:      NewNotifiersWithOptions(NotifierOptions{HTTPClient: options.HTTPClient, AllowPrivate: options.AllowPrivate}),
-		allowPrivate:   options.AllowPrivate,
-		now:            now,
-		loc:            loc,
-		globalCooldown: globalCooldown,
+		store:                   options.Store,
+		cipher:                  options.Cipher,
+		publisher:               options.Publisher,
+		eta:                     options.ETA,
+		notifiers:               NewNotifiersWithOptions(NotifierOptions{HTTPClient: options.HTTPClient, AllowPrivate: options.AllowPrivate}),
+		allowPrivate:            options.AllowPrivate,
+		now:                     now,
+		loc:                     loc,
+		globalCooldown:          globalCooldown,
+		maxChannelsPerWorkspace: MaxChannelsPerWorkspace,
+		maxRulesPerWorkspace:    MaxRulesPerWorkspace,
+		deliverySem:             make(chan struct{}, defaultMaxConcurrentDeliveries),
+		deliveryWindows:         make(map[string]deliveryWindow),
+		maxDeliveriesPerWindow:  defaultDeliveriesPerWindowWorkspace,
+		deliveryWindow:          defaultDeliveryWindowSeconds,
 	}, nil
 }
 
@@ -108,6 +139,15 @@ func (e *Engine) CreateChannel(ctx context.Context, workspaceID string, input Ch
 	config, err := normalizeChannelConfigWithPolicy(channelType, input.Config, e.allowPrivate)
 	if err != nil {
 		return nil, err
+	}
+	e.createMu.Lock()
+	defer e.createMu.Unlock()
+	existing, err := e.store.ListAlertChannels(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if len(existing) >= e.maxChannelsPerWorkspace {
+		return nil, &LimitError{Resource: "channels", Limit: e.maxChannelsPerWorkspace}
 	}
 	encoded, err := json.Marshal(config)
 	if err != nil {
@@ -262,6 +302,13 @@ func (e *Engine) TestChannel(ctx context.Context, workspaceID, id string) error 
 		At:       e.now(),
 		FiredAt:  e.now().Unix(),
 	}
+	if !e.allowDelivery(workspaceID, e.now()) {
+		return ErrDeliveryRateLimited
+	}
+	if !e.acquireDeliverySlot(ctx) {
+		return ErrDeliveryRateLimited
+	}
+	defer e.releaseDeliverySlot()
 	timeoutCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if err := notifier.Send(timeoutCtx, config, message); err != nil {
@@ -425,6 +472,15 @@ func (e *Engine) CreateRule(ctx context.Context, workspaceID string, input RuleI
 		return nil, fmt.Errorf("encode quiet hours: %w", err)
 	}
 	quietText := string(quietJSON)
+	e.createMu.Lock()
+	defer e.createMu.Unlock()
+	existingRules, err := e.store.ListAlertRules(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if len(existingRules) >= e.maxRulesPerWorkspace {
+		return nil, &LimitError{Resource: "rules", Limit: e.maxRulesPerWorkspace}
+	}
 	record := storage.AlertRule{
 		ID:             uuid.NewString(),
 		WorkspaceID:    workspaceID,

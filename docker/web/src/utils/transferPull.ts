@@ -174,6 +174,10 @@ export function describeTransferPullError(cause: unknown): string {
         return '解密失败，请重新生成链接'
       case 'invalid_payload':
         return '迁移数据无效'
+      case 'timeout':
+        return '连接 Mac 超时，请确认在同一局域网后重试'
+      case 'rate_limited':
+        return '操作过于频繁，请稍后再试'
       default:
         break
     }

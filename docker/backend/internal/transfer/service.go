@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -336,52 +335,10 @@ func filterMetadata(metadata map[string]string) (map[string]string, []string) {
 	return filtered, dropped
 }
 
+// validateProviderMetadata delegates to model.ValidateProviderMetadata, the
+// single authoritative implementation shared with the provider adapters.
 func validateProviderMetadata(providerID string, metadata map[string]string) error {
-	if raw := metadata["balanceWarningThreshold"]; raw != "" {
-		value, err := strconv.ParseFloat(raw, 64)
-		if err != nil || value < 0 {
-			return errors.New("balanceWarningThreshold must be a non-negative number")
-		}
-	}
-	if raw := metadata["baseURL"]; raw != "" {
-		parsed, err := url.Parse(raw)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return errors.New("baseURL must be an absolute http(s) URL")
-		}
-	}
-	switch providerID {
-	case "newAPI":
-		if strings.TrimSpace(metadata["baseURL"]) == "" {
-			return errors.New("newAPI requires metadata.baseURL")
-		}
-		userID, err := strconv.Atoi(strings.TrimSpace(metadata["userID"]))
-		if err != nil || userID <= 0 {
-			return errors.New("newAPI requires a positive metadata.userID")
-		}
-	case "volcengine":
-		if strings.TrimSpace(metadata["accessKeyID"]) == "" {
-			return errors.New("volcengine requires metadata.accessKeyID")
-		}
-		if strings.TrimSpace(metadata["region"]) == "" {
-			return errors.New("volcengine requires metadata.region")
-		}
-		if !oneOf(metadata["planType"], "agent", "coding") {
-			return errors.New("volcengine requires metadata.planType agent|coding")
-		}
-	case "xiaomi":
-		if raw := metadata["usageKind"]; raw != "" && !oneOf(raw, "api", "plan") {
-			return errors.New("xiaomi usageKind must be api|plan")
-		}
-	case "stepfun":
-		if raw := metadata["usageKind"]; raw != "" && !oneOf(raw, "api", "plan") {
-			return errors.New("stepfun usageKind must be api|plan")
-		}
-	case "routin":
-		if raw := metadata["usageKind"]; raw != "" && !oneOf(raw, "periodic", "tokenPack") {
-			return errors.New("routin usageKind must be periodic|tokenPack")
-		}
-	}
-	return nil
+	return model.ValidateProviderMetadata(providerID, metadata)
 }
 
 // Import previews and (unless DryRun) applies a parsed backup atomically.

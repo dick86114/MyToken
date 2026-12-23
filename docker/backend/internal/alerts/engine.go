@@ -540,6 +540,61 @@ func (e *Engine) enabledChannels(ctx context.Context, workspaceID string) ([]cha
 	return channels, nil
 }
 
+// allowDelivery consumes one unit from the workspace's fixed-window delivery
+// budget. It returns false once the workspace has reached its per-minute cap.
+func (e *Engine) allowDelivery(workspaceID string, now time.Time) bool {
+	windowSeconds := e.deliveryWindow
+	if windowSeconds <= 0 {
+		windowSeconds = defaultDeliveryWindowSeconds
+	}
+	maxPerWindow := e.maxDeliveriesPerWindow
+	if maxPerWindow <= 0 {
+		maxPerWindow = defaultDeliveriesPerWindowWorkspace
+	}
+	windowStart := now.Unix() / windowSeconds * windowSeconds
+	e.deliveryMu.Lock()
+	defer e.deliveryMu.Unlock()
+	if e.deliveryWindows == nil {
+		e.deliveryWindows = make(map[string]deliveryWindow)
+	}
+	entry := e.deliveryWindows[workspaceID]
+	if entry.windowStart != windowStart {
+		entry = deliveryWindow{windowStart: windowStart}
+	}
+	if entry.count >= maxPerWindow {
+		return false
+	}
+	entry.count++
+	e.deliveryWindows[workspaceID] = entry
+	if len(e.deliveryWindows) > 4096 {
+		for key, window := range e.deliveryWindows {
+			if window.windowStart < windowStart {
+				delete(e.deliveryWindows, key)
+			}
+		}
+	}
+	return true
+}
+
+// acquireDeliverySlot bounds concurrent outbound notifier calls process-wide.
+func (e *Engine) acquireDeliverySlot(ctx context.Context) bool {
+	if e.deliverySem == nil {
+		return true
+	}
+	select {
+	case e.deliverySem <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (e *Engine) releaseDeliverySlot() {
+	if e.deliverySem != nil {
+		<-e.deliverySem
+	}
+}
+
 func (e *Engine) deliver(
 	ctx context.Context,
 	workspaceID string,
@@ -556,15 +611,28 @@ func (e *Engine) deliver(
 		lock sync.Mutex
 	)
 	for index, channel := range channels {
+		delivery := ChannelDelivery{
+			ID:   channel.record.ID,
+			Name: channel.record.Name,
+			Type: channel.record.Type,
+		}
+		if !e.allowDelivery(workspaceID, now) {
+			delivery.Status = StatusSuppressed
+			delivery.Error = "delivery_rate_limited"
+			results[index] = delivery
+			continue
+		}
 		wg.Add(1)
-		go func(index int, channel channelRuntime) {
+		go func(index int, channel channelRuntime, delivery ChannelDelivery) {
 			defer wg.Done()
-			delivery := ChannelDelivery{
-				ID:     channel.record.ID,
-				Name:   channel.record.Name,
-				Type:   channel.record.Type,
-				Status: StatusSent,
+			if !e.acquireDeliverySlot(ctx) {
+				delivery.Status = StatusSuppressed
+				delivery.Error = "delivery_canceled"
+				results[index] = delivery
+				return
 			}
+			defer e.releaseDeliverySlot()
+			delivery.Status = StatusSent
 			sendCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			err := channel.notifier.Send(sendCtx, channel.config, message)
 			cancel()
@@ -577,12 +645,23 @@ func (e *Engine) deliver(
 				lock.Unlock()
 			}
 			results[index] = delivery
-		}(index, channel)
+		}(index, channel, delivery)
 	}
 	wg.Wait()
 	status := StatusFailed
 	if successes > 0 {
 		status = StatusSent
+	} else {
+		allSuppressed := len(results) > 0
+		for _, delivery := range results {
+			if delivery.Status != StatusSuppressed {
+				allSuppressed = false
+				break
+			}
+		}
+		if allSuppressed {
+			status = StatusSuppressed
+		}
 	}
 	encoded, err := json.Marshal(results)
 	if err != nil {

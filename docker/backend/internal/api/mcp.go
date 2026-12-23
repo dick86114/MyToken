@@ -198,7 +198,9 @@ func (s *Server) requireMCPToken(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleMCPPost(w http.ResponseWriter, r *http.Request) {
+	clearDeadline := armBodyReadDeadline(w, bodyReadTimeout)
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, mcpMaxBodyBytes))
+	clearDeadline()
 	if err != nil {
 		s.writeMCPResponse(w, r, nil, mcpProtocolVersion, mcpErrorResponse(nil, rpcParseError, "request body is too large or unreadable", nil))
 		return

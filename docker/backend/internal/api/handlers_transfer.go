@@ -67,6 +67,11 @@ func (s *Server) writeLANTransferError(w http.ResponseWriter, err error) {
 			status = http.StatusGone
 		case transfer.LANErrorUnreachable, transfer.LANErrorHandshakeRejected:
 			status = http.StatusBadGateway
+		case transfer.LANErrorTimeout:
+			status = http.StatusGatewayTimeout
+		case transfer.LANErrorRateLimited:
+			status = http.StatusTooManyRequests
+			w.Header().Set("Retry-After", "60")
 		case transfer.LANErrorCodeMismatch:
 			status = http.StatusConflict
 		case transfer.LANErrorDecryptFailed, transfer.LANErrorInvalidPayload:

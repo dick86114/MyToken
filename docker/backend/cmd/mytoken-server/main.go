@@ -182,6 +182,7 @@ func run() error {
 			Image:   cfg.UpdateImage,
 		}),
 		AllowPrivateUpstream: cfg.AllowPrivateUpstream,
+		LANAllowLoopback:     cfg.LANAllowLoopback,
 		CookieSecure:         cfg.CookieSecure,
 		TrustedProxies:       cfg.TrustedProxies,
 		EmbedPolicy: &api.EmbedPolicy{
@@ -208,7 +209,13 @@ func run() error {
 		Addr:              ":" + strconv.Itoa(cfg.Port),
 		Handler:           server.Router(),
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
+		// ReadTimeout is a coarse upper bound for reading a whole request
+		// (including its body). Handlers arm a tighter per-body deadline with
+		// http.NewResponseController before reading and backup uploads extend
+		// it explicitly. SSE only writes and never reads another body, so this
+		// timeout does not cut long-lived streams.
+		ReadTimeout: 60 * time.Second,
+		IdleTimeout: 120 * time.Second,
 		// WriteTimeout is intentionally unset: SSE connections are long-lived.
 		// IdleTimeout only covers the gap between requests, so it does not cut an
 		// active AI analysis; the handler's own context bounds that (240s).

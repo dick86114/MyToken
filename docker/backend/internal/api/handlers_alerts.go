@@ -110,6 +110,11 @@ func (s *Server) handleTestAlertChannel(w http.ResponseWriter, r *http.Request) 
 			writeAPIError(w, http.StatusBadRequest, "invalid_channel", err.Error())
 			return
 		}
+		if errors.Is(err, alerts.ErrDeliveryRateLimited) {
+			w.Header().Set("Retry-After", "60")
+			writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "too many alert deliveries; try again later")
+			return
+		}
 		slog.Warn("alert channel test failed", "channelId", id, "error", mtcrypto.Scrub(err.Error()))
 		writeAPIError(w, http.StatusBadGateway, "delivery_failed", mtcrypto.Scrub(err.Error()))
 		return
@@ -200,6 +205,11 @@ func (s *Server) writeAlertError(w http.ResponseWriter, err error, fallback stri
 	switch {
 	case errors.Is(err, alerts.ErrNotFound):
 		writeAPIError(w, http.StatusNotFound, "not_found", "alert resource not found")
+	case alerts.IsLimitError(err):
+		writeAPIError(w, http.StatusConflict, "alert_limit_reached", err.Error())
+	case errors.Is(err, alerts.ErrDeliveryRateLimited):
+		w.Header().Set("Retry-After", "60")
+		writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "too many alert deliveries; try again later")
 	case alerts.IsValidationError(err):
 		writeAPIError(w, http.StatusBadRequest, "invalid_alert", err.Error())
 	default:

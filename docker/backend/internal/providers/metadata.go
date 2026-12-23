@@ -1,26 +1,11 @@
 package providers
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/mytoken/server/internal/model"
 )
-
-// metadataAllowlist mirrors the eight persisted metadata keys. Anything else is
-// rejected even if it slipped past a non-API importer.
-var metadataAllowlist = map[string]bool{
-	"accessKeyID":             true,
-	"balanceWarningThreshold": true,
-	"baseURL":                 true,
-	"region":                  true,
-	"planType":                true,
-	"usageKind":               true,
-	"userID":                  true,
-	"websiteURL":              true,
-	"workspaceId":             true,
-}
 
 type credentialMetadata struct {
 	BaseURL                 string
@@ -35,12 +20,13 @@ type credentialMetadata struct {
 	WorkspaceID             string
 }
 
+// parseCredentialMetadata validates the shared provider metadata rules through
+// model.ValidateProviderMetadata (the single authoritative validator) and then
+// resolves the deployment-specific base URL policy and typed fields.
 func parseCredentialMetadata(credential model.Credential, allowPrivate bool) (credentialMetadata, error) {
 	var parsed credentialMetadata
-	for key := range credential.Metadata {
-		if !metadataAllowlist[key] {
-			return parsed, model.InvalidCredential(fmt.Sprintf("metadata.%s is not allowed", key))
-		}
+	if err := model.ValidateProviderMetadata(credential.ProviderID, credential.Metadata); err != nil {
+		return parsed, model.InvalidCredential(err.Error())
 	}
 
 	if raw := strings.TrimSpace(credential.Metadata["balanceWarningThreshold"]); raw != "" {
@@ -74,53 +60,7 @@ func parseCredentialMetadata(credential model.Credential, allowPrivate bool) (cr
 	return parsed, nil
 }
 
-func validateProviderMetadata(providerID string, metadata credentialMetadata) error {
-	switch providerID {
-	case "newAPI":
-		if metadata.BaseURL == "" {
-			return model.InvalidCredential("newAPI requires metadata.baseURL")
-		}
-		if metadata.UserID <= 0 {
-			return model.InvalidCredential("newAPI requires a positive metadata.userID")
-		}
-	case "volcengine":
-		if metadata.AccessKeyID == "" {
-			return model.InvalidCredential("volcengine requires metadata.accessKeyID")
-		}
-		if metadata.Region == "" {
-			return model.InvalidCredential("volcengine requires metadata.region")
-		}
-		if metadata.PlanType != "agent" && metadata.PlanType != "coding" {
-			return model.InvalidCredential("volcengine requires metadata.planType agent|coding")
-		}
-	case "xiaomi":
-		if metadata.UsageKind != "" && metadata.UsageKind != "api" && metadata.UsageKind != "plan" {
-			return model.InvalidCredential("xiaomi usageKind must be api|plan")
-		}
-	case "stepfun":
-		if metadata.UsageKind != "" && metadata.UsageKind != "api" && metadata.UsageKind != "plan" {
-			return model.InvalidCredential("stepfun usageKind must be api|plan")
-		}
-	case "minimax":
-		if metadata.UsageKind != "" && metadata.UsageKind != "api" && metadata.UsageKind != "plan" {
-			return model.InvalidCredential("minimax usageKind must be api|plan")
-		}
-	case "routin":
-		if metadata.UsageKind != "" && metadata.UsageKind != "periodic" && metadata.UsageKind != "tokenPack" {
-			return model.InvalidCredential("routin usageKind must be periodic|tokenPack")
-		}
-	}
-	return nil
-}
-
-// providerMetadata parses and validates the whitelist in one step.
+// providerMetadata parses and validates the metadata in one step.
 func providerMetadata(credential model.Credential, allowPrivate bool) (credentialMetadata, error) {
-	parsed, err := parseCredentialMetadata(credential, allowPrivate)
-	if err != nil {
-		return parsed, err
-	}
-	if err := validateProviderMetadata(credential.ProviderID, parsed); err != nil {
-		return parsed, err
-	}
-	return parsed, nil
+	return parseCredentialMetadata(credential, allowPrivate)
 }

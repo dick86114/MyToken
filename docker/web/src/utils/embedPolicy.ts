@@ -29,8 +29,8 @@ export const EMBED_FRAME_PRESET_OPTIONS: ReadonlyArray<EmbedFramePresetOption> =
   },
 ]
 
-const MAX_FRAME_ANCESTORS_BYTES = 512
-const MAX_FRAME_ANCESTORS_TOKENS = 16
+export const MAX_FRAME_ANCESTORS_BYTES = 512
+export const MAX_FRAME_ANCESTORS_TOKENS = 16
 
 function isValidPort(raw: string): boolean {
   if (!/^\d+$/.test(raw)) return false

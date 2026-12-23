@@ -39,7 +39,15 @@ workspace data.
    `POST /api/v1/auth/password` increments `session_version`, invalidating
    every other session, and returns a fresh cookie for the caller. Cookies
    issued before the `jti`/v5 migration have no `jti` and remain valid until
-   expiry; they cannot be individually revoked by logout.
+   expiry; they cannot be individually revoked by logout. State-changing
+   requests (`POST`/`PUT`/`PATCH`/`DELETE`) also pass a same-origin guard:
+   `Sec-Fetch-Site: cross-site`/`same-site` is rejected with `403 forbidden`,
+   and an `Origin` that does not match the request `Host` is rejected unless
+   the browser also asserts `Sec-Fetch-Site: same-origin`/`none` (local Vite
+   dev proxy rewriting `Host`) or the origin is a browser-extension scheme
+   (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`, used
+   by the MyToken extension's Docker sync). Requests with neither header
+   (CLI, API tokens, MCP) are unaffected.
 2. **Bearer API token** — `Authorization: Bearer mt_...`, created in the UI or
    with `POST /api/v1/tokens`. Tokens belong to the workspace of the session
    that created them (`api_tokens.workspace_id`); all reads/refreshes/MCP/embed
@@ -111,7 +119,10 @@ Failed login lockout is tracked **per username + client IP**: 5 consecutive
 failures lock that combination for 5 minutes (`429 locked` with `Retry-After`),
 so one client cannot lock out every account. A successful login resets the
 counter. The same lockout applies to the current-password check in
-`POST /api/v1/auth/password`.
+`POST /api/v1/auth/password`. The in-memory failure table is capped at 4096
+entries with LRU eviction and a periodic stale sweep (at most once per minute),
+and every unknown username from one client IP shares a single bounded bucket per
+IP, so random usernames cannot grow memory without bound.
 
 The client IP is the direct peer address (`RemoteAddr`) unless that peer
 matches one of the `MYTOKEN_TRUSTED_PROXIES` CIDR prefixes (default empty).
@@ -135,13 +146,19 @@ concurrency semaphore so login floods cannot exhaust CPU.
 | 401 | `unauthorized`, `invalid_credentials`, `invalid_token` |
 | 403 | `insufficient_scope`, `account_forbidden`, `forbidden`, `account_disabled` |
 | 404 | `not_found`, `user_not_found`, `embed_disabled`, `session_not_found` |
-| 409 | `setup_required`, `already_initialized`, `username_taken`, `already_member`, `code_mismatch` |
+| 409 | `setup_required`, `already_initialized`, `username_taken`, `already_member`, `code_mismatch`, `alert_limit_reached` |
 | 410 | `expired` |
 | 413 | `backup_too_large`, `request_too_large` |
 | 422 | `decrypt_failed`, `invalid_payload` |
 | 429 | `locked`, `rate_limited` |
 | 500 | `internal_error`, `credential_error`, `session_error`, `login_failed` |
 | 502 | `unreachable`, `handshake_rejected`, `delivery_failed`, `llm_invalid_model`, `llm_unauthorized`, `llm_rate_limited`, `llm_unreachable`, `llm_timeout`, `llm_invalid_response`, `llm_unavailable` |
+| 504 | `timeout` |
+
+`429 rate_limited` also covers per-workspace AI generation admission, LAN
+transfer pull admission and alert test-channel delivery admission; each
+response carries `Retry-After`. `504 timeout` is the unified LAN transfer
+timeout code.
 
 Error messages never contain credential material; provider errors pass through
 the global log scrubber before being displayed.
@@ -182,7 +199,11 @@ unauthenticated):
 ```
 
 `needsSetup` is `true` only when no account exists yet and no
-`MYTOKEN_ADMIN_PASSWORD` bootstrap ran. Unauthenticated responses omit `user`,
+`MYTOKEN_ADMIN_PASSWORD` bootstrap ran. Setting `MYTOKEN_ADMIN_PASSWORD` on the
+first-run setup path and on the `MYTOKEN_FORCE_RESET_PASSWORD=true` overwrite path
+both enforce the same 8–72 byte password policy; force reset validation failure
+aborts startup with a clear error instead of storing a weak password.
+Unauthenticated responses omit `user`,
 `workspace` and `workspaces`. Unknown/tampered/expired cookies, disabled
 accounts, stale `session_version` values and removed memberships all report
 `authenticated: false` (or `401 unauthorized` on protected routes), never an
@@ -463,8 +484,11 @@ from `MYTOKEN_EMBED_*` env defaults:
 
 - `GET` requires `viewer+`; `PUT` requires `member+` in the current workspace.
 - `PUT` accepts any subset of those 4 fields.
-- `frameAncestors` is strictly validated (non-empty, max 1024 bytes, no CR/LF or
-  `;`) and rejected with `400 invalid_embed_policy`.
+- `frameAncestors` is strictly validated (non-empty, max 512 bytes, at most 16
+  sources, no CR/LF/control characters, `;` or `,`) and rejected with
+  `400 invalid_embed_policy`. The 512-byte limit is shared by
+  `internal/config.MaxFrameAncestorsBytes` and
+  `docker/web/src/utils/embedPolicy.ts`.
 
 ### `GET /embed`
 
@@ -557,8 +581,14 @@ Governed by the same `policy.enabled` (404 when disabled), `policy.requireToken`
 (`Content-Type: image/svg+xml; charset=utf-8`; `Cache-Control: private, no-store`
 when authenticated or token-gated, `public, max-age=60` when public). A
 credential badge displays the provider display name, worst quota usage percent
-or balance (`$12.34` without extra spacing when balance is allowed; `已隐藏` when
-hidden; `已停用` when disabled). `summary.svg` excludes disabled accounts and
+or balance (`已隐藏` when hidden; `已停用` when disabled). Known currencies keep
+their symbol/prefix and two-decimal format (`$12.34`, `¥36.83`, `€7.50`,
+`£8.25`, `JP¥1200.00`, `HK$12.30`; known unsymbolized aliases such as
+`人民币`/`单位` use `<unit> <amount>`, and an empty unit keeps the legacy bare
+number). Unknown credit-like units (for example Grsai `积分`) render as a
+compact `k/M/B` number without a unit label (`3.8k`, `1.5M`, one decimal for
+`>=1000` and up to two decimals below 1000, trailing zeros trimmed), matching
+`docker/web/src/utils/format.ts`. `summary.svg` excludes disabled accounts and
 restricted-out credentials. No account name, key suffix or interface address is
 emitted.
 
@@ -732,7 +762,7 @@ Query parameters:
 | --- | --- | --- |
 | `range` | `30m`, `2h`, `24h` (default), `3d`, `7d`, `30d`, `90d` | Same parsing as `/trends`. |
 | `windowMinutes` | `30`–`43200` | Continuous window; takes precedence over `range`. The web panel sends the scrubber value. |
-| `scope` | `all` | Cross-account analysis. Without it, pass `account_id`. |
+| `scope` | `all`, `account` | Cross-account (`all`) or single-account (`account`; requires `account_id`). When omitted it defaults to `account` if `account_id` is present, otherwise `all`. Any other value returns `400 invalid_request`; the normalized value is used in the cache key. |
 | `account_id` | credential UUID | Restricts the analysis to one account. `accountId` is accepted as an alias. A token that cannot read the account gets `403 account_forbidden`. |
 | `refresh` | `1` / `true` | Regenerates the analysis and overwrites the cache, bypassing the configured refresh interval. In manual mode this is the only way to regenerate. |
 
@@ -813,12 +843,21 @@ Contract notes:
   generation timestamp. A cache hit returns the original stats with
   `cached: true` (and the original `generatedAt`) in both the top-level fields
   and `stats`.
-- Results are cached in memory per `(windowMinutes, scope, account_id,
-  provider, model, baseURL)`. The TTL is the `cacheTtlMinutes` interval saved in
-  the AI settings (5/10/30/60 minutes, default 10, or `0` for manual). In manual
-  mode a cached result never expires on its own: only `refresh=1` regenerates
-  it, and saving the settings clears the cache. `cacheTtlMinutes` is echoed in
-  every success response so the browser can decide when to revalidate.
+- Results are cached in memory per `(workspace, windowMinutes, normalized scope,
+  account_id, provider, model, baseURL)`. The cache is capped at 256 entries
+  with LRU eviction; hits refresh the LRU position and expired entries are
+  removed on lookup/store. The TTL is the `cacheTtlMinutes` interval saved in
+  the AI settings (5/10/30/60 minutes, default 10, or `0` for manual). Manual
+  mode is bounded rather than eternal: an entry expires after 7 days, so only
+  `refresh=1` regenerates it earlier, and saving the settings clears the cache.
+  `cacheTtlMinutes` is echoed in every success response so the browser can
+  decide when to revalidate.
+- Paid model calls are admission-controlled per workspace: only cache misses
+  (including `refresh=1`) consume the budget, with at most 10 generations per
+  fixed 60-second window and at most 2 concurrent generations per workspace.
+  Exceeding either limit returns `429 rate_limited` with `Retry-After` before any
+  model call; cached polling is never rate limited. The `viewer` read role keeps
+  access but is bounded by these limits.
 - Generation is detached from the browser request: once a model call starts it
   ignores client disconnects, keeps the same `2 × per-request timeout` overall
   budget, and still writes the result to the cache. Leaving the page therefore
@@ -1016,16 +1055,23 @@ Contract notes:
   so a client disconnect cannot abort a call already in flight. Generation is
   read-only; nothing is persisted on disk.
 - Results are cached in memory under
-  `sha256(normalized request + provider configuration fingerprint)`, where the
-  fingerprint is `provider | model | baseUrl` (or `provider | model` for the
-  environment-only static client). Only the hash is used as a map key; no
-  request text is retained as a key. The TTL reuses the AI settings refresh
-  interval (`cacheTtlMinutes`: 5/10/30/60 minutes, default 10, or `0` for
-  manual). In manual mode a cached result never expires on its own: only
+  `sha256(workspaceID + normalized request + provider configuration fingerprint)`,
+  where the fingerprint is `provider | model | baseUrl` (or `provider | model`
+  for the environment-only static client). Only the hash is used as a map key;
+  no request text is retained as a key and cached advice is never shared across
+  workspaces. The cache is capped at 256 entries with LRU eviction (hits refresh
+  the LRU position). The TTL reuses the AI settings refresh interval
+  (`cacheTtlMinutes`: 5/10/30/60 minutes, default 10, or `0` for manual). Manual
+  mode is bounded by the 7-day maximum retention; within that window only
   `refresh=1` regenerates it. Saving `PUT /api/v1/settings/llm` clears the
   selection cache together with the insights cache, so a configuration change
   never serves the previous provider's advice. A cache hit returns the original
   `generatedAt` and `sections` with `cached: true` and makes no model call.
+- Rate limits match `GET /api/v1/insights`: only cache misses (including
+  `refresh=1`) consume the shared per-workspace admission budget (10 generations
+  per fixed 60-second window, at most 2 concurrent generations per workspace).
+  Exceeding either limit returns `429 rate_limited` with `Retry-After` without
+  calling the model; cached polling is never rate limited.
 
 ## Refresh
 
@@ -1144,6 +1190,17 @@ and after a 401/403 circuit break, a 429 backoff or a generic refresh error.
 Only cached data is read; delivery failures never fail collection. Channel
 configuration is encrypted with AES-256-GCM under a dedicated HKDF purpose key
 (`mytoken-alerts-v1`), and every response masks URLs, bot tokens and passwords.
+
+- Each workspace may store at most **20 alert channels** and **50 alert rules**;
+  creating beyond either quota returns `409 alert_limit_reached` with a message
+  naming the limit.
+- Outbound deliveries are bounded process-wide to 4 concurrent notifier calls and
+  per workspace to 60 channel deliveries per fixed 60-second window. Deliveries
+  suppressed by the workspace budget are recorded with `status: "suppressed"`
+  and `error: "delivery_rate_limited"` (if every channel is suppressed the
+  history row status is `suppressed`). `POST /api/v1/alerts/channels/{id}/test`
+  consumes the same workspace budget and returns `429 rate_limited` with
+  `Retry-After` when exhausted.
 
 ### `GET /api/v1/alerts/channels`
 
@@ -1834,11 +1891,21 @@ that the Mac shows as a QR code.
   base64url**; `expiry` is ISO-8601 with fractional seconds; `code` is the
   six-digit connection code (100000–999999). Sessions expire with `expiry`
   (five minutes).
-- Address policy: only loopback and RFC 1918 IPv4 are dialed (`localhost`
-  allowed). Hostnames are resolved first and **every** answer must be private;
-  the validated IP is dialed directly, so DNS rebinding cannot swap in a
-  public address. Link-local/metadata (`169.254.0.0/16`), CGNAT
-  (`100.64.0.0/10`), multicast and public addresses are rejected.
+- Address policy: RFC 1918 IPv4 is dialed. Loopback (`127.0.0.0/8`, `::1`,
+  `localhost`) is rejected by default and only allowed when the operator sets
+  `MYTOKEN_LAN_ALLOW_LOOPBACK=true` for development/tests. Hostnames are
+  resolved first and **every** answer must be allowed; the validated IP is
+  dialed directly, so DNS rebinding cannot swap in a public address.
+  Link-local/metadata (`169.254.0.0/16`), CGNAT (`100.64.0.0/10`), multicast and
+  public addresses are always rejected.
+- Limits: each workspace holds at most 8 pending previews (expired entries are
+  pruned; overflow evicts only that workspace's own oldest entry, never another
+  tenant's). Preview (`Pull`) attempts are limited to 10 per workspace per fixed
+  60-second window and 2 concurrent handshakes process-wide; exceeding either
+  returns `429 rate_limited` with `Retry-After` before any DNS lookup or dial.
+  Every timeout (dial, handshake deadline, request deadline) maps to one
+  `504 timeout` error code, so port state cannot be inferred from differing
+  timeout responses; non-timeout transport failures map to `502 unreachable`.
 - TCP, one JSON line per message, 64 KiB line cap:
   1. Docker → Mac `{"sessionID","connectionCode","macEphemeralPublicKey"}`
   2. Mac → Docker `{"ok":true,"protocolVersion":1}`
@@ -1900,19 +1967,26 @@ the held package with a merge-by-UUID upsert and returns:
   written with an empty secret. Provider metadata Docker rejects is skipped as
   `invalid_metadata`.
 - The pending package is memory-only, single-use, and expires at
-  `min(URI expiry, 5 minutes)`. It is lost on process restart. Package
-  `preferences` are validated but not applied in this phase.
+  `min(URI expiry, 5 minutes)`. Previews are bucketed per workspace, capped at 8
+  per workspace, confirmed only within the owning workspace, and never evicted
+  by another workspace's overflow. The package is lost on process restart.
+  Package `preferences` are validated but not applied in this phase.
 
 Errors: `invalid_json` 400, `invalid_uri` 400, `public_address_rejected` 400,
-`code_mismatch` 409, `expired` 410, `unreachable` 502, `handshake_rejected`
-502, `decrypt_failed` 422, `invalid_payload` 422.
+`code_mismatch` 409, `expired` 410, `rate_limited` 429 (with `Retry-After`),
+`unreachable` 502, `handshake_rejected` 502, `timeout` 504, `decrypt_failed`
+422, `invalid_payload` 422.
 
 ## Static frontend
 
 Any path that is not `/api/*`, `/mcp` or `/metrics` is served from the embedded
 Vite build in `docker/backend/dist` with `X-Content-Type-Options: nosniff`,
 `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, and
-a strict SPA `Content-Security-Policy` (`frame-ancestors 'none'`). Unknown
+a strict SPA `Content-Security-Policy` (`script-src 'self'` with no
+`'unsafe-inline'`, `frame-ancestors 'none'`; the theme bootstrap is served as
+`/theme-init.js`, while `style-src` keeps `'unsafe-inline'` for React inline
+styles). `/embed` and `/share/{token}` inject their server-generated inline
+config script under their own frame-ancestors/no-store headers. Unknown
 extension-less paths fall back to `index.html` (SPA history mode). Missing
 assets return 404; unknown `/api/*` paths return a JSON 404. `GET /embed` and
 `GET /share/{token}` are rendered by the server from the same SPA shell with

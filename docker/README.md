@@ -46,11 +46,15 @@ cd docker
 export MYTOKEN_MASTER_KEY="$(openssl rand -hex 32)"
 export MYTOKEN_ADMIN_PASSWORD='请替换为强口令'
 
+# 开发模板默认只绑定 127.0.0.1 且关闭私网出站；按需通过环境变量/.env 调整
 docker compose up -d --build
 docker compose logs -f mytoken
 ```
 
-打开 `http://<NAS-IP>:8080`：
+打开 `http://127.0.0.1:8080`（`docker-compose.yml` 默认只绑定本机回环；如需从局域网/
+NAS 访问，请设置 `MYTOKEN_BIND_ADDRESS=0.0.0.0` 或指定网卡 IP，公网服务器请改用下方
+`docker-compose.prod.yml` + HTTPS 反向代理）。本地需要访问同机或局域网 New API 时，设置
+`MYTOKEN_ALLOW_PRIVATE_UPSTREAM=true`：
 
 - 设置了 `MYTOKEN_ADMIN_PASSWORD`：启动时会用该口令创建默认实例管理员账号
   `admin`（个人 workspace「admin 的空间」），直接用用户名 `admin` + 该口令登录；
@@ -68,8 +72,9 @@ docker compose logs -f mytoken
 
 ### 数据卷权限
 
-容器以 `65532:65532`（distroless nonroot）运行。如果绑定挂载的 `./data`
-无法写入，先修正属主：
+容器以 `65532:65532`（distroless nonroot）运行。开发与生产 Compose 模板都已内置
+一次性 `mytoken-init` 服务自动修正 `./data` 属主。如手动 `docker run` 或跳过 init，
+请先修正属主：
 
 ```bash
 mkdir -p data
@@ -88,17 +93,19 @@ sudo chown -R 65532:65532 data
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
 | `MYTOKEN_MASTER_KEY` | 空 | 32 字节主密钥，Hex 或 Base64；空则读取/生成 `/data/master.key` |
-| `MYTOKEN_ADMIN_PASSWORD` | 空 | 默认管理员 `admin` 的启动引导密码（至少 8 字符）。仅库中没有任何账号时创建 `admin` + 默认 workspace；已有账号时默认保留库中密码（除非同时设置 `MYTOKEN_FORCE_RESET_PASSWORD=true`） |
-| `MYTOKEN_FORCE_RESET_PASSWORD` | `false` | 设为 `true` 时启动允许用非空 `MYTOKEN_ADMIN_PASSWORD` 覆盖库中 `admin` 账号的密码哈希（并递增 `session_version` 使旧会话失效） |
+| `MYTOKEN_ADMIN_PASSWORD` | 空 | 默认管理员 `admin` 的启动引导密码（8–72 字节）。仅库中没有任何账号时创建 `admin` + 默认 workspace；已有账号时默认保留库中密码（除非同时设置 `MYTOKEN_FORCE_RESET_PASSWORD=true`）。不符合密码策略时启动失败并明确报错 |
+| `MYTOKEN_FORCE_RESET_PASSWORD` | `false` | 设为 `true` 时启动允许用非空 `MYTOKEN_ADMIN_PASSWORD` 覆盖库中 `admin` 账号的密码哈希（并递增 `session_version` 使旧会话失效）。同样先校验 8–72 字节密码策略，不合格时拒绝启动且不覆盖原密码 |
 | `MYTOKEN_COOKIE_SECURE` | `auto` | 会话 Cookie `Secure` 策略：`auto`（识别直接 TLS 或反代 `X-Forwarded-Proto: https`）、`true`、`false` |
 | `MYTOKEN_TRUSTED_PROXIES` | 空 | 可信反向代理 CIDR 列表（英文逗号分隔，如 `127.0.0.1/32` 或 Docker 网桥网段）。仅当直连对端命中这些网段时才解析 `X-Forwarded-For` 可信链取真实客户端 IP（用于登录锁定与匿名限流）；默认空表示忽略 XFF、按直连对端地址 |
 | `MYTOKEN_EMBED_ENABLED` | `false` | 是否启用公开 `/embed`、`/api/v1/embed/summary` 与 `/badge/*.svg`；关闭时统一返回 `404`（不影响 `/share/{token}`） |
 | `MYTOKEN_EMBED_REQUIRE_TOKEN` | `false` | 开启后嵌入与徽章接口要求具备 `embed` Scope 的 Token 并按白名单过滤 |
 | `MYTOKEN_EMBED_FORCE_HIDE_BALANCE` | `true` | 开启后服务端强制忽略 `?hideBalance=false`，剥离所有余额与金额文本 |
-| `MYTOKEN_EMBED_FRAME_ANCESTORS` | `'self'` | 嵌入页 `Content-Security-Policy: frame-ancestors` 策略（严格校验禁止注入；可在 Web 设置持久化覆盖） |
+| `MYTOKEN_EMBED_FRAME_ANCESTORS` | `'self'` | 嵌入页 `Content-Security-Policy: frame-ancestors` 策略（严格校验禁止注入，最长 512 字节、最多 16 个来源，与 Web 设置常量一致；可在 Web 设置持久化覆盖） |
 | `MYTOKEN_REFRESH_COOLDOWN_SEC` | `30` | 手动刷新全局/单账户冷却秒数，`0` 表示关闭 |
 | `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
-| `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（Compose 开发模板默认 `true`，生产默认 `false`；无论真假恒定拦截云元数据与链路本地地址）。AI 趋势分析的 LLM 路径恒定放行本机回环、`host.docker.internal` 与 RFC1918 私网（自建 Ollama/局域网模型），同时恒定拦截云元数据/链路本地，不受此变量影响 |
+| `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（开发与生产 Compose 默认均为 `false`；本地访问同机/局域网 New API 时显式设为 `true`；无论真假恒定拦截云元数据与链路本地地址）。AI 趋势分析的 LLM 路径恒定放行本机回环、`host.docker.internal` 与 RFC1918 私网（自建 Ollama/局域网模型），同时恒定拦截云元数据/链路本地，不受此变量影响 |
+| `MYTOKEN_LAN_ALLOW_LOOPBACK` | `false` | 迁移拉取（`mytoken-transfer://v1`）是否允许回环目标（`127.0.0.0/8`、`::1`、`localhost`）。默认拒绝回环、只允许 RFC 1918 局域网地址；仅本机开发或测试需要回环目标时设为 `true` |
+| `MYTOKEN_BIND_ADDRESS` | `127.0.0.1` | 仅 `docker-compose.yml`（开发模板）使用的端口绑定地址。默认只绑定回环；需要局域网/NAS 访问时设为 `0.0.0.0` 或指定网卡 IP。生产模板固定绑定 `127.0.0.1` |
 | `MYTOKEN_UPDATE_IMAGE` | `dick86114/mytoken` | Docker Hub 仓库（`namespace/repo`），用于左上角版本提醒；查询缓存 ≥1 小时、超时 3 秒，失败静默 |
 | `MYTOKEN_LLM_PROVIDER` | 空 | 可选兜底：AI 趋势分析供应商。推荐在网页「系统设置 → AI 分析」配置；仅当网页未保存配置时生效。可选 `deepseek` / `glm` / `xiaomi` / `volcengine` / `newapi` / `openai` / `anthropic` / `gemini` / `moonshot` / `qwen` / `ollama` / `custom` |
 | `MYTOKEN_LLM_API_KEY` | 空 | 可选兜底 Key；网页配置优先。网页保存的 Key 以 AES-256-GCM 加密写入 SQLite，只回传掩码；环境变量 Key 只存在于进程环境。两者都不会写日志 |
@@ -199,11 +206,17 @@ Linux 主机使用 Ollama 时，还需给服务增加
   最小/最大值、日均消耗、重置时间与剩余时间、是否越过 80%/95%、余额起止与
   变化、24h 可用率，以及全局在用/停用数、同步成功率、活跃告警数和数据窗口。
 - 原始点位、凭据密文、Cookie、Token 和 API Key 都不会进入 prompt 或响应。
-- 结果按 `(时间窗口, scope, account_id, 供应商, 模型, Base URL)` 在内存中缓存，
-  TTL 取设置里的「分析刷新间隔」（5/10/30/60 分钟，默认 10 分钟）；「手动」模式
-  下缓存不会自动过期，只有面板「刷新」传 `refresh=1` 才重新生成。保存 AI 设置会
-  清空缓存。运行中的分析不随浏览器断开而取消：离开页面后仍会完成并写入缓存，
-  回来时直接命中。
+- `scope` 仅接受 `all` / `account`（省略时按是否携带 `account_id` 归一），其他值
+  返回 `400 invalid_request`，不会进入缓存 key 或提示词。
+- 结果按 `(workspace, 时间窗口, 规范化 scope, account_id, 供应商, 模型, Base URL)`
+  在内存中缓存，容量上限 256 条（LRU 淘汰）；TTL 取设置里的「分析刷新间隔」
+  （5/10/30/60 分钟，默认 10 分钟）。「手动」模式最长保留 7 天，期间只有面板
+  「刷新」传 `refresh=1` 才重新生成；保存 AI 设置会清空缓存。运行中的分析不随
+  浏览器断开而取消：离开页面后仍会完成并写入缓存，回来时直接命中。
+- 只有未命中缓存的生成调用（含 `refresh=1`）才计费限流：每个 workspace 每 60 秒
+  最多 10 次、同时最多 2 次生成，超限返回 `429 rate_limited`（带 `Retry-After`），
+  不发起模型请求；缓存命中的轮询不受限。选型建议接口共用同一额度，其缓存同样
+  按 workspace 隔离并做 256 条 LRU。
 - 面板还会按筛选条件把上次结果写入浏览器 `sessionStorage`：重新进入页面或切换
   标签回来时先立即显示上次结果，并按同一 TTL 判断是否在后台刷新；「手动」模式
   不会自动刷新。页面会保留上次的时间范围，避免 key 无谓变化。
@@ -299,9 +312,11 @@ docker buildx build --platform linux/amd64,linux/arm64 -t mytoken:dev .
 
 三个阶段：
 
-1. `node:22-alpine`：通过 Corepack 与 `web/pnpm-lock.yaml` 执行 `pnpm install --frozen-lockfile && pnpm run build`，将 Vite 产物输出到 `backend/dist`（工程规范锁定）；
-2. `golang:1.23-alpine`：`CGO_ENABLED=0` 静态编译，`-trimpath -ldflags "-s -w"`；
-3. `gcr.io/distroless/static-debian12:nonroot`：只含二进制，非 root、无 shell。
+1. `node:22-alpine`（digest 固定）：通过 Corepack 与 `web/pnpm-lock.yaml` 执行 `pnpm install --frozen-lockfile && pnpm run build`，将 Vite 产物输出到 `backend/dist`（工程规范锁定）。pnpm 版本 `12.25.1` 在 `web/package.json` 的 `packageManager`、Dockerfile 与 CI 三处对齐；
+2. `golang:1.27-alpine`（digest 固定）：`CGO_ENABLED=0` 静态编译，`-trimpath -ldflags "-s -w"`。工具链镜像带当前 Go 安全修复，`go.mod` 声明的语言版本与 CI 的 `setup-go` 行为不变；
+3. `gcr.io/distroless/static-debian12:nonroot`（digest 固定）：只含二进制，非 root、无 shell。
+
+基础镜像（含 Compose 的 `busybox` init 镜像）均按 digest 固定以保证可复现构建；升级时同步更新 tag 注释与 digest。
 
 distroless 没有 `wget`/`curl`，因此健康检查使用二进制自带的子命令：
 

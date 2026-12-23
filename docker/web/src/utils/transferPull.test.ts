@@ -175,6 +175,8 @@ describe('transfer pull error messages', () => {
     ['code_mismatch', '确认码不匹配'],
     ['decrypt_failed', '解密失败，请重新生成链接'],
     ['invalid_payload', '迁移数据无效'],
+    ['timeout', '连接 Mac 超时，请确认在同一局域网后重试'],
+    ['rate_limited', '操作过于频繁，请稍后再试'],
   ])('maps %s', (code, message) => {
     const error = new ApiError(400, 'server message', { code })
     expect(describeTransferPullError(error)).toBe(message)

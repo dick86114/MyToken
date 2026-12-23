@@ -45,7 +45,11 @@ func newLANTestEnv(t *testing.T) (*LANReceiver, *storage.Store, *mtcrypto.Cipher
 	if err != nil {
 		t.Fatalf("NewCipher: %v", err)
 	}
-	return NewLANReceiver(store, cipher), store, cipher
+	receiver := NewLANReceiver(store, cipher)
+	// The stub Mac listens on 127.0.0.1; production denies loopback by default
+	// and requires MYTOKEN_LAN_ALLOW_LOOPBACK, so tests opt in explicitly.
+	receiver.SetAllowLoopback(true)
+	return receiver, store, cipher
 }
 
 func buildStubLANPackage(t *testing.T) []byte {

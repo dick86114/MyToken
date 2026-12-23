@@ -1,3 +1,5 @@
+# 本地开发模板：构建本地镜像并暴露 127.0.0.1:8080（仅本机可访问）。
+# 公网/服务器部署请使用 docker-compose.prod.yml + HTTPS 反向代理。
 services:
   mytoken:
     build:
@@ -7,8 +9,10 @@ services:
     image: mytoken:dev
     container_name: mytoken
     restart: unless-stopped
+    # 默认只绑定回环地址，避免开发模板误暴露到公网/局域网。
+    # 需要从局域网访问时在 .env 设置 MYTOKEN_BIND_ADDRESS=0.0.0.0 或指定网卡 IP。
     ports:
-      - "8080:8080"
+      - "${MYTOKEN_BIND_ADDRESS:-127.0.0.1}:8080:8080"
     environment:
       TZ: Asia/Shanghai
       # 32-byte hex/base64 key. Leave empty to generate /data/master.key on
@@ -30,9 +34,13 @@ services:
       MYTOKEN_EMBED_FRAME_ANCESTORS: "${MYTOKEN_EMBED_FRAME_ANCESTORS:-'self'}"
       MYTOKEN_REFRESH_COOLDOWN_SEC: "30"
       MYTOKEN_SYNC_WORKERS: "4"
-      # Compose default allows same-host / LAN New API instances. Set false on
-      # a cloud host to enforce the SSRF guard.
-      MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "true"
+      # 默认关闭：Adapter / 告警 / LLM 仅允许公网目标。需要访问同机或局域网
+      # New API / 模型服务时在 .env 设置 MYTOKEN_ALLOW_PRIVATE_UPSTREAM=true。
+      # 云元数据与链路本地地址无论该值如何始终被拦截。
+      MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "${MYTOKEN_ALLOW_PRIVATE_UPSTREAM:-false}"
+      # 迁移拉取默认只允许 RFC 1918 局域网地址；仅本机开发/测试时才可显式放行
+      # 回环地址（MYTOKEN_LAN_ALLOW_LOOPBACK=true）。
+      MYTOKEN_LAN_ALLOW_LOOPBACK: "${MYTOKEN_LAN_ALLOW_LOOPBACK:-false}"
       # Docker Hub repository used by the header update reminder.
       MYTOKEN_UPDATE_IMAGE: "${MYTOKEN_UPDATE_IMAGE:-dick86114/mytoken}"
       # AI 趋势分析请在网页「系统设置 → AI 分析」中配置，保存后立即生效。
@@ -41,6 +49,9 @@ services:
       PORT: "8080"
     volumes:
       - ./data:/data
+    depends_on:
+      mytoken-init:
+        condition: service_completed_successfully
     healthcheck:
       # distroless has no wget/curl; the binary probes /healthz itself.
       test: ["CMD", "/mytoken-server", "-healthcheck"]
@@ -52,3 +63,14 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+
+  # 一次性 init 服务：修正 ./data 属主为 distroless nonroot（65532），避免
+  # 首次启动写入 SQLite 时出现 SQLITE_CANTOPEN(14)。开发与生产模板共用。
+  mytoken-init:
+    image: busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+    container_name: mytoken-init
+    command: ["sh", "-c", "mkdir -p /data && chown -R 65532:65532 /data"]
+    user: "0:0"
+    volumes:
+      - ./data:/data
+    restart: "no"

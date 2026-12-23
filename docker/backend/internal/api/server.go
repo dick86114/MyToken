@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
@@ -46,8 +47,12 @@ type Deps struct {
 	Static    http.Handler
 	StartedAt time.Time
 	// LANReceiver implements the mytoken-transfer://v1 pull; when nil, one is
-	// built from Store and Cipher.
+	// built from Store and Cipher with LANAllowLoopback applied.
 	LANReceiver *transfer.LANReceiver
+	// LANAllowLoopback permits loopback (127.0.0.0/8, ::1, localhost) transfer
+	// targets. Default false: production enables it only through
+	// MYTOKEN_LAN_ALLOW_LOOPBACK for development/tests.
+	LANAllowLoopback bool
 	// Now is injectable for deterministic tests; production defaults to time.Now.
 	Now func() time.Time
 	// MetricsEnabled exposes GET /metrics; MetricsPublic drops its auth check
@@ -109,6 +114,9 @@ type Server struct {
 	// selectionCache keeps validated AI selection advice per hashed request
 	// and provider fingerprint; it shares the insights cache TTL settings.
 	selectionCache *selectionCache
+	// llmAdmission bounds paid AI model calls per workspace (frequency and
+	// concurrency) for insights and selection advice cache misses.
+	llmAdmission *llmCallAdmission
 }
 
 // indexHTMLProvider lets the API reuse the built SPA shell for the injected
@@ -186,6 +194,7 @@ func New(deps Deps) (*Server, error) {
 	}
 	if deps.LANReceiver == nil {
 		deps.LANReceiver = transfer.NewLANReceiver(deps.Store, deps.Cipher)
+		deps.LANReceiver.SetAllowLoopback(deps.LANAllowLoopback)
 	}
 	cookieSecure, err := config.NormalizeCookieSecure(deps.CookieSecure)
 	if err != nil {
@@ -204,6 +213,10 @@ func New(deps Deps) (*Server, error) {
 	if version == "" {
 		version = "dev"
 	}
+	llmAdmission := newLLMCallAdmission(deps.Now)
+	if deps.Insights != nil {
+		deps.Insights.SetCallAdmission(llmAdmission)
+	}
 
 	server := &Server{
 		store:                deps.Store,
@@ -219,6 +232,7 @@ func New(deps Deps) (*Server, error) {
 		insights:             deps.Insights,
 		llmConfig:            deps.LLMConfig,
 		selectionCache:       newSelectionCache(),
+		llmAdmission:         llmAdmission,
 		static:               deps.Static,
 		startedAt:            deps.StartedAt,
 		now:                  deps.Now,
@@ -247,6 +261,7 @@ func (s *Server) Router() http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer)
 	router.Use(securityHeadersMiddleware)
+	router.Use(sameOriginWriteGuard)
 
 	router.Get("/healthz", s.handleHealthz)
 	router.Get("/metrics", s.handleMetrics)
@@ -480,6 +495,59 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// sameOriginWriteGuard is defense in depth for state-changing requests on top
+// of the SameSite=Lax session cookie. It rejects browser requests whose
+// Sec-Fetch-Site is cross-site/same-site, and requests carrying an Origin that
+// neither matches the request Host nor is accompanied by Sec-Fetch-Site:
+// same-origin (the latter covers local Vite dev proxies that rewrite Host).
+// Browser-extension fetch contexts (chrome-extension://, moz-extension://,
+// safari-web-extension://) are allowed because the MyToken extension's Docker
+// sync authenticates against this API from its service worker. Non-browser
+// clients (CLI, API tokens, MCP) that send neither header are unaffected.
+func sameOriginWriteGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin != "" && isExtensionOrigin(origin) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+			if site != "" && site != "same-origin" && site != "none" {
+				writeAPIError(w, http.StatusForbidden, "forbidden", "cross-site request rejected")
+				return
+			}
+			sameOriginSignal := site == "same-origin" || site == "none"
+			if origin != "" && !originMatchesHost(origin, r.Host) && !sameOriginSignal {
+				writeAPIError(w, http.StatusForbidden, "forbidden", "cross-origin request rejected")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func originMatchesHost(origin, host string) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return false
+	}
+	return strings.EqualFold(parsed.Host, host)
+}
+
+func isExtensionOrigin(origin string) bool {
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "chrome-extension", "moz-extension", "safari-web-extension":
+		return parsed.Host != ""
+	}
+	return false
 }
 
 func firstNonEmptyString(values ...string) string {

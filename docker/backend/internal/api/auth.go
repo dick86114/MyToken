@@ -1,12 +1,14 @@
 package api
 
 import (
+	"container/list"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -36,6 +38,16 @@ const (
 	// exhaust CPU.
 	maxConcurrentBcrypt     = 4
 	revocationPruneInterval = int64(3600) // seconds between opportunistic cleanups
+	// maxLoginFailureEntries is the hard cap for the in-memory login failure
+	// table (keyed by username+IP). Eviction is LRU on last failure, so random
+	// usernames can never grow the map without bound.
+	maxLoginFailureEntries = 4096
+	// loginFailurePruneInterval throttles the periodic sweep for stale entries.
+	loginFailurePruneInterval = time.Minute
+	// unknownLoginBucket merges every unknown username into one bounded key per
+	// client IP. Real usernames are limited to [A-Za-z0-9._-], so NUL cannot
+	// collide with an account.
+	unknownLoginBucket = "\x00unknown"
 )
 
 var (
@@ -98,6 +110,7 @@ type loginFailure struct {
 	failures    int
 	lockedUntil time.Time
 	lastFailure time.Time
+	element     *list.Element
 }
 
 // Session is the authenticated cookie identity resolved on every request.
@@ -121,11 +134,11 @@ type Auth struct {
 	now        func() time.Time
 	dummyHash  []byte
 
-	lockMu        sync.Mutex
-	loginFailures map[string]*loginFailure
-
-	// bcryptSem serializes CPU-heavy password hashing; see acquireBcrypt.
-	bcryptSem chan struct{}
+	lockMu            sync.Mutex
+	loginFailures     map[string]*loginFailure
+	loginFailureOrder *list.List // LRU order, front = most recent failure
+	lastLoginPrune    time.Time
+	bcryptSem         chan struct{}
 
 	pruneMu             sync.Mutex
 	lastRevocationPrune int64
@@ -353,6 +366,9 @@ func (a *Auth) bootstrap(ctx context.Context, envPassword string) error {
 		slog.Warn("stored admin password differs from MYTOKEN_ADMIN_PASSWORD; keeping database password (set MYTOKEN_FORCE_RESET_PASSWORD=true to override)")
 		return nil
 	}
+	if err := ValidatePassword(envPassword); err != nil {
+		return fmt.Errorf("MYTOKEN_ADMIN_PASSWORD cannot be applied with MYTOKEN_FORCE_RESET_PASSWORD=true: %w", err)
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(envPassword), a.bcryptCost)
 	if err != nil {
 		return err
@@ -407,9 +423,65 @@ func loginLockKey(username, ip string) string {
 	return strings.ToLower(strings.TrimSpace(username)) + "|" + ip
 }
 
+func (a *Auth) ensureLoginFailureTablesLocked() {
+	if a.loginFailures == nil {
+		a.loginFailures = make(map[string]*loginFailure)
+	}
+	if a.loginFailureOrder == nil {
+		a.loginFailureOrder = list.New()
+	}
+}
+
+// maybePruneLoginFailuresLocked sweeps stale entries at most once per
+// loginFailurePruneInterval. It runs under lockMu and uses the injectable clock.
+func (a *Auth) maybePruneLoginFailuresLocked(now time.Time) {
+	if !a.lastLoginPrune.IsZero() && now.Sub(a.lastLoginPrune) < loginFailurePruneInterval {
+		return
+	}
+	a.lastLoginPrune = now
+	for id, existing := range a.loginFailures {
+		lockedExpired := existing.lockedUntil.IsZero() || now.After(existing.lockedUntil)
+		stale := now.Sub(existing.lastFailure) > loginLockoutDuration
+		if lockedExpired && stale {
+			a.removeLoginFailureLocked(id, existing)
+		}
+	}
+}
+
+func (a *Auth) removeLoginFailureLocked(key string, entry *loginFailure) {
+	if entry != nil && entry.element != nil && a.loginFailureOrder != nil {
+		a.loginFailureOrder.Remove(entry.element)
+		entry.element = nil
+	}
+	delete(a.loginFailures, key)
+}
+
+// evictOldestLoginFailureLocked drops the least recently failed entry. The
+// map is already at maxLoginFailureEntries when this is called.
+func (a *Auth) evictOldestLoginFailureLocked() {
+	if a.loginFailureOrder != nil {
+		if back := a.loginFailureOrder.Back(); back != nil {
+			key, _ := back.Value.(string)
+			a.loginFailureOrder.Remove(back)
+			if entry := a.loginFailures[key]; entry != nil {
+				entry.element = nil
+			}
+			delete(a.loginFailures, key)
+			return
+		}
+	}
+	// Defensive fallback if the order list is empty: evict any entry.
+	for key := range a.loginFailures {
+		delete(a.loginFailures, key)
+		return
+	}
+}
+
 func (a *Auth) checkLoginLock(key string, now time.Time) error {
 	a.lockMu.Lock()
 	defer a.lockMu.Unlock()
+	a.ensureLoginFailureTablesLocked()
+	a.maybePruneLoginFailuresLocked(now)
 	entry := a.loginFailures[key]
 	if entry == nil {
 		return nil
@@ -423,11 +495,13 @@ func (a *Auth) checkLoginLock(key string, now time.Time) error {
 func (a *Auth) recordLoginFailure(key string, now time.Time) {
 	a.lockMu.Lock()
 	defer a.lockMu.Unlock()
-	if a.loginFailures == nil {
-		a.loginFailures = make(map[string]*loginFailure)
-	}
+	a.ensureLoginFailureTablesLocked()
+	a.maybePruneLoginFailuresLocked(now)
 	entry := a.loginFailures[key]
 	if entry == nil {
+		if len(a.loginFailures) >= maxLoginFailureEntries {
+			a.evictOldestLoginFailureLocked()
+		}
 		entry = &loginFailure{}
 		a.loginFailures[key] = entry
 	}
@@ -442,21 +516,19 @@ func (a *Auth) recordLoginFailure(key string, now time.Time) {
 		entry.failures = 0
 	}
 	entry.lastFailure = now
-	if len(a.loginFailures) > 4096 {
-		for id, existing := range a.loginFailures {
-			lockedExpired := existing.lockedUntil.IsZero() || now.After(existing.lockedUntil)
-			stale := now.Sub(existing.lastFailure) > loginLockoutDuration
-			if lockedExpired && stale {
-				delete(a.loginFailures, id)
-			}
-		}
+	if entry.element == nil {
+		entry.element = a.loginFailureOrder.PushFront(key)
+	} else {
+		a.loginFailureOrder.MoveToFront(entry.element)
 	}
 }
 
 func (a *Auth) clearLoginFailures(key string) {
 	a.lockMu.Lock()
 	defer a.lockMu.Unlock()
-	delete(a.loginFailures, key)
+	if entry := a.loginFailures[key]; entry != nil {
+		a.removeLoginFailureLocked(key, entry)
+	}
 }
 
 // Login verifies username/password and applies the per-username+IP lockout.
@@ -493,7 +565,7 @@ func (a *Auth) Login(ctx context.Context, username, password, ip string) (*Sessi
 		user = found
 	}
 
-	keyUsername := trimmed
+	keyUsername := unknownLoginBucket
 	if user != nil {
 		keyUsername = user.Username
 	}

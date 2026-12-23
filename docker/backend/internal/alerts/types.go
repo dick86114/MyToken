@@ -214,6 +214,33 @@ func IsValidationError(err error) bool {
 // ErrNotFound is returned when a channel or rule ID does not exist.
 var ErrNotFound = errors.New("alert resource not found")
 
+// Per-workspace alert resource quotas. Member+ users cannot create unbounded
+// channels/rules that would fan out into delivery storms.
+const (
+	MaxChannelsPerWorkspace = 20
+	MaxRulesPerWorkspace    = 50
+)
+
+// LimitError reports a per-workspace alert quota violation (mapped to 409).
+type LimitError struct {
+	Resource string
+	Limit    int
+}
+
+func (e *LimitError) Error() string {
+	return fmt.Sprintf("workspace has reached the limit of %d alert %s", e.Limit, e.Resource)
+}
+
+// IsLimitError reports whether err is a per-workspace quota violation.
+func IsLimitError(err error) bool {
+	var target *LimitError
+	return errors.As(err, &target)
+}
+
+// ErrDeliveryRateLimited is returned when a workspace exhausts its alert
+// delivery budget for the current minute (mapped to 429 with Retry-After).
+var ErrDeliveryRateLimited = errors.New("alert delivery rate limit exceeded; try again later")
+
 // normalizeChannelConfig validates one channel's configuration and returns a
 // canonical copy. It never includes the config in error messages.
 func normalizeChannelConfig(channelType string, raw map[string]any) (map[string]any, error) {

@@ -174,17 +174,31 @@ func TestLANTransferURIExpiry(t *testing.T) {
 }
 
 func TestAllowedLANIP(t *testing.T) {
-	allowed := []string{"127.0.0.1", "10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.5", "::1"}
+	allowedWithLoopbackOptIn := []string{"127.0.0.1", "10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.5", "::1"}
+	rfc1918Only := []string{"10.0.0.1", "172.16.0.1", "172.31.255.254", "192.168.1.5"}
+	loopback := []string{"127.0.0.1", "::1"}
 	rejected := []string{"8.8.8.8", "169.254.169.254", "169.254.1.1", "100.100.100.200", "100.64.0.1", "172.32.0.1", "0.0.0.0", "224.0.0.1", "fd00::1", "fe80::1", "2001:4860:4860::8888"}
-	for _, value := range allowed {
+	for _, value := range allowedWithLoopbackOptIn {
 		ip := net.ParseIP(value)
-		if ip == nil || !allowedLANIP(ip) {
-			t.Errorf("%s must be allowed", value)
+		if ip == nil || !allowedLANIP(ip, true) {
+			t.Errorf("%s must be allowed with the loopback opt-in", value)
+		}
+	}
+	for _, value := range rfc1918Only {
+		ip := net.ParseIP(value)
+		if ip == nil || !allowedLANIP(ip, false) {
+			t.Errorf("%s must be allowed without the loopback opt-in", value)
+		}
+	}
+	for _, value := range loopback {
+		ip := net.ParseIP(value)
+		if ip == nil || allowedLANIP(ip, false) {
+			t.Errorf("%s must be rejected without the loopback opt-in", value)
 		}
 	}
 	for _, value := range rejected {
 		ip := net.ParseIP(value)
-		if ip == nil || allowedLANIP(ip) {
+		if ip == nil || allowedLANIP(ip, true) {
 			t.Errorf("%s must be rejected", value)
 		}
 	}
@@ -192,14 +206,17 @@ func TestAllowedLANIP(t *testing.T) {
 
 func TestResolveLANTransferIPsRejectsPublicAndMetadata(t *testing.T) {
 	for _, host := range []string{"8.8.8.8", "169.254.169.254", "100.100.100.200", "0.0.0.0", "fd00::1"} {
-		if _, err := resolveLANTransferIPs(context.Background(), host); err == nil {
+		if _, err := resolveLANTransferIPs(context.Background(), host, false); err == nil {
 			t.Fatalf("%s must be rejected", host)
 		} else if err.Code != LANErrorPublicAddressRejected {
 			t.Fatalf("%s error = %q, want %q", host, err.Code, LANErrorPublicAddressRejected)
 		}
 	}
-	ips, err := resolveLANTransferIPs(context.Background(), "localhost")
-	if err != nil || len(ips) == 0 || !allowedLANIP(ips[0]) {
-		t.Fatalf("localhost must resolve to an allowed address: %v %v", ips, err)
+	if _, err := resolveLANTransferIPs(context.Background(), "localhost", false); err == nil || err.Code != LANErrorPublicAddressRejected {
+		t.Fatalf("localhost without opt-in error = %v, want %q", err, LANErrorPublicAddressRejected)
+	}
+	ips, err := resolveLANTransferIPs(context.Background(), "localhost", true)
+	if err != nil || len(ips) == 0 || !allowedLANIP(ips[0], true) {
+		t.Fatalf("localhost must resolve to an allowed address with the opt-in: %v %v", ips, err)
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/mytoken/server/internal/model"
 )
 
 // SchemaVersion is the only accepted macOS backup schema.
@@ -36,18 +38,9 @@ var ValidDensities = []string{"full", "compact"}
 // ValidBackgroundMaterials is the closed background material vocabulary for the web UI.
 var ValidBackgroundMaterials = []string{"solid", "cottonPaper", "brushedAluminum", "liquidGlass", "crumpledPaper"}
 
-// MetadataAllowlist is the strict field whitelist from ConfigurationBackup.swift.
-var MetadataAllowlist = []string{
-	"accessKeyID",
-	"balanceWarningThreshold",
-	"baseURL",
-	"region",
-	"planType",
-	"usageKind",
-	"userID",
-	"websiteURL",
-	"workspaceId",
-}
+// MetadataAllowlist is the strict field whitelist from ConfigurationBackup.swift,
+// aliased to the single authoritative list in model.
+var MetadataAllowlist = model.ProviderMetadataAllowlist
 
 // Backup is the top-level ConfigurationBackupV1 document. Settings stays raw
 // so unknown/future keys round-trip untouched.
