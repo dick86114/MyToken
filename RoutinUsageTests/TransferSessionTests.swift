@@ -87,6 +87,16 @@ final class TransferSessionTests: XCTestCase {
         await assertThrowsAsync { try await session.acceptConnection(sessionID: id, connectionCode: code, macEphemeralPublicKey: key, now: now) }
     }
 
+    func test连接码常量时间比较语义正确() {
+        XCTAssertTrue(TransferSession.constantTimeEquals("123456", "123456"))
+        XCTAssertFalse(TransferSession.constantTimeEquals("123456", "123457"))
+        XCTAssertFalse(TransferSession.constantTimeEquals("123456", "12345"))
+        XCTAssertFalse(TransferSession.constantTimeEquals("123456", "1234567"))
+        XCTAssertFalse(TransferSession.constantTimeEquals("123456", ""))
+        XCTAssertTrue(TransferSession.constantTimeEquals("", ""))
+        XCTAssertFalse(TransferSession.constantTimeEquals("１２３４５６", "123456"))
+    }
+
     func testCancellationInvalidatesSessionAndDestroysKey() async throws {
         let session = TransferSession()
         await session.cancel()

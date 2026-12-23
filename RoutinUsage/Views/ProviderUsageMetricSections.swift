@@ -47,7 +47,7 @@ struct XiaomiAPIMetricsView: View {
                 .font(.system(size: visualStyle.valueLabelSize))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Text(valueText(metric))
+            Text(Self.valueText(for: metric))
                 .font(.system(size: visualStyle.valueSize, weight: .semibold, design: .monospaced))
                 .foregroundStyle(color(metric?.healthState))
                 .monospacedDigit()
@@ -55,20 +55,38 @@ struct XiaomiAPIMetricsView: View {
                 .minimumScaleFactor(0.72)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(metric?.label ?? "—")，\(valueText(metric))")
+        .accessibilityLabel("\(metric?.label ?? "—")，\(Self.accessibilityText(for: metric))")
     }
 
-    private func valueText(_ metric: NormalizedUsageMetric?) -> String {
+    static func valueText(for metric: NormalizedUsageMetric?) -> String {
         guard let metric else { return "—" }
         switch metric.unit {
         case .currency:
-            return UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
+            return UsageFormatter.currencyTextWithUnit(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            )
         case .token:
             return UsageFormatter.exactTokenText(metric.value)
         case .request:
             return "\(UsageFormatter.numberText(metric.value, grouping: true)) 次"
         case .boolean, .text:
             return UsageFormatter.numberText(metric.value, grouping: true)
+        }
+    }
+
+    static func accessibilityText(for metric: NormalizedUsageMetric?) -> String {
+        guard let metric else { return "—" }
+        switch metric.unit {
+        case .currency:
+            return UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            )
+        case .token, .request, .boolean, .text:
+            return valueText(for: metric)
         }
     }
 
@@ -224,7 +242,8 @@ struct VolcenginePlanUsageMetricsView: View {
                 metrics: metrics.filter { $0.presentation == .progress },
                 columns: 2,
                 resetTimeStyle: .relativeDuration,
-                now: now
+                now: now,
+                providerID: .volcengine
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -250,12 +269,12 @@ struct NewAPIUsageMetricsView: View {
         ].compactMap(metric)
     }
 
-    private var currencySymbol: String {
+    private var quotaCurrencyCode: String {
         quotaMetric?.currencyCode ?? consumptionMetrics.first?.currencyCode ?? "额度"
     }
 
     private var displaysRawQuota: Bool {
-        currencySymbol == "额度"
+        quotaCurrencyCode == "额度"
     }
 
     var body: some View {
@@ -303,7 +322,7 @@ struct NewAPIUsageMetricsView: View {
             UsageMetricProgressBar(percent: percent, height: visualStyle.progressHeight)
 
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text("已用 \(quotaText(metric.used)) / \(quotaText(metric.limit))")
+                Text("已用 \(quotaText(metric.used, context: metric.label)) / \(quotaText(metric.limit, context: metric.label))")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -311,7 +330,7 @@ struct NewAPIUsageMetricsView: View {
 
                 Spacer(minLength: 12)
 
-                Text("剩余 \(quotaText(metric.remaining))")
+                Text("剩余 \(quotaText(metric.remaining, context: metric.label))")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
@@ -321,7 +340,7 @@ struct NewAPIUsageMetricsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(metric.label)，已使用 \(percentText)，已用 \(quotaText(metric.used))，剩余 \(quotaText(metric.remaining))"
+            "\(metric.label)，已使用 \(percentText)，已用 \(quotaText(metric.used, context: metric.label))，剩余 \(quotaText(metric.remaining, context: metric.label))"
         )
     }
 
@@ -375,7 +394,7 @@ struct NewAPIUsageMetricsView: View {
     private var activitySummaryLine: some View {
         HStack(spacing: 4) {
             if let quotaMetric {
-                Text("账户额度 \(quotaText(quotaMetric.used)) / \(quotaText(quotaMetric.limit))")
+                Text("账户额度 \(quotaText(quotaMetric.used, context: quotaMetric.label)) / \(quotaText(quotaMetric.limit, context: quotaMetric.label))")
             }
             if let rpm = metric("rpm")?.value {
                 summarySeparator
@@ -466,16 +485,46 @@ struct NewAPIUsageMetricsView: View {
     }
 
     private func costText(for metric: NormalizedUsageMetric) -> String {
-        let costMetric = self.metric("\(metric.id)-cost")
-        guard let costMetric else { return "—" }
-        return UsageFormatter.currencyText(costMetric.value, symbol: costMetric.currencyCode ?? "¥")
+        Self.costText(for: metric, allMetrics: metrics)
     }
 
-    private func quotaText(_ value: Decimal?) -> String {
+    static func costText(
+        for metric: NormalizedUsageMetric,
+        allMetrics: [NormalizedUsageMetric]
+    ) -> String {
+        guard let costMetric = allMetrics.first(where: { $0.id == "\(metric.id)-cost" }) else {
+            return "—"
+        }
+        return UsageFormatter.currencyTextWithUnit(
+            costMetric.value,
+            currencyCode: costMetric.currencyCode ?? "¥",
+            context: metric.label
+        )
+    }
+
+    private func quotaText(_ value: Decimal?, context: String? = nil) -> String {
+        Self.quotaText(
+            value: value,
+            currencyCode: quotaCurrencyCode,
+            displaysRawQuota: displaysRawQuota,
+            context: context
+        )
+    }
+
+    static func quotaText(
+        value: Decimal?,
+        currencyCode: String,
+        displaysRawQuota: Bool,
+        context: String? = nil
+    ) -> String {
         if displaysRawQuota {
             return UsageFormatter.compactMetricValue(value)
         }
-        return UsageFormatter.currencyText(value, symbol: currencySymbol)
+        return UsageFormatter.currencyTextWithUnit(
+            value,
+            currencyCode: currencyCode,
+            context: context
+        )
     }
 
     private func metric(_ id: String) -> NormalizedUsageMetric? {
@@ -528,7 +577,8 @@ struct GLMUsageMetricsView: View {
                         now: now,
                         showsAmountDetails: false,
                         visualStyle: visualStyle,
-                        showsResetCards: false
+                        showsResetCards: false,
+                        providerID: .newAPI
                     )
 
                     if hasResetCards {

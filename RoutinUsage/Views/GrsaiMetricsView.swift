@@ -17,9 +17,10 @@ struct GrsaiMetricsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: visualStyle.rowSpacing) {
             if let balance {
-                let amount = UsageFormatter.currencyText(
+                let amount = UsageFormatter.currencyTextWithUnit(
                     balance.value,
-                    currencyCode: balance.currencyCode
+                    currencyCode: balance.currencyCode,
+                    context: balance.label
                 )
                 let exactAmount = UsageFormatter.exactCurrencyText(
                     balance.value,
@@ -48,9 +49,10 @@ struct GrsaiMetricsView: View {
             }
 
             if let keyRemaining {
-                let amount = UsageFormatter.currencyText(
+                let amount = UsageFormatter.currencyTextWithUnit(
                     keyRemaining.value,
-                    currencyCode: keyRemaining.currencyCode
+                    currencyCode: keyRemaining.currencyCode,
+                    context: keyRemaining.label
                 )
                 let exactAmount = UsageFormatter.exactCurrencyText(
                     keyRemaining.value,

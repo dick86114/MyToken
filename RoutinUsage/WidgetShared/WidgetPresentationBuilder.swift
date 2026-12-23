@@ -134,24 +134,25 @@ private enum WidgetMetricFormatter {
         )
     }
 
+    /// VoiceOver 会把指标标签与数值作为两个相邻元素分别朗读，
+    /// 因此数值的无障碍文本只包含数值（及必要单位），不重复拼接 `metric.label`。
     private static func accessibilityText(
         _ metric: WidgetSnapshotMetric,
         valueText: String
     ) -> String {
-        let code = metric.currencyCode?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let code = CurrencyFormatting.normalizedCode(metric.currencyCode)
         if (metric.presentation == .balance || metric.presentation == .value),
            metric.unit == .currency,
            !code.isEmpty,
-           isUnknownCurrencyCode(code),
+           CurrencyFormatting.isUnknownCurrencyCode(code),
            let value = metric.value {
-            let exact = exactGroupedNumber(value)
-            if metric.label.contains(code) {
-                return "\(metric.label)，\(exact)"
+            let exact = CurrencyFormatting.exactGroupedNumber(value)
+            if CurrencyFormatting.contextIncludesUnit(metric.label, code: code) {
+                return exact
             }
-            return "\(metric.label)，\(exact) \(code)"
+            return "\(exact) \(code)"
         }
-        return "\(metric.label)，\(valueText)"
+        return valueText
     }
 
     private static func valueText(_ metric: WidgetSnapshotMetric) -> String {
@@ -160,13 +161,13 @@ private enum WidgetMetricFormatter {
             guard let percent = metric.displayedPercent else { return "-" }
             return "\(Int(percent.rounded()))%"
         case .balance:
-            return currencyText(metric.value, currencyCode: metric.currencyCode)
+            return currencyText(metric)
         case .status:
             return metric.healthState == .unavailable ? "不可用" : "可用"
         case .value:
             switch metric.unit {
             case .currency:
-                return currencyText(metric.value, currencyCode: metric.currencyCode)
+                return currencyText(metric)
             case .request:
                 return metric.value.map { grouped($0) + " 次" } ?? "-"
             case .boolean:
@@ -205,128 +206,13 @@ private enum WidgetMetricFormatter {
         return .normal
     }
 
-    private static func currencyText(_ value: Decimal?, currencyCode: String?) -> String {
-        guard let value else { return "-" }
-        let amount = decimalString(value, minimumFractionDigits: 2, maximumFractionDigits: 2)
-        switch currencyCode?.uppercased() {
-        case "CNY", "RMB", "¥": return "¥\(amount)"
-        case "USD", "$": return "$\(amount)"
-        case "EUR", "€": return "€\(amount)"
-        case let code?:
-            if isUnknownCurrencyCode(code) {
-                return compactUnknownCurrencyText(value)
-            }
-            return "\(amount) \(code)"
-        case nil: return amount
-        }
-    }
-
-    /// 与主应用 UsageFormatter.currencyText 的未知币种规则保持一致。
-    private static func isUnknownCurrencyCode(_ code: String) -> Bool {
-        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        switch trimmed.uppercased() {
-        case "CNY", "RMB", "¥", "￥", "人民币", "USD", "$", "US$", "EUR", "€", "单位":
-            return false
-        default:
-            return true
-        }
-    }
-
-    private static func compactUnknownCurrencyText(_ value: Decimal) -> String {
-        if value == 0 {
-            return "0"
-        }
-        let isNegative = value < 0
-        let number = compactUnsignedUnknownCurrencyText(abs(value))
-        return isNegative ? "-\(number)" : number
-    }
-
-    private static func compactUnsignedUnknownCurrencyText(_ absolute: Decimal) -> String {
-        let units: [(threshold: Decimal, divisor: Decimal, suffix: String)] = [
-            (Decimal(1_000_000_000), Decimal(1_000_000_000), "B"),
-            (Decimal(1_000_000), Decimal(1_000_000), "M"),
-            (Decimal(1_000), Decimal(1_000), "k")
-        ]
-        for (index, unit) in units.enumerated() where absolute >= unit.threshold {
-            let scaled = divideDecimal(absolute, by: unit.divisor)
-            let rounded = roundedDecimal(scaled, scale: 1)
-            if rounded >= Decimal(1_000) {
-                if index > 0 {
-                    let next = units[index - 1]
-                    let escalated = divideDecimal(absolute, by: next.divisor)
-                    return decimalText(roundedDecimal(escalated, scale: 1), scale: 1) + next.suffix
-                }
-                return decimalText(rounded, scale: 1) + unit.suffix
-            }
-            return decimalText(rounded, scale: 1) + unit.suffix
-        }
-        if roundedDecimal(absolute, scale: 1) >= Decimal(1_000) {
-            return "1k"
-        }
-        return decimalText(roundedDecimal(absolute, scale: 2), scale: 2)
-    }
-
-    private static func divideDecimal(_ value: Decimal, by divisor: Decimal) -> Decimal {
-        NSDecimalNumber(decimal: value)
-            .dividing(by: NSDecimalNumber(decimal: divisor))
-            .decimalValue
-    }
-
-    private static func roundedDecimal(_ value: Decimal, scale: Int) -> Decimal {
-        var input = value
-        var output = Decimal()
-        NSDecimalRound(&output, &input, scale, .plain)
-        return output
-    }
-
-    private static func decimalText(_ value: Decimal, scale: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = scale
-        formatter.roundingMode = .halfUp
-        return formatter.string(from: NSDecimalNumber(decimal: value))
-            ?? NSDecimalNumber(decimal: value).stringValue
-    }
-
-    private static func exactGroupedNumber(_ value: Decimal) -> String {
-        let raw = NSDecimalNumber(decimal: value).stringValue
-        let isNegative = raw.hasPrefix("-")
-        let unsigned = isNegative ? String(raw.dropFirst()) : raw
-        let integerPart: String
-        let fractionPart: String
-        if let dotIndex = unsigned.firstIndex(of: ".") {
-            integerPart = String(unsigned[..<dotIndex])
-            var fraction = String(unsigned[unsigned.index(after: dotIndex)...])
-            while fraction.last == "0" {
-                fraction.removeLast()
-            }
-            fractionPart = fraction
-        } else {
-            integerPart = unsigned
-            fractionPart = ""
-        }
-        let groupedInteger = groupedThousands(integerPart)
-        let body = fractionPart.isEmpty
-            ? groupedInteger
-            : "\(groupedInteger).\(fractionPart)"
-        return isNegative ? "-\(body)" : body
-    }
-
-    private static func groupedThousands(_ digits: String) -> String {
-        guard digits.count > 3 else { return digits }
-        var groups: [String] = []
-        var end = digits.endIndex
-        while end > digits.startIndex {
-            let start = digits.index(end, offsetBy: -3, limitedBy: digits.startIndex)
-                ?? digits.startIndex
-            groups.append(String(digits[start..<end]))
-            end = start
-        }
-        return groups.reversed().joined(separator: ",")
+    private static func currencyText(_ metric: WidgetSnapshotMetric) -> String {
+        guard let value = metric.value else { return "-" }
+        return CurrencyFormatting.currencyTextWithUnit(
+            value,
+            currencyCode: metric.currencyCode,
+            context: metric.label
+        )
     }
 
     private static func grouped(_ value: Decimal) -> String {

@@ -37,20 +37,6 @@ final class SecureCredentialStoreTests: XCTestCase {
         XCTAssertTrue(try store.read(for: id) == "secure-contract-new")
     }
 
-    func testKeychainSecretStore执行安全存储契约() throws {
-        let id = UUID()
-        let store: any SecureCredentialStoring = KeychainSecretStore(
-            service: "ai.routin.usage-monitor.tests.\(UUID().uuidString)"
-        )
-        defer { try? store.delete(for: id) }
-
-        try store.save("keychain-contract-secret", for: id)
-        XCTAssertTrue(try store.read(for: id) == "keychain-contract-secret")
-
-        try store.delete(for: id)
-        XCTAssertNil(try store.read(for: id))
-    }
-
     private struct TestContext {
         let suiteName: String
         let store: LocalKeyStore

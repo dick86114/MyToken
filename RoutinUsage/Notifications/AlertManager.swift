@@ -63,9 +63,11 @@ struct UsageAlert: Equatable, Sendable {
 
     func notificationBody(timeZone: TimeZone = .autoupdatingCurrent) -> String {
         if let balanceAmount {
-            let amount = NSDecimalNumber(decimal: balanceAmount).stringValue
-            let currency = currencyCode.map { " \($0)" } ?? ""
-            return "\(keyName) · 余额低于预警值，当前 \(amount)\(currency)"
+            let amount = UsageFormatter.exactCurrencyText(
+                balanceAmount,
+                currencyCode: currencyCode
+            )
+            return "\(keyName) · 余额低于预警值，当前 \(amount)"
         }
         let action: String
         switch valueSource {

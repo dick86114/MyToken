@@ -117,6 +117,32 @@ enum CommandCodeUsageMetricsDisplayMode: Equatable {
     case details
 }
 
+enum CommandCodeUsageMetricsText {
+    static func summaryAmount(_ metric: NormalizedUsageMetric?, label: String) -> String {
+        UsageFormatter.currencyTextWithUnit(
+            metric?.value,
+            currencyCode: metric?.currencyCode,
+            context: label
+        )
+    }
+
+    static func valueCell(_ metric: NormalizedUsageMetric) -> String {
+        UsageFormatter.currencyTextWithUnit(
+            metric.value,
+            currencyCode: metric.currencyCode,
+            context: metric.label
+        )
+    }
+
+    static func valueCellAccessibility(_ metric: NormalizedUsageMetric) -> String {
+        UsageFormatter.exactCurrencyText(
+            metric.value,
+            currencyCode: metric.currencyCode,
+            context: metric.label
+        )
+    }
+}
+
 struct CommandCodeUsageMetricsView: View {
     @Environment(\.colorScheme) private var colorScheme
     let metrics: [NormalizedUsageMetric]
@@ -218,11 +244,11 @@ struct CommandCodeUsageMetricsView: View {
             }
             if let purchased = layout.purchasedRemaining {
                 summarySeparator
-                Text("购买剩余 \(UsageFormatter.currencyText(purchased.value, currencyCode: purchased.currencyCode))")
+                Text("购买剩余 \(CommandCodeUsageMetricsText.summaryAmount(purchased, label: "购买剩余"))")
             }
             if let free = layout.freeRemaining {
                 summarySeparator
-                Text("赠送剩余 \(UsageFormatter.currencyText(free.value, currencyCode: free.currencyCode))")
+                Text("赠送剩余 \(CommandCodeUsageMetricsText.summaryAmount(free, label: "赠送剩余"))")
             }
         }
         .font(.system(size: visualStyle.detailSize))
@@ -329,7 +355,7 @@ struct CommandCodeUsageMetricsView: View {
                 Text(metric.label.isEmpty ? fallbackLabel : metric.label)
                     .font(.system(size: visualStyle.valueLabelSize))
                     .foregroundStyle(.tertiary)
-                Text(UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode))
+                Text(CommandCodeUsageMetricsText.valueCell(metric))
                     .font(.system(size: visualStyle.valueSize, weight: .semibold, design: .monospaced))
                     .foregroundStyle(color(metric.healthState))
                     .monospacedDigit()
@@ -337,7 +363,7 @@ struct CommandCodeUsageMetricsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
-                "\(metric.label)，\(UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode))"
+                "\(metric.label)，\(CommandCodeUsageMetricsText.valueCellAccessibility(metric))"
             )
         } else {
             placeholderCell(label: fallbackLabel)

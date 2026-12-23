@@ -118,8 +118,12 @@ final class AppEnvironment {
         logWriter: any AppLogWriting = NoopAppLogWriter(),
         providerRegistry: ProviderRegistry? = nil,
         widgetSnapshotSynchronizer: WidgetSnapshotSynchronizer? = nil,
-        gitHubTokenStore: any GitHubTokenStoring = AppLocalGitHubTokenStore(),
-        serverSyncPasswordStore: any ServerSyncPasswordStoring = AppLocalServerSyncPasswordStore(),
+        gitHubTokenStore: any GitHubTokenStoring = AppLocalGitHubTokenStore(
+            secretFileStore: PrivateSecretFileStore()
+        ),
+        serverSyncPasswordStore: any ServerSyncPasswordStoring = AppLocalServerSyncPasswordStore(
+            secretFileStore: PrivateSecretFileStore()
+        ),
         serverSyncAddressStore: any ServerSyncAddressStoring = AppLocalServerSyncAddressStore()
     ) {
         self.settings = settings
@@ -150,18 +154,20 @@ final class AppEnvironment {
         let defaults = UserDefaults.standard
         let logWriter = AppLogStore.shared
         let settings = AppSettings(defaults: defaults)
-        let legacyStore = LocalKeyStore(defaults: defaults)
-        let legacyRepository = KeyRepository(defaults: defaults, localStore: legacyStore)
-        let localStore: any CredentialStoring = legacyStore
-        let keyRepository = legacyRepository
+        // 凭证明文存应用私有目录；启动时迁移旧版 UserDefaults 键并删除，正式签名后再切系统钥匙串。
+        let secretFileStore = PrivateSecretFileStore()
+        LegacySecretMigration.migrate(defaults: defaults, secretFileStore: secretFileStore)
+        let keyStore = LocalKeyStore(secretFileStore: secretFileStore)
+        let keyRepository = KeyRepository(defaults: defaults, localStore: keyStore)
+        let localStore: any CredentialStoring = keyStore
         let cache = UsageCache(defaults: defaults)
         let apiClient = UsageAPIClient(session: .shared, mapper: UsageMapper())
         let alertEvaluator = AlertEvaluator(defaults: defaults)
         let notificationSender = AuthorizationCachingNotificationSender(
             sender: UserNotificationSender()
         )
-        let gitHubTokenStore = AppLocalGitHubTokenStore(defaults: defaults)
-        let serverSyncPasswordStore = AppLocalServerSyncPasswordStore(defaults: defaults)
+        let gitHubTokenStore = AppLocalGitHubTokenStore(secretFileStore: secretFileStore)
+        let serverSyncPasswordStore = AppLocalServerSyncPasswordStore(secretFileStore: secretFileStore)
         let serverSyncAddressStore = AppLocalServerSyncAddressStore(defaults: defaults)
         let providerRegistry = ProviderRegistry(providers: [
             RoutinUsageProvider(client: apiClient),
@@ -417,7 +423,10 @@ final class AppEnvironment {
             let dmgURL = try await updateService.download(update) { [weak self] progress in
                 await self?.setUpdateDownloadProgress(progress)
             }
-            try UpdateInstaller.install(
+            defer {
+                try? FileManager.default.removeItem(at: dmgURL)
+            }
+            try await UpdateInstaller.install(
                 dmgURL: dmgURL,
                 update: update,
                 previousVersion: RoutinUsageApp.currentVersion,
@@ -458,7 +467,8 @@ final class AppEnvironment {
             return
         }
         guard IssueReporter.openIssueURL(url) else {
-            await logWriter.log(level: .error, event: "issue_report_open_failed", details: url.absoluteString)
+            // 不再把包含日志正文的 URL 写回 app.log，避免重复扩大落盘面。
+            await logWriter.log(level: .error, event: "issue_report_open_failed", details: nil)
             let alert = NSAlert()
             alert.messageText = "无法打开问题提交页面"
             alert.informativeText = "请检查网络连接后重试。"

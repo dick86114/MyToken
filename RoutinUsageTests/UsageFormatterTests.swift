@@ -152,6 +152,103 @@ final class UsageFormatterTests: XCTestCase {
         XCTAssertFalse(UsageFormatter.usesUnknownCurrencyUnit(nil))
     }
 
+    func test未知币种负数舍入为零不输出负零() {
+        let cases: [(String, String)] = [
+            ("-0.001", "0"),
+            ("-0.004", "0"),
+            ("-0.005", "-0.01"),
+            ("-0.0", "0"),
+            ("-999.94", "-999.94"),
+            ("-999.95", "-1k")
+        ]
+        for (input, expected) in cases {
+            XCTAssertEqual(
+                UsageFormatter.currencyText(Decimal(string: input), currencyCode: "积分"),
+                expected,
+                input
+            )
+        }
+    }
+
+    func test未知币种万亿档升级为T且边界保持一位小数() {
+        let cases: [(String, String)] = [
+            ("999949000000", "999.9B"),
+            ("999950000000", "1T"),
+            ("1000000000000", "1T"),
+            ("1500000000000", "1.5T"),
+            ("-999950000000", "-1T")
+        ]
+        for (input, expected) in cases {
+            XCTAssertEqual(
+                UsageFormatter.currencyText(Decimal(string: input), currencyCode: "积分"),
+                expected,
+                input
+            )
+        }
+    }
+
+    func test单位去重按大小写与词边界判断且不误吞分字符() {
+        // 大小写不敏感 + trim：标签已含 HKD/hkd 时不重复追加单位。
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(
+                Decimal(1234),
+                currencyCode: "hkd",
+                context: "余额（HKD）"
+            ),
+            "1.2k"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(
+                Decimal(1234),
+                currencyCode: "HKD",
+                context: "  hkd 余额  "
+            ),
+            "1,234"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(
+                Decimal(1234),
+                currencyCode: "HKD",
+                context: "余额 HKDX"
+            ),
+            "1.2k HKD"
+        )
+        // 单字符 CJK 单位「分」不能吞掉「积分」里的「分」。
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(
+                Decimal(3800),
+                currencyCode: "分",
+                context: "本 Key 剩余积分"
+            ),
+            "3.8k 分"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(
+                Decimal(3800),
+                currencyCode: "分",
+                context: "余额（分）"
+            ),
+            "3,800"
+        )
+        // 多字符 CJK 单位「积分」在「剩余积分」中视为已含单位。
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(
+                Decimal(3800),
+                currencyCode: "积分",
+                context: " 剩余积分 "
+            ),
+            "3.8k"
+        )
+        XCTAssertEqual(
+            UsageFormatter.exactCurrencyText(
+                Decimal(3800),
+                currencyCode: "积分",
+                context: "余额"
+            ),
+            "3,800 积分"
+        )
+    }
+
     func testToken统计保留千分位完整数值() {
         XCTAssertEqual(
             UsageFormatter.exactTokenText(7_362_665),

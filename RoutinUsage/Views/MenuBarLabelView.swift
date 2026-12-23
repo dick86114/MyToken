@@ -54,7 +54,7 @@ enum MenuBarBalanceFormatter {
             return "--"
         }
         if UsageFormatter.usesUnknownCurrencyUnit(currencyCode) {
-            return UsageFormatter.currencyText(value, currencyCode: currencyCode)
+            return UsageFormatter.currencyTextWithUnit(value, currencyCode: currencyCode)
         }
         let symbol = UsageFormatter.currencySymbol(for: currencyCode)
         let text = compactText(value)
@@ -154,6 +154,9 @@ struct MenuBarIndicatorModel: Equatable, Sendable {
             let isUnknownCurrency = UsageFormatter.usesUnknownCurrencyUnit(metric.currencyCode)
             let value = metric.value.map { value -> String in
                 if isUnknownCurrency {
+                    if hidesUnits {
+                        return NSDecimalNumber(decimal: value).stringValue
+                    }
                     return UsageFormatter.exactCurrencyText(
                         value,
                         currencyCode: metric.currencyCode

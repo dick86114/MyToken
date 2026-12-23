@@ -466,7 +466,8 @@ final class GrsaiUsageProviderTests: XCTestCase {
             XCTFail("极简卡应进入余额模式")
             return
         }
-        XCTAssertEqual(model.amountText, "3.8k")
+        XCTAssertEqual(model.amountText, "3.8k 积分")
+        XCTAssertTrue(model.amountText.contains("积分"))
         XCTAssertEqual(model.exactAmountText, "3,800 积分")
         XCTAssertNil(model.compositionText)
 

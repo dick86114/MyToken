@@ -26,6 +26,32 @@ final class DiagnosticsRedactorTests: XCTestCase {
         XCTAssertEqual(redacted.components(separatedBy: "<redacted>").count - 1, 6)
     }
 
+    func test诊断脱敏覆盖常见密钥前缀与Volcengine凭证字段() {
+        let redacted = DiagnosticsRedactor.redact(
+            """
+            ghp_1234567890abcdef github_pat_abcdef1234567890
+            sk-abcdef12345678 vela_ctrl_abcdef123456
+            tp-abcdef12345678
+            accessKeyID=AKLTexampleID secretAccessKey=exampleSecretValue
+            {"accessKeyID": "AKLTjsonID", "secretAccessKey": "jsonSecretValue"}
+            """
+        )
+
+        for sensitive in [
+            "ghp_1234567890abcdef",
+            "github_pat_abcdef1234567890",
+            "sk-abcdef12345678",
+            "vela_ctrl_abcdef123456",
+            "tp-abcdef12345678",
+            "AKLTexampleID",
+            "exampleSecretValue",
+            "AKLTjsonID",
+            "jsonSecretValue"
+        ] {
+            XCTAssertFalse(redacted.contains(sensitive), sensitive)
+        }
+    }
+
     func test导出文件会创建缺失目录并写入UTF8内容() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("diagnostics-export-\(UUID().uuidString)", isDirectory: true)

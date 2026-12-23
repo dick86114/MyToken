@@ -151,6 +151,7 @@ struct NoUpdateService: UpdateChecking {
 struct GitHubUpdateService: UpdateChecking, Sendable {
     static let repository = "dick86114/MyToken"
     static let checksumAssetName = "SHA256SUMS.txt"
+    static let defaultMaxDownloadBytes: Int64 = 512 * 1024 * 1024
     static let releasesURL = URL(string: "https://api.github.com/repos/\(repository)/releases?per_page=100")!
     static let releasesPageURL = URL(string: "https://github.com/\(repository)/releases")!
     static let releasesAtomURL = URL(string: "https://github.com/\(repository)/releases.atom")!
@@ -158,6 +159,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
     let session: URLSession
     let currentVersion: String
     let logWriter: any AppLogWriting
+    let maxDownloadBytes: Int64
     /// 返回当前镜像前缀（如 `https://ghfast.top`）；nil 表示 GitHub 直连。
     let mirrorBaseProvider: @Sendable () -> String?
     /// 返回用户设置的 GitHub API 令牌；nil 表示匿名访问。
@@ -170,13 +172,15 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         mirrorBaseProvider: @escaping @Sendable () -> String? = {
             UserDefaults.standard.string(forKey: "updateMirrorBase")
         },
-        tokenProvider: @escaping @Sendable () -> String? = { nil }
+        tokenProvider: @escaping @Sendable () -> String? = { nil },
+        maxDownloadBytes: Int64 = GitHubUpdateService.defaultMaxDownloadBytes
     ) {
         self.session = session
         self.currentVersion = currentVersion ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0")
         self.logWriter = logWriter
         self.mirrorBaseProvider = mirrorBaseProvider
         self.tokenProvider = tokenProvider
+        self.maxDownloadBytes = max(1, maxDownloadBytes)
     }
 
     /// CDN 模式下把 `https://github.com/...` 地址套上镜像前缀；其余地址原样返回。
@@ -817,75 +821,40 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
             details: "version=\(update.version) mirror=\(mirror ?? "direct")"
         )
         do {
-            let (bytes, response) = try await session.bytes(from: downloadURL)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                await logWriter.log(
-                    level: .error,
-                    event: "update_download_failed",
-                    details: "version=\(update.version) response=invalid"
-                )
-                if let http = response as? HTTPURLResponse {
-                    throw UpdateServiceError.downloadFailed("下载地址返回 HTTP \(http.statusCode)")
-                }
-                throw UpdateServiceError.downloadFailed("下载地址返回了非 HTTP 响应")
-            }
-
-            let totalBytes = response.expectedContentLength > 0 ? response.expectedContentLength : nil
-            var data = Data()
-            if let totalBytes {
-                data.reserveCapacity(Int(totalBytes))
-            }
-            var receivedBytes: Int64 = 0
-            var lastReportedProgress = -1.0
-
-            for try await byte in bytes {
-                data.append(byte)
-                receivedBytes += 1
-                guard let totalBytes else {
-                    if receivedBytes == 1 {
-                        await progress(nil)
-                    }
-                    continue
-                }
-                let currentProgress = min(max(Double(receivedBytes) / Double(totalBytes), 0), 1)
-                if currentProgress - lastReportedProgress >= 0.01 || currentProgress >= 1 {
-                    lastReportedProgress = currentProgress
-                    await progress(currentProgress)
-                }
-            }
-
-            guard !data.isEmpty else {
-                await logWriter.log(
-                    level: .error,
-                    event: "update_download_failed",
-                    details: "version=\(update.version) response=empty"
-                )
-                throw UpdateServiceError.downloadFailed("更新包下载内容为空")
-            }
-
-            // 完整性校验：校验基准只来自 api.github.com 的 release 元数据，
-            // CDN 镜像只负责传输 DMG 字节，不能决定或改写期望的 SHA-256。
-            let baseline = try await resolveVerificationBaseline(for: update)
-            let actualSHA256 = Self.sha256Hex(of: data)
-            guard actualSHA256 == baseline.sha256 else {
-                throw UpdateServiceError.verificationFailed(
-                    "更新包 SHA-256 与发布摘要不一致（期望 \(Self.shortHash(baseline.sha256))，实际 \(Self.shortHash(actualSHA256))）"
-                )
-            }
-            await logWriter.log(
-                level: .info,
-                event: "update_verification_succeeded",
-                details: "version=\(update.version) source=\(baseline.source)"
+            let finalURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("MyToken-\(update.version).dmg")
+            let downloadedURL = try await streamDownload(
+                from: downloadURL,
+                to: finalURL,
+                progress: progress
             )
+            do {
+                // 完整性校验：校验基准只来自 api.github.com 的 release 元数据，
+                // CDN 镜像只负责传输 DMG 字节，不能决定或改写期望的 SHA-256。
+                let baseline = try await resolveVerificationBaseline(for: update)
+                let actualSHA256 = try Self.sha256Hex(ofFileAt: downloadedURL)
+                guard actualSHA256 == baseline.sha256 else {
+                    throw UpdateServiceError.verificationFailed(
+                        "更新包 SHA-256 与发布摘要不一致（期望 \(Self.shortHash(baseline.sha256))，实际 \(Self.shortHash(actualSHA256))）"
+                    )
+                }
+                await logWriter.log(
+                    level: .info,
+                    event: "update_verification_succeeded",
+                    details: "version=\(update.version) source=\(baseline.source)"
+                )
 
-            let url = FileManager.default.temporaryDirectory.appendingPathComponent("MyToken-\(update.version).dmg")
-            try data.write(to: url, options: .atomic)
-            await logWriter.log(
-                level: .info,
-                event: "update_download_succeeded",
-                details: "version=\(update.version) bytes=\(data.count)"
-            )
-            return url
+                let bytes = (try? FileManager.default.attributesOfItem(atPath: downloadedURL.path)[.size] as? Int) ?? 0
+                await logWriter.log(
+                    level: .info,
+                    event: "update_download_succeeded",
+                    details: "version=\(update.version) bytes=\(bytes)"
+                )
+                return downloadedURL
+            } catch {
+                try? FileManager.default.removeItem(at: downloadedURL)
+                throw error
+            }
         } catch is CancellationError {
             await logWriter.log(level: .warning, event: "update_download_cancelled", details: "version=\(update.version)")
             throw CancellationError()
@@ -917,6 +886,81 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
     private struct VerificationBaseline {
         let sha256: String
         let source: String
+    }
+
+    /// 以分块 delegate 流式写入临时文件，替代逐字节迭代；同时施加上限并在失败时清理半成品。
+    private func streamDownload(
+        from url: URL,
+        to finalURL: URL,
+        progress: @escaping @Sendable (Double?) async -> Void
+    ) async throws -> URL {
+        let partURL = finalURL.deletingLastPathComponent().appendingPathComponent(
+            ".\(finalURL.lastPathComponent).\(UUID().uuidString).part"
+        )
+        var streamContinuation: AsyncStream<UpdateDownloadEvent>.Continuation?
+        let events = AsyncStream<UpdateDownloadEvent> { continuation in
+            streamContinuation = continuation
+        }
+        guard let continuation = streamContinuation else {
+            throw UpdateServiceError.downloadFailed("无法初始化更新包下载")
+        }
+        let delegate = UpdateDownloadDelegate(
+            partURL: partURL,
+            maxBytes: maxDownloadBytes,
+            continuation: continuation
+        )
+        let downloadSession = URLSession(
+            configuration: session.configuration,
+            delegate: delegate,
+            delegateQueue: nil
+        )
+        var request = URLRequest(
+            url: url,
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: 60
+        )
+        request.setValue("MyToken/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        let task = downloadSession.dataTask(with: request)
+        return try await withTaskCancellationHandler {
+            defer { downloadSession.invalidateAndCancel() }
+            task.resume()
+            var failure: Error?
+            var completed = false
+            loop: for await event in events {
+                switch event {
+                case let .progress(value):
+                    await progress(value)
+                case .completed:
+                    completed = true
+                case let .failure(error):
+                    failure = error
+                    break loop
+                }
+            }
+            if let failure {
+                try? FileManager.default.removeItem(at: partURL)
+                throw failure
+            }
+            guard completed else {
+                try? FileManager.default.removeItem(at: partURL)
+                if Task.isCancelled {
+                    throw CancellationError()
+                }
+                throw UpdateServiceError.downloadFailed("更新包下载未完成")
+            }
+            try? FileManager.default.removeItem(at: finalURL)
+            do {
+                try FileManager.default.moveItem(at: partURL, to: finalURL)
+            } catch {
+                try? FileManager.default.removeItem(at: partURL)
+                throw UpdateServiceError.downloadFailed(
+                    "保存更新包失败：\(error.localizedDescription)"
+                )
+            }
+            return finalURL
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     private func resolveVerificationBaseline(for update: AppUpdate) async throws -> VerificationBaseline {
@@ -1041,6 +1085,19 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
 
     static func sha256Hex(of data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// 流式计算大文件摘要，避免把整包 DMG 读入内存。
+    static func sha256Hex(ofFileAt url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     static func shortHash(_ value: String) -> String {
@@ -1235,36 +1292,300 @@ private final class AtomReleaseParser: NSObject, XMLParserDelegate {
     }
 }
 
-@MainActor
-enum UpdateInstaller {
-    static func install(
-        dmgURL: URL,
-        appName: String = "MyToken",
-        update: AppUpdate,
-        previousVersion: String?,
-        logWriter: any AppLogWriting = AppLogStore.shared
-    ) throws {
-        let mountPoint = FileManager.default.temporaryDirectory.appendingPathComponent("routin-update-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-        defer {
-            _ = run("/usr/bin/hdiutil", ["detach", mountPoint.path, "-quiet"])
-            try? FileManager.default.removeItem(at: mountPoint)
+private enum UpdateDownloadEvent: @unchecked Sendable {
+    case progress(Double?)
+    case completed(Int64)
+    case failure(Error)
+}
+
+/// 分块接收下载响应并直接写入临时 `.part` 文件，超出大小上限或写入失败时立即终止。
+private final class UpdateDownloadDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let partURL: URL
+    private let maxBytes: Int64
+    private let continuation: AsyncStream<UpdateDownloadEvent>.Continuation
+    private var fileHandle: FileHandle?
+    private var expectedBytes: Int64?
+    private var receivedBytes: Int64 = 0
+    private var lastReportedProgress: Double = -1
+    private var terminalSent = false
+    private var responseValidated = false
+
+    init(
+        partURL: URL,
+        maxBytes: Int64,
+        continuation: AsyncStream<UpdateDownloadEvent>.Continuation
+    ) {
+        self.partURL = partURL
+        self.maxBytes = maxBytes
+        self.continuation = continuation
+    }
+
+    deinit {
+        closeFile()
+    }
+
+    private func closeFile() {
+        try? fileHandle?.close()
+        fileHandle = nil
+    }
+
+    private func fail(_ error: Error) {
+        guard !terminalSent else { return }
+        terminalSent = true
+        closeFile()
+        continuation.yield(.failure(error))
+        continuation.finish()
+    }
+
+    private var limitDescription: String {
+        "\(maxBytes / (1024 * 1024)) MB"
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard !terminalSent else {
+            completionHandler(.cancel)
+            return
         }
-        guard run("/usr/bin/hdiutil", ["attach", dmgURL.path, "-nobrowse", "-mountpoint", mountPoint.path]) == 0 else {
+        guard let http = response as? HTTPURLResponse else {
+            fail(UpdateServiceError.downloadFailed("下载地址返回了非 HTTP 响应"))
+            completionHandler(.cancel)
+            return
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            fail(UpdateServiceError.downloadFailed("下载地址返回 HTTP \(http.statusCode)"))
+            completionHandler(.cancel)
+            return
+        }
+        if http.expectedContentLength > maxBytes {
+            fail(UpdateServiceError.downloadFailed("更新包大小超过上限（\(limitDescription)）"))
+            completionHandler(.cancel)
+            return
+        }
+        expectedBytes = http.expectedContentLength > 0 ? http.expectedContentLength : nil
+        do {
+            try? FileManager.default.removeItem(at: partURL)
+            try FileManager.default.createDirectory(
+                at: partURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            guard FileManager.default.createFile(atPath: partURL.path, contents: nil) else {
+                fail(UpdateServiceError.downloadFailed("无法创建更新包临时文件"))
+                completionHandler(.cancel)
+                return
+            }
+            fileHandle = try FileHandle(forWritingTo: partURL)
+        } catch {
+            fail(UpdateServiceError.downloadFailed("无法创建更新包临时文件：\(error.localizedDescription)"))
+            completionHandler(.cancel)
+            return
+        }
+        responseValidated = true
+        completionHandler(.allow)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive data: Data
+    ) {
+        guard !terminalSent, responseValidated else { return }
+        receivedBytes += Int64(data.count)
+        guard receivedBytes <= maxBytes else {
+            fail(UpdateServiceError.downloadFailed("更新包大小超过上限（\(limitDescription)）"))
+            dataTask.cancel()
+            return
+        }
+        do {
+            try fileHandle?.write(contentsOf: data)
+        } catch {
+            fail(UpdateServiceError.downloadFailed("写入更新包失败：\(error.localizedDescription)"))
+            dataTask.cancel()
+            return
+        }
+        if let total = expectedBytes, total > 0 {
+            let current = min(max(Double(receivedBytes) / Double(total), 0), 1)
+            if current - lastReportedProgress >= 0.01 || current >= 1 {
+                lastReportedProgress = current
+                continuation.yield(.progress(current))
+            }
+        } else if receivedBytes > 0, lastReportedProgress < 0 {
+            lastReportedProgress = 0
+            continuation.yield(.progress(nil))
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        guard !terminalSent else { return }
+        if let error {
+            if let urlError = error as? URLError, urlError.code == .cancelled {
+                fail(CancellationError())
+            } else {
+                fail(error)
+            }
+            return
+        }
+        closeFile()
+        guard receivedBytes > 0 else {
+            fail(UpdateServiceError.downloadFailed("更新包下载内容为空"))
+            return
+        }
+        terminalSent = true
+        continuation.yield(.completed(receivedBytes))
+        continuation.finish()
+    }
+}
+
+protocol UpdateCommandRunning: Sendable {
+    func run(_ path: String, _ arguments: [String]) -> Int32
+}
+
+struct SystemUpdateCommandRunner: UpdateCommandRunning {
+    func run(_ path: String, _ arguments: [String]) -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        do {
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        } catch {
+            return -1
+        }
+    }
+}
+
+/// 更新安装的后台 actor：挂载 DMG、复制 app、先备份旧版本到 `.bak` 再替换，
+/// 任一步失败都会恢复原应用；仅在完成后回到主线程启动新版本。
+actor UpdateInstallationWorker {
+    private let commandRunner: any UpdateCommandRunning
+    private let destinationDirectory: URL
+    private let temporaryDirectory: URL
+    private let moveItem: @Sendable (URL, URL) throws -> Void
+
+    init(
+        commandRunner: any UpdateCommandRunning = SystemUpdateCommandRunner(),
+        destinationDirectory: URL = URL(fileURLWithPath: "/Applications", isDirectory: true),
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        moveItem: @escaping @Sendable (URL, URL) throws -> Void = { source, destination in
+            try FileManager.default.moveItem(at: source, to: destination)
+        }
+    ) {
+        self.commandRunner = commandRunner
+        self.destinationDirectory = destinationDirectory
+        self.temporaryDirectory = temporaryDirectory
+        self.moveItem = moveItem
+    }
+
+    func install(
+        dmgURL: URL,
+        appName: String
+    ) throws -> URL {
+        let fileManager = FileManager.default
+        let attributes = try? fileManager.attributesOfItem(atPath: dmgURL.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+        guard let attributes,
+              (attributes[.type] as? FileAttributeType) == .typeRegular,
+              size > 0,
+              size <= GitHubUpdateService.defaultMaxDownloadBytes else {
+            throw UpdateServiceError.installFailed("更新包文件无效或超过大小上限")
+        }
+
+        let mountPoint = temporaryDirectory.appendingPathComponent(
+            "routin-update-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fileManager.createDirectory(at: mountPoint, withIntermediateDirectories: true)
+        defer {
+            _ = commandRunner.run("/usr/bin/hdiutil", ["detach", mountPoint.path, "-quiet"])
+            try? fileManager.removeItem(at: mountPoint)
+        }
+        guard commandRunner.run(
+            "/usr/bin/hdiutil",
+            ["attach", dmgURL.path, "-nobrowse", "-mountpoint", mountPoint.path]
+        ) == 0 else {
             throw UpdateServiceError.installFailed("无法挂载更新磁盘映像")
         }
-        let source = mountPoint.appendingPathComponent("\(appName).app")
-        guard FileManager.default.fileExists(atPath: source.path) else { throw UpdateServiceError.installFailed("更新包中未找到应用") }
-        let destination = URL(fileURLWithPath: "/Applications").appendingPathComponent("\(appName).app")
-        let temporaryDestination = destination.deletingLastPathComponent().appendingPathComponent(".\(appName)-new.app")
-        try? FileManager.default.removeItem(at: temporaryDestination)
-        guard run("/usr/bin/ditto", [source.path, temporaryDestination.path]) == 0 else { throw UpdateServiceError.installFailed("复制新版本失败") }
-        try? FileManager.default.removeItem(at: destination)
-        try FileManager.default.moveItem(at: temporaryDestination, to: destination)
-        UpdateCompletionNotice.record(
-            update: update,
-            previousVersion: previousVersion
+        let source = mountPoint.appendingPathComponent("\(appName).app", isDirectory: true)
+        guard isApplicationBundle(at: source) else {
+            throw UpdateServiceError.installFailed("更新包中未找到应用")
+        }
+
+        let destination = destinationDirectory.appendingPathComponent(
+            "\(appName).app",
+            isDirectory: true
         )
+        let temporaryDestination = destinationDirectory.appendingPathComponent(
+            ".\(appName)-new.app",
+            isDirectory: true
+        )
+        try? fileManager.removeItem(at: temporaryDestination)
+        guard commandRunner.run(
+            "/usr/bin/ditto",
+            [source.path, temporaryDestination.path]
+        ) == 0 else {
+            try? fileManager.removeItem(at: temporaryDestination)
+            throw UpdateServiceError.installFailed("复制新版本失败")
+        }
+        guard isApplicationBundle(at: temporaryDestination) else {
+            try? fileManager.removeItem(at: temporaryDestination)
+            throw UpdateServiceError.installFailed("复制后的应用校验失败")
+        }
+
+        let backup = URL(fileURLWithPath: destination.path + ".bak")
+        var hadExistingApplication = false
+        if fileManager.fileExists(atPath: destination.path) {
+            try? fileManager.removeItem(at: backup)
+            do {
+                try moveItem(destination, backup)
+            } catch {
+                try? fileManager.removeItem(at: temporaryDestination)
+                throw UpdateServiceError.installFailed("备份原应用失败")
+            }
+            hadExistingApplication = true
+        }
+        do {
+            try moveItem(temporaryDestination, destination)
+        } catch {
+            try? fileManager.removeItem(at: temporaryDestination)
+            if hadExistingApplication {
+                try? moveItem(backup, destination)
+            }
+            throw UpdateServiceError.installFailed("替换应用失败，已恢复原版本")
+        }
+        if hadExistingApplication {
+            try? fileManager.removeItem(at: backup)
+        }
+        return destination
+    }
+
+    private func isApplicationBundle(at url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            return false
+        }
+        return FileManager.default.fileExists(
+            atPath: url.appendingPathComponent("Contents/Info.plist").path
+        )
+    }
+}
+
+@MainActor
+enum UpdateAppLauncher {
+    static func launch(
+        destination: URL,
+        update: AppUpdate,
+        logWriter: any AppLogWriting
+    ) {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         configuration.activates = true
@@ -1293,9 +1614,26 @@ enum UpdateInstaller {
             }
         }
     }
+}
 
-    private static func run(_ path: String, _ arguments: [String]) -> Int32 {
-        let process = Process(); process.executableURL = URL(fileURLWithPath: path); process.arguments = arguments
-        do { try process.run(); process.waitUntilExit(); return process.terminationStatus } catch { return -1 }
+enum UpdateInstaller {
+    static func install(
+        dmgURL: URL,
+        appName: String = "MyToken",
+        update: AppUpdate,
+        previousVersion: String?,
+        logWriter: any AppLogWriting = AppLogStore.shared
+    ) async throws {
+        let worker = UpdateInstallationWorker()
+        let destination = try await worker.install(dmgURL: dmgURL, appName: appName)
+        UpdateCompletionNotice.record(
+            update: update,
+            previousVersion: previousVersion
+        )
+        await UpdateAppLauncher.launch(
+            destination: destination,
+            update: update,
+            logWriter: logWriter
+        )
     }
 }

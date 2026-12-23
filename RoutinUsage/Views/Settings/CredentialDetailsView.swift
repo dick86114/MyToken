@@ -180,14 +180,16 @@ struct CredentialDetailsView: View {
                 columns: layout.columns,
                 resetTimeStyle: .relativeDuration,
                 now: .now,
-                showsAmountDetails: layout.showsAmountDetails
+                showsAmountDetails: layout.showsAmountDetails,
+                providerID: .minimax
             )
         } else {
             NormalizedUsageMetricGrid(
                 metrics: metrics,
                 columns: 2,
                 resetTimeStyle: .relativeDuration,
-                now: .now
+                now: .now,
+                providerID: state.configuration.providerID
             )
         }
     }

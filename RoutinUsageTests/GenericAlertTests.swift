@@ -51,7 +51,60 @@ final class GenericAlertTests: XCTestCase {
 
         XCTAssertEqual(alert.metricID, "balance")
         XCTAssertTrue(alert.notificationBody().contains("余额低于预警值"))
+        XCTAssertTrue(alert.notificationBody().contains("当前 ¥5.00"))
         XCTAssertFalse(alert.notificationBody().contains("已达 0%"))
+    }
+
+    func test余额通知按格式化器输出积分数值与单位() throws {
+        let suite = "generic-alert-grsai-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let evaluator = AlertEvaluator(
+            defaults: defaults,
+            deliveryCoordinator: AlertDeliveryCoordinator()
+        )
+        let key = KeyConfiguration(
+            id: UUID(),
+            name: "Grsai",
+            keySuffix: "",
+            sortOrder: 0,
+            providerID: .grsai,
+            credentialKind: .apiKey,
+            metadata: ["balanceWarningThreshold": "40000000"]
+        )
+        let snapshot = UsageSnapshot(
+            planName: "Grsai",
+            kind: .periodic,
+            fiveHour: nil,
+            weekly: nil,
+            token: nil,
+            allowedModels: [],
+            fetchedAt: .now,
+            providerID: .grsai,
+            metrics: [NormalizedUsageMetric(
+                id: "balance",
+                label: "剩余积分",
+                value: Decimal(30_301_762),
+                unit: .currency,
+                presentation: .balance,
+                semantic: .balance,
+                currencyCode: "积分",
+                healthState: .warning
+            )]
+        )
+        let rules = [MetricAlertRule.absoluteValue(
+            metricID: "balance",
+            isEnabled: true,
+            threshold: 40_000_000,
+            currencyCode: "积分"
+        )]
+        let alert = try XCTUnwrap(evaluator.evaluate(key: key, snapshot: snapshot, rules: rules).first)
+
+        XCTAssertEqual(
+            alert.notificationBody(),
+            "Grsai · 余额低于预警值，当前 30,301,762 积分"
+        )
     }
 
     func test剩余额度语义按剩余量推导提醒百分比且不读取标签() throws {

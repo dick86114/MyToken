@@ -274,6 +274,163 @@ final class TransferServerTests: XCTestCase {
         XCTAssertFalse(encoded.contains("snapshot"))
     }
 
+    func testPendingConnectionsAreCappedAndExtraConnectionsRejected() async throws {
+        let server = TransferServer(
+            host: "127.0.0.1",
+            timeout: 5,
+            maxPendingConnections: 2,
+            handshakeTimeout: 5
+        )
+        let payload = try await withTimeout(seconds: 2) { try await server.start() }
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16(payload.port)))
+
+        func openConnection(label: String) -> NWConnection {
+            let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+            connection.start(queue: DispatchQueue(label: "transfer-limit-\(label)"))
+            return connection
+        }
+
+        let first = openConnection(label: "1")
+        try await waitUntil(seconds: 1) {
+            await server.pendingConnectionCountForTesting() == 1
+        }
+        let second = openConnection(label: "2")
+        try await waitUntil(seconds: 1) {
+            await server.pendingConnectionCountForTesting() == 2
+        }
+        let third = openConnection(label: "3")
+        defer {
+            first.cancel()
+            second.cancel()
+            third.cancel()
+        }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        let count = await server.pendingConnectionCountForTesting()
+        XCTAssertEqual(count, 2, "超出上限的连接必须被拒绝且不占用 pending 槽位")
+
+        // 已接收的 pending 连接仍可完成握手，不受被拒绝连接影响。
+        let request = TransferConnectionRequest(
+            sessionID: payload.sessionID,
+            connectionCode: payload.connectionCode,
+            macEphemeralPublicKey: payload.macEphemeralPublicKey
+        )
+        first.send(content: try JSONEncoder().encode(request) + Data([10]), completion: .contentProcessed { _ in })
+        try await waitUntil(seconds: 1) {
+            await server.session.state == .connected
+        }
+        let state = await server.session.state
+        XCTAssertEqual(state, .connected)
+        await server.stop()
+    }
+
+    func testPendingConnectionTimesOutAndReleasesSlot() async throws {
+        let server = TransferServer(
+            host: "127.0.0.1",
+            timeout: 5,
+            maxPendingConnections: 1,
+            handshakeTimeout: 0.1
+        )
+        let payload = try await withTimeout(seconds: 2) { try await server.start() }
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16(payload.port)))
+        let idle = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        idle.start(queue: DispatchQueue(label: "transfer-timeout-idle"))
+        defer { idle.cancel() }
+        try await waitUntil(seconds: 1) {
+            await server.pendingConnectionCountForTesting() == 1
+        }
+
+        try await waitUntil(seconds: 1) {
+            await server.pendingConnectionCountForTesting() == 0
+        }
+
+        let replacement = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        replacement.start(queue: DispatchQueue(label: "transfer-timeout-replacement"))
+        defer { replacement.cancel() }
+        try await waitUntil(seconds: 1) {
+            await server.pendingConnectionCountForTesting() == 1
+        }
+        await server.stop()
+    }
+
+    func testAcceptedConnectionTimesOutBeforeHandshakeCancelsSession() async throws {
+        let server = TransferServer(
+            host: "127.0.0.1",
+            timeout: 5,
+            maxPendingConnections: 2,
+            handshakeTimeout: 0.15
+        )
+        let payload = try await withTimeout(seconds: 2) { try await server.start() }
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16(payload.port)))
+        let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        connection.start(queue: DispatchQueue(label: "transfer-accepted-timeout"))
+        defer { connection.cancel() }
+        let request = TransferConnectionRequest(
+            sessionID: payload.sessionID,
+            connectionCode: payload.connectionCode,
+            macEphemeralPublicKey: payload.macEphemeralPublicKey
+        )
+        connection.send(content: try JSONEncoder().encode(request) + Data([10]), completion: .contentProcessed { _ in })
+        try await waitUntil(seconds: 1) {
+            await server.session.state == .connected
+        }
+
+        try await waitUntil(seconds: 1) {
+            await server.session.state == .cancelled
+        }
+        let state = await server.session.state
+        XCTAssertEqual(state, .cancelled)
+    }
+
+    func testOversizedHandshakeBufferRejected() async throws {
+        let server = TransferServer(
+            host: "127.0.0.1",
+            timeout: 5,
+            maxPendingConnections: 2,
+            handshakeTimeout: 5
+        )
+        let payload = try await withTimeout(seconds: 2) { try await server.start() }
+        _ = payload
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16(payload.port)))
+        let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        connection.start(queue: DispatchQueue(label: "transfer-oversized-buffer"))
+        defer { connection.cancel() }
+        try await waitUntil(seconds: 1) {
+            await server.pendingConnectionCountForTesting() == 1
+        }
+        try await waitUntil(seconds: 1) {
+            connection.state == .ready
+        }
+        connection.send(
+            content: Data(repeating: 65, count: 80_000),
+            completion: .contentProcessed { _ in }
+        )
+        try await waitUntil(seconds: 1) {
+            await server.pendingConnectionCountForTesting() == 0
+        }
+        let count = await server.pendingConnectionCountForTesting()
+        XCTAssertEqual(count, 0)
+        await server.stop()
+    }
+
+    private func waitUntil(
+        seconds: Double,
+        condition: @escaping @Sendable () async -> Bool
+    ) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask {
+                while await !condition() {
+                    try await Task.sleep(nanoseconds: 10_000_000)
+                }
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw TestTimeout.timedOut
+            }
+            defer { group.cancelAll() }
+            try await group.next()
+        }
+    }
+
     func test二维码优先使用正在运行的物理私网地址() {
         let interfaces = [
             LANInterface(name: "utun3", address: "100.100.10.10", isUp: true, isRunning: true),

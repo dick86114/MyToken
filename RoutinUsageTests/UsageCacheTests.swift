@@ -35,6 +35,13 @@ final class UsageCacheTests: XCTestCase {
 
         XCTAssertNil(try context.cache.load(for: firstID))
         XCTAssertEqual(try context.cache.load(for: secondID), second)
+        // 删除任一凭证后仍保持 v2 信封，不能退回 v1 原始字典。
+        let persistedData = try XCTUnwrap(context.defaults.data(forKey: "usageSnapshots"))
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: persistedData) as? [String: Any]
+        )
+        XCTAssertEqual(object["schemaVersion"] as? Int, UsageCache.currentSchemaVersion)
+        XCTAssertNotNil(object["snapshots"])
     }
 
     func test损坏缓存数据会被清理并按空缓存恢复() throws {

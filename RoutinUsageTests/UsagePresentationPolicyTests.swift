@@ -337,7 +337,22 @@ final class UsagePresentationPolicyTests: XCTestCase {
         XCTAssertTrue(source.contains("valueCell(layout.freeRemaining, fallbackLabel: \"赠送剩余\")"))
         XCTAssertTrue(source.contains("Text(metric.label.isEmpty ? \"累计请求\" : metric.label)"))
         XCTAssertTrue(source.contains("progressDetailStack(metric)"))
-        XCTAssertTrue(source.contains("UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)"))
+        let creditMetric = NormalizedUsageMetric(
+            id: "purchased-remaining",
+            label: "购买剩余",
+            value: Decimal(3800),
+            unit: .currency,
+            presentation: .value,
+            semantic: .value,
+            currencyCode: "积分",
+            healthState: .normal
+        )
+        XCTAssertEqual(CommandCodeUsageMetricsText.valueCell(creditMetric), "3.8k 积分")
+        XCTAssertEqual(CommandCodeUsageMetricsText.valueCellAccessibility(creditMetric), "3,800 积分")
+        XCTAssertEqual(
+            CommandCodeUsageMetricsText.summaryAmount(creditMetric, label: "购买剩余"),
+            "3.8k 积分"
+        )
     }
 
     func testCommandCode月卡片复用重置和剩余时长详情() throws {

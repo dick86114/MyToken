@@ -187,7 +187,9 @@ actor TransferSession {
             throw TransferSessionError.invalidState(state)
         }
         guard self.sessionID == sessionID else { throw TransferSessionError.sessionMismatch }
-        guard self.connectionCode == connectionCode else { throw TransferSessionError.connectionCodeMismatch }
+        guard Self.constantTimeEquals(self.connectionCode, connectionCode) else {
+            throw TransferSessionError.connectionCodeMismatch
+        }
         guard self.macEphemeralPublicKey == macEphemeralPublicKey else { throw TransferSessionError.publicKeyMismatch }
         state = .connected
     }
@@ -269,6 +271,20 @@ actor TransferSession {
         ephemeralPrivateKey = nil
         sessionKey = nil
         androidEphemeralPublicKey = nil
+    }
+
+    /// 6 位连接码使用常量时间比较，避免通过响应时延泄露前缀匹配长度。
+    nonisolated static func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
+        let lhsBytes = Array(lhs.utf8)
+        let rhsBytes = Array(rhs.utf8)
+        let maxCount = max(lhsBytes.count, rhsBytes.count)
+        var difference = lhsBytes.count ^ rhsBytes.count
+        for index in 0..<maxCount {
+            let left = index < lhsBytes.count ? lhsBytes[index] : 0
+            let right = index < rhsBytes.count ? rhsBytes[index] : 0
+            difference |= Int(left ^ right)
+        }
+        return difference == 0
     }
 
     private static func makeConnectionCode() -> String {

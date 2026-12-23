@@ -129,14 +129,118 @@ final class WidgetPresentationBuilderTests: XCTestCase {
 
         XCTAssertEqual(valuesByID["balance"], "30.3M")
         XCTAssertEqual(valuesByID["key-remaining"], "3.8k")
+        // VoiceOver 会分别朗读兄弟标签与数值，这里只保留数值（已含单位时不重复）。
         XCTAssertEqual(
             texts.first(where: { $0.id == "balance" })?.accessibilityText,
-            "剩余积分，30,301,762"
+            "30,301,762"
         )
         XCTAssertEqual(
             texts.first(where: { $0.id == "key-remaining" })?.accessibilityText,
-            "本 Key 剩余积分，3,800"
+            "3,800"
         )
+    }
+
+    func test_widget_currency_formatting_matches_app_semantics() throws {
+        let cases: [(code: String?, value: String, expected: String)] = [
+            (" CNY ", "12.36", "¥12.36"),
+            ("￥", "12.36", "¥12.36"),
+            ("人民币", "12.36", "¥12.36"),
+            ("US$", "12.36", "$12.36"),
+            ("EUR", "7.2", "€7.20"),
+            (nil, "12.36", "元12.36"),
+            ("", "12.36", "元12.36"),
+            ("   ", "12.36", "元12.36"),
+            ("CNY", "12345", "¥12345.00"),
+            // 标签「余额」缺少单位时，未知单位在 Widget 可见值上补全。
+            ("积分", "30301762", "30.3M 积分"),
+            ("积分", "-0.001", "0 积分"),
+            ("积分", "999950000000", "1T 积分"),
+            ("积分", "1000000000000", "1T 积分")
+        ]
+        for item in cases {
+            let metric = makeMetric(
+                id: "balance",
+                label: "余额",
+                value: Decimal(string: item.value),
+                unit: .currency,
+                presentation: .balance,
+                currencyCode: item.code
+            )
+            let valueText = try XCTUnwrap(primaryPresentation(for: [metric]).primary?.valueText)
+            XCTAssertEqual(valueText, item.expected, "code=\(item.code ?? "nil") value=\(item.value)")
+        }
+    }
+
+    func test_widget_accessibility_value_only_and_unit_dedup() throws {
+        let noUnitLabel = makeMetric(
+            id: "balance",
+            label: "账户余额",
+            value: Decimal(3800),
+            unit: .currency,
+            presentation: .balance,
+            currencyCode: "积分"
+        )
+        let presentation = try XCTUnwrap(primaryPresentation(for: [noUnitLabel]).primary)
+        XCTAssertEqual(presentation.valueText, "3.8k 积分")
+        XCTAssertEqual(presentation.accessibilityText, "3,800 积分")
+        XCTAssertFalse(presentation.accessibilityText.contains("账户余额"))
+
+        let upperCaseDedup = makeMetric(
+            id: "balance",
+            label: "余额（HKD）",
+            value: Decimal(1234),
+            unit: .currency,
+            presentation: .balance,
+            currencyCode: "hkd"
+        )
+        let dedupPresentation = try XCTUnwrap(primaryPresentation(for: [upperCaseDedup]).primary)
+        XCTAssertEqual(dedupPresentation.valueText, "1.2k")
+        XCTAssertEqual(dedupPresentation.accessibilityText, "1,234")
+    }
+
+    private func makeMetric(
+        id: String,
+        label: String,
+        value: Decimal?,
+        unit: WidgetSnapshotMetricUnit,
+        presentation: WidgetSnapshotMetricPresentation,
+        currencyCode: String?
+    ) -> WidgetSnapshotMetric {
+        WidgetSnapshotMetric(
+            id: id,
+            label: label,
+            value: value,
+            unit: unit,
+            presentation: presentation,
+            semantic: .balance,
+            currencyCode: currencyCode,
+            healthState: .normal
+        )
+    }
+
+    private func primaryPresentation(
+        for metrics: [WidgetSnapshotMetric]
+    ) throws -> WidgetCredentialPresentation {
+        let credential = WidgetSnapshotCredential(
+            id: UUID(),
+            providerID: "deepseek",
+            providerName: "DeepSeek",
+            name: "DeepSeek",
+            planName: "API 余额",
+            isEnabled: true,
+            sortOrder: 0,
+            fetchedAt: .now,
+            lastSuccessAt: .now,
+            isStale: false,
+            subscriptionEndAt: nil,
+            metrics: metrics
+        )
+        let presentation = WidgetPresentationBuilder.makeCredentialPresentation(
+            credential: credential,
+            style: .auto,
+            size: .expanded
+        )
+        return try XCTUnwrap(presentation.credentials.first)
     }
 
     private func fixtureCredential(id: String) throws -> WidgetSnapshotCredential {

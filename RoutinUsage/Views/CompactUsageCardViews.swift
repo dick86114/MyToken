@@ -523,13 +523,21 @@ struct CompactBalanceStrip: View {
     }
 
     private var amountText: some View {
-        Text(UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode))
+        Text(UsageFormatter.currencyTextWithUnit(
+            metric.value,
+            currencyCode: metric.currencyCode,
+            context: metric.label
+        ))
             .font(.system(size: style == .compact ? 19 : 15, weight: .bold))
             .monospacedDigit()
             .foregroundStyle(CompactPopoverPalette.amountGreen(colorScheme))
             .minimumScaleFactor(0.7)
             .lineLimit(1)
-            .help(UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode))
+            .help(UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            ))
     }
 
     @ViewBuilder
@@ -613,6 +621,24 @@ private struct BalanceCompositionDetails: View {
     }
 }
 
+private enum BalanceCompositionDetailPresentation {
+    static func amountText(_ segment: BalanceCompositionSegment, currencyCode: String?) -> String {
+        UsageFormatter.currencyTextWithUnit(
+            segment.value,
+            currencyCode: currencyCode,
+            context: segment.compactLabel
+        )
+    }
+
+    static func helpText(_ segment: BalanceCompositionSegment, currencyCode: String?) -> String {
+        UsageFormatter.exactCurrencyText(
+            segment.value,
+            currencyCode: currencyCode,
+            context: segment.compactLabel
+        )
+    }
+}
+
 private struct BalanceCompositionDetailItem: View {
     let segment: BalanceCompositionSegment
     let currencyCode: String?
@@ -631,11 +657,11 @@ private struct BalanceCompositionDetailItem: View {
             Text(segment.compactLabel)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(tint)
-            Text(UsageFormatter.currencyText(segment.value, currencyCode: currencyCode))
+            Text(BalanceCompositionDetailPresentation.amountText(segment, currencyCode: currencyCode))
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(tint)
-                .help(UsageFormatter.exactCurrencyText(segment.value, currencyCode: currencyCode))
+                .help(BalanceCompositionDetailPresentation.helpText(segment, currencyCode: currencyCode))
         }
         .lineLimit(1)
         .minimumScaleFactor(0.75)

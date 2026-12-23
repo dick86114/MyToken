@@ -5,5 +5,3 @@ protocol CredentialStoring: Sendable {
     func read(for id: UUID) throws -> String?
     func delete(for id: UUID) throws
 }
-
-protocol SecureCredentialStoring: CredentialStoring {}

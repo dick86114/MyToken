@@ -89,6 +89,98 @@ enum UsageMetricGridPolicy {
     }
 }
 
+struct NormalizedUsageMetricCellText: Equatable {
+    let usesSummaryLayout: Bool
+    let valueText: String
+    let subtitleText: String?
+    let helpText: String
+    let accessibilityLabel: String
+}
+
+enum NormalizedUsageMetricCellPolicy {
+    private static let deepSeekSummaryIDs = [
+        "balance",
+        "grantedBalance",
+        "toppedUpBalance",
+        "availability"
+    ]
+
+    /// DeepSeek 多币种摘要样式仅用于 DeepSeek 凭证；Grsai 的 `balance` 指标保留自身标签与单位。
+    static func isDeepSeekSummary(providerID: ProviderID?, metricID: String) -> Bool {
+        guard providerID == .deepseek else { return false }
+        return deepSeekSummaryIDs.contains { baseID in
+            metricID == baseID || metricID.hasPrefix(baseID + "-")
+        }
+    }
+
+    static func balanceCell(
+        metric: NormalizedUsageMetric,
+        providerID: ProviderID?
+    ) -> NormalizedUsageMetricCellText {
+        let isSummary = isDeepSeekSummary(providerID: providerID, metricID: metric.id)
+        let exact = UsageFormatter.exactCurrencyText(
+            metric.value,
+            currencyCode: metric.currencyCode,
+            context: metric.label
+        )
+        return NormalizedUsageMetricCellText(
+            usesSummaryLayout: isSummary,
+            valueText: UsageFormatter.currencyTextWithUnit(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            ),
+            subtitleText: isSummary ? metric.label : nil,
+            helpText: exact,
+            accessibilityLabel: "\(metric.label)，\(exact)"
+        )
+    }
+
+    static func valueCell(
+        metric: NormalizedUsageMetric,
+        providerID: ProviderID?
+    ) -> NormalizedUsageMetricCellText {
+        let isSummary = isDeepSeekSummary(providerID: providerID, metricID: metric.id)
+        let display = valueText(metric: metric, context: metric.label)
+        let exact: String
+        switch metric.unit {
+        case .currency:
+            exact = UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            )
+        case .request, .token, .boolean, .text:
+            exact = display
+        }
+        return NormalizedUsageMetricCellText(
+            usesSummaryLayout: isSummary,
+            valueText: display,
+            subtitleText: isSummary ? metric.label : nil,
+            helpText: exact,
+            accessibilityLabel: "\(metric.label)，\(exact)"
+        )
+    }
+
+    static func valueText(
+        metric: NormalizedUsageMetric,
+        context: String?
+    ) -> String {
+        switch metric.unit {
+        case .request:
+            return "\(UsageFormatter.numberText(metric.value)) 次"
+        case .currency:
+            return UsageFormatter.currencyTextWithUnit(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: context
+            )
+        case .token, .boolean, .text:
+            return UsageFormatter.numberText(metric.value)
+        }
+    }
+}
+
 struct NormalizedUsageMetricGrid: View {
     let metrics: [NormalizedUsageMetric]
     let columns: Int
@@ -98,6 +190,8 @@ struct NormalizedUsageMetricGrid: View {
     var showsRemainingDuration: Bool = true
     var visualStyle: UsageMetricsVisualStyle = .standard
     var showsResetCards: Bool = true
+    /// DeepSeek 专属摘要样式需要供应商上下文；为空时按通用样式渲染。
+    var providerID: ProviderID? = nil
 
     var body: some View {
         let rows = stride(from: 0, to: metrics.count, by: columns).map {
@@ -109,6 +203,7 @@ struct NormalizedUsageMetricGrid: View {
                 if row.count == 1, let metric = row.first, metric.id == "monthly" {
                     NormalizedUsageMetricCell(
                         metric: metric,
+                        providerID: providerID,
                         resetTimeStyle: resetTimeStyle,
                         now: now,
                         showsAmountDetails: showsAmountDetails,
@@ -124,6 +219,7 @@ struct NormalizedUsageMetricGrid: View {
                             if columnIndex < row.count {
                                 NormalizedUsageMetricCell(
                                     metric: row[columnIndex],
+                                    providerID: providerID,
                                     resetTimeStyle: resetTimeStyle,
                                     now: now,
                                     showsAmountDetails: showsAmountDetails,
@@ -147,6 +243,7 @@ struct NormalizedUsageMetricGrid: View {
 private struct NormalizedUsageMetricCell: View {
     @Environment(\.colorScheme) private var colorScheme
     let metric: NormalizedUsageMetric
+    let providerID: ProviderID?
     let resetTimeStyle: NormalizedUsageMetricResetStyle
     let now: Date
     var showsAmountDetails: Bool = true
@@ -306,40 +403,43 @@ private struct NormalizedUsageMetricCell: View {
 
     @ViewBuilder
     private var balanceCell: some View {
-        if isDeepSeekSummary {
+        let cell = NormalizedUsageMetricCellPolicy.balanceCell(
+            metric: metric,
+            providerID: providerID
+        )
+        if cell.usesSummaryLayout {
             VStack(alignment: .leading, spacing: 4) {
-                Text(UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode))
+                Text(cell.valueText)
                     .font(.system(size: visualStyle.balanceAmountSize, weight: .semibold, design: .monospaced))
                     .foregroundStyle(healthColor)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .help(UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode))
+                    .help(cell.helpText)
 
-                Text("账户余额")
+                Text(cell.subtitleText ?? metric.label)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
+            .accessibilityLabel(cell.accessibilityLabel)
         } else {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(metric.label)
-                    .font(.system(size: visualStyle.valueLabelSize))
-                    .foregroundStyle(.tertiary)
-                Spacer(minLength: 4)
-                Text(UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode))
-                    .font(.system(size: visualStyle.valueSize, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(healthColor)
-                    .monospacedDigit()
-                    .help(UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(metric.label)
+                        .font(.system(size: visualStyle.valueLabelSize))
+                        .foregroundStyle(.tertiary)
+                    Spacer(minLength: 4)
+                    Text(cell.valueText)
+                        .font(.system(size: visualStyle.valueSize, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(healthColor)
+                        .monospacedDigit()
+                        .help(cell.helpText)
+                }
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "\(metric.label)，\(UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode, context: metric.label))"
-        )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(cell.accessibilityLabel)
         }
     }
 
@@ -384,21 +484,26 @@ private struct NormalizedUsageMetricCell: View {
 
     @ViewBuilder
     private var valueCell: some View {
-        if isDeepSeekSummary {
+        let cell = NormalizedUsageMetricCellPolicy.valueCell(
+            metric: metric,
+            providerID: providerID
+        )
+        if cell.usesSummaryLayout {
             VStack(alignment: .leading, spacing: 4) {
-                Text(valueText)
+                Text(cell.valueText)
                     .font(.system(size: visualStyle.balanceAmountSize, weight: .semibold, design: .monospaced))
                     .foregroundStyle(healthColor)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .help(valueHelpText)
+                    .help(cell.helpText)
 
-                Text(metric.label)
+                Text(cell.subtitleText ?? metric.label)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
+            .accessibilityLabel(cell.accessibilityLabel)
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -406,39 +511,23 @@ private struct NormalizedUsageMetricCell: View {
                         .font(.system(size: visualStyle.valueLabelSize))
                         .foregroundStyle(.tertiary)
                     Spacer(minLength: 4)
-                    Text(valueText)
+                    Text(cell.valueText)
                         .font(.system(size: visualStyle.valueSize, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
-                        .help(valueHelpText)
+                        .help(cell.helpText)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(metric.label)，\(valueAccessibilityText)")
+            .accessibilityLabel(cell.accessibilityLabel)
         }
     }
 
     private var valueText: String {
-        switch metric.unit {
-        case .request:
-            return "\(decimalText(metric.value)) 次"
-        case .currency:
-            return UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
-        case .token, .boolean, .text:
-            return decimalText(metric.value)
-        }
+        NormalizedUsageMetricCellPolicy.valueText(metric: metric, context: metric.label)
     }
 
     private var valueHelpText: String {
-        switch metric.unit {
-        case .currency:
-            return UsageFormatter.exactCurrencyText(metric.value, currencyCode: metric.currencyCode)
-        case .request, .token, .boolean, .text:
-            return valueText
-        }
-    }
-
-    private var valueAccessibilityText: String {
         switch metric.unit {
         case .currency:
             return UsageFormatter.exactCurrencyText(
@@ -452,10 +541,10 @@ private struct NormalizedUsageMetricCell: View {
     }
 
     private var isDeepSeekSummary: Bool {
-        // 多币种账户的指标 id 带币种后缀（如 balance-CNY），用前缀匹配保持同一套样式。
-        ["balance", "grantedBalance", "toppedUpBalance", "availability"].contains { baseID in
-            metric.id == baseID || metric.id.hasPrefix(baseID + "-")
-        }
+        NormalizedUsageMetricCellPolicy.isDeepSeekSummary(
+            providerID: providerID,
+            metricID: metric.id
+        )
     }
 
     private var healthColor: Color {

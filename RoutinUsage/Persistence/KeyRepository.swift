@@ -27,7 +27,7 @@ final class KeyRepository {
 
     init(defaults: UserDefaults = .standard, localStore: (any CredentialStoring)? = nil) {
         self.defaults = defaults
-        self.localStore = localStore ?? LocalKeyStore(defaults: defaults)
+        self.localStore = localStore ?? LocalKeyStore(secretFileStore: PrivateSecretFileStore())
         migrateLegacyMetadata()
     }
 
