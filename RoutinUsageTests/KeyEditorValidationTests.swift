@@ -146,6 +146,33 @@ final class KeyEditorValidationTests: XCTestCase {
         XCTAssertEqual(CredentialVisibility.iconName(isVisible: true), "eye")
     }
 
+    func test火山配置默认套餐类型为agent并保留coding选项() throws {
+        let agent = try CredentialEditorValidation.validate(
+            providerID: .volcengine,
+            name: "火山方舟",
+            apiKey: "",
+            accessKeyID: "AKLT-example",
+            secretAccessKey: "secret-example",
+            region: "",
+            balanceWarningThreshold: ""
+        )
+        XCTAssertEqual(agent.credentialKind, .accessKeyPair)
+        XCTAssertEqual(agent.metadata["region"], "cn-beijing")
+        XCTAssertEqual(agent.metadata["planType"], "agent")
+
+        let coding = try CredentialEditorValidation.validate(
+            providerID: .volcengine,
+            name: "火山方舟 Coding",
+            apiKey: "",
+            accessKeyID: "AKLT-example",
+            secretAccessKey: "secret-example",
+            region: "cn-beijing",
+            balanceWarningThreshold: "",
+            planType: "coding"
+        )
+        XCTAssertEqual(coding.metadata["planType"], "coding")
+    }
+
     func test阶跃按量凭证接受普通Key与余额阈值() throws {
         let input = try CredentialEditorValidation.validate(
             providerID: .stepfun,

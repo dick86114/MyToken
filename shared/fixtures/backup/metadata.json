@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-20T08:10:00Z",
+  "settings": {
+    "refreshMinutes": 30,
+    "displayDimension": "fiveHour",
+    "usageCardDensity": "minimal",
+    "appearance": "system",
+    "appTheme": "default",
+    "ringStyle": "focus",
+    "headerDecoration": "none",
+    "progressStyle": "segment",
+    "menuBarStyle": "percent",
+    "notificationsEnabled": true,
+    "thresholds": { "low": 80, "high": 95 },
+    "menuBarColorRules": {
+      "warningThreshold": 80,
+      "criticalThreshold": 95,
+      "normalColor": { "red": 0.2, "green": 0.78, "blue": 0.35, "alpha": 1 },
+      "warningColor": { "red": 1, "green": 0.62, "blue": 0.04, "alpha": 1 },
+      "criticalColor": { "red": 1, "green": 0.27, "blue": 0.23, "alpha": 1 }
+    },
+    "launchAtLogin": false,
+    "updateChannel": "direct",
+    "updateCDNBase": "https://ghfast.top",
+    "displayOrder": {
+      "menuBarCredentialIDs": [
+        "10000000-0000-4000-8000-000000000001",
+        "10000000-0000-4000-8000-000000000002",
+        "10000000-0000-4000-8000-000000000003",
+        "10000000-0000-4000-8000-000000000004",
+        "10000000-0000-4000-8000-000000000005"
+      ],
+      "popoverCredentialIDs": [
+        "10000000-0000-4000-8000-000000000001",
+        "10000000-0000-4000-8000-000000000002",
+        "10000000-0000-4000-8000-000000000003",
+        "10000000-0000-4000-8000-000000000004",
+        "10000000-0000-4000-8000-000000000005",
+        "10000000-0000-4000-8000-000000000006",
+        "10000000-0000-4000-8000-000000000007",
+        "10000000-0000-4000-8000-000000000008",
+        "10000000-0000-4000-8000-000000000009"
+      ]
+    },
+    "credentialUsagePreferences": {
+      "10000000-0000-4000-8000-000000000001": {
+        "menuBarMetricID": "weekly",
+        "menuBarStyle": "shortCodePercent",
+        "menuBarStyleOwnership": "automatic",
+        "menuBarAutoSwitchThreshold": 80,
+        "notificationsEnabled": true,
+        "alertRules": []
+      }
+    }
+  },
+  "credentials": [
+    {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "name": "Routin 示例",
+      "secret": "plan-dummy-meta-0001",
+      "sortOrder": 0,
+      "isEnabled": true,
+      "providerID": "routin",
+      "credentialKind": "bearerAPIKey",
+      "metadata": {
+        "usageKind": "periodic",
+        "websiteURL": "https://routin.ai/pricing",
+        "balanceWarningThreshold": "20"
+      }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000002",
+      "name": "New API 示例",
+      "secret": "sk-dummy-meta-newapi",
+      "sortOrder": 1,
+      "isEnabled": true,
+      "providerID": "newAPI",
+      "credentialKind": "bearerAPIKey",
+      "metadata": { "baseURL": "https://newapi.example.com", "userID": "1" }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000003",
+      "name": "火山方舟示例",
+      "secret": "dummy-secret-access-key",
+      "sortOrder": 2,
+      "isEnabled": true,
+      "providerID": "volcengine",
+      "credentialKind": "accessKeyPair",
+      "metadata": { "accessKeyID": "AKLT-dummy", "region": "cn-beijing", "planType": "agent" }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000004",
+      "name": "OpenDesign 示例",
+      "secret": "vela_ctrl_dummy",
+      "sortOrder": 3,
+      "isEnabled": true,
+      "providerID": "opendesign",
+      "credentialKind": "apiKey",
+      "metadata": { "workspaceId": "ws-demo" }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000005",
+      "name": "Grsai 示例",
+      "secret": "sk-dummy-meta-grsai",
+      "sortOrder": 4,
+      "isEnabled": true,
+      "providerID": "grsai",
+      "credentialKind": "apiKey",
+      "metadata": { "balanceWarningThreshold": "500" }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000006",
+      "name": "StepFun 示例",
+      "secret": "sk-dummy-meta-stepfun",
+      "sortOrder": 5,
+      "isEnabled": false,
+      "providerID": "stepfun",
+      "credentialKind": "apiKey",
+      "metadata": { "usageKind": "plan" }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000007",
+      "name": "MiniMax 示例",
+      "secret": "sk-dummy-meta-minimax",
+      "sortOrder": 6,
+      "isEnabled": true,
+      "providerID": "minimax",
+      "credentialKind": "apiKey",
+      "metadata": { "usageKind": "api", "balanceWarningThreshold": "10" }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000008",
+      "name": "小米示例",
+      "secret": "sk-dummy-meta-xiaomi",
+      "sortOrder": 7,
+      "isEnabled": true,
+      "providerID": "xiaomi",
+      "credentialKind": "bearerAPIKey",
+      "metadata": { "usageKind": "plan" }
+    },
+    {
+      "id": "10000000-0000-4000-8000-000000000009",
+      "name": "DeepSeek 示例",
+      "secret": "sk-dummy-meta-deepseek",
+      "sortOrder": 8,
+      "isEnabled": false,
+      "providerID": "deepseek",
+      "credentialKind": "apiKey",
+      "metadata": {}
+    }
+  ]
+}

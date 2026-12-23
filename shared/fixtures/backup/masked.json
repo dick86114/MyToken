@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-12-20T08:05:00Z",
+  "settings": {
+    "refreshMinutes": 5,
+    "displayDimension": "weekly",
+    "usageCardDensity": "compact",
+    "appearance": "light",
+    "appTheme": "sand",
+    "ringStyle": "progress",
+    "headerDecoration": "none",
+    "progressStyle": "segment",
+    "menuBarStyle": "percent",
+    "notificationsEnabled": true,
+    "thresholds": { "low": 75, "high": 90 },
+    "menuBarColorRules": {
+      "warningThreshold": 80,
+      "criticalThreshold": 95,
+      "normalColor": { "red": 0.2, "green": 0.78, "blue": 0.35, "alpha": 1 },
+      "warningColor": { "red": 1, "green": 0.62, "blue": 0.04, "alpha": 1 },
+      "criticalColor": { "red": 1, "green": 0.27, "blue": 0.23, "alpha": 1 }
+    },
+    "launchAtLogin": false,
+    "updateChannel": "cdn",
+    "updateCDNBase": "https://ghfast.top",
+    "displayOrder": {
+      "menuBarCredentialIDs": ["33333333-3333-4333-8333-333333333333"],
+      "popoverCredentialIDs": [
+        "33333333-3333-4333-8333-333333333333",
+        "44444444-4444-4444-8444-444444444444"
+      ]
+    },
+    "credentialUsagePreferences": {}
+  },
+  "credentials": [
+    {
+      "id": "33333333-3333-4333-8333-333333333333",
+      "name": "GLM 脱敏示例",
+      "secret": "",
+      "sortOrder": 0,
+      "isEnabled": true,
+      "providerID": "glm",
+      "credentialKind": "apiKey",
+      "metadata": { "baseURL": "https://glm.example.com" }
+    },
+    {
+      "id": "44444444-4444-4444-8444-444444444444",
+      "name": "Routin 脱敏示例",
+      "secret": "",
+      "sortOrder": 1,
+      "isEnabled": false,
+      "providerID": "routin",
+      "credentialKind": "bearerAPIKey",
+      "metadata": { "usageKind": "tokenPack" }
+    }
+  ]
+}

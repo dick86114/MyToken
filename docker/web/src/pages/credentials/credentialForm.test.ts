@@ -223,9 +223,27 @@ describe('credential form validation', () => {
     ).toBeUndefined()
   })
 
-  it('requires every volcengine metadata field and a valid plan type', () => {
+  it('defaults volcengine planType to agent and requires a valid value', () => {
+    const defaults = emptyCredentialForm('volcengine')
+    expect(defaults.metadata.planType).toBe('agent')
+    const withDefaults = form('volcengine', {
+      name: '方舟',
+      secret: 'secret',
+      metadata: { accessKeyID: 'AK', region: 'cn-beijing' },
+    })
+    expect(validateCredentialForm(withDefaults, 'create')).toEqual({})
+    expect(buildCredentialCreate(withDefaults).metadata).toMatchObject({
+      planType: 'agent',
+      accessKeyID: 'AK',
+      region: 'cn-beijing',
+    })
+
     const empty = validateCredentialForm(
-      form('volcengine', { name: '方舟', secret: 'secret' }),
+      form('volcengine', {
+        name: '方舟',
+        secret: 'secret',
+        metadata: { planType: '' },
+      }),
       'create',
     )
     expect(empty['metadata.accessKeyID']).toBe('必填')

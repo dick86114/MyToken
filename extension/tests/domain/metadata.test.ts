@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { PROVIDERS, defaultFormValues } from '../../src/domain/capabilities'
 import {
   METADATA_ALLOWLIST,
   MetadataError,
@@ -91,5 +92,22 @@ describe('metadata allowlist', () => {
     expect(parseMetadata({ userID: '42' }).userID).toBe(42)
     expect(() => parseMetadata({ userID: '4.2' })).toThrow(MetadataError)
     expect(() => validateProviderMetadata('glm', parseMetadata({ balanceWarningThreshold: '5' }))).not.toThrow()
+  })
+
+  it('defaults volcengine planType to agent across the form and validator', () => {
+    expect(defaultFormValues('volcengine').planType).toBe('agent')
+    const field = PROVIDERS.volcengine.fields.find((item) => item.key === 'planType')
+    expect(field?.defaultValue).toBe('agent')
+    expect(field?.options?.map((option) => option.value)).toEqual(['agent', 'coding'])
+    expect(
+      providerMetadata('volcengine', {
+        accessKeyID: 'AK',
+        region: 'cn-beijing',
+        planType: 'agent',
+      }).planType,
+    ).toBe('agent')
+    expect(() =>
+      providerMetadata('volcengine', { accessKeyID: 'AK', region: 'cn-beijing', planType: 'personal' }),
+    ).toThrow(MetadataError)
   })
 })

@@ -18,7 +18,8 @@ MyToken 是一个 macOS 菜单栏用量监控工具，用于查看多个大模�
 - `android/` — Android 客户端（Kotlin 多模块，`./gradlew test`）
 - `extension/` — Chrome 扩展（Manifest V3，TypeScript + React 18 + Vite；`src/` 按 background/domain/providers/options/popup/storage/ui 分层，`tests/` 为 Vitest 单元/契约与 Playwright e2e，`scripts/` 含 manifest 红线校验 `finalize-dist.mjs` 与打包脚本）
 - `docker/` — Docker 后端（Go）、Web 前端（React）与共享响应夹具 `docker/backend/testdata/provider-responses/`
-- `shared/` — 跨端契约：`provider-contracts/`、`transfer-schema/`、`widget-contracts/` 与样例
+- `shared/` — 跨端契约：`provider-contracts/`、`transfer-schema/`、`backup-schema/`（ConfigurationBackupV1）、`currency-contracts/currency-format-v1.json`、`widget-contracts/` 与样例；`fixtures/usage/` 仅为指向 `docker/backend/testdata/provider-responses/` 的说明
+- 验证脚本（零依赖）：`node shared/transfer-schema/validate.mjs`、`node shared/backup-schema/validate.mjs`、`node shared/currency-contracts/validate.mjs`
 - `website/` — 官网（React 19 + Vite 6 + Tailwind 4；`pnpm check:providers` 校验供应商矩阵与 `shared/provider-contracts` 一致）
 - `scripts/` — 测试、DMG 构建和 Xcode 版本校验脚本
 - `docs/` — 首次运行说明、`docs/extension.md`、Android 文档、品牌资源与界面截图

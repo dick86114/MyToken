@@ -173,7 +173,7 @@ Android 端覆盖首页用量面板、凭证列表与编辑器、卡片详情、
 - **Chrome 扩展**：TypeScript + React 18 + Vite 5，Manifest V3（`extension/`）。
 - **Docker 后端 / Web**：Go + SQLite，前端 React + Vite（`docker/`）。
 - **官网**：React 19 + Vite 6 + Tailwind CSS 4（`website/`）。
-- **共享契约**：`shared/` 存放迁移 schema、供应商能力矩阵（`provider-contracts/provider-capabilities.json`）、Widget 用例契约与样例；12 家供应商的真实响应 fixture 以 `docker/backend/testdata/provider-responses/` 为准，扩展、macOS、Android 与 Docker 测试共用同一份事实。
+- **共享契约**：`shared/` 存放迁移与备份 schema（`transfer-schema/`、`backup-schema/` 及 `fixtures/backup/` 样例）、货币/紧凑格式契约（`currency-contracts/currency-format-v1.json`）、供应商能力矩阵（`provider-contracts/provider-capabilities.json`）与 Widget 用例契约；12 家供应商的真实响应 fixture 以 `docker/backend/testdata/provider-responses/` 为准，扩展、macOS、Android 与 Docker 测试共用同一份事实。
 
 统一指标模型把「怎么显示」（进度 / 余额 / 状态 / 数值）和「是什么」（已用 / 剩余 / 余额）
 分开，因此新增供应商只需实现一个 `UsageProvider`，不必改动视图层。

@@ -65,6 +65,7 @@ object WidgetMetricRanker {
                     "toppedUpBalance",
                     "grantedBalance",
                     "availability",
+                    "plan-status",
                 )
             ProviderId.MiniMax -> listOf(
                     "five-hour",

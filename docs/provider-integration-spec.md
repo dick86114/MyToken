@@ -23,7 +23,7 @@ reviewed: 2026-12-16 对照 master 代码
 
 | 面 | 位置 | 关键改动 |
 |---|---|---|
-| shared 契约 | `provider-capabilities.json` + `transfer-schema-v1.json` + `wire-contract.md` | providerId 枚举、capabilities 五布尔、variants、metadata 白名单 |
+| shared 契约 | `provider-capabilities.json` + `transfer-schema-v1.json` + `wire-contract.md` + `currency-contracts/currency-format-v1.json` + `backup-schema/configuration-backup-v1.json` | providerId 枚举、capabilities 五布尔、variants、metadata 白名单；货币与紧凑格式 canon；ConfigurationBackupV1 schema 与 `fixtures/backup/` 样例；真实响应夹具只认 `docker/backend/testdata/provider-responses/` |
 | macOS | `Providers/` + `Views/` + `WidgetShared/` + `Assets.xcassets` + 测试 | Provider 实现、注册、编辑器、卡片、Widget、Logo |
 | Android | `android/{domain,provider,feature-*,core}/` + drawable | ProviderId 枚举、adapter、编辑器、卡片、告警、分享卡 Logo |
 | Go 后端 | `docker/backend/internal/providers/`（含 `metadata.go`）+ `docker/backend/internal/model/model.go` + `docker/backend/testdata/` | adapter、注册、allowlist、能力矩阵、夹具 |
@@ -39,7 +39,7 @@ reviewed: 2026-12-16 对照 master 代码
 - **credentialKind**：单 Key 用 `apiKey`；AK/SK 对用 `accessKeyPair`；Bearer 页面 Key 用 `bearerAPIKey`。不轻易新增 kind（动 transfer 枚举=跨端大改）。
 - **多把 Key = 多条凭证**（MiniMax 先例）：同一 ProviderID 下按 `usageKind` 区分，各自独立刷新/告警/传输。**不要**用 secondarySecret 塞两把 Key。
 - **metadata 白名单**（新增键需同步 schema+各端 allowlist）：`usageKind`（新供应商 `api`|`plan`；transfer schema 枚举另保留 Routin 遗留的 `periodic`|`tokenPack`）、`workspaceId`（OpenDesign）、`balanceWarningThreshold`（余额预警；带 `usageKind` 的 MiniMax/StepFun/小米仅 `api` 模式保存，OpenDesign/DeepSeek/NewAPI 直接保存）、`baseURL/userID/region/planType/websiteURL`（`planType` 仅火山方舟使用，取值 `agent`|`coding`）；另有 `accessKeyID`（火山引擎 AK，Go/扩展/本地备份 allowlist 收录；transfer schema v1 不含此 metadata 键，传输时放在 `secretEnvelope.entries[].accessKeyID`）。
-- **缺省值（按供应商定义，六端必须一致）**：MiniMax 缺省 `plan`；StepFun/小米 缺省 `api`；OpenDesign 无 usageKind（不读写）。无既有先例可抄的新供应商：显式要求用户选择，不留隐式缺省。
+- **缺省值（按供应商定义，六端必须一致）**：MiniMax 缺省 `plan`；StepFun/小米 缺省 `api`；Volcengine `planType` 缺省 `agent`（保留 `coding` 选项）；OpenDesign 无 usageKind（不读写）。无既有先例可抄的新供应商：显式要求用户选择，不留隐式缺省。
 - **前缀校验**：官方公布前缀才做（小米 tp-/sk-、OpenDesign vela_ctrl_），未公布不硬校验。
 
 ## 3. 指标契约（NormalizedUsageMetric）
@@ -83,16 +83,24 @@ reviewed: 2026-12-16 对照 master 代码
 ### 扩展
 按**指标形态**渲染（gauge 优先、余额条仅无 gauge 时），不依赖 snapshot.kind——这是免疫 #58 类误判的正确模式。
 
+### 货币与紧凑数值（跨端 canonical）
+以 `shared/currency-contracts/currency-format-v1.json` 为唯一事实来源（`node shared/currency-contracts/validate.mjs` 校验六端表格标记块与 canon 双向一致，各端测试读取 canon 跑表格向量）：
+- **已知货币**：去空白后为符号/别名（`¥ ￥ $ US$ € £ 元 人民币 单位` 等）、`单位`，或大小写不敏感的 ISO-4217 三字母代码（GBP/JPY/HKD/AUD/CAD/CHF/SGD 等）→ 走货币格式（两位小数/单位）；无符号已知代码（如 `单位`）保留 `CODE amount` 前缀，不得退回紧凑格式。
+- **未知单位**（如 `积分`）→ 紧凑格式 `k/M/B/T`（10^3/10^6/10^9/10^12，四舍五入；小于单位最多两位小数，达到单位一位小数并去尾零）；`999.95B → 1T`、`1000B → 1T`；舍入为 0 的负数显示 `"0"`；科学计数法禁用。
+- **空串/null**：沿用各端 legacy（macOS 视为 `元`/`¥`，Web/扩展/Android/Go 显示无符号金额或占位符，不判为未知单位）。
+- **单位去重**：上下文/标签已包含单位（trim + 忽略大小写，ASCII 字母数字按词边界，中文单位如 `分`（非 `积分`）按非字母邻接）时不再追加。
+- **保留既有差异**：Web 已知符号货币沿用 `Intl zh-CN` 千分位与两位小数；扩展/Android/macOS/Go 已知货币无千分位；Web 无符号已知代码按 min0/max2 去尾零。各端 `WidgetPresentationBuilder` / 扩展 `domain/health.ts` / Android `WidgetMetricRanker` 的排名与显示差异（如 StepFun `plan-status`）需与 `shared/widget-contracts/widget-cases.json` 同步。
+
 ### Widget / 分享卡
-- WidgetMetricRanker 优先级双端口径一致（窗口→主额度→加油包→余额→状态）
+- WidgetMetricRanker 优先级双端口径一致（窗口→主额度→加油包→余额→状态），`shared/widget-contracts/widget-cases.json` 必须覆盖 `provider-capabilities.json` 的每个 providerId
 - 分享卡遵循「不伪造」：纯百分比套餐只显示百分比
 - Web 进度卡等权瓦片（已知：加油包先到期会排前，双端均展示）
 
 ## 5. 测试与验证基线
 
 - **每模式用例矩阵**（端 × 模式），至少覆盖：正常解析、窗口省略、兜底指标、超额>100%、未开通回退、错误码映射、前缀校验、传输 round-trip（usageKind/新 metadata 键不丢失）
-- **mock 必须走真实推断路径**（#58 教训：手写 kind 的 mock 造成测试盲区）；夹具用共享 `docker/backend/testdata/provider-responses/<provider>.json`（扩展复用，#45 模式）
-- 命令：macOS `scripts/test.sh`；Android `./gradlew test`；Go `go test ./...`；Web `pnpm test && pnpm build`；扩展 `pnpm test`；shared transfer schema 与样例 `node shared/transfer-schema/validate.mjs`
+- **mock 必须走真实推断路径**（#58 教训：手写 kind 的 mock 造成测试盲区）；12 家 canonical 响应夹具用 `docker/backend/testdata/provider-responses/<provider>.json`（扩展/Docker/macOS/Android 共用；`shared/fixtures/usage/` 仅保留指向 README）；备份与迁移样例分别在 `shared/fixtures/backup/` 与 `shared/transfer-schema/sample-transfer-package.json`
+- 命令：macOS `scripts/test.sh`；Android `./gradlew test`；Go `go test ./...`；Web `pnpm test && pnpm build`；扩展 `pnpm test`；共享契约脚本 `node shared/transfer-schema/validate.mjs`、`node shared/backup-schema/validate.mjs`、`node shared/currency-contracts/validate.mjs`
 - **真实 Key 验证流程**（owner 配合）：Key 放 `/tmp/<file>` 不进聊天 → curl 只读探测（current/preflight/summary 式链路）→ 核对字段名/时间戳/币种/多账号归属 → 再入 App。多账号坑：套餐与 Key 必须同账号（OpenDesign 三换 Key 教训）。
 - **帮助文案**：写清 Key 真实来源（OpenDesign 教训：网页 api-keys 页≠Control Key）与两类 Key 区别。
 
@@ -112,7 +120,7 @@ reviewed: 2026-12-16 对照 master 代码
 | Routin | plan Key；periodic/tokenPack | fiveHour/weekly/token（camel） | tokenPack→[token]；plan→[fiveHour, weekly] | periodic+percent→progress | 双模式元老 |
 | DeepSeek | apiKey 纯余额 | balance（CNY）+构成 | [balance]（+构成回退） | 显式 balance | **纯余额模板** |
 | GLM | apiKey 百分比窗口 | five-hour/weekly/zcode-mcp | [five-hour, weekly] | progress | **纯百分比窗口模板** |
-| Volcengine | AK/SK；planType agent/coding | fiveHour/weekly/monthly（camel） | [fiveHour, weekly, monthly] | progress | 三窗口扩展 |
+| Volcengine | AK/SK；planType 默认 agent（保留 coding） | fiveHour/weekly/monthly（camel） | [fiveHour, weekly, monthly] | progress | 三窗口扩展 |
 | New API | baseURL+userID+令牌 | today-token/1d/7d/30d-token（value） | 四 token 数值格 | valueGrid | **数值格模板** |
 | CommandCode | Bearer | five-hour/weekly/credit-progress | [five-hour, weekly, credit-progress] | progress | 混合窗口+进度 |
 | 小米 MiMo | usageKind：api/plan（tp-/sk- 前缀校验） | plan-total/plan-status；account-balance/cash-balance/gift-balance | plan→[plan-total]；api→[account-balance] | 按 kind | **usageKind 双模式模板** |

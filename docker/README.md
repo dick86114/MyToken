@@ -286,9 +286,10 @@ CI（GitHub Actions）：`.github/workflows/docker-ci.yml` 在 PR/push 命中
 `test` job，标签或手动发布镜像前必须先通过同一组测试门禁。本地可用相同命令复现
 （见上方「本地开发与测试」）。
 
-8 家供应商的响应夹具位于 `backend/testdata/provider-responses/`（Docker 内测试
-专用，遵守 Phase 1「新增代码只放 docker/」约束）；跨端契约仍以
-`shared/provider-contracts/` 与 `shared/fixtures/usage/` 为准。
+12 家供应商的 canonical 响应夹具位于 `backend/testdata/provider-responses/`
+（Docker 后端黄金测试与 Chrome 扩展适配器契约测试共同读取，扩展 CI 监听该路径）。
+共享契约位于 `shared/provider-contracts/`、`shared/transfer-schema/` 与
+`shared/backup-schema/`；`shared/fixtures/usage/` 仅保留指向说明。
 
 本地直接运行（不构建前端时使用占位 `dist/index.html`）：
 

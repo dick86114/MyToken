@@ -33,7 +33,7 @@ var ValidThemes = []string{"default", "amber", "obsidian", "fjord", "celadon", "
 var ValidAppearances = []string{"system", "light", "dark"}
 
 // ValidDensities mirrors UsageCardDensity.
-var ValidDensities = []string{"full", "compact"}
+var ValidDensities = []string{"minimal", "compact", "full"}
 
 // ValidBackgroundMaterials is the closed background material vocabulary for the web UI.
 var ValidBackgroundMaterials = []string{"solid", "cottonPaper", "brushedAluminum", "liquidGlass", "crumpledPaper"}

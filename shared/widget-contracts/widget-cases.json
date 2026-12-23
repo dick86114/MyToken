@@ -149,16 +149,16 @@
         "sortOrder": 5,
         "isStale": false,
         "metrics": [
-          {"id":"history","label":"历史消耗","presentation":"value","semantic":"value","unit":"token","value":3323413},
-          {"id":"output","label":"输出","presentation":"value","semantic":"value","unit":"token","value":120000},
-          {"id":"cache-hit","label":"命中缓存","presentation":"value","semantic":"value","unit":"token","value":800000},
-          {"id":"cache-miss","label":"未命中缓存","presentation":"value","semantic":"value","unit":"token","value":1200000}
+          {"id":"total-tokens","label":"近 31 天消耗","presentation":"value","semantic":"value","unit":"token","value":3323413},
+          {"id":"input-tokens","label":"未命中缓存","presentation":"value","semantic":"value","unit":"token","value":1200000},
+          {"id":"output-tokens","label":"输出","presentation":"value","semantic":"value","unit":"token","value":120000},
+          {"id":"cache-tokens","label":"命中缓存","presentation":"value","semantic":"value","unit":"token","value":800000}
         ]
       },
-      "expectedPrimaryMetricID": "history",
-      "expectedMetricIDs": ["history", "output", "cache-hit", "cache-miss"],
+      "expectedPrimaryMetricID": "total-tokens",
+      "expectedMetricIDs": ["total-tokens", "input-tokens", "output-tokens", "cache-tokens"],
       "expectedFixedMetricUnavailable": false,
-      "expectedValueTexts": {"history": "3,323,413", "cache-miss": "1,200,000"}
+      "expectedValueTexts": {"total-tokens": "3,323,413", "input-tokens": "1,200,000"}
     },
     {
       "id": "opencode-window-default",
@@ -235,6 +235,206 @@
       "expectedMetricIDs": ["five-hour", "weekly", "request-count", "purchased-remaining"],
       "expectedFixedMetricUnavailable": true,
       "expectedValueTexts": {}
+    },
+    {
+      "id": "stepfun-plan-total-bonus-status",
+      "providerID": "stepfun",
+      "fixedMetricID": null,
+      "capacity": 4,
+      "credential": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "providerID": "stepfun",
+        "providerName": "阶跃星辰",
+        "name": "Step Plan",
+        "planName": "Token-Pro-季付",
+        "isEnabled": true,
+        "sortOrder": 9,
+        "isStale": false,
+        "metrics": [
+          {"id":"plan-status","label":"订阅状态","presentation":"status","semantic":"status","unit":"boolean","value":1},
+          {"id":"bonus-bonus","label":"加油包额度","presentation":"progress","semantic":"usedQuota","unit":"token","used":44,"limit":100,"remaining":56},
+          {"id":"plan-total","label":"本月额度","presentation":"progress","semantic":"usedQuota","unit":"token","used":63,"limit":100,"remaining":37}
+        ]
+      },
+      "expectedPrimaryMetricID": "plan-total",
+      "expectedMetricIDs": ["plan-total", "bonus-bonus", "plan-status"],
+      "expectedFixedMetricUnavailable": false,
+      "expectedValueTexts": {"plan-total": "63%", "plan-status": "可用"}
+    },
+    {
+      "id": "stepfun-api-balance-first",
+      "providerID": "stepfun",
+      "fixedMetricID": null,
+      "capacity": 4,
+      "credential": {
+        "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "providerID": "stepfun",
+        "providerName": "阶跃星辰",
+        "name": "API 按量",
+        "planName": "API 余额",
+        "isEnabled": true,
+        "sortOrder": 10,
+        "isStale": false,
+        "metrics": [
+          {"id":"availability","label":"账户状态","presentation":"status","semantic":"status","unit":"boolean","value":1},
+          {"id":"grantedBalance","label":"赠金余额","presentation":"value","semantic":"value","unit":"currency","value":28.4,"currencyCode":"CNY"},
+          {"id":"toppedUpBalance","label":"充值余额","presentation":"value","semantic":"value","unit":"currency","value":100,"currencyCode":"CNY"},
+          {"id":"balance","label":"余额","presentation":"balance","semantic":"balance","unit":"currency","value":128.4,"currencyCode":"CNY"}
+        ]
+      },
+      "expectedPrimaryMetricID": "balance",
+      "expectedMetricIDs": ["balance", "toppedUpBalance", "grantedBalance", "availability"],
+      "expectedFixedMetricUnavailable": false,
+      "expectedValueTexts": {"balance": "¥128.40", "availability": "可用"}
+    },
+    {
+      "id": "minimax-plan-windows",
+      "providerID": "minimax",
+      "fixedMetricID": null,
+      "capacity": 3,
+      "credential": {
+        "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "providerID": "minimax",
+        "providerName": "MiniMax",
+        "name": "M Plan",
+        "planName": "M Plan",
+        "isEnabled": true,
+        "sortOrder": 11,
+        "isStale": false,
+        "metrics": [
+          {"id":"weekly","label":"每周用量","presentation":"progress","semantic":"usedQuota","unit":"token","used":42,"limit":100,"remaining":58},
+          {"id":"five-hour","label":"5 小时用量","presentation":"progress","semantic":"usedQuota","unit":"token","used":8,"limit":100,"remaining":92}
+        ]
+      },
+      "expectedPrimaryMetricID": "five-hour",
+      "expectedMetricIDs": ["five-hour", "weekly"],
+      "expectedFixedMetricUnavailable": false,
+      "expectedValueTexts": {"five-hour": "8%", "weekly": "42%"}
+    },
+    {
+      "id": "minimax-api-balance-composition",
+      "providerID": "minimax",
+      "fixedMetricID": null,
+      "capacity": 6,
+      "credential": {
+        "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        "providerID": "minimax",
+        "providerName": "MiniMax",
+        "name": "MiniMax Admin",
+        "planName": "按量余额",
+        "isEnabled": true,
+        "sortOrder": 12,
+        "isStale": false,
+        "metrics": [
+          {"id":"availability","label":"账户状态","presentation":"status","semantic":"status","unit":"boolean","value":1},
+          {"id":"owedAmount","label":"欠费金额","presentation":"value","semantic":"value","unit":"currency","value":12.5,"currencyCode":"USD"},
+          {"id":"overdraftLimit","label":"授信额度","presentation":"value","semantic":"value","unit":"currency","value":50,"currencyCode":"USD"},
+          {"id":"voucherBalance","label":"代金券","presentation":"value","semantic":"value","unit":"currency","value":28.4,"currencyCode":"USD"},
+          {"id":"cashBalance","label":"现金余额","presentation":"value","semantic":"value","unit":"currency","value":100,"currencyCode":"USD"},
+          {"id":"balance","label":"可用余额","presentation":"balance","semantic":"balance","unit":"currency","value":128.4,"currencyCode":"USD"}
+        ]
+      },
+      "expectedPrimaryMetricID": "balance",
+      "expectedMetricIDs": ["balance", "cashBalance", "voucherBalance", "overdraftLimit", "owedAmount", "availability"],
+      "expectedFixedMetricUnavailable": false,
+      "expectedValueTexts": {"balance": "$128.40", "availability": "可用"}
+    },
+    {
+      "id": "opendesign-windows-before-balance",
+      "providerID": "opendesign",
+      "fixedMetricID": null,
+      "capacity": 4,
+      "credential": {
+        "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        "providerID": "opendesign",
+        "providerName": "OpenDesign",
+        "name": "OpenDesign Go",
+        "planName": "OpenDesign Go",
+        "isEnabled": true,
+        "sortOrder": 13,
+        "isStale": false,
+        "metrics": [
+          {"id":"balance","label":"可用余额","presentation":"balance","semantic":"balance","unit":"currency","value":0.64,"currencyCode":"USD"},
+          {"id":"weekly","label":"每周用量","presentation":"progress","semantic":"usedQuota","unit":"token","used":5,"limit":100,"remaining":95},
+          {"id":"five-hour","label":"5 小时用量","presentation":"progress","semantic":"usedQuota","unit":"token","used":10,"limit":100,"remaining":90}
+        ]
+      },
+      "expectedPrimaryMetricID": "five-hour",
+      "expectedMetricIDs": ["five-hour", "weekly", "balance"],
+      "expectedFixedMetricUnavailable": false,
+      "expectedValueTexts": {"five-hour": "10%", "weekly": "5%", "balance": "$0.64"}
+    },
+    {
+      "id": "opendesign-period-fallback",
+      "providerID": "opendesign",
+      "fixedMetricID": null,
+      "capacity": 3,
+      "credential": {
+        "id": "f0f0f0f0-f0f0-4f0f-8f0f-f0f0f0f0f0f0",
+        "providerID": "opendesign",
+        "providerName": "OpenDesign",
+        "name": "OpenDesign 月窗",
+        "planName": "OpenDesign Go Max",
+        "isEnabled": true,
+        "sortOrder": 14,
+        "isStale": false,
+        "metrics": [
+          {"id":"balance","label":"可用余额","presentation":"balance","semantic":"balance","unit":"currency","value":1.5,"currencyCode":"USD"},
+          {"id":"period-2592000","label":"30 天用量","presentation":"progress","semantic":"usedQuota","unit":"token","used":50,"limit":100,"remaining":50}
+        ]
+      },
+      "expectedPrimaryMetricID": "balance",
+      "expectedMetricIDs": ["balance", "period-2592000"],
+      "expectedFixedMetricUnavailable": false,
+      "expectedValueTexts": {"balance": "$1.50"}
+    },
+    {
+      "id": "grsai-limited-key-balance-first",
+      "providerID": "grsai",
+      "fixedMetricID": null,
+      "capacity": 3,
+      "credential": {
+        "id": "abababab-abab-4bab-8bab-abababababab",
+        "providerID": "grsai",
+        "providerName": "Grsai",
+        "name": "Grsai 限额 Key",
+        "planName": "Grsai",
+        "isEnabled": true,
+        "sortOrder": 15,
+        "isStale": false,
+        "metrics": [
+          {"id":"key-remaining","label":"本 Key 剩余积分","presentation":"value","semantic":"value","unit":"currency","value":1200,"currencyCode":"积分"},
+          {"id":"balance","label":"剩余积分","presentation":"balance","semantic":"balance","unit":"currency","value":50000,"currencyCode":"积分"}
+        ]
+      },
+      "expectedPrimaryMetricID": "balance",
+      "expectedMetricIDs": ["balance", "key-remaining"],
+      "expectedFixedMetricUnavailable": false,
+      "expectedValueTexts": {"balance": "50k", "key-remaining": "1.2k"}
+    },
+    {
+      "id": "xiaomi-token-plan-order",
+      "providerID": "xiaomi",
+      "fixedMetricID": null,
+      "capacity": 3,
+      "credential": {
+        "id": "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd",
+        "providerID": "xiaomi",
+        "providerName": "小米 MiMo",
+        "name": "Token Plan",
+        "planName": "Mimo Pro 月度套餐",
+        "isEnabled": true,
+        "sortOrder": 16,
+        "isStale": false,
+        "metrics": [
+          {"id":"plan-total","label":"套餐总量","presentation":"progress","semantic":"usedQuota","unit":"token","used":25,"limit":100,"remaining":75},
+          {"id":"plan-status","label":"订阅状态","presentation":"status","semantic":"status","unit":"boolean","value":1}
+        ]
+      },
+      "expectedPrimaryMetricID": "plan-total",
+      "expectedMetricIDs": ["plan-total", "plan-status"],
+      "expectedFixedMetricUnavailable": false,
+      "expectedValueTexts": {"plan-total": "25%", "plan-status": "可用"}
     }
   ]
 }

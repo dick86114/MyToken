@@ -31,10 +31,11 @@
 - `git mv shared/fixtures/provider-responses docker/backend/testdata/provider-responses`
 - `fixtures_test.go` 路径改为 `../../testdata/provider-responses`
 - `shared/` 下不再有本次新增文件
-- `shared/fixtures/credentials/` 与 `shared/fixtures/usage/` 为**既有**跨端资产，
-  仍被契约测试读取，保持不动
-- 夹具 README 已注明为 Docker 内测试专用；跨端契约仍以
-  `shared/provider-contracts/` 与 `shared/fixtures/usage/` 为唯一事实来源
+- `shared/fixtures/credentials/` 为既有跨端资产；`shared/fixtures/usage/` 曾被误称为
+  唯一事实来源，后续 SHR-02 已清理其 4 个空壳样例并改为指向说明 README
+- canonical 供应商响应夹具为 `docker/backend/testdata/provider-responses/`（现覆盖 12 家，
+  扩展与 Docker 测试共用）；共享契约以 `shared/provider-contracts/`、`shared/transfer-schema/`
+  与 `shared/backup-schema/` 为准
 
 ## 2. 验证环境与命令
 

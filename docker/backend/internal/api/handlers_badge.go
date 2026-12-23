@@ -233,54 +233,89 @@ func providerBadgeLabel(providerID string) string {
 	return providerID
 }
 
-// badgeKnownCurrencies mirrors the known-currency set in
-// docker/web/src/utils/format.ts. Known currencies keep their symbol/prefix and
-// two-decimal formatting; unknown credit-like units (for example Grsai「积分」)
-// render as a compact k/M/B number without a unit label.
-var badgeKnownCurrencies = map[string]bool{
-	"CNY": true, "RMB": true, "¥": true,
-	"USD": true, "$": true, "US$": true,
-	"EUR": true, "€": true,
-	"GBP": true, "£": true,
-	"JPY": true, "HKD": true,
-	"￥": true, "人民币": true, "单位": true,
+// badgeCurrencySymbols mirrors the symbol map in
+// shared/currency-contracts/currency-format-v1.json (and docker/web format.ts).
+// Known currencies keep their symbol (two decimals); unsymbolized known codes
+// such as 单位 use `CODE amount`; unknown credit-like units (for example
+// Grsai「积分」) render as a compact k/M/B/T number without a unit label.
+// CURRENCY_CONTRACT_TABLE_BEGIN
+var badgeCurrencySymbols = map[string]string{
+	"CNY": "¥",
+	"RMB": "¥",
+	"¥":   "¥",
+	"￥":  "¥",
+	"人民币": "¥",
+	"元":   "¥",
+	"USD": "$",
+	"$":   "$",
+	"US$": "$",
+	"EUR": "€",
+	"€":   "€",
+	"GBP": "£",
+	"£":   "£",
+	"JPY": "JP¥",
+	"HKD": "HK$",
+}
+
+// CURRENCY_CONTRACT_TABLE_END
+
+// CURRENCY_CONTRACT_UNSYMBOLIZED_BEGIN
+var badgeUnsymbolizedCurrencies = map[string]bool{
+	"单位": true,
+}
+
+// CURRENCY_CONTRACT_UNSYMBOLIZED_END
+
+func badgeIsKnownCurrency(trimmed string) bool {
+	if trimmed == "" {
+		return false
+	}
+	key := strings.ToUpper(trimmed)
+	if _, ok := badgeCurrencySymbols[key]; ok {
+		return true
+	}
+	if badgeUnsymbolizedCurrencies[key] {
+		return true
+	}
+	if len(key) != 3 {
+		return false
+	}
+	for index := 0; index < 3; index++ {
+		if key[index] < 'A' || key[index] > 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 func badgeMoney(amount float64, currency string) string {
 	trimmed := strings.TrimSpace(currency)
 	// An empty unit keeps the legacy two-decimal number without a prefix.
-	if trimmed == "" || badgeKnownCurrencies[strings.ToUpper(trimmed)] {
+	if trimmed == "" {
+		return strconv.FormatFloat(amount, 'f', 2, 64)
+	}
+	if badgeIsKnownCurrency(trimmed) {
 		return badgeCurrencySymbol(trimmed) + strconv.FormatFloat(amount, 'f', 2, 64)
 	}
 	return formatBadgeCompact(amount)
 }
 
 func badgeCurrencySymbol(currency string) string {
-	switch strings.ToUpper(strings.TrimSpace(currency)) {
-	case "CNY", "RMB", "¥":
-		return "¥"
-	case "USD", "$":
-		return "$"
-	case "EUR", "€":
-		return "€"
-	case "GBP", "£":
-		return "£"
-	case "JPY":
-		return "JP¥"
-	case "HKD":
-		return "HK$"
+	key := strings.ToUpper(strings.TrimSpace(currency))
+	if symbol, ok := badgeCurrencySymbols[key]; ok {
+		return symbol
 	}
-	trimmed := strings.TrimSpace(currency)
-	if trimmed == "" {
+	if key == "" {
 		return ""
 	}
-	return trimmed + " "
+	// Unsymbolized known codes keep `CODE amount` (e.g. 单位 12.30, AUD 100.00).
+	return key + " "
 }
 
 // formatBadgeCompact mirrors formatCompactNumber in web/src/utils/format.ts:
-// k=10^3 / M=10^6 / B=10^9 with one decimal (half-up) for >=1000 and up to two
-// decimals for <1000, trimming trailing zeros and promoting the unit when the
-// mantissa rounds to 1000.
+// k=10^3 / M=10^6 / B=10^9 / T=10^12 with one decimal (half-up) for >=1000 and
+// up to two decimals for <1000, trimming trailing zeros and promoting the unit
+// when the mantissa rounds to 1000. Tiny negatives rounding to zero render "0".
 func formatBadgeCompact(value float64) string {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return strconv.FormatFloat(value, 'f', -1, 64)
@@ -291,30 +326,32 @@ func formatBadgeCompact(value float64) string {
 		value = -value
 	}
 	if value < 1000 {
+		if math.Round(value*10) >= 10000 {
+			return sign + "1k"
+		}
 		hundredths := math.Round(value * 100)
 		if hundredths == 0 {
 			return "0"
-		}
-		if hundredths >= 99999 {
-			return sign + "1k"
 		}
 		return sign + formatBadgeScaled(int64(hundredths), 2)
 	}
 	unitPower := 3
 	switch {
+	case value >= 1e12:
+		unitPower = 12
 	case value >= 1e9:
 		unitPower = 9
 	case value >= 1e6:
 		unitPower = 6
 	}
+	unitSuffix := map[int]string{3: "k", 6: "M", 9: "B", 12: "T"}
 	for {
 		tenths := math.Round(value / math.Pow10(unitPower-1))
-		if tenths >= 10000 && unitPower < 9 {
+		if tenths >= 10000 && unitPower < 12 {
 			unitPower += 3
 			continue
 		}
-		unit := map[int]string{3: "k", 6: "M", 9: "B"}[unitPower]
-		return sign + formatBadgeScaled(int64(tenths), 1) + unit
+		return sign + formatBadgeScaled(int64(tenths), 1) + unitSuffix[unitPower]
 	}
 }
 

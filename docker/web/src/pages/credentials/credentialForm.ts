@@ -258,9 +258,15 @@ export interface CredentialFormState {
   metadata: Record<string, string>
 }
 
-/** MiniMax credentials default to M Plan: it needs no Beta Admin API access. */
+/**
+ * MiniMax credentials default to M Plan: it needs no Beta Admin API access.
+ * Volcengine defaults to the Personal Agent Plan (`planType=agent`), matching
+ * the shared transfer schema and the macOS/Android/extension clients.
+ */
 export function defaultMetadataFor(providerId: string): Record<string, string> {
-  return providerId === 'minimax' ? { usageKind: 'plan' } : {}
+  if (providerId === 'minimax') return { usageKind: 'plan' }
+  if (providerId === 'volcengine') return { planType: 'agent' }
+  return {}
 }
 
 export function emptyCredentialForm(providerId: string = PROVIDER_ORDER[0]): CredentialFormState {

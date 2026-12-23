@@ -9,6 +9,7 @@ import ai.routin.mytoken.domain.model.UsageMetricUnit
 import java.io.File
 import java.math.BigDecimal
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
@@ -18,6 +19,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Test
+
+private fun JsonObject.contractValue(key: String): JsonElement =
+    this[key] ?: error("missing contract key: $key")
+
+private fun JsonElement.contractValue(key: String): JsonElement =
+    this.jsonObject.contractValue(key)
 
 class WidgetMetricRankerTest {
     private val fixture = Json.parseToJsonElement(
@@ -29,26 +36,26 @@ class WidgetMetricRankerTest {
 
     @Test
     fun `ranker matches shared provider contracts`() {
-        for (case in fixture.getValue("cases").jsonArray.map { it.jsonObject }) {
-            val credential = case.getValue("credential").jsonObject
-            val metrics = credential.getValue("metrics").jsonArray.map { metric(it.jsonObject) }
+        for (case in fixture.contractValue("cases").jsonArray.map { it.jsonObject }) {
+            val credential = case.contractValue("credential").jsonObject
+            val metrics = credential.contractValue("metrics").jsonArray.map { metric(it.jsonObject) }
             val selection = WidgetMetricRanker.rank(
-                providerId = ProviderId.fromRawValue(case.getValue("providerID").jsonPrimitive.content),
+                providerId = ProviderId.fromRawValue(case.contractValue("providerID").jsonPrimitive.content),
                 metrics = metrics,
                 fixedMetricId = case["fixedMetricID"]?.jsonPrimitive?.contentOrNull,
-                capacity = case.getValue("capacity").jsonPrimitive.int,
+                capacity = case.contractValue("capacity").jsonPrimitive.int,
             )
 
             assertEquals(
-                case.getValue("expectedMetricIDs").jsonArray.map { it.jsonPrimitive.content },
+                case.contractValue("expectedMetricIDs").jsonArray.map { it.jsonPrimitive.content },
                 selection.orderedMetrics.map { it.id },
             )
             assertEquals(
-                case.getValue("expectedPrimaryMetricID").jsonPrimitive.content,
+                case.contractValue("expectedPrimaryMetricID").jsonPrimitive.content,
                 selection.primary?.id,
             )
             assertEquals(
-                case.getValue("expectedFixedMetricUnavailable").jsonPrimitive.boolean,
+                case.contractValue("expectedFixedMetricUnavailable").jsonPrimitive.boolean,
                 selection.fixedMetricUnavailable,
             )
         }
@@ -186,6 +193,58 @@ class WidgetMetricRankerTest {
     }
 
     @Test
+    fun `fixture covers every provider capability and stepfun orders plan status`() {
+        val covered = fixture.contractValue("cases").jsonArray
+            .map { it.jsonObject.contractValue("providerID").jsonPrimitive.content }
+            .toSet()
+        val capabilities = Json.parseToJsonElement(
+            File(
+                File(requireNotNull(System.getProperty("widget.contracts.dir"))),
+                "../provider-contracts/provider-capabilities.json",
+            ).readText(),
+        ).jsonObject
+        val expected = capabilities.contractValue("providers").jsonArray
+            .map { it.jsonObject.contractValue("providerId").jsonPrimitive.content }
+            .toSet()
+        assertEquals(expected, covered)
+
+        val status = UsageMetric(
+            id = "plan-status",
+            label = "订阅状态",
+            value = BigDecimal.ONE,
+            unit = UsageMetricUnit.Boolean_,
+            presentation = UsageMetricPresentation.Status,
+            semantic = UsageMetricSemantic.Status,
+            healthState = UsageMetricHealthState.Normal,
+        )
+        val availability = UsageMetric(
+            id = "availability",
+            label = "账户状态",
+            value = BigDecimal.ONE,
+            unit = UsageMetricUnit.Boolean_,
+            presentation = UsageMetricPresentation.Status,
+            semantic = UsageMetricSemantic.Status,
+            healthState = UsageMetricHealthState.Normal,
+        )
+        val selection = WidgetMetricRanker.rank(
+            providerId = ProviderId.StepFun,
+            metrics = listOf(
+                progress("period-2592000", 50),
+                status,
+                availability,
+                progress("bonus-bonus", 44),
+                progress("plan-total", 63),
+            ),
+            fixedMetricId = null,
+            capacity = 5,
+        )
+        assertEquals(
+            listOf("plan-total", "bonus-bonus", "availability", "plan-status", "period-2592000"),
+            selection.orderedMetrics.map { it.id },
+        )
+    }
+
+    @Test
     fun `missing fixed metric is reported while real metrics remain`() {
         val selection = WidgetMetricRanker.rank(
             providerId = ProviderId.CommandCode,
@@ -200,17 +259,17 @@ class WidgetMetricRankerTest {
     }
 
     private fun metric(json: JsonObject) = UsageMetric(
-        id = json.getValue("id").jsonPrimitive.content,
-        label = json.getValue("label").jsonPrimitive.content,
+        id = json.contractValue("id").jsonPrimitive.content,
+        label = json.contractValue("label").jsonPrimitive.content,
         used = json["used"]?.jsonPrimitive?.content?.toBigDecimalOrNull(),
         limit = json["limit"]?.jsonPrimitive?.content?.toBigDecimalOrNull(),
         remaining = json["remaining"]?.jsonPrimitive?.content?.toBigDecimalOrNull(),
         value = json["value"]?.jsonPrimitive?.content?.toBigDecimalOrNull(),
-        unit = UsageMetricUnit.fromRawValue(json.getValue("unit").jsonPrimitive.content)!!,
+        unit = UsageMetricUnit.fromRawValue(json.contractValue("unit").jsonPrimitive.content)!!,
         presentation = UsageMetricPresentation.fromRawValue(
-            json.getValue("presentation").jsonPrimitive.content
+            json.contractValue("presentation").jsonPrimitive.content
         )!!,
-        semantic = UsageMetricSemantic.fromRawValue(json.getValue("semantic").jsonPrimitive.content)!!,
+        semantic = UsageMetricSemantic.fromRawValue(json.contractValue("semantic").jsonPrimitive.content)!!,
         currencyCode = json["currencyCode"]?.jsonPrimitive?.contentOrNull,
         healthState = UsageMetricHealthState.Normal,
     )
