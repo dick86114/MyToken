@@ -123,8 +123,6 @@ class SettingsViewModel(
     fun setCredentialFailureAlertsEnabled(enabled: Boolean) =
         launch { notificationStore.setCredentialFailureAlertsEnabled(enabled) }
 
-    fun setUpdateMirrorBase(base: String) = launch { updateStore.setMirrorBase(base) }
-
     fun setGitHubToken(token: String) {
         val normalized = token.trim()
         if (normalized.isEmpty()) return

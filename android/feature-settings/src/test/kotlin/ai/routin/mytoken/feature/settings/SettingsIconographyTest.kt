@@ -58,9 +58,12 @@ class SettingsIconographyTest {
         assertFalse(settings.contains("Icons.Filled.ArrowUpward"))
         assertTrue(settings.contains("MyTokenUpdateDialog"))
         assertTrue(settings.contains("UpdateSettingsDialog"))
-        assertTrue(settings.contains("update_source_github"))
-        assertTrue(settings.contains("update_source_cdn"))
+        assertTrue(settings.contains("update_source_policy"))
         assertTrue(settings.contains("update_settings_save"))
+        assertFalse("CDN 镜像选项已移除", settings.contains("update_source_cdn"))
+        assertFalse("镜像源 chip 已移除", settings.contains("update_mirror_"))
+        assertFalse("默认镜像列表已移除", settings.contains("DEFAULT_UPDATE_CDN_BASES"))
+        assertFalse("设置页不再出现 CDN 镜像", settings.contains("CDN 镜像"))
         assertFalse(settings.contains("settings_check_updates"))
         assertFalse(settings.contains("UpdateSection("))
     }
@@ -70,7 +73,7 @@ class SettingsIconographyTest {
         val settings = sourceText("SettingsScreen.kt")
         val profile = settings
             .substringAfter("private fun SettingsProfileCard")
-            .substringBefore("private val DEFAULT_UPDATE_CDN_BASES")
+            .substringBefore("internal fun Section(")
 
         assertTrue(
             "铭牌外形应与凭证报告一致（圆角票据）",

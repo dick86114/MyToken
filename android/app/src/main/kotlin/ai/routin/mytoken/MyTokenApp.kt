@@ -365,7 +365,6 @@ fun MyTokenApp(
                         onDownloadAndInstall = settingsViewModel::downloadAndInstall,
                         onOpenInstallPermissionSettings = settingsViewModel::openInstallPermissionSettings,
                         onInstallDownloadedUpdate = settingsViewModel::installDownloadedUpdate,
-                        onMirrorBaseChange = settingsViewModel::setUpdateMirrorBase,
                         onGitHubTokenSave = settingsViewModel::setGitHubToken,
                         onGitHubTokenRemove = settingsViewModel::removeGitHubToken,
                         logExportState = logExportState,

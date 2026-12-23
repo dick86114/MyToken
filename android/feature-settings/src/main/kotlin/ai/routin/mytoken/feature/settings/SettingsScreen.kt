@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -65,7 +63,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -104,8 +101,6 @@ import ai.routin.mytoken.core.ui.MyTokenDialogRow
 import ai.routin.mytoken.core.ui.MyTokenDialogSection
 import ai.routin.mytoken.core.ui.MyTokenDialogStatus
 import ai.routin.mytoken.core.ui.MyTokenDialogTone
-import ai.routin.mytoken.core.ui.myTokenFilterChipBorder
-import ai.routin.mytoken.core.ui.myTokenFilterChipColors
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -175,7 +170,6 @@ fun SettingsScreen(
     onDownloadAndInstall: (String, String) -> Unit = { _, _ -> },
     onOpenInstallPermissionSettings: () -> Unit = {},
     onInstallDownloadedUpdate: () -> Unit = {},
-    onMirrorBaseChange: (String) -> Unit = {},
     onGitHubTokenSave: (String) -> Unit = {},
     onGitHubTokenRemove: () -> Unit = {},
     logExportState: LogExportUiState = LogExportUiState.Idle,
@@ -581,11 +575,7 @@ fun SettingsScreen(
                     MyTokenRow(
                         icon = Icons.Outlined.Handyman,
                         title = "更新设置",
-                        supportingText = if (state.update.mirrorBase.isBlank()) {
-                            "GitHub 直连"
-                        } else {
-                            "CDN 镜像"
-                        },
+                        supportingText = "阿里云分发优先，回退 GitHub 官方直连",
                         iconTint = colors.actionFill,
                         iconSize = 22.dp,
                         onClick = { showUpdateSettings = true },
@@ -623,11 +613,9 @@ fun SettingsScreen(
     }
     if (showUpdateSettings) {
         UpdateSettingsDialog(
-            mirrorBase = state.update.mirrorBase,
             tokenMask = state.update.githubTokenMask,
             tokenError = state.update.githubTokenError,
-            onSave = { mirror, token ->
-                onMirrorBaseChange(mirror)
+            onSave = { token ->
                 if (!token.isNullOrBlank()) onGitHubTokenSave(token)
                 showUpdateSettings = false
             },
@@ -681,27 +669,21 @@ private fun BreathingUpdateArrow(onClick: () -> Unit) {
     }
 }
 
-/** 更新设置弹窗：选择 GitHub 直连（可选令牌）或 CDN 镜像，并统一保存。 */
-@OptIn(ExperimentalLayoutApi::class)
+/** 更新设置弹窗：说明分发源优先级，仅保留可选 GitHub 令牌设置。 */
 @Composable
 private fun UpdateSettingsDialog(
-    mirrorBase: String,
     tokenMask: String?,
     tokenError: String?,
-    onSave: (String, String?) -> Unit,
+    onSave: (String?) -> Unit,
     onRemoveToken: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = MyTokenThemeTokens.colors
-    var github by remember { mutableStateOf(mirrorBase.isBlank()) }
-    var mirror by remember {
-        mutableStateOf(mirrorBase.ifBlank { DEFAULT_UPDATE_CDN_BASES.first() })
-    }
     var tokenInput by rememberSaveable { mutableStateOf("") }
 
     MyTokenDialog(
         title = "更新设置",
-        subtitle = "选择安装包来源与下载方式",
+        subtitle = "仅可选配置 GitHub 令牌",
         icon = Icons.Outlined.Handyman,
         tone = MyTokenDialogTone.Info,
         onDismissRequest = onDismiss,
@@ -709,92 +691,53 @@ private fun UpdateSettingsDialog(
         content = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "更新来源",
+                    text = "更新优先走阿里云分发源，失败自动回退 GitHub 官方直连",
+                    style = MyTokenType.caption,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("update_source_policy"),
+                )
+                Text(
+                    text = "GitHub 令牌（可选）",
                     style = MyTokenType.label,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.ink,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = github,
-                        onClick = { github = true },
-                        label = { Text("GitHub 直连") },
-                        colors = myTokenFilterChipColors(selected = github),
-                        border = myTokenFilterChipBorder(selected = github),
-                        modifier = Modifier.testTag("update_source_github"),
-                    )
-                    FilterChip(
-                        selected = !github,
-                        onClick = { github = false },
-                        label = { Text("CDN 镜像") },
-                        colors = myTokenFilterChipColors(selected = !github),
-                        border = myTokenFilterChipBorder(selected = !github),
-                        modifier = Modifier.testTag("update_source_cdn"),
-                    )
-                }
-                if (github) {
-                    Text(
-                        text = "GitHub 令牌（可选）",
-                        style = MyTokenType.label,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.ink,
-                    )
-                    Text(
-                        text = "公开仓库可留空；填写令牌可提高 API 请求额度。",
-                        style = MyTokenType.caption,
-                        color = colors.muted,
-                    )
-                    if (tokenMask != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Text(
+                    text = "公开仓库可留空；令牌仅用于 GitHub 官方 API 请求提额。",
+                    style = MyTokenType.caption,
+                    color = colors.muted,
+                )
+                if (tokenMask != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "已保存 $tokenMask",
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("github_token_mask"),
+                            style = MyTokenType.caption,
+                            color = colors.muted,
+                        )
+                        TextButton(
+                            onClick = onRemoveToken,
+                            modifier = Modifier.testTag("github_token_remove_button"),
                         ) {
-                            Text(
-                                text = "已保存 $tokenMask",
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("github_token_mask"),
-                                style = MyTokenType.caption,
-                                color = colors.muted,
-                            )
-                            TextButton(
-                                onClick = onRemoveToken,
-                                modifier = Modifier.testTag("github_token_remove_button"),
-                            ) {
-                                Text("移除")
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = tokenInput,
-                        onValueChange = { tokenInput = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("github_token_input"),
-                        singleLine = true,
-                        placeholder = { Text("ghp_ 或 github_pat_ 令牌") },
-                        visualTransformation = PasswordVisualTransformation(),
-                    )
-                } else {
-                    Text(
-                        text = "镜像源",
-                        style = MyTokenType.label,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.ink,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DEFAULT_UPDATE_CDN_BASES.forEachIndexed { index, base ->
-                            FilterChip(
-                                selected = mirror == base,
-                                onClick = { mirror = base },
-                                label = { Text(base.removePrefix("https://")) },
-                                colors = myTokenFilterChipColors(selected = mirror == base),
-                                border = myTokenFilterChipBorder(selected = mirror == base),
-                                modifier = Modifier.testTag("update_mirror_$index"),
-                            )
+                            Text("移除")
                         }
                     }
                 }
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { tokenInput = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("github_token_input"),
+                    singleLine = true,
+                    placeholder = { Text("ghp_ 或 github_pat_ 令牌") },
+                    visualTransformation = PasswordVisualTransformation(),
+                )
                 if (tokenError != null) {
                     Text(
                         text = tokenError,
@@ -813,12 +756,7 @@ private fun UpdateSettingsDialog(
             )
             MyTokenButton(
                 text = "保存",
-                onClick = {
-                    onSave(
-                        if (github) "" else mirror,
-                        if (github) tokenInput.takeIf { it.isNotBlank() } else null,
-                    )
-                },
+                onClick = { onSave(tokenInput.takeIf { it.isNotBlank() }) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("update_settings_save"),
@@ -1155,12 +1093,6 @@ private fun SettingsProfileCard(appVersion: String) {
         }
     }
 }
-
-private val DEFAULT_UPDATE_CDN_BASES = listOf(
-    "https://ghfast.top",
-    "https://gh-proxy.com",
-    "https://ghproxy.net",
-)
 
 @Composable
 internal fun Section(

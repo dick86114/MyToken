@@ -39,8 +39,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * GitHub Release 自更新。APK 只来自本仓库的 HTTPS release asset；
- * 下载完成后交给系统安装器，Android 仍会展示最终安装确认。
+ * 应用内更新。stable 通道优先请求阿里云分发源清单，失败时依次回退 GitHub 官方
+ * Release 清单、API 与 Atom；preview 通道只走 GitHub 官方直连。APK 只来自本仓库
+ * 的 HTTPS release asset 或国内分发源，下载完成后交给系统安装器，Android 仍会
+ * 展示最终安装确认。
  */
 class GitHubAppUpdateController(
     private val context: Context,
@@ -49,8 +51,6 @@ class GitHubAppUpdateController(
     private val currentVersionCode: Long = 0L,
     private val repository: String = "dick86114/MyToken",
     private val cacheStore: ai.routin.mytoken.feature.settings.ReleaseNotesCacheStore? = null,
-    /** 返回当前镜像前缀；空值/空白表示 GitHub 直连。由 App 层接 DataStore。 */
-    private val mirrorBaseProvider: suspend () -> String? = { null },
     /** 返回 GitHub API 访问令牌；空值/空白表示匿名请求。 */
     private val gitHubTokenProvider: suspend () -> String? = { null },
     private val network: suspend (String, Map<String, String>) -> UpdateResponse = { url, headers ->
@@ -92,8 +92,7 @@ class GitHubAppUpdateController(
                 mutex.withLock {
                     _state.update { AppUpdateUiState.Checking }
                     availableRelease = null
-                    val mirror = mirrorBase()
-                    val release = fetchLatestRelease(mirror)
+                    val release = fetchLatestRelease()
                     if (!release.isNewerThan(currentVersionName, currentVersionCode)) {
                         AppUpdateUiState.UpToDate(currentVersionName)
                     } else {
@@ -130,7 +129,7 @@ class GitHubAppUpdateController(
         scope.launch {
             _releaseHistoryState.value = AppReleaseHistoryUiState.Loading
             runCatching {
-                fetchReleaseHistoryWithFallback(mirrorBase())
+                fetchReleaseHistoryWithFallback()
             }.onSuccess { releases ->
                 cacheStore?.save(releases)
                 _releaseHistoryState.value = AppReleaseHistoryUiState.Loaded(releases)
@@ -221,7 +220,6 @@ class GitHubAppUpdateController(
     }
 
     private suspend fun download(update: AvailableRelease): File = withContext(Dispatchers.IO) {
-        val mirror = mirrorBase()
         val directory = context.getExternalFilesDir("updates") ?: File(context.filesDir, "updates").apply { mkdirs() }
         directory.mkdirs()
         val target = File(directory, "MyToken-${update.version}.apk")
@@ -233,10 +231,10 @@ class GitHubAppUpdateController(
         try {
             val injector = downloadOverride
             if (injector != null) {
-                injector(applyMirror(update.downloadUrl, mirror), temporary)
+                injector(update.downloadUrl, temporary)
             } else {
                 connection = openFollowingRedirects(
-                    applyMirror(update.downloadUrl, mirror),
+                    update.downloadUrl,
                     headers = emptyMap(),
                 )
                 if (connection.responseCode !in 200..299) {
@@ -310,9 +308,6 @@ class GitHubAppUpdateController(
         }
     }
 
-    private suspend fun mirrorBase(): String? =
-        mirrorBaseProvider()?.takeIf { it.isNotBlank() }
-
     private suspend fun apiHeaders(): Map<String, String> {
         val baseHeaders = mapOf(
             "Accept" to "application/vnd.github+json",
@@ -326,19 +321,14 @@ class GitHubAppUpdateController(
         }
     }
 
-    private fun applyMirror(url: String, mirror: String?): String =
-        if (mirror != null && url.startsWith("https://github.com/")) "$mirror/$url" else url
-
     /**
      * 更新检测顺序（stable 通道）：国内分发源清单 → GitHub Release 清单 latest.json
      * → GitHub API → releases.atom；preview 通道仍只认 GitHub 三级链路。
      * 前一级失败（404 / 网络 / 解析 / 字段非法 / URL 非法 / 无匹配资产）时继续下一级，
      * Atom 不含资产列表时仍按命名约定探测 APK。
      */
-    private suspend fun fetchLatestRelease(mirror: String?): AvailableRelease {
-        val release: AvailableRelease = if (
-            releaseChannel == STABLE_CHANNEL && distributionManifestUrl.isNotBlank()
-        ) {
+    private suspend fun fetchLatestRelease(): AvailableRelease =
+        if (releaseChannel == STABLE_CHANNEL && distributionManifestUrl.isNotBlank()) {
             try {
                 fetchLatestReleaseFromDistribution()
             } catch (distributionError: IOException) {
@@ -347,25 +337,22 @@ class GitHubAppUpdateController(
                     "update_distribution_fallback",
                     distributionError.message ?: "国内更新源检测失败",
                 )
-                fetchLatestReleaseFromGitHub(mirror, distributionError)
+                fetchLatestReleaseFromGitHub(distributionError)
             }
         } else {
-            fetchLatestReleaseFromGitHub(mirror, distributionError = null)
+            fetchLatestReleaseFromGitHub(distributionError = null)
         }
-        return release.copy(downloadUrl = applyMirror(release.downloadUrl, mirror))
-    }
 
     private suspend fun fetchLatestReleaseFromGitHub(
-        mirror: String?,
         distributionError: IOException?,
     ): AvailableRelease = try {
-        fetchLatestReleaseFromManifest(mirror)
+        fetchLatestReleaseFromManifest()
     } catch (manifestError: IOException) {
         try {
             fetchLatestReleaseFromApi()
         } catch (apiError: IOException) {
             try {
-                fetchLatestReleaseFromAtom(mirror)
+                fetchLatestReleaseFromAtom()
             } catch (atomError: IOException) {
                 throw selectFetchError(distributionError, manifestError, apiError, atomError)
             }
@@ -391,10 +378,10 @@ class GitHubAppUpdateController(
         )
     }
 
-    /** 清单由发布流程随 Release 上传，固定从 latest Release 的资产地址读取。 */
-    private suspend fun fetchLatestReleaseFromManifest(mirror: String?): AvailableRelease {
+    /** 清单由发布流程随 Release 上传，固定从 latest Release 的资产地址直连读取。 */
+    private suspend fun fetchLatestReleaseFromManifest(): AvailableRelease {
         val body = network(
-            applyMirror("https://github.com/$repository/releases/latest/download/latest.json", mirror),
+            "https://github.com/$repository/releases/latest/download/latest.json",
             mapOf("Accept" to "application/json"),
         ).body
         return parseLatestManifest(body)
@@ -453,7 +440,7 @@ class GitHubAppUpdateController(
         }
     }
 
-    private suspend fun fetchReleaseHistory(mirror: String?): List<AppReleaseHistoryItem> {
+    private suspend fun fetchReleaseHistory(): List<AppReleaseHistoryItem> {
         val result = mutableListOf<AppReleaseHistoryItem>()
         val seenVersions = mutableSetOf<String>()
         var page = 1
@@ -478,7 +465,6 @@ class GitHubAppUpdateController(
                     if (!seenVersions.add(version)) continue
                     val releaseUrl = release.optString("html_url")
                         .takeIf { it.isNotBlank() }
-                        ?.let { applyMirror(it, mirror) }
                         ?: continue
                     result += AppReleaseHistoryItem(
                         version = version,
@@ -496,7 +482,6 @@ class GitHubAppUpdateController(
                     if (!seenVersions.add(version)) continue
                     val releaseUrl = release.optString("html_url")
                         .takeIf { it.isNotBlank() }
-                        ?.let { applyMirror(it, mirror) }
                         ?: continue
                     result += AppReleaseHistoryItem(
                         version = version,
@@ -514,14 +499,12 @@ class GitHubAppUpdateController(
         }
     }
 
-    private suspend fun fetchReleaseHistoryFromHtml(
-        mirror: String?,
-    ): List<AppReleaseHistoryItem> {
+    private suspend fun fetchReleaseHistoryFromHtml(): List<AppReleaseHistoryItem> {
         val result = mutableListOf<AppReleaseHistoryItem>()
         var page = 1
         while (page <= 50) {
             val body = network(
-                applyMirror("https://github.com/$repository/releases?page=$page", mirror),
+                "https://github.com/$repository/releases?page=$page",
                 mapOf("Accept" to "text/html,application/xhtml+xml"),
             ).body
             val releases = parseHtmlReleaseHistory(body)
@@ -536,23 +519,19 @@ class GitHubAppUpdateController(
         }
     }
 
-    private suspend fun fetchReleaseHistoryWithFallback(
-        mirror: String?,
-    ): List<AppReleaseHistoryItem> = try {
-        fetchReleaseHistory(mirror)
+    private suspend fun fetchReleaseHistoryWithFallback(): List<AppReleaseHistoryItem> = try {
+        fetchReleaseHistory()
     } catch (error: IOException) {
         try {
-            fetchReleaseHistoryFromHtml(mirror)
+            fetchReleaseHistoryFromHtml()
         } catch (_: Exception) {
-            fetchReleaseHistoryFromAtom(mirror)
+            fetchReleaseHistoryFromAtom()
         }
     }
 
-    private suspend fun fetchReleaseHistoryFromAtom(
-        mirror: String?,
-    ): List<AppReleaseHistoryItem> {
+    private suspend fun fetchReleaseHistoryFromAtom(): List<AppReleaseHistoryItem> {
         val body = network(
-            applyMirror("https://github.com/$repository/releases.atom", mirror),
+            "https://github.com/$repository/releases.atom",
             mapOf("Accept" to "application/atom+xml"),
         ).body
         val seenVersions = mutableSetOf<String>()
@@ -562,7 +541,7 @@ class GitHubAppUpdateController(
                 AppReleaseHistoryItem(
                     version = release.version,
                     releaseNotes = release.notes,
-                    releaseUrl = applyMirror(release.releaseUrl, mirror),
+                    releaseUrl = release.releaseUrl,
                     publishedAt = release.publishedAt,
                 )
             }
@@ -576,7 +555,7 @@ class GitHubAppUpdateController(
             "https://api.github.com/repos/$repository/releases?per_page=100",
             apiHeaders(),
         ).body
-        // 代理可能返回 200 的 HTML/截断内容：解析失败按 IOException 处理，
+        // 服务端可能返回 200 的 HTML/截断内容：解析失败按 IOException 处理，
         // 让上层继续回退到 Atom，而不是直接以未知错误结束。
         val json = try {
             // v5.5.1 起双端合并进同一条 vX Release（DMG + APK），
@@ -617,9 +596,9 @@ class GitHubAppUpdateController(
     /**
      * Atom 源不含资产列表，按命名约定探测下载地址（优先正式包，再回退 debug 包）。
      */
-    private suspend fun fetchLatestReleaseFromAtom(mirror: String?): AvailableRelease {
+    private suspend fun fetchLatestReleaseFromAtom(): AvailableRelease {
         val body = network(
-            applyMirror("https://github.com/$repository/releases.atom", mirror),
+            "https://github.com/$repository/releases.atom",
             mapOf("Accept" to "application/atom+xml"),
         ).body
         val candidates = try {
@@ -628,7 +607,7 @@ class GitHubAppUpdateController(
             throw IOException("更新源解析失败", error)
         }.sortedByDescending { compareVersions(it.version, "0") }
         for (candidate in candidates) {
-            val downloadUrl = probeAtomDownloadUrl(candidate.version, mirror) ?: continue
+            val downloadUrl = probeAtomDownloadUrl(candidate.version) ?: continue
             return AvailableRelease(
                 version = candidate.version,
                 notes = "",
@@ -638,8 +617,8 @@ class GitHubAppUpdateController(
         throw IOException("暂无 Android 发布版本")
     }
 
-    /** Atom 不含资产列表：按版本号在 v / android-v 两种 tag 下探测 APK 下载地址。 */
-    private suspend fun probeAtomDownloadUrl(version: String, mirror: String?): String? {
+    /** Atom 不含资产列表：按版本号在 v / android-v 两种 tag 下探测 GitHub 官方 APK 下载地址。 */
+    private suspend fun probeAtomDownloadUrl(version: String): String? {
         val names = listOf(
             "MyToken-$version-android.apk",
             "MyToken-$version-android-debug.apk",
@@ -647,8 +626,8 @@ class GitHubAppUpdateController(
         for (tag in listOf("v$version", "android-v$version")) {
             for (name in names) {
                 val url = "https://github.com/$repository/releases/download/$tag/$name"
-                val status = runCatching { probe(applyMirror(url, mirror)) }.getOrNull() ?: continue
-                if (status in 200..299) return applyMirror(url, mirror)
+                val status = runCatching { probe(url) }.getOrNull() ?: continue
+                if (status in 200..299) return url
             }
         }
         return null
@@ -909,7 +888,7 @@ class GitHubAppUpdateController(
             return 0
         }
 
-        internal const val RATE_LIMIT_MESSAGE = "GitHub 接口受限流，可在设置填 Token 或镜像"
+        internal const val RATE_LIMIT_MESSAGE = "GitHub 接口受限流，可在更新设置填写 GitHub 令牌"
         internal const val NETWORK_UNAVAILABLE_MESSAGE = "网络不可用，请检查网络连接后重试"
         internal const val MAX_METADATA_RESPONSE_BYTES = 2 * 1024 * 1024
         internal const val MAX_APK_BYTES = 512L * 1024 * 1024
@@ -1015,9 +994,9 @@ class GitHubAppUpdateController(
         }
 
         /**
-         * 手动跟随重定向并校验目标：只允许「同源」跳转，或目标为 HTTPS 且命中 GitHub 自有域名，
-         * 避免 API Token 或更新包请求被 30x 带去第三方主机/明文地址。
-         * 跨主机允许镜像（如 ghfast.top）跳转到 GitHub Release 资产域名，但不允许离开同源端口
+         * 手动跟随重定向并校验目标：只允许「同源」跳转，或目标为 HTTPS 且命中 GitHub 官方域名，
+         * 避免 API Token、更新包或国内分发源请求被 30x 带去第三方主机/明文地址。
+         * 跨主机仅允许跳转到 GitHub 官方 Release 资产域名，不允许离开同源端口
          * 或重定向到非 GitHub 第三方主机。
          */
         internal fun openFollowingRedirects(
@@ -1069,7 +1048,7 @@ class GitHubAppUpdateController(
             return isGitHubOwnedHost(toHost)
         }
 
-        /** GitHub 自有域名（含 Release 资产 CDN），允许跨主机重定向作为安全目标。 */
+        /** GitHub 官方域名（含 Release 资产域名），允许跨主机重定向作为安全目标。 */
         private fun isGitHubOwnedHost(host: String): Boolean =
             host == "github.com" ||
                 host.endsWith(".github.com") ||

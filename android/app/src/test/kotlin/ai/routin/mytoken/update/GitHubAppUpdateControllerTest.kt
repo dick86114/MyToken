@@ -75,18 +75,21 @@ class GitHubAppUpdateControllerTest {
     }
 
     @Test
-    fun cdn模式下API失败走镜像Atom并改写下载地址() = runBlocking {
+    fun GitHub回退全部直连官方域名且不改写为第三方镜像() = runBlocking {
         val requested = mutableListOf<String>()
+        val probed = mutableListOf<String>()
         val controller = GitHubAppUpdateController(
             context = ApplicationProvider.getApplicationContext<Context>(),
             currentVersionName = "0.0.1",
-            mirrorBaseProvider = { "https://ghfast.top" },
             network = { url, _ ->
                 requested.add(url)
                 if (url.startsWith("https://api.github.com")) throw IOException("blocked")
                 UpdateResponse(atom)
             },
-            probeStatus = { _ -> 200 },
+            probeStatus = { url ->
+                probed.add(url)
+                200
+            },
         )
 
         controller.checkForUpdates()
@@ -100,20 +103,42 @@ class GitHubAppUpdateControllerTest {
             }
         }
 
+        val officialPrefixes = listOf(
+            "https://github.com/dick86114/MyToken/",
+            "https://api.github.com/",
+            "https://download.ali.idickies.cc/",
+        )
         assertTrue(
             "requests=$requested",
-            requested.any {
-                it == "https://ghfast.top/https://github.com/dick86114/MyToken/releases/latest/download/latest.json"
+            requested.all { url -> officialPrefixes.any { url.startsWith(it) } },
+        )
+        assertTrue(
+            "requests=$requested",
+            requested.contains(
+                "https://github.com/dick86114/MyToken/releases/latest/download/latest.json",
+            ),
+        )
+        assertTrue(
+            "requests=$requested",
+            requested.contains("https://github.com/dick86114/MyToken/releases.atom"),
+        )
+        assertTrue(
+            "requests=$requested",
+            requested.none { url ->
+                url.contains("ghfast.top") || url.contains("gh-proxy") || url.contains("ghproxy")
             },
         )
         assertTrue(
-            "requests=$requested",
-            requested.any { it == "https://ghfast.top/https://github.com/dick86114/MyToken/releases.atom" },
+            "probed=$probed",
+            probed.isNotEmpty() &&
+                probed.all { it.startsWith("https://github.com/dick86114/MyToken/releases/download/") },
         )
         assertTrue(state is AppUpdateUiState.Available)
         val available = state as AppUpdateUiState.Available
-        assertTrue(available.downloadUrl.startsWith("https://ghfast.top/https://github.com/"))
-        assertTrue(available.downloadUrl.endsWith("MyToken-0.0.9-android.apk"))
+        assertEquals(
+            "https://github.com/dick86114/MyToken/releases/download/v0.0.9/MyToken-0.0.9-android.apk",
+            available.downloadUrl,
+        )
     }
 
     @Test
@@ -275,7 +300,7 @@ class GitHubAppUpdateControllerTest {
     }
 
     @Test
-    fun 镜像Atom中的预览版不会覆盖正式版() = runBlocking {
+    fun Atom中的预览版不会覆盖正式版() = runBlocking {
         val previewAndStableAtom = """
         <?xml version="1.0" encoding="UTF-8"?>
         <feed xmlns="http://www.w3.org/2005/Atom">
@@ -296,7 +321,6 @@ class GitHubAppUpdateControllerTest {
         val controller = GitHubAppUpdateController(
             context = ApplicationProvider.getApplicationContext<Context>(),
             currentVersionName = "0.0.1",
-            mirrorBaseProvider = { "https://ghfast.top" },
             network = { url, _ ->
                 if (url.startsWith("https://api.github.com")) throw IOException("blocked")
                 UpdateResponse(previewAndStableAtom)
@@ -314,7 +338,12 @@ class GitHubAppUpdateControllerTest {
         }
 
         assertTrue("预览版不应成为更新候选：$state", state is AppUpdateUiState.Available)
-        assertEquals("0.0.8", (state as AppUpdateUiState.Available).version)
+        val available = state as AppUpdateUiState.Available
+        assertEquals("0.0.8", available.version)
+        assertEquals(
+            "https://github.com/dick86114/MyToken/releases/download/v0.0.8/MyToken-0.0.8-android.apk",
+            available.downloadUrl,
+        )
     }
 
     @Test
@@ -596,7 +625,7 @@ class GitHubAppUpdateControllerTest {
     }
 
     @Test
-    fun 清单与下载地址沿用镜像前缀() = runBlocking {
+    fun 清单与下载地址直连GitHub官方域名() = runBlocking {
         val requested = mutableListOf<String>()
         val apkUrl =
             "https://github.com/dick86114/MyToken/releases/download/v6.3.0/MyToken-6.3.0-android.apk"
@@ -604,7 +633,6 @@ class GitHubAppUpdateControllerTest {
             context = ApplicationProvider.getApplicationContext<Context>(),
             currentVersionName = "6.2.3",
             currentVersionCode = 623,
-            mirrorBaseProvider = { "https://ghfast.top" },
             network = { url, _ ->
                 requested += url
                 if (url.endsWith("/latest.json")) {
@@ -622,22 +650,19 @@ class GitHubAppUpdateControllerTest {
         assertEquals(
             listOf(
                 DistributionUpdateSource.DEFAULT_MANIFEST_URL,
-                "https://ghfast.top/https://github.com/dick86114/MyToken/releases/latest/download/latest.json",
+                "https://github.com/dick86114/MyToken/releases/latest/download/latest.json",
             ),
             requested,
         )
-        assertFalse(
-            "国内分发源地址不应套用 GitHub 镜像",
-            requested.first().startsWith("https://ghfast.top"),
+        assertTrue(
+            "国内分发源失败后的 GitHub 请求必须直连官方域名：$requested",
+            requested.drop(1).all { it.startsWith("https://github.com/dick86114/MyToken/") },
         )
-        assertEquals(
-            "https://ghfast.top/$apkUrl",
-            (state as AppUpdateUiState.Available).downloadUrl,
-        )
+        assertEquals(apkUrl, (state as AppUpdateUiState.Available).downloadUrl)
     }
 
     @Test
-    fun 清单与API都失败时无镜像也直连Atom回退() = runBlocking {
+    fun 清单与API都失败时直连Atom回退() = runBlocking {
         val requested = mutableListOf<String>()
         val controller = GitHubAppUpdateController(
             context = ApplicationProvider.getApplicationContext<Context>(),
@@ -665,12 +690,26 @@ class GitHubAppUpdateControllerTest {
             "https://github.com/dick86114/MyToken/releases/download/v0.0.9/MyToken-0.0.9-android.apk",
             available.downloadUrl,
         )
-        assertTrue(requested.none { it.startsWith("https://ghfast.top") })
-        assertTrue(requested.contains("https://github.com/dick86114/MyToken/releases.atom"))
+        assertEquals(
+            "国内源失败后应按官方清单→API→Atom 顺序回退",
+            listOf(
+                DistributionUpdateSource.DEFAULT_MANIFEST_URL,
+                "https://github.com/dick86114/MyToken/releases/latest/download/latest.json",
+                "https://api.github.com/repos/dick86114/MyToken/releases?per_page=100",
+                "https://github.com/dick86114/MyToken/releases.atom",
+            ),
+            requested,
+        )
+        assertTrue(
+            "GitHub 回退请求不得指向第三方镜像：$requested",
+            requested.drop(1).all {
+                it.startsWith("https://github.com/") || it.startsWith("https://api.github.com/")
+            },
+        )
     }
 
     @Test
-    fun 接口限流时给出Token或镜像提示() = runBlocking {
+    fun 接口限流时给出GitHub令牌提示() = runBlocking {
         val controller = GitHubAppUpdateController(
             context = ApplicationProvider.getApplicationContext<Context>(),
             currentVersionName = "6.2.3",
@@ -687,10 +726,10 @@ class GitHubAppUpdateControllerTest {
         val state = awaitUpdateState(controller)
 
         assertTrue("state=$state", state is AppUpdateUiState.Error)
-        assertEquals(
-            GitHubAppUpdateController.RATE_LIMIT_MESSAGE,
-            (state as AppUpdateUiState.Error).message,
-        )
+        val message = (state as AppUpdateUiState.Error).message
+        assertEquals(GitHubAppUpdateController.RATE_LIMIT_MESSAGE, message)
+        assertFalse("限流提示不再引导配置镜像：$message", message.contains("镜像"))
+        assertTrue("限流提示应引导填写 GitHub 令牌：$message", message.contains("GitHub 令牌"))
     }
 
     @Test
@@ -935,7 +974,7 @@ class GitHubAppUpdateControllerTest {
     }
 
     @Test
-    fun 重定向策略只允许HTTPS同源或GitHub自有域名() {
+    fun 重定向策略只允许HTTPS同源或GitHub官方域名() {
         assertTrue(
             GitHubAppUpdateController.isRedirectAllowed(
                 "https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
@@ -944,8 +983,8 @@ class GitHubAppUpdateControllerTest {
         )
         assertTrue(
             GitHubAppUpdateController.isRedirectAllowed(
-                "https://ghfast.top/https://github.com/x",
-                "https://ghfast.top/https://github.com/x?mirror=1",
+                "https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
+                "https://github.com/dick86114/MyToken/releases/download/v1/a.apk?retry=1",
             ),
         )
         assertTrue(
@@ -956,14 +995,8 @@ class GitHubAppUpdateControllerTest {
         )
         assertTrue(
             GitHubAppUpdateController.isRedirectAllowed(
-                "https://ghfast.top/https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
+                "https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
                 "https://release-assets.githubusercontent.com/github-production-release-asset/1",
-            ),
-        )
-        assertTrue(
-            GitHubAppUpdateController.isRedirectAllowed(
-                "https://ghfast.top/https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
-                "https://objects.githubusercontent.com/github-production-release-asset/1",
             ),
         )
         assertFalse(
@@ -974,13 +1007,13 @@ class GitHubAppUpdateControllerTest {
         )
         assertFalse(
             GitHubAppUpdateController.isRedirectAllowed(
-                "https://ghfast.top/https://github.com/x",
+                "https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
                 "https://evil.example/steal",
             ),
         )
         assertFalse(
             GitHubAppUpdateController.isRedirectAllowed(
-                "https://ghfast.top/https://github.com/x",
+                "https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
                 "http://objects.githubusercontent.com/github-production-release-asset/1",
             ),
         )
@@ -992,56 +1025,58 @@ class GitHubAppUpdateControllerTest {
         )
         assertFalse(
             GitHubAppUpdateController.isRedirectAllowed(
-                "https://ghfast.top/https://github.com/x",
+                "https://github.com/dick86114/MyToken/releases/download/v1/a.apk",
                 "https://other-cdn.example/x",
             ),
         )
         assertFalse(
             GitHubAppUpdateController.isRedirectAllowed(
-                "https://ghfast.top:443/https://github.com/x",
-                "https://ghfast.top:8443/https://github.com/x",
+                "https://github.com:443/dick86114/MyToken/releases/download/v1/a.apk",
+                "https://github.com:8443/dick86114/MyToken/releases/download/v1/a.apk",
             ),
         )
     }
 
     @Test
     fun APK下载超过大小上限时报错并清理临时文件() = runBlocking {
-        val server = startHttpServer { _, _ ->
-            LocalHttpServer.RawResponse(200, ByteArray(100) { 'a'.code.toByte() })
-        }
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val base = server.baseUrl
-        try {
-            val controller = GitHubAppUpdateController(
-                context = context,
-                currentVersionName = "6.2.3",
-                currentVersionCode = 623,
-                mirrorBaseProvider = { base },
-                network = { url, _ ->
-                    if (url.endsWith("/latest.json")) {
+        var requestedDownloadUrl: String? = null
+        val controller = GitHubAppUpdateController(
+            context = context,
+            currentVersionName = "6.2.3",
+            currentVersionCode = 623,
+            network = { url, _ ->
+                when {
+                    url == DistributionUpdateSource.DEFAULT_MANIFEST_URL ->
+                        throw UpdateHttpException(404)
+                    url.endsWith("/latest.json") ->
                         UpdateResponse(manifestJson(versionName = "9.9.1", versionCode = 991))
-                    } else {
-                        UpdateResponse("[]")
-                    }
-                },
-                maxApkBytes = 50,
-            )
-            controller.checkForUpdates()
-            val available = withTimeout(5_000) {
-                controller.state.first { it is AppUpdateUiState.Available }
-            } as AppUpdateUiState.Available
-            controller.downloadAndInstall(available.version, available.downloadUrl)
-            val state = withTimeout(5_000) {
-                controller.state.first { it is AppUpdateUiState.Error }
-            } as AppUpdateUiState.Error
+                    else -> throw IOException("不应请求其他地址：$url")
+                }
+            },
+            downloadOverride = { url, file ->
+                requestedDownloadUrl = url
+                file.writeBytes(ByteArray(100) { 'a'.code.toByte() })
+            },
+            maxApkBytes = 50,
+        )
+        controller.checkForUpdates()
+        val available = withTimeout(5_000) {
+            controller.state.first { it is AppUpdateUiState.Available }
+        } as AppUpdateUiState.Available
+        controller.downloadAndInstall(available.version, available.downloadUrl)
+        val state = withTimeout(5_000) {
+            controller.state.first { it is AppUpdateUiState.Error }
+        } as AppUpdateUiState.Error
 
-            assertTrue("应提示更新包过大：${state.message}", state.message.contains("大小上限"))
-            val directory = context.getExternalFilesDir("updates") ?: File(context.filesDir, "updates")
-            assertFalse(File(directory, "MyToken-9.9.1.apk.part").exists())
-            assertFalse(File(directory, "MyToken-9.9.1.apk").exists())
-        } finally {
-            server.close()
-        }
+        assertTrue("应提示更新包过大：${state.message}", state.message.contains("大小上限"))
+        assertEquals(
+            "https://github.com/dick86114/MyToken/releases/download/v9.9.1/MyToken-9.9.1-android.apk",
+            requestedDownloadUrl,
+        )
+        val directory = context.getExternalFilesDir("updates") ?: File(context.filesDir, "updates")
+        assertFalse(File(directory, "MyToken-9.9.1.apk.part").exists())
+        assertFalse(File(directory, "MyToken-9.9.1.apk").exists())
     }
 
     @Test
@@ -1052,7 +1087,6 @@ class GitHubAppUpdateControllerTest {
             context = ApplicationProvider.getApplicationContext<Context>(),
             currentVersionName = "6.5.7",
             currentVersionCode = 6507,
-            mirrorBaseProvider = { "https://ghfast.top" },
             network = { url, _ ->
                 requested += url
                 UpdateResponse(distributionManifestJson(version = "6.6.0", versionCode = 6600, sha256 = sha))
@@ -1068,6 +1102,7 @@ class GitHubAppUpdateControllerTest {
         assertEquals("国内源更新说明", available.releaseNotes)
         assertEquals(distributionApkUrl, available.downloadUrl)
         assertEquals(listOf(DistributionUpdateSource.DEFAULT_MANIFEST_URL), requested)
+        assertTrue("国内源成功时不应请求 GitHub：$requested", requested.none { it.contains("github") })
     }
 
     @Test
@@ -1235,6 +1270,13 @@ class GitHubAppUpdateControllerTest {
             "preview 通道不应请求国内源：$requested",
             requested.none { it.startsWith("https://download.ali.idickies.cc") },
         )
+        assertTrue(
+            "preview 通道的 GitHub 请求必须走官方域名：$requested",
+            requested.all { it.startsWith("https://github.com/") || it.startsWith("https://api.github.com/") },
+        )
+        assertTrue(
+            requested.contains("https://github.com/dick86114/MyToken/releases/latest/download/latest.json"),
+        )
     }
 
     @Test
@@ -1277,17 +1319,17 @@ class GitHubAppUpdateControllerTest {
     }
 
     @Test
-    fun 国内源下载校验通过时进入安装流程且镜像不改写国内地址() = runBlocking {
+    fun 国内源下载校验通过时进入安装流程且保持国内地址() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val apkBytes = "real-domestic-apk".toByteArray()
         val sha256 = MessageDigest.getInstance("SHA-256")
             .digest(apkBytes)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        var requestedDownloadUrl: String? = null
         val controller = GitHubAppUpdateController(
             context = context,
             currentVersionName = "6.5.7",
             currentVersionCode = 6507,
-            mirrorBaseProvider = { "https://ghfast.top" },
             network = { url, _ ->
                 if (url == DistributionUpdateSource.DEFAULT_MANIFEST_URL) {
                     UpdateResponse(distributionManifestJson(sha256 = sha256))
@@ -1295,7 +1337,10 @@ class GitHubAppUpdateControllerTest {
                     throw UpdateHttpException(404)
                 }
             },
-            downloadOverride = { _, file -> file.writeBytes(apkBytes) },
+            downloadOverride = { url, file ->
+                requestedDownloadUrl = url
+                file.writeBytes(apkBytes)
+            },
         )
 
         controller.checkForUpdates()
@@ -1316,6 +1361,7 @@ class GitHubAppUpdateControllerTest {
             "下载完成后应进入安装流程：$state",
             state is AppUpdateUiState.NeedsInstallPermission || state is AppUpdateUiState.ReadyToInstall,
         )
+        assertEquals("国内源下载地址不得被改写", distributionApkUrl, requestedDownloadUrl)
         val directory = context.getExternalFilesDir("updates") ?: File(context.filesDir, "updates")
         val target = File(directory, "MyToken-6.6.0.apk")
         assertTrue("安装包应保留：${directory.listFiles()?.toList()}", target.isFile)
