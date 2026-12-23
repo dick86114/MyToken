@@ -306,6 +306,20 @@ class TransferRepositoryImportTest {
     // -- decrypt validation ---------------------------------------------------
 
     @Test
+    fun `package decode rejects oversized websiteURL metadata`() = runTest {
+        val overlong = "https://x.test/" + "a".repeat(3000)
+        val raw = TransferFixtures.PACKAGE_JSON.replace(
+            "\"metadata\":{\"baseURL\":\"https://api.example.com/v1\"}",
+            "\"metadata\":{\"websiteURL\":\"$overlong\"}",
+        )
+        val error = runCatching {
+            TransferPackageCodec.decode(raw.toByteArray())
+        }.exceptionOrNull()
+        assertTrue("超长 websiteURL 应在导入前被拒绝：$error", error is TransferPackageException)
+        assertTrue(error!!.message!!.contains("websiteURL"))
+    }
+
+    @Test
     fun `decrypt rejects unsupported protocol version`() = runTest {
         val repository = repository()
         val message = TransferEncryptedMessage(

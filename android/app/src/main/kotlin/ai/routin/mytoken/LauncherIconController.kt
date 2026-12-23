@@ -59,7 +59,7 @@ class LauncherIconController internal constructor(
             context.applicationContext.packageManager
         ),
         applicationPackage = context.applicationContext.packageName,
-        componentNamespace = MainActivity::class.java.packageName,
+        componentNamespace = context.applicationContext.packageName,
     )
 
     override fun apply(variant: AppIconVariant) {

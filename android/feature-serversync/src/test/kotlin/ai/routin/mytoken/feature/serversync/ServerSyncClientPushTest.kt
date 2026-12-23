@@ -406,7 +406,6 @@ class ServerSyncClientPushTest {
             preparation.serverPreview.warnings,
         )
 
-        val uploadBody = importRequest.body!!.copyOf()
         val appliedPreview = previewJson(
             dryRun = false,
             mode = "overwrite",
@@ -457,7 +456,7 @@ class ServerSyncClientPushTest {
             "mytoken_session=${ServerSyncFixtures.SESSION_TOKEN}",
             applyRequest.headers["Cookie"],
         )
-        assertTrue(applyRequest.body!!.contentEquals(uploadBody))
+        assertTrue(applyRequest.body!!.contentEquals(preparedForApply.uploadDocumentData))
         assertFalse(applied.dryRun)
         assertEquals("overwrite", applied.mode)
         assertEquals(listOf("本机新增"), applied.added.map { it.name })

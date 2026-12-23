@@ -28,10 +28,10 @@ cd android
 
 | 模块 | 职责 |
 | --- | --- |
-| `:app` | MainActivity、首页主轴与左右工具抽屉（左凭证/右设置）、子路由（详情/编辑器/迁移）、多主题/自定义尺寸的凭证与总览桌面小组件、手写依赖图 `AppGraph`、后台刷新代理与用量提醒分发 |
+| `:app` | MainActivity、首页主轴与左右工具抽屉（左凭证/右设置）、子路由（详情/编辑器/迁移）、多主题/自定义尺寸的凭证与总览桌面小组件、手写依赖图 `AppGraph`、凭证变更后的组件同步与用量提醒分发 |
 | `:domain` | 纯 Kotlin 模型与用例：`Credential`、`CredentialSecret`、`CredentialRepository`、`RefreshCredentialsUseCase`（含快照缓存读写与启动恢复） |
 | `:data` | Room（凭证元数据 + usage snapshot 缓存）、Keystore 加密 secret 存储、DataStore 偏好/提醒状态 |
-| `:core` | 传输加密原语（X25519+HKDF+AES-GCM）、AndroidKeystoreSecretStore、WorkManager 调度、提醒评估器、通知渠道 |
+| `:core` | 传输加密原语（X25519+HKDF+AES-GCM）、AndroidKeystoreSecretStore、提醒评估器、通知渠道、旧版后台刷新任务清理（`LegacyRefreshCleanup`） |
 | `:provider` | 各供应商用量适配器（Routin/DeepSeek/GLM/火山方舟/NewAPI）与 `ProviderRegistry` |
 | `:feature-home` | 首页用量仪表盘、详情页（含签到入口） |
 | `:feature-credentials` | 凭证列表（启停/拖动排序）、凭证编辑器、独立于 Mac 的排序 DataStore |
@@ -156,6 +156,12 @@ receiver、action、旧组件 id 与 `credential_<id>` 旧配置键，桌面已�
   周期刷新不点亮也不清除手动「正在获取」态。触发同步调度的时机：配置保存/删除、两个
   Provider 的 `onEnabled`/`onDisabled`/`onUpdate`/`onDeleted` 以及应用启动初始化。
   注意 WorkManager 周期任务最短 15 分钟，Doze 与 OEM 省电策略可能进一步延迟。
+- **冷启动与凭证变更**：冷进程回退缓存快照时标记 Stale 并按当前健康阈值重新归一化，
+  不再误报「数据已更新」；凭证删除/启停/改名会 debounce 后清理已失效的组件配置并重绘
+  （删除最后一条凭证同样触发），失效的单凭证选择置空、总览手动列表过滤失效 ID。
+- **后台周期刷新**：全局后台周期 `RefreshWorker` 与 `AppBackgroundRefreshDelegate` 已移除，
+  启动时仅由 `LegacyRefreshCleanup` 取消旧版本遗留的 `mytoken-background-refresh` 唯一任务；
+  刷新入口仅保留打开应用、手动刷新与桌面组件刷新。
 - **兼容**：`WidgetConfigStore.decode` 对缺失的 `themeMode` / `autoRefreshInterval` 给默认值
   （跟随应用、30 分钟），继续解析旧字段 `style` / `primaryMetricId` / `overviewSource`，
   未知枚举值回落到默认值；`loadAll()` 同时纳入仅存 `credential_<id>` 键的旧组件。
@@ -266,8 +272,10 @@ receiver、action、旧组件 id 与 `credential_<id>` 旧配置键，桌面已�
 ## CI
 
 - `.github/workflows/android-ci.yml`：`./gradlew test` 全模块 JVM 单元测试 +
-  `:app:assembleDebugAndroidTest` 编译验证。`connectedAndroidTest` 需要带
-  KVM/真机的 self-hosted runner（工作流内有注释说明如何启用）。
+  `./gradlew lintDebug` 静态检查 + `:app:assembleRelease` R8 release 构建 smoke +
+  `:app:assembleDebugAndroidTest` 编译验证；paths 同时监听 `android/**`、`shared/**`
+  与 `release-android.yml`，shared 契约变更会触发 Android 契约测试。`connectedAndroidTest`
+  需要带 KVM/真机的 self-hosted runner（工作流内有注释说明如何启用）。
 - macOS 侧继续由 `.github/workflows/ci.yml` 执行 `scripts/test.sh`。
 
 ## 发布配置审计
@@ -359,7 +367,7 @@ gh release upload v6.2.4 android/build/dist/latest.json --clobber
 
 - [ ] 全供应商迁移（含 accessKeyPair、已停用凭证）与重复导入（跳过/覆盖）。
 - [ ] 首次刷新、下拉/手动刷新、断网重试、会话过期提示。
-- [ ] 后台周期刷新与用量/失效提醒（含通知权限拒绝后的静默降级）。
+- [ ] 桌面组件自动刷新、打开应用刷新与用量/失效提醒（含通知权限拒绝后的静默降级；全局后台周期刷新已移除，仅保留旧任务清理）。
 - [ ] Routin 签到 Custom Tab 打开与回跳。
 - [ ] Keystore 密文在应用更新/重启后的可读性。
 - [ ] 手机竖屏可从左上角图标打开凭证抽屉，并在首页任意位置横滑切换左右抽屉；物理最边缘仍留给系统返回手势。

@@ -7,7 +7,6 @@ import ai.routin.mytoken.feature.credentials.CredentialEditorScreen
 import ai.routin.mytoken.feature.credentials.CredentialEditorViewModel
 import ai.routin.mytoken.feature.credentials.CredentialListScreen
 import ai.routin.mytoken.feature.credentials.CredentialListViewModel
-import ai.routin.mytoken.feature.credentials.pruneCredential
 import ai.routin.mytoken.feature.home.CredentialDeleteDialog
 import ai.routin.mytoken.feature.home.HomeScreen
 import ai.routin.mytoken.feature.home.HomeViewModel
@@ -70,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import android.widget.Toast
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -77,6 +77,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -196,6 +197,7 @@ fun MyTokenApp(
             repository = graph.credentialRepository,
             orderStore = graph.credentialOrderStore,
             alertThresholdStore = graph.credentialAlertThresholdStore,
+            deletionUseCase = graph.credentialDeletionUseCase,
         )
     }
     val settingsViewModel = remember {
@@ -271,14 +273,16 @@ fun MyTokenApp(
 
     val layoutMode = rememberMyTokenLayoutMode()
 
-    suspend fun deleteCredential(target: Credential) {
-        runCatching { graph.credentialRepository.delete(target.id) }
-        // Keep the Android-local order/pinned sets clean
-        // (same contract as the credential list delete path).
-        runCatching {
-            graph.credentialOrderStore.pruneCredential(target.id)
-        }
+    suspend fun deleteCredential(target: Credential): Boolean = try {
+        // 统一删除用例：仓库删除成功后才清理排序/置顶与提醒阈值覆盖等附属状态。
+        graph.credentialDeletionUseCase.delete(target.id)
         homeViewModel.refreshAll()
+        true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        Toast.makeText(context, "删除失败，请重试", Toast.LENGTH_SHORT).show()
+        false
     }
 
     LaunchedEffect(openCredentialId) {
@@ -461,11 +465,13 @@ fun MyTokenApp(
                     onConfirm = {
                         deletionTarget = null
                         scope.launch {
-                            deleteCredential(target)
-                            pageDirection = -1
-                            drawerSide = null
-                            screen = AppScreen.Home
-                            backStack.clear()
+                            // 失败时保留当前详情页并展示错误提示，不提前回首页。
+                            if (deleteCredential(target)) {
+                                pageDirection = -1
+                                drawerSide = null
+                                screen = AppScreen.Home
+                                backStack.clear()
+                            }
                         }
                     },
                 )

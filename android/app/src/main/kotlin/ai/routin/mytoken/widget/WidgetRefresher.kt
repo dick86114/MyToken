@@ -3,8 +3,6 @@ package ai.routin.mytoken.widget
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
-import android.app.PendingIntent
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -16,8 +14,6 @@ import androidx.work.workDataOf
 /** 桌面组件刷新入口：手动加急一次刷新（与自动周期任务互不取消）。 */
 internal object WidgetRefresher {
 
-    const val ACTION_REFRESH = "ai.routin.mytoken.action.WIDGET_REFRESH"
-    const val EXTRA_WIDGET_ID = "appWidgetId"
     internal const val UNIQUE_WORK_NAME = "mytoken-widget-refresh-all"
 
     /** Worker 通过该入参区分手动加急刷新与周期自动刷新。 */
@@ -35,18 +31,6 @@ internal object WidgetRefresher {
 
     internal fun isManualRefresh(inputData: androidx.work.Data): Boolean =
         inputData.getBoolean(KEY_MANUAL_REFRESH, false)
-
-    fun refreshPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
-        val intent = Intent(context, CredentialWidgetProvider::class.java)
-            .setAction(ACTION_REFRESH)
-            .putExtra(EXTRA_WIDGET_ID, appWidgetId)
-        return PendingIntent.getBroadcast(
-            context,
-            appWidgetId + 200_000,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
 
     fun enqueue(context: Context) {
         val request = OneTimeWorkRequestBuilder<WidgetRefreshWorker>()

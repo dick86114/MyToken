@@ -83,4 +83,53 @@ class LogExporterTest {
         assertTrue(File(result.shareFile.absolutePath).exists())
         assertEquals(result.shareFile.absolutePath, result.savedLocation)
     }
+
+    @Test
+    fun `含 apiKey 等敏感字段的崩溃日志与 logcat 在 zip 中全部脱敏`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        AppLog.install(AppLogStore(Files.createTempDirectory("mytoken-export-redact").toFile()))
+        AppLog.log(AppLogLevel.Info, "app_started", "apiKey=APP_LOG_SECRET")
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        val crashFile = File(dir, CrashLogWriter.FILE_NAME)
+        crashFile.writeText(
+            "=== crash ===\n" +
+                "boom https://api.example.com/v1?apiKey=CRASH_API_KEY&x=1\n" +
+                "Authorization: Bearer CRASH_BEARER_TOKEN\n" +
+                "Cookie: sessionToken=CRASH_COOKIE_TOKEN\n",
+        )
+        try {
+            val result = LogExporter(
+                context = context,
+                logcatReader = {
+                    "10-15 22:00:00.000 I MyToken: request apiKey=LOGCAT_API_KEY " +
+                        "token=LOGCAT_TOKEN Cookie: sessionToken=LOGCAT_COOKIE"
+                },
+                downloadsPublisher = { _, _ -> null },
+            ).export()
+
+            val entries = ZipFile(result.shareFile).use { zip ->
+                zip.entries().toList().associate { entry ->
+                    entry.name to zip.getInputStream(entry).readBytes().decodeToString()
+                }
+            }
+            val all = entries.values.joinToString("\n")
+            listOf(
+                "APP_LOG_SECRET",
+                "CRASH_API_KEY",
+                "CRASH_BEARER_TOKEN",
+                "CRASH_COOKIE_TOKEN",
+                "LOGCAT_API_KEY",
+                "LOGCAT_TOKEN",
+                "LOGCAT_COOKIE",
+            ).forEach { secret ->
+                assertFalse("zip 中不应包含原文 $secret", all.contains(secret))
+            }
+            assertTrue(entries.getValue("crash_log.txt").contains("<redacted>"))
+            assertTrue(entries.getValue("logcat.txt").contains("<redacted>"))
+            assertTrue(entries.getValue("app.log").contains("<redacted>"))
+            assertTrue("非敏感参数可保留", entries.getValue("crash_log.txt").contains("x=1"))
+        } finally {
+            crashFile.delete()
+        }
+    }
 }

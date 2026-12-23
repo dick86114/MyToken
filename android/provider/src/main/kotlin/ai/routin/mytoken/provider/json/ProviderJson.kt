@@ -53,7 +53,15 @@ fun JsonObject.boolOrNull(key: String): Boolean? {
 /** Accepts JSON numbers and numeric strings, mirroring the macOS Decimal decoding behavior. */
 fun JsonObject.decimalOrNull(key: String): BigDecimal? {
     val value = this[key] as? JsonPrimitive ?: return null
-    return value.contentOrNull?.trim()?.let { raw ->
-        runCatching { BigDecimal(raw) }.getOrNull()
-    }
+    return value.contentOrNull?.trim()?.let(::parseFlexibleDecimal)
 }
+
+/** 仅在符合千分位分组格式时移除逗号（对齐 macOS GrsaiFlexibleDecimal），避免宽松解析非数字文本。 */
+internal fun parseFlexibleDecimal(raw: String): BigDecimal? {
+    val cleaned = if (COMMA_GROUPED_NUMBER.matches(raw)) raw.replace(",", "") else raw
+    return runCatching { BigDecimal(cleaned) }.getOrNull()
+}
+
+private val COMMA_GROUPED_NUMBER = Regex(
+    """^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:[eE][+-]?\d+)?$"""
+)

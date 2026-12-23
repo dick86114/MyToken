@@ -181,6 +181,35 @@ class CredentialEditorValidationTest {
     }
 
     @Test
+    fun overlongWebsiteURLFailsFor3000And4000Characters() {
+        val expected = "网址长度不能超过 ${ai.routin.mytoken.domain.model.CredentialMetadataConstraints.MAX_WEBSITE_URL_CHARS} 个字符"
+        for (length in listOf(3000, 4000)) {
+            val url = "https://x.test/" + "a".repeat(length)
+            assertEquals(
+                expected,
+                failure(
+                    ProviderId.Routin,
+                    name = "主账号",
+                    apiKey = "plan-main-8F2A",
+                    websiteURL = url,
+                ),
+            )
+        }
+        // 2048 字符以内仍可通过。
+        val maxAllowed = "https://x.test/" + "a".repeat(
+            ai.routin.mytoken.domain.model.CredentialMetadataConstraints.MAX_WEBSITE_URL_CHARS -
+                "https://x.test/".length,
+        )
+        val input = validate(
+            ProviderId.Routin,
+            name = "主账号",
+            apiKey = "plan-main-8F2A",
+            websiteURL = maxAllowed,
+        )
+        assertEquals(maxAllowed, input.metadata[CredentialMetadataKey.WebsiteURL])
+    }
+
+    @Test
     fun deepSeekAndGlmRequireNonEmptyApiKey() {
         assertEquals("请输入 API Key", failure(ProviderId.DeepSeek, name = "备用"))
         assertEquals("请输入 API Key", failure(ProviderId.Glm, name = "备用"))

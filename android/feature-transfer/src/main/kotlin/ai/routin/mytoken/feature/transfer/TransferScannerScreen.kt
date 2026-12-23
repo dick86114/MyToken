@@ -188,6 +188,7 @@ private fun CameraQrPreview(onQrCodeScanned: (String) -> Unit) {
         }, ContextCompat.getMainExecutor(context))
         onDispose {
             executor.shutdown()
+            runCatching { analyzer.close() }
             runCatching {
                 ProcessCameraProvider.getInstance(context).get().unbindAll()
             }
@@ -201,12 +202,17 @@ private fun CameraQrPreview(onQrCodeScanned: (String) -> Unit) {
 }
 
 /** ML Kit QR-only analyzer; raw values stay in memory and are never logged. */
-private class QrCodeAnalyzer(private val onQrCode: (String) -> Unit) : ImageAnalysis.Analyzer {
+private class QrCodeAnalyzer(private val onQrCode: (String) -> Unit) : ImageAnalysis.Analyzer, AutoCloseable {
     private val scanner = BarcodeScanning.getClient(
         BarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
             .build()
     )
+
+    /** 释放 ML Kit 原生检测器；由 CameraQrPreview 的 onDispose 调用。 */
+    override fun close() {
+        scanner.close()
+    }
 
     @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
     override fun analyze(imageProxy: ImageProxy) {

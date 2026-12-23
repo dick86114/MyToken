@@ -111,4 +111,90 @@ class WidgetPresentationStateTest {
         assertTrue(WidgetPresentationStateResolver.isErrorStatus(WidgetPresentationStatus.AuthenticationFailed))
         assertTrue(WidgetPresentationStateResolver.isErrorStatus(WidgetPresentationStatus.MissingCredential))
     }
+
+    @Test
+    fun `cold widget with empty state marks cached snapshot stale and normalizes thresholds`() {
+        val credentialId = java.util.UUID.fromString("12345678-0000-0000-0000-000000000000")
+        val cached = ai.routin.mytoken.domain.model.UsageSnapshot(
+            credentialId = credentialId,
+            fetchedAt = java.time.Instant.parse("2026-09-07T12:00:00Z"),
+            metrics = listOf(
+                ai.routin.mytoken.domain.model.UsageMetric(
+                    id = "fiveHour",
+                    label = "5 小时",
+                    used = java.math.BigDecimal("10"),
+                    limit = java.math.BigDecimal("100"),
+                    remaining = java.math.BigDecimal("90"),
+                    unit = ai.routin.mytoken.domain.model.UsageMetricUnit.Request,
+                    presentation = ai.routin.mytoken.domain.model.UsageMetricPresentation.Progress,
+                    semantic = ai.routin.mytoken.domain.model.UsageMetricSemantic.UsedQuota,
+                    healthState = ai.routin.mytoken.domain.model.UsageMetricHealthState.Critical,
+                ),
+            ),
+        )
+        var normalizeCalls = 0
+
+        val cold = resolveWidgetUsageSnapshot(
+            usageState = null,
+            cachedSnapshot = cached,
+            normalize = { snapshot ->
+                normalizeCalls++
+                ai.routin.mytoken.domain.usage.UsageHealthNormalizer.normalize(
+                    snapshot,
+                    ai.routin.mytoken.domain.model.UsageHealthThresholdConfig.DEFAULT,
+                )
+            },
+        )
+
+        assertEquals(1, normalizeCalls)
+        assertTrue(cold.usedCacheFallback)
+        assertTrue("缓存兜底必须视为 stale", cold.isStale)
+        assertEquals(
+            ai.routin.mytoken.domain.model.UsageMetricHealthState.Normal,
+            cold.snapshot!!.metrics.single().healthState,
+        )
+        assertEquals(
+            WidgetPresentationStatus.Stale,
+            WidgetPresentationStateResolver.resolve(
+                isEnabled = true,
+                hasSnapshot = cold.snapshot != null,
+                isStale = cold.isStale,
+                isRefreshing = false,
+                failure = null,
+                metricCount = cold.snapshot!!.metrics.size,
+                fixedMetricUnavailable = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `live widget state keeps its snapshot stale flag and does not normalize cache`() {
+        val credentialId = java.util.UUID.fromString("12345678-0000-0000-0000-000000000000")
+        val liveSnapshot = ai.routin.mytoken.domain.model.UsageSnapshot(
+            credentialId = credentialId,
+            fetchedAt = java.time.Instant.parse("2026-09-07T12:00:00Z"),
+            metrics = emptyList(),
+        )
+        val live = resolveWidgetUsageSnapshot(
+            usageState = ai.routin.mytoken.domain.usage.CredentialUsageState(
+                status = ai.routin.mytoken.domain.usage.RefreshStatus.Ready,
+                snapshot = liveSnapshot,
+                isStale = false,
+            ),
+            cachedSnapshot = liveSnapshot,
+            normalize = { error("live snapshot must not normalize cache") },
+        )
+
+        assertTrue(live.snapshot === liveSnapshot)
+        assertFalse(live.isStale)
+        assertFalse(live.usedCacheFallback)
+
+        val missing = resolveWidgetUsageSnapshot(
+            usageState = null,
+            cachedSnapshot = null,
+            normalize = { error("no cache to normalize") },
+        )
+        assertEquals(null, missing.snapshot)
+        assertFalse(missing.isStale)
+    }
 }

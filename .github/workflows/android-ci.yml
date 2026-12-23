@@ -4,11 +4,15 @@ on:
   push:
     paths:
       - "android/**"
+      - "shared/**"
       - ".github/workflows/android-ci.yml"
+      - ".github/workflows/release-android.yml"
   pull_request:
     paths:
       - "android/**"
+      - "shared/**"
       - ".github/workflows/android-ci.yml"
+      - ".github/workflows/release-android.yml"
 
 permissions:
   contents: read
@@ -48,6 +52,16 @@ jobs:
       - name: JVM 单元测试（全部模块）
         working-directory: android
         run: ./gradlew test --stacktrace
+
+      - name: Android Lint
+        working-directory: android
+        run: ./gradlew lintDebug --stacktrace
+
+      # R8 收缩（minify + shrinkResources）只在 release 变体开启；
+      # 这里做一次 release 构建 smoke，确保 ProGuard/R8 规则能产出 APK。
+      - name: R8 release 构建 smoke
+        working-directory: android
+        run: ./gradlew :app:assembleRelease --stacktrace
 
       # instrumented 测试（app/src/androidTest）在 CI 上仅做编译验证。
       # connectedAndroidTest 需要模拟器或真机：GitHub 托管 runner 不提供硬件

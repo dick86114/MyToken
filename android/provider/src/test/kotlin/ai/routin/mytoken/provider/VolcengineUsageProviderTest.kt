@@ -340,6 +340,49 @@ class VolcengineUsageProviderTest {
         assertTrue(transport.requests.isEmpty())
     }
 
+    @Test
+    fun fetchUsage_fallsBackToUsageResultPlanTypeWhenPlanResultMissing() = runTest {
+        queueVolcengine(
+            usageBody = """{"Result":{"PlanType":"Max","AFPFiveHour":{"Quota":"100","Used":"10"}}}""",
+            planBody = """{"Result":{"Status":"Running"}}""",
+        )
+
+        val snapshot = provider.fetchUsage(credential(planType = "agent"), secret).getOrThrow()
+
+        assertEquals("Max Plan", snapshot.planName)
+    }
+
+    @Test
+    fun fetchUsage_planResultWinsOverUsageResultPlanType() = runTest {
+        queueVolcengine(
+            usageBody = """{"Result":{"PlanType":"UsageTop","AFPFiveHour":{"Quota":"100","Used":"10"}}}""",
+            planBody = """{"Result":{"PlanType":"Medium"}}""",
+        )
+
+        val snapshot = provider.fetchUsage(credential(planType = "agent"), secret).getOrThrow()
+
+        assertEquals("Medium Plan", snapshot.planName)
+    }
+
+    @Test
+    fun fetchUsage_defaultsPlanNameToAgentOrCodingPlanLikeMacOS() = runTest {
+        val agentUsage = """{"Result":{"AFPFiveHour":{"Quota":"100","Used":"10"}}}"""
+        queueVolcengine(
+            usageBody = agentUsage,
+            planBody = """{"Result":{}}""",
+        )
+        val agent = provider.fetchUsage(credential(planType = "agent"), secret).getOrThrow()
+        assertEquals("Agent Plan", agent.planName)
+
+        val codingUsage = """{"Result":{"QuotaUsage":[{"Level":"5h","Percent":10}]}}"""
+        queueVolcengine(
+            usageBody = codingUsage,
+            planBody = """{"Result":{}}""",
+        )
+        val coding = provider.fetchUsage(credential(planType = "coding"), secret).getOrThrow()
+        assertEquals("Coding Plan", coding.planName)
+    }
+
     private fun readFixture(name: String): String =
         javaClass.classLoader!!.getResourceAsStream(name)!!.readBytes().decodeToString()
 

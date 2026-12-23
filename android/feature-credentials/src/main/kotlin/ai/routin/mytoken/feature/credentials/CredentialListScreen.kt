@@ -126,6 +126,17 @@ fun CredentialListScreen(
                 onAddManually = onAddManually,
                 drawerMode = drawerMode,
             )
+            state.errorMessage?.let { message ->
+                Text(
+                    text = message,
+                    style = MyTokenType.caption,
+                    color = colors.criticalText,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("credential_list_error"),
+                )
+            }
             if (state.items.isEmpty()) {
                 EmptyState(
                     modifier = Modifier.weight(1f),

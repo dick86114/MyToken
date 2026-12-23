@@ -96,7 +96,7 @@ class VolcengineUsageProvider(
                 response = response,
                 credentialId = credential.id,
                 plan = plan,
-                fallbackPlanName = if (isCodingPlan) "Coding Plan" else "Personal Agent Plan",
+                fallbackPlanName = if (isCodingPlan) "Coding Plan" else "Agent Plan",
                 allowedModels = models,
             )
         }.recoverCatching { error ->
@@ -201,9 +201,14 @@ class VolcengineUsageProvider(
             ?: throw UsageProviderException.InvalidResponse()
         val result = root.objOrNull("Result")
             ?: throw UsageProviderException.InvalidResponse()
+        // Same fallback order as macOS: GetPersonalPlan.Result.PlanType →
+        // usage Result.PlanType → configured plan name ("Agent Plan"/"Coding Plan").
         val remotePlanName = plan.planType
             ?.takeIf { it.isNotBlank() }
             ?.let { "$it Plan" }
+            ?: result.stringOrNull("PlanType")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "$it Plan" }
             ?: fallbackPlanName
 
         val metrics = buildList {

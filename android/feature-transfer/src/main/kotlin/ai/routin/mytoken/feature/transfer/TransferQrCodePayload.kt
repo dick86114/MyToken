@@ -175,9 +175,9 @@ data class TransferQrCodePayload(
             val looksNumeric = value.all { it.isDigit() || it == '.' }
             if (looksNumeric) {
                 if (labels.size != 4) return false
-                return labels.all { label ->
-                    label.isNotEmpty() && label.all { it.isDigit() } && label.toIntOrNull() in 0..255
-                }
+                // 字面量 IPv4 在 QR 解析阶段即执行与 Docker 对齐的私有地址策略；
+                // hostname 在 [TransferClient] 解析 DNS 后对全部答案执行同一策略。
+                return TransferAddressPolicy.isAllowedIpv4Literal(value)
             }
             return labels.all { label ->
                 if (label.isEmpty() || label.length > 63) return@all false

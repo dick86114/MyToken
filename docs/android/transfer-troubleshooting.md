@@ -35,5 +35,10 @@ TCP 连接，经 X25519 + HKDF + AES-256-GCM 端到端加密后一次性发送�
   加密后发送，AAD 绑定协议版本与会话 ID，跨会话重放无效。
 - Android 端密钥落盘前经 Android Keystore 包裹加密（AES-256-GCM），密文保存在
   `noBackupFilesDir`，不进入云备份；诊断日志不包含凭证材料。
+- 迁移目标地址与 Docker 接收端采用同一局域网策略：仅允许 loopback 与 RFC 1918 IPv4
+  （127/8、10/8、192.168/16、172.16–31/12）以及 IPv6 loopback `::1`。hostname 会在解析
+  DNS 后检查**全部**答案，任一是 link-local/metadata（169.254/16）、CGNAT（100.64/10）、
+  组播、未指定或公网地址即拒绝，并只连接已验证的 IP（不二次解析，防 DNS rebinding）。
+  因此请让 Mac 与 Android 处于同一私有局域网，不要填写公网或元数据地址。
 - 若多次迁移失败且以上步骤无效，请在两端分别退出迁移页面后重新开始，并确认
   MyToken 为最新版本。

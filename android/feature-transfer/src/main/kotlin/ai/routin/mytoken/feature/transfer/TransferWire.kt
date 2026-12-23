@@ -1,6 +1,7 @@
 package ai.routin.mytoken.feature.transfer
 
 import ai.routin.mytoken.domain.model.CredentialKind
+import ai.routin.mytoken.domain.model.CredentialMetadataConstraints
 import ai.routin.mytoken.domain.model.CredentialMetadataKey
 import ai.routin.mytoken.domain.model.ProviderId
 import java.time.Instant
@@ -232,6 +233,11 @@ object TransferPackageCodec {
         val unknownKeys = credential.metadata.keys.filterNot { it in metadataAllowlist }
         if (unknownKeys.isNotEmpty()) {
             throw TransferPackageException("invalid metadata key")
+        }
+        credential.metadata[CredentialMetadataKey.WebsiteURL.rawValue]?.let { websiteURL ->
+            if (!CredentialMetadataConstraints.isWebsiteURLWithinLimits(websiteURL)) {
+                throw TransferPackageException("websiteURL exceeds maximum length")
+            }
         }
     }
 

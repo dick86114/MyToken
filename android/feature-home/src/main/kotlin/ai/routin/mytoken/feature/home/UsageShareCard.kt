@@ -27,13 +27,16 @@ internal class UsageShareCardRenderView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val measuredHeight = card?.let { UsageShareCardRenderer.height(it, width) } ?: 0
+        val measuredHeight = card?.let {
+            runCatching { UsageShareCardRenderer.height(it, width) }.getOrDefault(0)
+        } ?: 0
         setMeasuredDimension(width, measuredHeight)
     }
 
     override fun onDraw(canvas: android.graphics.Canvas) {
         val currentCard = card ?: return
-        UsageShareCardRenderer.draw(canvas, currentCard, width, context)
+        // 预览绘制绝不能让异常逃逸出 UI 绘制线程；失败时保留空白预览，导出仍会上报错误。
+        runCatching { UsageShareCardRenderer.draw(canvas, currentCard, width, context) }
     }
 }
 
@@ -47,7 +50,7 @@ internal fun UsageShareCardPreview(
     val canvasWidth = 430.dp
     val canvasWidthPx = with(density) { canvasWidth.toPx() }
     val canvasHeightPx = remember(card, canvasWidthPx) {
-        UsageShareCardRenderer.height(card, canvasWidthPx.toInt())
+        runCatching { UsageShareCardRenderer.height(card, canvasWidthPx.toInt()) }.getOrDefault(0)
     }
     val canvasHeight = with(density) { canvasHeightPx.toDp() }
 

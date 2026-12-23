@@ -235,4 +235,47 @@ class WidgetConfigStoreTest {
         assertEquals(null, prefs.getString("credential_41", null))
         assertTrue(store.loadAll().isEmpty())
     }
+
+    @Test
+    fun `pruneMissingCredentials clears deleted single credential overview ids and legacy keys`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = WidgetConfigStore(context)
+        val kept = UUID.randomUUID()
+        val removed = UUID.randomUUID()
+        val hidden = UUID.randomUUID()
+        store.save(
+            1,
+            WidgetConfig(kind = WidgetKind.Credential, credentialId = removed),
+        )
+        store.save(
+            2,
+            WidgetConfig(kind = WidgetKind.Credential, credentialId = kept),
+        )
+        store.save(
+            3,
+            WidgetConfig(
+                kind = WidgetKind.Overview,
+                overviewSource = WidgetOverviewSource.Manual,
+                overviewCredentialIds = listOf(kept, removed, hidden),
+            ),
+        )
+        context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
+            .edit()
+            .putString("credential_4", removed.toString())
+            .putString("credential_5", kept.toString())
+            .commit()
+
+        store.pruneMissingCredentials(setOf(kept))
+
+        assertEquals(null, store.load(1, WidgetKind.Credential).credentialId)
+        assertEquals(kept, store.load(2, WidgetKind.Credential).credentialId)
+        assertEquals(listOf(kept), store.load(3, WidgetKind.Overview).overviewCredentialIds)
+        val prefs = context.getSharedPreferences("mytoken_widgets", Context.MODE_PRIVATE)
+        assertEquals(null, prefs.getString("credential_4", null))
+        assertEquals(kept.toString(), prefs.getString("credential_5", null))
+        // 再次 prune 幂等。
+        val before = store.load(3, WidgetKind.Overview)
+        store.pruneMissingCredentials(setOf(kept))
+        assertEquals(before, store.load(3, WidgetKind.Overview))
+    }
 }

@@ -10,6 +10,7 @@ import ai.routin.mytoken.data.local.UsageSnapshotJsonCodec
 import ai.routin.mytoken.domain.model.AppError
 import ai.routin.mytoken.domain.model.Credential
 import ai.routin.mytoken.domain.model.CredentialKind
+import ai.routin.mytoken.domain.model.CredentialMetadataConstraints
 import ai.routin.mytoken.domain.model.CredentialMetadataKey
 import ai.routin.mytoken.domain.model.CredentialSecret
 import ai.routin.mytoken.domain.model.CredentialSecretCodec
@@ -26,10 +27,11 @@ import kotlinx.coroutines.flow.map
  *
  * Transaction boundary guarantees:
  * - [save] writes the secret first; if that fails, no metadata is written. If the metadata
- *   write subsequently fails, the just-written secret is rolled back (best effort), so a
- *   failed save never leaves observable metadata without a usable secret.
- * - [delete] removes the secret and, on metadata-deletion failure, restores it (best effort);
- *   metadata and snapshot cache are removed atomically.
+ *   write subsequently fails, the previously stored secret (if any) is restored, or the
+ *   just-written secret is removed when the credential was new (best effort), so a failed
+ *   save never loses an existing secret or leaves observable metadata without a usable one.
+ * - [delete] removes the secret best-effort without reading it first (so a corrupt secret
+ *   cannot block deleting the credential); metadata and snapshot cache are removed atomically.
  */
 class CredentialRepositoryImpl(
     private val database: MyTokenDatabase,
@@ -48,35 +50,52 @@ class CredentialRepositoryImpl(
                 "credential kind ${credential.credentialKind.rawValue} does not match secret kind ${secret.kind.rawValue}"
             )
         }
+        credential.metadata[CredentialMetadataKey.WebsiteURL]?.let { websiteURL ->
+            if (!CredentialMetadataConstraints.isWebsiteURLWithinLimits(websiteURL)) {
+                throw AppError.Storage("websiteURL exceeds maximum length")
+            }
+        }
         val encoded = CredentialSecretCodec.encode(secret).toByteArray(Charsets.UTF_8)
 
+        // Read any existing secret first so a failed metadata write can restore it instead
+        // of deleting the credential's only copy (covers both new and overwrite saves).
+        val priorSecret = runCatching { secretStore.read(credential.id) }
         secretStore.save(credential.id, encoded)
         try {
             database.withTransaction {
                 credentialDao.upsert(credential.toEntity())
             }
         } catch (cause: Throwable) {
-            runCatching { secretStore.delete(credential.id) }
-                .onFailure { rollbackCause ->
-                    // Non-fatal: the orphan encrypted secret is harmless (no metadata references it).
-                    println("MyToken: failed to roll back secret after metadata failure: ${rollbackCause.message}")
+            if (priorSecret.isSuccess) {
+                val existing = priorSecret.getOrNull()
+                val rollback = if (existing != null) {
+                    runCatching { secretStore.save(credential.id, existing) }
+                } else {
+                    runCatching { secretStore.delete(credential.id) }
                 }
+                rollback.onFailure { rollbackCause ->
+                    println(
+                        "MyToken: failed to roll back secret after metadata failure: " +
+                            rollbackCause.javaClass.simpleName
+                    )
+                }
+            } else {
+                // Existing secret could not be read (e.g. corrupted payload); keep the newly
+                // written secret rather than deleting the only potentially readable copy.
+                println(
+                    "MyToken: prior secret was unreadable during rollback: " +
+                        priorSecret.exceptionOrNull()?.javaClass?.simpleName
+                )
+            }
             throw AppError.Storage("failed to persist credential metadata", cause)
         }
     }
 
     override suspend fun delete(id: UUID) {
-        val storedSecret = try {
-            secretStore.read(id)
-        } catch (cause: Throwable) {
-            throw AppError.Storage("failed to read secret for deletion", cause)
-        }
-
-        try {
-            secretStore.delete(id)
-        } catch (cause: Throwable) {
-            throw AppError.Storage("failed to delete secret", cause)
-        }
+        // Deleting must never depend on the secret being readable: a corrupt/truncated
+        // payload or missing keystore alias used to make the credential undeletable.
+        val storedSecret = runCatching { secretStore.read(id) }.getOrNull()
+        val secretCleanupFailure = runCatching { secretStore.delete(id) }.exceptionOrNull()
 
         try {
             database.withTransaction {
@@ -87,10 +106,18 @@ class CredentialRepositoryImpl(
             if (storedSecret != null) {
                 runCatching { secretStore.save(id, storedSecret) }
                     .onFailure { rollbackCause ->
-                        println("MyToken: failed to restore secret after metadata deletion failure: ${rollbackCause.message}")
+                        println(
+                            "MyToken: failed to restore secret after metadata deletion failure: " +
+                                rollbackCause.javaClass.simpleName
+                        )
                     }
             }
             throw AppError.Storage("failed to delete credential metadata", cause)
+        }
+        if (secretCleanupFailure != null) {
+            // Metadata is gone; a leftover keystore alias/payload is harmless and no longer
+            // reachable, so surface only the failure type for diagnostics.
+            println("MyToken: best-effort secret cleanup failed: ${secretCleanupFailure.javaClass.simpleName}")
         }
     }
 

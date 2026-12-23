@@ -5,9 +5,9 @@ import ai.routin.mytoken.data.alerts.DataStoreAlertStateStore
 import ai.routin.mytoken.data.alerts.DataStoreCredentialAlertThresholdStore
 import ai.routin.mytoken.data.local.MyTokenDatabase
 import ai.routin.mytoken.data.preferences.AppPreferencesRepository
-import ai.routin.mytoken.data.refresh.DataStoreRefreshStatusStore
 import ai.routin.mytoken.data.repository.CredentialRepositoryImpl
 import ai.routin.mytoken.domain.usage.RefreshCredentialsUseCase
+import ai.routin.mytoken.feature.credentials.CredentialDeletionUseCase
 import ai.routin.mytoken.feature.credentials.DataStoreCredentialOrderStore
 import ai.routin.mytoken.feature.settings.AppPreferencesNotificationSettingsStore
 import ai.routin.mytoken.feature.settings.AppPreferencesRefreshSettingsStore
@@ -69,6 +69,15 @@ class AppGraph(context: Context) {
         DataStoreCredentialOrderStore(appContext)
     }
 
+    /** 单凭证删除入口：仓库删除成功后再清理排序/阈值覆盖等附属状态。 */
+    val credentialDeletionUseCase: CredentialDeletionUseCase by lazy {
+        CredentialDeletionUseCase(
+            repository = credentialRepository,
+            orderStore = credentialOrderStore,
+            alertThresholdStore = credentialAlertThresholdStore,
+        )
+    }
+
     val displaySettingsStore: DataStoreDisplaySettingsStore by lazy {
         DataStoreDisplaySettingsStore(appContext)
     }
@@ -93,10 +102,6 @@ class AppGraph(context: Context) {
 
     val notificationSettingsStore: AppPreferencesNotificationSettingsStore by lazy {
         AppPreferencesNotificationSettingsStore(AppPreferencesRepository(appContext))
-    }
-
-    val refreshStatusStore: DataStoreRefreshStatusStore by lazy {
-        DataStoreRefreshStatusStore(appContext)
     }
 
     val alertStateStore: DataStoreAlertStateStore by lazy {
@@ -138,6 +143,7 @@ class AppGraph(context: Context) {
             fetcher = ServerSyncClient(),
             credentialRepository = credentialRepository,
             credentialOrderProvider = { credentialOrderStore.order.first() },
+            deleteCredential = { id -> credentialDeletionUseCase.delete(id) },
         )
     }
 

@@ -46,8 +46,17 @@ class CredentialGlanceWidget : MyTokenGlanceWidget() {
             .firstOrNull { it.id == credentialId }
             ?: return empty
         val usageState = graph.refreshUseCase.states.value[credentialId]
-        val snapshot = usageState?.snapshot
-            ?: graph.credentialRepository.cachedSnapshot(credentialId)
+        val snapshotResolution = resolveWidgetUsageSnapshot(
+            usageState = usageState,
+            cachedSnapshot = graph.credentialRepository.cachedSnapshot(credentialId),
+            normalize = { cached ->
+                ai.routin.mytoken.domain.usage.UsageHealthNormalizer.normalize(
+                    cached,
+                    graph.healthThresholdSource.thresholdsFor(credentialId),
+                )
+            },
+        )
+        val snapshot = snapshotResolution.snapshot
         val base = WidgetPresentationBuilder.makeCredentialPresentation(
             credential = credential,
             snapshot = snapshot,
@@ -62,7 +71,7 @@ class CredentialGlanceWidget : MyTokenGlanceWidget() {
         val status = WidgetPresentationStateResolver.resolve(
             isEnabled = credential.isEnabled,
             hasSnapshot = snapshot != null,
-            isStale = usageState?.isStale == true,
+            isStale = snapshotResolution.isStale,
             isRefreshing = usageState?.status == ai.routin.mytoken.domain.usage.RefreshStatus.Loading,
             failure = failure,
             metricCount = snapshot?.metrics?.size ?: 0,

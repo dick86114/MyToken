@@ -2,6 +2,7 @@ package ai.routin.mytoken.feature.credentials
 
 import ai.routin.mytoken.domain.model.CredentialAlertCapabilities
 import ai.routin.mytoken.domain.model.CredentialKind
+import ai.routin.mytoken.domain.model.CredentialMetadataConstraints
 import ai.routin.mytoken.domain.model.CredentialMetadataKey
 import ai.routin.mytoken.domain.model.CredentialSecret
 import ai.routin.mytoken.domain.model.ProviderId
@@ -286,6 +287,11 @@ object CredentialEditorValidation {
     private fun websiteMetadata(rawValue: String): Map<CredentialMetadataKey, String> {
         val trimmed = rawValue.trim()
         if (trimmed.isEmpty()) return emptyMap()
+        if (!CredentialMetadataConstraints.isWebsiteURLWithinLimits(trimmed)) {
+            throw CredentialValidationException(
+                "网址长度不能超过 ${CredentialMetadataConstraints.MAX_WEBSITE_URL_CHARS} 个字符",
+            )
+        }
         val uri = try {
             URI(trimmed)
         } catch (_: Exception) {

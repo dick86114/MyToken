@@ -1,10 +1,12 @@
 package ai.routin.mytoken
 
 import ai.routin.mytoken.feature.settings.AppIconVariant
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,5 +45,14 @@ class LauncherAliasManifestTest {
             assertEquals(context.packageName, expected.packageName)
             assertEquals("ai.routin.mytoken.${variant.aliasSimpleName}", expected.className)
         }
+    }
+
+    @Test
+    fun mainActivityIsNotExportedWhileLauncherAliasesRemainExported() {
+        val info = packageManager.getActivityInfo(
+            ComponentName(context, MainActivity::class.java),
+            0,
+        )
+        assertFalse("MainActivity 不应对外导出", info.exported)
     }
 }

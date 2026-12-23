@@ -26,6 +26,11 @@ android {
             isIncludeAndroidResources = true
         }
     }
+
+    sourceSets {
+        getByName("test").assets.srcDir("schemas")
+        getByName("androidTest").assets.srcDir("schemas")
+    }
 }
 
 ksp {
@@ -45,7 +50,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
     testImplementation("androidx.test:core-ktx:1.6.1")
+    // Room 官方迁移测试工具（与 room-runtime 同版本，用于 1→2 / 2→3 / 1→3 回归）。
+    testImplementation("androidx.room:room-testing:2.6.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-    testImplementation("org.mockito:mockito-core:5.12.0")
     testImplementation("org.mockito:mockito-core:5.12.0")
 }

@@ -2,6 +2,8 @@ package ai.routin.mytoken.feature.serversync
 
 import ai.routin.mytoken.domain.model.AppError
 import ai.routin.mytoken.domain.model.Credential
+import ai.routin.mytoken.domain.model.CredentialMetadataConstraints
+import ai.routin.mytoken.domain.model.CredentialMetadataKey
 import ai.routin.mytoken.domain.model.CredentialSecret
 import ai.routin.mytoken.domain.repository.CredentialRepository
 import java.util.UUID
@@ -64,6 +66,11 @@ class ServerSyncRepositoryImpl(
     /** 当前渲染顺序的凭证 ID 列表（如首页/凭证页持久化排序）；缺失项按仓储顺序补齐。 */
     private val credentialOrderProvider: suspend () -> List<String> = { emptyList() },
     private val pusher: ServerSyncBackupPusher? = null,
+    /**
+     * 本地凭证删除入口；生产接入统一的 CredentialDeletionUseCase，使排序/阈值覆盖等
+     * 附属状态与本地删除保持一致。默认仅删除仓库记录（供独立单元测试使用）。
+     */
+    private val deleteCredential: suspend (UUID) -> Unit = { credentialRepository.delete(it) },
 ) : ServerSyncRepository {
 
     override suspend fun fetchBackup(
@@ -185,6 +192,11 @@ class ServerSyncRepositoryImpl(
             if (name.isEmpty()) throw invalidPlan()
             val secret = server.toSecret() ?: throw invalidPlan()
             if (secret.kind != server.credentialKind) throw invalidPlan()
+            server.metadata[CredentialMetadataKey.WebsiteURL]?.let { websiteURL ->
+                if (!CredentialMetadataConstraints.isWebsiteURLWithinLimits(websiteURL)) {
+                    throw invalidPlan()
+                }
+            }
 
             val existingLocal = existingById[server.id]
             when (plan.mode) {
@@ -269,7 +281,7 @@ class ServerSyncRepositoryImpl(
             }
             for (deletion in deletions) {
                 rollbackOps.add(RollbackOp.Restore(deletion.original, deletion.originalSecret))
-                credentialRepository.delete(deletion.original.id)
+                deleteCredential(deletion.original.id)
             }
         } catch (cause: Throwable) {
             withContext(NonCancellable) { rollback(rollbackOps) }

@@ -300,7 +300,7 @@ private fun WidgetConfigurationScreen(
                             }
                         }
                         Text(
-                            text = "「自动」随桌面拉伸切换排版；指定尺寸后组件固定按该档排版。",
+                            text = "「自动」随桌面拉伸切换排版；指定尺寸作为上限，桌面缩小时自动降级。",
                             style = MyTokenType.caption,
                             color = colors.muted,
                         )

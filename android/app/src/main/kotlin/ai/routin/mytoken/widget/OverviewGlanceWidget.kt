@@ -52,10 +52,20 @@ class OverviewGlanceWidget : MyTokenGlanceWidget() {
         val states = selected.associate { credential ->
             credential.id to graph.refreshUseCase.states.value[credential.id]
         }
+        val resolutions = selected.associate { credential ->
+            credential.id to resolveWidgetUsageSnapshot(
+                usageState = states[credential.id],
+                cachedSnapshot = graph.credentialRepository.cachedSnapshot(credential.id),
+                normalize = { cached ->
+                    ai.routin.mytoken.domain.usage.UsageHealthNormalizer.normalize(
+                        cached,
+                        graph.healthThresholdSource.thresholdsFor(credential.id),
+                    )
+                },
+            )
+        }
         val entries = selected.map { credential ->
-            val snapshot = states[credential.id]?.snapshot
-                ?: graph.credentialRepository.cachedSnapshot(credential.id)
-            credential to snapshot
+            credential to resolutions.getValue(credential.id).snapshot
         }
         val base = WidgetPresentationBuilder.makeOverviewPresentation(
             entries = entries,
@@ -66,7 +76,8 @@ class OverviewGlanceWidget : MyTokenGlanceWidget() {
             credentials = base.credentials.map { item ->
                 val credential = credentialById[item.id] ?: return@map item
                 val usageState = states[item.id]
-                val snapshot = entries.firstOrNull { it.first.id == item.id }?.second
+                val resolution = resolutions.getValue(item.id)
+                val snapshot = resolution.snapshot
                 val failure = when {
                     usageState?.error is AppError.Authentication -> WidgetFailureKind.Authentication
                     usageState?.error != null -> WidgetFailureKind.Other
@@ -75,7 +86,7 @@ class OverviewGlanceWidget : MyTokenGlanceWidget() {
                 val status = WidgetPresentationStateResolver.resolve(
                     isEnabled = credential.isEnabled,
                     hasSnapshot = snapshot != null,
-                    isStale = usageState?.isStale == true,
+                    isStale = resolution.isStale,
                     isRefreshing = usageState?.status == RefreshStatus.Loading,
                     failure = failure,
                     metricCount = snapshot?.metrics?.size ?: 0,
