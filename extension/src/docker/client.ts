@@ -58,6 +58,8 @@ export interface DockerSummaryDTO {
 export interface DockerCredentials {
   baseUrl: string
   token: string
+  /** Explicit user confirmation required before sending a token over http://. */
+  allowInsecureLocalHttp?: boolean
 }
 
 export class DockerClientError extends Error {
@@ -68,6 +70,7 @@ export class DockerClientError extends Error {
     | 'network'
     | 'invalid_response'
     | 'host_permission'
+    | 'insecure_http'
     | 'server'
   readonly status: number
   constructor(code: DockerClientError['code'], message: string, status = 0) {
@@ -84,10 +87,73 @@ export interface RefreshResult {
   cooldownRemainingSeconds: number
 }
 
-function normalizeBaseUrl(raw: string): string {
+export const PLAIN_HTTP_NOT_CONFIRMED_MESSAGE =
+  '明文 HTTP 连接未确认：请先勾选允许明文 HTTP，或改用 https:// 地址'
+
+/** Only absolute http:// and https:// endpoints without embedded credentials are accepted. */
+export function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '')
-  if (!/^https?:\/\//i.test(trimmed)) throw new DockerClientError('network', '服务地址必须是 http(s) URL')
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new DockerClientError('network', '服务地址必须是 http:// 或 https:// URL')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new DockerClientError('network', '服务地址仅支持 http:// 或 https://')
+  }
+  if (parsed.username || parsed.password) {
+    throw new DockerClientError('network', '服务地址不能包含账号或密码')
+  }
+  if (parsed.search || parsed.hash) {
+    throw new DockerClientError('network', '服务地址不能包含查询参数或片段')
+  }
   return trimmed
+}
+
+export function isInsecureHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  try {
+    return new URL(trimmed).protocol === 'http:'
+  } catch {
+    return /^http:\/\//i.test(trimmed)
+  }
+}
+
+/** Persisted confirmation applies only to the exact http:// endpoint confirmed. */
+export function confirmedInsecureHttp(baseUrl: string, allowInsecureLocalHttp: boolean): boolean {
+  return allowInsecureLocalHttp === true && isInsecureHttpUrl(baseUrl)
+}
+
+export function dockerConnectionSettings(
+  baseUrl: string,
+  allowInsecureLocalHttp: boolean,
+): { dockerBaseUrl: string; allowInsecureLocalHttp: boolean } {
+  const canonical = baseUrl.trim().replace(/\/+$/, '')
+  return {
+    dockerBaseUrl: canonical,
+    allowInsecureLocalHttp: confirmedInsecureHttp(canonical, allowInsecureLocalHttp),
+  }
+}
+
+/**
+ * Settings patches that change the Docker endpoint must not carry an earlier
+ * plain-HTTP confirmation forward to the new URL.
+ */
+export function sanitizeDockerSettingsPatch(
+  current: { dockerBaseUrl: string },
+  patch: { dockerBaseUrl?: string; allowInsecureLocalHttp?: boolean },
+): { dockerBaseUrl?: string; allowInsecureLocalHttp?: boolean } {
+  if (patch.dockerBaseUrl === undefined) return {}
+  const previousUrl = current.dockerBaseUrl.trim().replace(/\/+$/, '')
+  const nextUrl = patch.dockerBaseUrl.trim().replace(/\/+$/, '')
+  if (nextUrl === previousUrl) {
+    return patch.allowInsecureLocalHttp === undefined
+      ? { dockerBaseUrl: nextUrl }
+      : { dockerBaseUrl: nextUrl, allowInsecureLocalHttp: patch.allowInsecureLocalHttp }
+  }
+  return { dockerBaseUrl: nextUrl, allowInsecureLocalHttp: false }
 }
 
 async function dockerFetch(
@@ -97,6 +163,9 @@ async function dockerFetch(
   timeoutMs = 15_000,
 ): Promise<Response> {
   const base = normalizeBaseUrl(credentials.baseUrl)
+  if (isInsecureHttpUrl(base) && credentials.allowInsecureLocalHttp !== true) {
+    throw new DockerClientError('insecure_http', PLAIN_HTTP_NOT_CONFIRMED_MESSAGE)
+  }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   let response: Response

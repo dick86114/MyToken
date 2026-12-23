@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DockerClientError,
+  confirmedInsecureHttp,
+  dockerConnectionSettings,
   fetchDockerSummary,
+  isInsecureHttpUrl,
+  normalizeBaseUrl,
   normalizeDockerSummary,
+  sanitizeDockerSettingsPatch,
   testDockerConnection,
   triggerDockerRefresh,
 } from '../../src/docker/client'
+import { clearMemoryStorage, loadConfig, updateSettings } from '../../src/storage/localStore'
 
 const summary = {
   accounts: [
@@ -107,5 +113,132 @@ describe('Docker companion client', () => {
     await expect(
       fetchDockerSummary({ baseUrl: 'ftp://mytoken.home', token: 'mt_x' }),
     ).rejects.toBeInstanceOf(DockerClientError)
+  })
+})
+
+describe('Docker plain-HTTP confirmation', () => {
+  it('normalizes only absolute http(s) URLs without credentials, queries or fragments', () => {
+    expect(normalizeBaseUrl('  https://mytoken.home/  ')).toBe('https://mytoken.home')
+    expect(normalizeBaseUrl('http://192.168.1.20:8080')).toBe('http://192.168.1.20:8080')
+    expect(normalizeBaseUrl('https://mytoken.home/api')).toBe('https://mytoken.home/api')
+    for (const bad of [
+      'ftp://mytoken.home',
+      'file:///tmp/x',
+      'javascript:alert(1)',
+      'not a url',
+      'https://user:pass@mytoken.home',
+      'https://mytoken.home/?a=1',
+      'https://mytoken.home/#x',
+    ]) {
+      expect(() => normalizeBaseUrl(bad)).toThrow(DockerClientError)
+    }
+  })
+
+  it('detects plain HTTP URLs', () => {
+    expect(isInsecureHttpUrl('http://mytoken.home:8080/')).toBe(true)
+    expect(isInsecureHttpUrl('HTTP://MYTOKEN.HOME')).toBe(true)
+    expect(isInsecureHttpUrl('https://mytoken.home')).toBe(false)
+    expect(isInsecureHttpUrl('')).toBe(false)
+    expect(isInsecureHttpUrl('ftp://mytoken.home')).toBe(false)
+  })
+
+  it('rejects http:// requests until the user explicitly confirms', async () => {
+    const fetchSpy = vi.fn(async () =>
+      new Response(JSON.stringify(summary), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+    globalThis.fetch = fetchSpy as unknown as typeof fetch
+
+    await expect(
+      fetchDockerSummary({ baseUrl: 'http://mytoken.home:8080', token: 'mt_x' }),
+    ).rejects.toMatchObject({ code: 'insecure_http' })
+    const result = await testDockerConnection({
+      baseUrl: 'http://mytoken.home:8080',
+      token: 'mt_x',
+    })
+    expect(result).toMatchObject({ ok: false, code: 'insecure_http' })
+    expect(result.error).toContain('明文 HTTP')
+    expect(fetchSpy).not.toHaveBeenCalled()
+
+    // A truthy flag bound to a different URL does not bypass confirmation.
+    await expect(
+      fetchDockerSummary({
+        baseUrl: 'http://other.home:8080',
+        token: 'mt_x',
+        allowInsecureLocalHttp: false,
+      }),
+    ).rejects.toMatchObject({ code: 'insecure_http' })
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('allows http:// once allowInsecureLocalHttp is true', async () => {
+    mockFetch(200, summary)
+    const dto = await fetchDockerSummary({
+      baseUrl: 'http://mytoken.home:8080/',
+      token: 'mt_x',
+      allowInsecureLocalHttp: true,
+    })
+    expect(dto.accounts).toHaveLength(1)
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      'http://mytoken.home:8080/api/v1/summary',
+      expect.objectContaining({ method: 'GET' }),
+    )
+  })
+
+  it('keeps https working without confirmation and binds confirmed flags to http URLs', () => {
+    expect(confirmedInsecureHttp('http://mytoken.home:8080', true)).toBe(true)
+    expect(confirmedInsecureHttp('http://mytoken.home:8080', false)).toBe(false)
+    expect(confirmedInsecureHttp('https://mytoken.home', true)).toBe(false)
+    expect(dockerConnectionSettings(' http://mytoken.home:8080/ ', true)).toEqual({
+      dockerBaseUrl: 'http://mytoken.home:8080',
+      allowInsecureLocalHttp: true,
+    })
+    expect(dockerConnectionSettings('http://mytoken.home:8080', false)).toEqual({
+      dockerBaseUrl: 'http://mytoken.home:8080',
+      allowInsecureLocalHttp: false,
+    })
+    expect(dockerConnectionSettings('https://mytoken.home/', true)).toEqual({
+      dockerBaseUrl: 'https://mytoken.home',
+      allowInsecureLocalHttp: false,
+    })
+  })
+
+  it('resets plain-HTTP confirmation when settings change the Docker endpoint', () => {
+    const current = { dockerBaseUrl: 'http://mytoken.home:8080', allowInsecureLocalHttp: true }
+    expect(
+      sanitizeDockerSettingsPatch(current, {
+        dockerBaseUrl: 'http://other.home:8080',
+        allowInsecureLocalHttp: true,
+      }),
+    ).toEqual({ dockerBaseUrl: 'http://other.home:8080', allowInsecureLocalHttp: false })
+    expect(
+      sanitizeDockerSettingsPatch(current, { dockerBaseUrl: 'https://mytoken.home' }),
+    ).toEqual({ dockerBaseUrl: 'https://mytoken.home', allowInsecureLocalHttp: false })
+    // An unchanged endpoint keeps its persisted confirmation.
+    expect(sanitizeDockerSettingsPatch(current, { dockerBaseUrl: 'http://mytoken.home:8080/' })).toEqual(
+      { dockerBaseUrl: 'http://mytoken.home:8080' },
+    )
+    expect(
+      sanitizeDockerSettingsPatch(current, {
+        dockerBaseUrl: 'http://mytoken.home:8080',
+        allowInsecureLocalHttp: false,
+      }),
+    ).toEqual({ dockerBaseUrl: 'http://mytoken.home:8080', allowInsecureLocalHttp: false })
+    expect(sanitizeDockerSettingsPatch(current, {})).toEqual({})
+  })
+
+  it('persists the confirmed flag in extension settings', async () => {
+    clearMemoryStorage()
+    await updateSettings(dockerConnectionSettings('http://mytoken.home:8080', true))
+    const config = await loadConfig()
+    expect(config.settings.dockerBaseUrl).toBe('http://mytoken.home:8080')
+    expect(config.settings.allowInsecureLocalHttp).toBe(true)
+
+    await updateSettings({ dockerBaseUrl: 'http://other.home:8080', allowInsecureLocalHttp: false })
+    const updated = await loadConfig()
+    expect(updated.settings.dockerBaseUrl).toBe('http://other.home:8080')
+    expect(updated.settings.allowInsecureLocalHttp).toBe(false)
   })
 })

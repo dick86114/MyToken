@@ -84,6 +84,7 @@ UUID 字段在 JSON 中为大写带连字符字符串；Java 端发送/比较时
 - `metadata` 白名单键：`baseURL, userID, region, planType, usageKind,
   websiteURL, balanceWarningThreshold, workspaceId`；其余键拒绝。旧版包不含
   `balanceWarningThreshold` / `workspaceId` 时按未设置处理；未知键仍拒绝。
+  `planType` 仅用于 Volcengine，取值 `agent` 或 `coding`（与四端校验一致）。
 - `preferences`：`refreshIntervalMinutes` ∈ {1,5,15,30}；`alertThresholds`
   ∈ [0,100]；`pinnedCredentialIds` 为 UUID 数组。
 - `exportedAt`：JSON 中为 ISO-8601 日期时间（Swift `dateEncodingStrategy =

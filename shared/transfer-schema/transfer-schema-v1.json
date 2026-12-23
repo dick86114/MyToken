@@ -32,7 +32,7 @@
             "baseURL": { "type": "string", "format": "uri" },
             "userID": { "type": "string" },
             "region": { "type": "string" },
-            "planType": { "enum": ["personal", "coding"] },
+            "planType": { "enum": ["agent", "coding"] },
             "usageKind": { "enum": ["periodic", "tokenPack", "api", "plan"] },
             "websiteURL": { "type": "string", "format": "uri" },
             "balanceWarningThreshold": { "type": "string" },

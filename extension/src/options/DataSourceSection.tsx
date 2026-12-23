@@ -1,11 +1,17 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { RuntimeStateHook } from '../ui/hooks/useRuntimeState'
 import { Segmented } from '../ui/components/Segmented'
+import { PlainHttpWarning } from '../ui/components/PlainHttpWarning'
 import { sendBackgroundMessage } from '../domain/messages'
 import type { ConnectDockerResult, ExportBackupResult, ImportBackupResult } from '../domain/messages'
 import { originPatternFor } from '../domain/metadata'
 import { formatClock } from '../domain/health'
+import { confirmedInsecureHttp, isInsecureHttpUrl } from '../docker/client'
 import { ServerSyncSection } from './ServerSyncSection'
+
+function canonicalDockerUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '')
+}
 
 export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
   const { state, updateSettings, reload } = hook
@@ -13,21 +19,47 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
   const [token, setToken] = useState('')
   const [status, setStatus] = useState('')
   const [testing, setTesting] = useState(false)
+  const [confirmedUrl, setConfirmedUrl] = useState(() =>
+    state.settings.allowInsecureLocalHttp
+      ? canonicalDockerUrl(state.settings.dockerBaseUrl)
+      : '',
+  )
   const [serverSyncOpen, setServerSyncOpen] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+
+  const canonicalBaseUrl = canonicalDockerUrl(baseUrl)
+  const usesPlainHTTP = isInsecureHttpUrl(canonicalBaseUrl)
+  const insecureConfirmed = usesPlainHTTP && confirmedUrl === canonicalBaseUrl
+
+  useEffect(() => {
+    if (state.settings.allowInsecureLocalHttp && state.settings.dockerBaseUrl) {
+      setConfirmedUrl(canonicalDockerUrl(state.settings.dockerBaseUrl))
+    }
+  }, [state.settings.allowInsecureLocalHttp, state.settings.dockerBaseUrl])
 
   const connected = state.mode === 'docker' && state.docker.connected
   const accountCount = state.credentials.length
 
   async function saveBaseUrl(): Promise<void> {
-    if (baseUrl.trim() !== state.settings.dockerBaseUrl) {
-      await updateSettings({ dockerBaseUrl: baseUrl.trim().replace(/\/+$/, '') })
+    const nextUrl = canonicalDockerUrl(baseUrl)
+    if (nextUrl !== canonicalDockerUrl(state.settings.dockerBaseUrl)) {
+      // Editing the endpoint requires a fresh explicit plain-HTTP confirmation.
+      await updateSettings({
+        dockerBaseUrl: nextUrl,
+        allowInsecureLocalHttp: false,
+      })
     }
   }
 
   async function testAndSave(): Promise<void> {
     if (!baseUrl.trim() || !token.trim()) {
       setStatus('请填写服务地址并输入 Token 后测连')
+      return
+    }
+    if (usesPlainHTTP && !insecureConfirmed) {
+      setStatus(
+        '明文 HTTP 连接需要显式确认：请勾选「我已了解风险，允许使用明文 HTTP 连接」，或改用 https:// 地址',
+      )
       return
     }
     setTesting(true)
@@ -40,7 +72,7 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
       type: 'connectDocker',
       baseUrl: baseUrl.trim(),
       token: token.trim(),
-      allowInsecureLocalHttp: baseUrl.trim().startsWith('http://'),
+      allowInsecureLocalHttp: confirmedInsecureHttp(baseUrl, insecureConfirmed),
     })
     setTesting(false)
     if (!response.ok) {
@@ -70,7 +102,7 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
     }
     setStatus(
       `已导入 ${response.data.preview.added.length + response.data.preview.updated.length} 个凭证` +
-        (response.data.pendingOrigins.length ? `；有 ${response.data.pendingOrigins.length} 个自定义域名待授权` : ''),
+        (response.data.pendingOrigins.length ? `；有 ${response.data.pendingOrigins.length} 个站点待授权` : ''),
     )
     await reload()
   }
@@ -124,7 +156,11 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
                 type="url"
                 placeholder="https://mytoken.home"
                 value={baseUrl}
-                onChange={(event) => setBaseUrl(event.target.value)}
+                onChange={(event) => {
+                  const value = event.target.value
+                  setBaseUrl(value)
+                  if (canonicalDockerUrl(value) !== confirmedUrl) setConfirmedUrl('')
+                }}
                 onBlur={() => void saveBaseUrl()}
               />
             </label>
@@ -139,6 +175,16 @@ export function DataSourceSection({ hook }: { hook: RuntimeStateHook }) {
               />
             </label>
           </div>
+
+          {usesPlainHTTP && (
+            <PlainHttpWarning
+              confirmed={insecureConfirmed}
+              onConfirmedChange={(confirmed) =>
+                setConfirmedUrl(confirmed ? canonicalBaseUrl : '')
+              }
+              warnBeforeConnect
+            />
+          )}
 
           <div className="mt-inline" style={{ justifyContent: 'space-between' }}>
             <span className="mt-badge-status">

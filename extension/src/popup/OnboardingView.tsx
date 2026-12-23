@@ -1,12 +1,24 @@
 import { useRef, useState } from 'react'
 import { BrandLogo } from '../ui/assets/BrandLogo'
+import { PlainHttpWarning } from '../ui/components/PlainHttpWarning'
 import { sendBackgroundMessage } from '../domain/messages'
 import type { ConnectDockerResult, ImportBackupResult } from '../domain/messages'
-import type { TestConnectionResult } from '../docker/client'
+import {
+  confirmedInsecureHttp,
+  isInsecureHttpUrl,
+  type TestConnectionResult,
+} from '../docker/client'
 import { originPatternFor } from '../domain/metadata'
 import { openOptions } from './openOptions'
 
 type Feedback = { tone: 'ok' | 'error' | 'idle'; text: string }
+
+function canonicalDockerUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '')
+}
+
+const PLAIN_HTTP_CONFIRM_REQUIRED =
+  '明文 HTTP 连接需要显式确认：请勾选「我已了解风险，允许使用明文 HTTP 连接」，或改用 https:// 地址'
 
 export function OnboardingView({ onDone }: { onDone: () => void }) {
   const [baseUrl, setBaseUrl] = useState('')
@@ -15,11 +27,20 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
   const [connecting, setConnecting] = useState(false)
   const [dockerFeedback, setDockerFeedback] = useState<Feedback>({ tone: 'idle', text: '' })
   const [backupFeedback, setBackupFeedback] = useState<Feedback>({ tone: 'idle', text: '' })
+  const [confirmedUrl, setConfirmedUrl] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
+
+  const canonicalBaseUrl = canonicalDockerUrl(baseUrl)
+  const usesPlainHTTP = isInsecureHttpUrl(canonicalBaseUrl)
+  const insecureConfirmed = usesPlainHTTP && confirmedUrl === canonicalBaseUrl
 
   async function testConnection(): Promise<TestConnectionResult | null> {
     if (!baseUrl.trim() || !token.trim()) {
       setDockerFeedback({ tone: 'error', text: '请填写服务器地址与只读 API Token' })
+      return null
+    }
+    if (usesPlainHTTP && !insecureConfirmed) {
+      setDockerFeedback({ tone: 'error', text: PLAIN_HTTP_CONFIRM_REQUIRED })
       return null
     }
     setTesting(true)
@@ -31,6 +52,7 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
       type: 'testDocker',
       baseUrl: baseUrl.trim(),
       token: token.trim(),
+      allowInsecureLocalHttp: confirmedInsecureHttp(baseUrl, insecureConfirmed),
     })
     setTesting(false)
     if (!response.ok) {
@@ -49,6 +71,10 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
   }
 
   async function connect(): Promise<void> {
+    if (usesPlainHTTP && !insecureConfirmed) {
+      setDockerFeedback({ tone: 'error', text: PLAIN_HTTP_CONFIRM_REQUIRED })
+      return
+    }
     setConnecting(true)
     const pattern = originPatternFor(baseUrl)
     if (pattern && typeof chrome !== 'undefined' && chrome.permissions) {
@@ -63,7 +89,7 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
       type: 'connectDocker',
       baseUrl: baseUrl.trim(),
       token: token.trim(),
-      allowInsecureLocalHttp: baseUrl.trim().startsWith('http://'),
+      allowInsecureLocalHttp: confirmedInsecureHttp(baseUrl, insecureConfirmed),
     })
     setConnecting(false)
     if (!response.ok) {
@@ -96,7 +122,10 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="mt-onboard-popup" style={{ width: 400, height: 560 }}>
+    <div
+      className="mt-onboard-popup"
+      style={{ width: 400, height: 560, overflowY: 'auto' }}
+    >
       <div className="mt-onboard-header">
         <BrandLogo size={32} />
         <div>
@@ -149,7 +178,11 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
               type="url"
               placeholder="https://mytoken.home"
               value={baseUrl}
-              onChange={(event) => setBaseUrl(event.target.value)}
+              onChange={(event) => {
+                const value = event.target.value
+                setBaseUrl(value)
+                if (canonicalDockerUrl(value) !== confirmedUrl) setConfirmedUrl('')
+              }}
             />
           </label>
           <label className="mt-field-group">
@@ -162,6 +195,15 @@ export function OnboardingView({ onDone }: { onDone: () => void }) {
               onChange={(event) => setToken(event.target.value)}
             />
           </label>
+          {usesPlainHTTP && (
+            <PlainHttpWarning
+              confirmed={insecureConfirmed}
+              onConfirmedChange={(confirmed) =>
+                setConfirmedUrl(confirmed ? canonicalBaseUrl : '')
+              }
+              warnBeforeConnect
+            />
+          )}
           <div className="mt-btn-row" style={{ justifyContent: 'space-between' }}>
             <div className="mt-inline">
               <button type="button" className="mt-btn mt-btn-sm" onClick={() => void testConnection()} disabled={testing}>

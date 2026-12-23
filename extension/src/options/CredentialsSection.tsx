@@ -9,7 +9,8 @@ import {
   resolveField,
 } from '../domain/capabilities'
 import { orderedCredentials } from '../domain/health'
-import { parseMetadata, MetadataError, originPatternFor } from '../domain/metadata'
+import { parseMetadata, MetadataError } from '../domain/metadata'
+import { requestProviderOriginPermission } from '../domain/permissions'
 import { ProviderBadge } from '../ui/components/ProviderBadge'
 import { ToggleSwitch } from '../ui/components/ToggleSwitch'
 
@@ -167,14 +168,15 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
     }
   }
 
-  async function requestOrigin(baseURL: string | undefined): Promise<void> {
-    const pattern = originPatternFor(baseURL ?? '')
-    if (!pattern || typeof chrome === 'undefined' || !chrome.permissions) return
-    const granted = await chrome.permissions.contains({ origins: [pattern] }).catch(() => false)
-    if (!granted) {
-      // Must happen inside the click gesture so Chrome shows the prompt.
-      await chrome.permissions.request({ origins: [pattern] }).catch(() => false)
-    }
+  async function requestOrigin(
+    providerId: ProviderID,
+    metadata: Record<string, string>,
+  ): Promise<boolean> {
+    // Must happen inside the click gesture so Chrome shows the prompt.
+    const result = await requestProviderOriginPermission(providerId, metadata)
+    if (result.ok) return true
+    setError(result.error)
+    return false
   }
 
   async function save(): Promise<void> {
@@ -183,9 +185,13 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
       setError(built)
       return
     }
-    await requestOrigin(built.credential.metadata.baseURL)
-    setBusy(true)
     setError('')
+    // Docker/server mode never contacts providers from the extension and does not
+    // need these host permissions, so do not prompt.
+    if (state.mode !== 'docker') {
+      if (!(await requestOrigin(built.credential.providerId, built.credential.metadata))) return
+    }
+    setBusy(true)
     const response = await request({
       type: 'saveCredential',
       credential: built.credential,
@@ -218,7 +224,9 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
       setError('测连请输入密钥')
       return
     }
-    await requestOrigin(built.credential.metadata.baseURL)
+    setError('')
+    setTestResult(null)
+    if (!(await requestOrigin(built.credential.providerId, built.credential.metadata))) return
     setBusy(true)
     const response = await request<{ ok: boolean; planName: string; healthStatus: string; error: string }>({
       type: 'testCredential',
@@ -238,6 +246,17 @@ export function CredentialsSection({ hook }: { hook: RuntimeStateHook }) {
   }
 
   async function testSaved(id: string): Promise<void> {
+    const credential = credentials.find((item) => item.id === id)
+    if (credential) {
+      const permission = await requestProviderOriginPermission(
+        credential.providerId,
+        credential.metadata,
+      )
+      if (!permission.ok) {
+        setRowTests((current) => ({ ...current, [id]: permission.error }))
+        return
+      }
+    }
     const response = await request<{ ok: boolean; planName: string; error: string }>({
       type: 'testSavedCredential',
       id,
