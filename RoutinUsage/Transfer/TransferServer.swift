@@ -34,26 +34,35 @@ actor TransferServer: TransferServing {
     let host: String
 
     private let timeout: TimeInterval
+    private let maxPendingConnections: Int
+    private let handshakeTimeout: TimeInterval
     private var listener: NWListener?
     private var pendingConnections: [NWConnection] = []
     private var acceptedConnection: NWConnection?
     private var receiveBuffers: [ObjectIdentifier: Data] = [:]
+    private var handshakeTimeoutTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
     private var startContinuation: CheckedContinuation<TransferQRCodePayload, Error>?
     private var payload: TransferQRCodePayload?
     private var timeoutTask: Task<Void, Never>?
     private var isStarting = false
     private var isStopped = false
     private static let maxHandshakeBytes = 64 * 1024
+    private static let defaultMaxPendingConnections = 8
+    private static let defaultHandshakeTimeout: TimeInterval = 10
     private let startGateForTesting: (@Sendable () async -> Void)?
 
     init(
         host: String = TransferServer.defaultLANHost(),
         timeout: TimeInterval = TransferSession.defaultTimeout,
         session: TransferSession? = nil,
+        maxPendingConnections: Int = TransferServer.defaultMaxPendingConnections,
+        handshakeTimeout: TimeInterval = TransferServer.defaultHandshakeTimeout,
         startGateForTesting: (@Sendable () async -> Void)? = nil
     ) {
         self.host = host
         self.timeout = max(0.001, timeout)
+        self.maxPendingConnections = max(1, maxPendingConnections)
+        self.handshakeTimeout = max(0.001, handshakeTimeout)
         self.session = session ?? TransferSession(timeout: timeout)
         self.startGateForTesting = startGateForTesting
     }
@@ -183,6 +192,63 @@ actor TransferServer: TransferServing {
         acceptedConnection?.cancel()
         acceptedConnection = nil
         receiveBuffers.removeAll()
+        cancelAllHandshakeTimeouts()
+    }
+
+    private func cancelAllHandshakeTimeouts() {
+        handshakeTimeoutTasks.values.forEach { $0.cancel() }
+        handshakeTimeoutTasks.removeAll()
+    }
+
+    private func cancelHandshakeTimeout(for identifier: ObjectIdentifier) {
+        handshakeTimeoutTasks.removeValue(forKey: identifier)?.cancel()
+    }
+
+    private func scheduleHandshakeTimeout(
+        for connection: NWConnection,
+        identifier: ObjectIdentifier
+    ) {
+        cancelHandshakeTimeout(for: identifier)
+        let nanoseconds = UInt64(handshakeTimeout * 1_000_000_000)
+        handshakeTimeoutTasks[identifier] = Task { [weak self, weak connection] in
+            do {
+                try await Task.sleep(nanoseconds: nanoseconds)
+            } catch {
+                return
+            }
+            guard let self, let connection else { return }
+            await self.handshakeTimedOut(connection: connection, identifier: identifier)
+        }
+    }
+
+    private func handshakeTimedOut(
+        connection: NWConnection,
+        identifier: ObjectIdentifier
+    ) async {
+        cancelHandshakeTimeout(for: identifier)
+        guard acceptedConnection === connection
+                || pendingConnections.contains(where: { $0 === connection }) else {
+            return
+        }
+        connection.cancel()
+        pendingConnections.removeAll { $0 === connection }
+        receiveBuffers.removeValue(forKey: identifier)
+        if acceptedConnection === connection {
+            acceptedConnection = nil
+            isStopped = true
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            await closeTransport()
+            await session.cancel()
+        }
+    }
+
+    func pendingConnectionCountForTesting() -> Int {
+        pendingConnections.count
+    }
+
+    func hasHandshakeTimeoutForTesting(connection: NWConnection) -> Bool {
+        handshakeTimeoutTasks[ObjectIdentifier(connection)] != nil
     }
 
     private func scheduleTimeout() {
@@ -206,7 +272,9 @@ actor TransferServer: TransferServing {
     }
 
     private func received(connection: NWConnection) {
-        guard !isStopped, acceptedConnection == nil else {
+        guard !isStopped,
+              acceptedConnection == nil,
+              pendingConnections.count < maxPendingConnections else {
             connection.cancel()
             return
         }
@@ -218,6 +286,7 @@ actor TransferServer: TransferServing {
             Task { await self?.connectionDidUpdate(connection, state: state) }
         }
         connection.start(queue: DispatchQueue(label: "ai.routin.transfer-connection"))
+        scheduleHandshakeTimeout(for: connection, identifier: identifier)
         receive(connection: connection)
     }
 
@@ -247,6 +316,7 @@ actor TransferServer: TransferServing {
                 connection.cancel()
                 pendingConnections.removeAll { $0 === connection }
                 receiveBuffers.removeValue(forKey: identifier)
+                cancelHandshakeTimeout(for: identifier)
                 return
             }
             guard let newline = buffer.firstIndex(of: 10) else { break }
@@ -295,11 +365,13 @@ actor TransferServer: TransferServing {
         do {
             let handshake = try JSONDecoder().decode(TransferHandshake.self, from: handshakeData)
             try await session.acceptHandshake(handshake)
+            cancelHandshakeTimeout(for: identifier)
         } catch {
             // A failed handshake cancels the accepted connection; the
             // disconnect handler terminates the one-shot session.
             connection.cancel()
             receiveBuffers.removeValue(forKey: identifier)
+            cancelHandshakeTimeout(for: identifier)
             let state = await session.state
             if state.isTerminal {
                 isStopped = true
@@ -314,6 +386,7 @@ actor TransferServer: TransferServing {
         connection.cancel()
         pendingConnections.removeAll { $0 === connection }
         receiveBuffers.removeValue(forKey: identifier)
+        cancelHandshakeTimeout(for: identifier)
     }
 
     /// Sends the transfer package to the accepted client exactly once: the
@@ -356,6 +429,7 @@ actor TransferServer: TransferServing {
         case .failed, .cancelled:
             pendingConnections.removeAll { $0 === connection }
             receiveBuffers.removeValue(forKey: ObjectIdentifier(connection))
+            cancelHandshakeTimeout(for: ObjectIdentifier(connection))
             if acceptedConnection === connection {
                 acceptedConnection = nil
                 isStopped = true

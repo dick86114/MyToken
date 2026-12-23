@@ -96,7 +96,7 @@ struct DeepSeekMetricsView: View {
                         .font(.system(size: visualStyle.valueLabelSize))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                    Text(valueText(item.metric))
+                    Text(Self.valueText(for: item.metric, context: item.label))
                         .font(.system(size: visualStyle.valueSize, weight: .semibold, design: .monospaced))
                         .foregroundStyle(color(item.metric?.healthState))
                         .monospacedDigit()
@@ -105,7 +105,7 @@ struct DeepSeekMetricsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(item.label)，\(valueText(item.metric))")
+                .accessibilityLabel("\(item.label)，\(Self.accessibilityText(for: item.metric, context: item.label))")
             }
         }
     }
@@ -162,17 +162,35 @@ struct DeepSeekMetricsView: View {
         .accessibilityLabel("\(label)，\(text)")
     }
 
-    private func valueText(_ metric: NormalizedUsageMetric?) -> String {
+    static func valueText(for metric: NormalizedUsageMetric?, context: String? = nil) -> String {
         guard let metric else { return "—" }
         switch metric.unit {
         case .currency:
-            return UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
+            return UsageFormatter.currencyTextWithUnit(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: context
+            )
         case .token:
             return UsageFormatter.exactTokenText(metric.value)
         case .request:
             return "\(UsageFormatter.numberText(metric.value, grouping: true)) 次"
         case .boolean, .text:
             return UsageFormatter.numberText(metric.value, grouping: true)
+        }
+    }
+
+    static func accessibilityText(for metric: NormalizedUsageMetric?, context: String?) -> String {
+        guard let metric else { return "—" }
+        switch metric.unit {
+        case .currency:
+            return UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: context
+            )
+        case .token, .request, .boolean, .text:
+            return valueText(for: metric, context: context)
         }
     }
 

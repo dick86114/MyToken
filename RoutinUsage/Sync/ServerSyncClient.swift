@@ -629,7 +629,7 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
     }
 }
 
-/// 「记住密码」存储：默认不保存，仅在用户勾选时写入本机应用偏好存储，
+/// 「记住密码」存储：默认不保存，仅在用户勾选时写入本机应用私有目录（文件权限 0600），
 /// 按「规范化服务端地址 + 用户名」区分，同一地址的多个账号互不覆盖。
 /// 用户名留空时沿用仅地址键，兼容升级前保存的单管理员密码。
 /// 这里刻意不依赖系统钥匙串（理由同 GitHub 令牌：ad-hoc 签名更新容易触发授权弹窗）。
@@ -663,15 +663,27 @@ extension ServerSyncPasswordStoring {
 final class AppLocalServerSyncPasswordStore: ServerSyncPasswordStoring, @unchecked Sendable {
     static let defaultStorageKey = "serverSync.rememberedPasswords.v1"
 
-    private let defaults: UserDefaults
+    private let defaults: UserDefaults?
+    private let secretFileStore: PrivateSecretFileStore?
     private let storageKey: String
     private let lock = NSLock()
 
+    /// 旧版 UserDefaults 存储，保留给迁移与隔离测试；生产路径使用 `secretFileStore`。
     init(
         defaults: UserDefaults = .standard,
         storageKey: String = AppLocalServerSyncPasswordStore.defaultStorageKey
     ) {
         self.defaults = defaults
+        self.secretFileStore = nil
+        self.storageKey = storageKey
+    }
+
+    init(
+        secretFileStore: PrivateSecretFileStore,
+        storageKey: String = AppLocalServerSyncPasswordStore.defaultStorageKey
+    ) {
+        self.defaults = nil
+        self.secretFileStore = secretFileStore
         self.storageKey = storageKey
     }
 
@@ -737,8 +749,14 @@ final class AppLocalServerSyncPasswordStore: ServerSyncPasswordStoring, @uncheck
     }
 
     private func passwords() -> [String: String] {
+        let data: Data?
+        if let secretFileStore {
+            data = try? secretFileStore.readData(forKey: storageKey)
+        } else {
+            data = defaults?.data(forKey: storageKey)
+        }
         guard
-            let data = defaults.data(forKey: storageKey),
+            let data,
             let entries = try? JSONDecoder().decode([String: String].self, from: data)
         else {
             return [:]
@@ -748,13 +766,21 @@ final class AppLocalServerSyncPasswordStore: ServerSyncPasswordStoring, @uncheck
 
     private func persist(_ entries: [String: String]) {
         if entries.isEmpty {
-            defaults.removeObject(forKey: storageKey)
+            if let secretFileStore {
+                try? secretFileStore.delete(forKey: storageKey)
+            } else {
+                defaults?.removeObject(forKey: storageKey)
+            }
             return
         }
         guard let data = try? JSONEncoder().encode(entries) else {
             return
         }
-        defaults.set(data, forKey: storageKey)
+        if let secretFileStore {
+            try? secretFileStore.writeData(data, forKey: storageKey)
+        } else {
+            defaults?.set(data, forKey: storageKey)
+        }
     }
 }
 

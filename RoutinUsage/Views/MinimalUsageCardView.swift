@@ -113,12 +113,13 @@ enum MinimalUsageCardPresentation {
         }
 
         let columns = ordered.map { metric in
-            Column(
+            let title = columnTitle(for: metric)
+            return Column(
                 id: metric.id,
-                title: columnTitle(for: metric),
+                title: title,
                 presentation: metric.presentation,
                 metric: metric,
-                valueText: metric.presentation == .progress ? nil : valueText(for: metric),
+                valueText: metric.presentation == .progress ? nil : valueText(for: metric, context: title),
                 resetText: metric.presentation == .progress && spec.showsResetTime
                     ? remainingText(until: metric.windowEnd, now: now)
                     : nil
@@ -132,7 +133,7 @@ enum MinimalUsageCardPresentation {
         let trailingBalance = trailingMetric.map { metric in
             TrailingBalance(
                 id: metric.id,
-                amountText: UsageFormatter.currencyText(
+                amountText: UsageFormatter.currencyTextWithUnit(
                     metric.value,
                     currencyCode: metric.currencyCode
                 ),
@@ -203,19 +204,21 @@ enum MinimalUsageCardPresentation {
         return "剩 \(minutes)m"
     }
 
-    static func valueText(for metric: NormalizedUsageMetric) -> String {
+    static func valueText(for metric: NormalizedUsageMetric, context: String? = nil) -> String {
         switch metric.presentation {
         case .balance:
-            return UsageFormatter.currencyText(
+            return UsageFormatter.currencyTextWithUnit(
                 metric.value,
-                currencyCode: metric.currencyCode
+                currencyCode: metric.currencyCode,
+                context: context
             )
         case .value:
             switch metric.unit {
             case .currency:
-                return UsageFormatter.currencyText(
+                return UsageFormatter.currencyTextWithUnit(
                     metric.value,
-                    currencyCode: metric.currencyCode
+                    currencyCode: metric.currencyCode,
+                    context: context
                 )
             case .token:
                 return UsageFormatter.compactMetricValue(metric.value)
@@ -254,7 +257,7 @@ enum MinimalUsageCardPresentation {
     ) -> Balance {
         Balance(
             id: metric.id,
-            amountText: UsageFormatter.currencyText(
+            amountText: UsageFormatter.currencyTextWithUnit(
                 metric.value,
                 currencyCode: metric.currencyCode
             ),

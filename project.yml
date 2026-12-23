@@ -52,12 +52,12 @@ targets:
     dependencies:
       - target: RoutinUsageWidget
         embed: true
-        configs: [Release]
   RoutinUsageWidget:
     type: app-extension
     platform: macOS
     sources:
       - path: RoutinUsageWidget
+      - path: RoutinUsage/WidgetShared/CurrencyFormatting.swift
       - path: RoutinUsage/WidgetShared/WidgetSnapshotModels.swift
       - path: RoutinUsage/WidgetShared/WidgetSharedAppGroup.swift
       - path: RoutinUsage/WidgetShared/WidgetMetricRanker.swift

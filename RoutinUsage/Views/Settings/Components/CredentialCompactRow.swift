@@ -259,19 +259,30 @@ struct CredentialCompactRow: View {
         guard let metric = displayMetric else {
             return ""
         }
+        return Self.metricHelp(for: metric)
+    }
+
+    /// 悬停提示与可见摘要共用同一套 nil 兜底：数值缺失时回退 `metric.label`，不显示 `—`。
+    static func metricHelp(for metric: NormalizedUsageMetric) -> String {
         switch metric.presentation {
         case .balance:
+            guard let value = metric.value ?? metric.remaining else {
+                return metric.label
+            }
             return UsageFormatter.exactCurrencyText(
-                metric.value ?? metric.remaining,
+                value,
                 currencyCode: metric.currencyCode
             )
         case .value where metric.unit == .currency:
+            guard let value = metric.value else {
+                return metric.label
+            }
             return UsageFormatter.exactCurrencyText(
-                metric.value,
+                value,
                 currencyCode: metric.currencyCode
             )
         default:
-            return displayMetricSummary ?? ""
+            return metricSummary(for: metric) ?? ""
         }
     }
 
@@ -344,7 +355,7 @@ struct CredentialCompactRow: View {
         alertsEnabled ? "bell.badge" : "bell.slash"
     }
 
-    private static func metricSummary(for metric: NormalizedUsageMetric) -> String? {
+    static func metricSummary(for metric: NormalizedUsageMetric) -> String? {
         switch metric.presentation {
         case .balance:
             let value = metric.value ?? metric.remaining

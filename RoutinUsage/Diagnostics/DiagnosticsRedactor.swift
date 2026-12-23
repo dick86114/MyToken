@@ -39,6 +39,17 @@ enum DiagnosticsRedactor {
             with: "$1<redacted>",
             options: .regularExpression
         )
+        // 常见密钥前缀与 Volcengine 凭证字段（完整令牌不写进诊断/问题反馈）。
+        result = result.replacingOccurrences(
+            of: #"(?<![A-Za-z0-9_-])(?:ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|sk-[A-Za-z0-9_-]{8,}|vela_ctrl_[A-Za-z0-9_-]{8,}|tp-[A-Za-z0-9_-]{8,})"#,
+            with: "<redacted>",
+            options: .regularExpression
+        )
+        result = result.replacingOccurrences(
+            of: #"(?i)\b(secretAccessKey|accessKeyID)\b\s*["']?\s*[:=]\s*["']?[^"'\s,&}]+"#,
+            with: "$1=<redacted>",
+            options: .regularExpression
+        )
 
         return result
     }

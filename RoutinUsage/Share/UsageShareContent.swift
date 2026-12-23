@@ -345,10 +345,15 @@ enum UsageShareContentBuilder {
                 spansFullWidth: occupiesFullWidth(base: spansFullWidth, headline: headline, details: amounts + times)
             )
         case .balance:
-            let headline = UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
+            let title = metric.label.isEmpty ? "账户余额" : metric.label
+            let headline = UsageFormatter.currencyTextWithUnit(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: title
+            )
             return UsageShareMetricItem(
                 id: metric.id,
-                title: metric.label.isEmpty ? "账户余额" : metric.label,
+                title: title,
                 headline: headline,
                 percent: nil,
                 amountDetails: [],
@@ -419,7 +424,11 @@ enum UsageShareContentBuilder {
     private static func valueText(_ metric: NormalizedUsageMetric) -> String {
         switch metric.unit {
         case .currency:
-            return UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
+            return UsageFormatter.currencyTextWithUnit(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            )
         case .token:
             return UsageFormatter.exactTokenText(metric.value)
         case .request:

@@ -500,6 +500,78 @@ enum UsageRowAccessibility {
         ""
     }
 
+    static func compactValueText(for metric: NormalizedUsageMetric) -> String {
+        switch metric.presentation {
+        case .balance:
+            return UsageFormatter.currencyTextWithUnit(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            )
+        case .value:
+            switch metric.unit {
+            case .currency:
+                return UsageFormatter.currencyTextWithUnit(
+                    metric.value,
+                    currencyCode: metric.currencyCode,
+                    context: metric.label
+                )
+            case .token:
+                return UsageFormatter.exactTokenText(metric.value)
+            case .request, .boolean, .text:
+                return UsageFormatter.numberText(metric.value, grouping: true)
+            }
+        case .status:
+            return metric.healthState == .unavailable ? "不可用" : "可用"
+        case .progress:
+            return ""
+        }
+    }
+
+    static func compactAccessibilityText(for metric: NormalizedUsageMetric, now: Date) -> String {
+        if metric.presentation == .progress {
+            let percent = UsageFormatter.displayPercentText(metric.displayedPercent)
+            let reset = metric.windowEnd.map {
+                "，重置 \(UsageFormatter.resetTime($0, now: now))"
+            } ?? ""
+            return "\(metric.label)，已使用 \(percent)\(reset)"
+        }
+        if metric.unit == .currency {
+            let amount = UsageFormatter.exactCurrencyText(
+                metric.value,
+                currencyCode: metric.currencyCode,
+                context: metric.label
+            )
+            return "\(metric.label)，\(amount)"
+        }
+        return "\(metric.label)，\(compactValueText(for: metric))"
+    }
+
+    /// 卡片级 VoiceOver 摘要：非百分比 `.currency` 指标也朗读精确金额（含缺失单位）。
+    static func rowAccessibilityLabel(state: KeyUsageState, now: Date) -> String? {
+        guard let snapshot = state.snapshot, !snapshot.metrics.isEmpty else {
+            return nil
+        }
+        let metricText = snapshot.normalizedMetrics.map { metric -> String in
+            if metric.presentation == .balance {
+                let amount = UsageFormatter.exactCurrencyText(
+                    metric.value,
+                    currencyCode: metric.currencyCode,
+                    context: "余额"
+                )
+                return "余额 \(amount)"
+            }
+            if let percent = metric.displayedPercent {
+                return "\(metric.label) \(metric.displaysRemainingPercent ? "剩余" : "已使用") \(UsageFormatter.displayPercentText(percent))"
+            }
+            if metric.unit == .currency {
+                return compactAccessibilityText(for: metric, now: now)
+            }
+            return metric.label
+        }.joined(separator: "，")
+        return "\(state.configuration.displayName)，\(metricText)"
+    }
+
     private static func remainingDuration(for metric: UsageMetric?, now: Date) -> String {
         guard let end = metric?.windowEnd else { return "—" }
         return UsageFormatter.remainingDurationText(until: end, now: now)
@@ -888,42 +960,7 @@ private extension UsageRowView {
     }
 
     func compactValueText(for metric: NormalizedUsageMetric) -> String {
-        switch metric.presentation {
-        case .balance:
-            return UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
-        case .value:
-            switch metric.unit {
-            case .currency:
-                return UsageFormatter.currencyText(metric.value, currencyCode: metric.currencyCode)
-            case .token:
-                return UsageFormatter.exactTokenText(metric.value)
-            case .request, .boolean, .text:
-                return UsageFormatter.numberText(metric.value, grouping: true)
-            }
-        case .status:
-            return metric.healthState == .unavailable ? "不可用" : "可用"
-        case .progress:
-            return ""
-        }
-    }
-
-    func compactAccessibilityText(for metric: NormalizedUsageMetric, now: Date) -> String {
-        if metric.presentation == .progress {
-            let percent = UsageFormatter.displayPercentText(metric.displayedPercent)
-            let reset = metric.windowEnd.map {
-                "，重置 \(UsageFormatter.resetTime($0, now: now))"
-            } ?? ""
-            return "\(metric.label)，已使用 \(percent)\(reset)"
-        }
-        if metric.unit == .currency {
-            let amount = UsageFormatter.exactCurrencyText(
-                metric.value,
-                currencyCode: metric.currencyCode,
-                context: metric.label
-            )
-            return "\(metric.label)，\(amount)"
-        }
-        return "\(metric.label)，\(compactValueText(for: metric))"
+        UsageRowAccessibility.compactValueText(for: metric)
     }
 
     @ViewBuilder
@@ -1042,7 +1079,8 @@ private extension UsageRowView {
                 now: now,
                 showsRemainingDuration: layout.columns <= 2
                     && state.configuration.providerID != .xiaomi,
-                visualStyle: .popover
+                visualStyle: .popover,
+                providerID: state.configuration.providerID
             )
         )
     }
@@ -1263,22 +1301,8 @@ private extension UsageRowView {
     }
 
     func accessibilityLabel(now: Date) -> String {
-        if let snapshot = state.snapshot, !snapshot.metrics.isEmpty {
-            let metricText = snapshot.normalizedMetrics.map { metric in
-                if metric.presentation == .balance {
-                    let amount = UsageFormatter.exactCurrencyText(
-                        metric.value,
-                        currencyCode: metric.currencyCode,
-                        context: "余额"
-                    )
-                    return "余额 \(amount)"
-                }
-                if let percent = metric.displayedPercent {
-                    return "\(metric.label) \(metric.displaysRemainingPercent ? "剩余" : "已使用") \(UsageFormatter.displayPercentText(percent))"
-                }
-                return metric.label
-            }.joined(separator: "，")
-            return "\(state.configuration.displayName)，\(metricText)"
+        if let summary = UsageRowAccessibility.rowAccessibilityLabel(state: state, now: now) {
+            return summary
         }
         return UsageRowAccessibility.label(
             state: state,

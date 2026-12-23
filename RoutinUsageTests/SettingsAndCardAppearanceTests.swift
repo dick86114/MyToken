@@ -80,7 +80,25 @@ final class SettingsAndCardAppearanceTests: XCTestCase {
         XCTAssertFalse(compactViews.contains("Text(caption)"))
         XCTAssertTrue(compactViews.contains("HStack(alignment: .firstTextBaseline, spacing: 6)"))
         XCTAssertTrue(compactViews.contains("Text(segment.compactLabel)"))
-        XCTAssertTrue(compactViews.contains("UsageFormatter.currencyText(segment.value, currencyCode: currencyCode)"))
+        XCTAssertTrue(compactViews.contains("enum BalanceCompositionDetailPresentation"))
+        XCTAssertTrue(compactViews.contains("BalanceCompositionDetailPresentation.amountText"))
+        // 构成明细的金额与单位走统一格式化行为，而不是锁定源码里的旧调用。
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(
+                Decimal(3800),
+                currencyCode: "积分",
+                context: "充值"
+            ),
+            "3.8k 积分"
+        )
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(
+                Decimal(3800),
+                currencyCode: "积分",
+                context: "剩余积分"
+            ),
+            "3.8k"
+        )
         // 构成标签与顺序统一收敛到 BalanceCompositionPolicy（与 Android 同口径）。
         XCTAssertTrue(compositionPolicy.contains("case \"toppedUpBalance\":"))
         XCTAssertTrue(compositionPolicy.contains("case \"grantedBalance\":"))

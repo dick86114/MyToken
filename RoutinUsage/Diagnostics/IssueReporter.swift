@@ -31,7 +31,9 @@ enum IssueReporter {
         > 日志由 MyToken 自动脱敏，提交前请再次确认内容。
         """
         let availableLogCharacters = max(0, maxBodyCharacters - header.count - footer.count)
-        let logs = String(context.logs.suffix(min(maxLogCharacters, availableLogCharacters)))
+        // 与诊断导出共用同一套第二层脱敏，防止历史日志漏网或未来写入路径绕过。
+        let redactedLogs = DiagnosticsRedactor.redact(context.logs)
+        let logs = String(redactedLogs.suffix(min(maxLogCharacters, availableLogCharacters)))
         let body = String((header + logs + footer).prefix(maxBodyCharacters))
 
         var components = URLComponents(

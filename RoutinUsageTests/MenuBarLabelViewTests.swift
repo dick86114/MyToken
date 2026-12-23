@@ -39,7 +39,7 @@ final class MenuBarLabelViewTests: XCTestCase {
                 Decimal(30_301_762),
                 currencyCode: "积分"
             ),
-            "30.3M"
+            "30.3M 积分"
         )
         XCTAssertEqual(
             MenuBarBalanceFormatter.compactValueText(
@@ -96,7 +96,11 @@ final class MenuBarLabelViewTests: XCTestCase {
             metric: metric
         )
         XCTAssertEqual(shown.content, .balance("30.3M"))
-        XCTAssertEqual(shown.balanceCurrencyText, "30.3M")
+        XCTAssertEqual(shown.balanceCurrencyText, "30.3M 积分")
+        XCTAssertEqual(
+            MenuBarMultiUsageIcon.stackedValueText(for: shown),
+            "30.3M 积分"
+        )
         XCTAssertTrue(shown.accessibilityLabel.contains("余额 30,301,762 积分"))
 
         let hidden = MenuBarIndicatorModel.make(
@@ -107,6 +111,16 @@ final class MenuBarLabelViewTests: XCTestCase {
         )
         XCTAssertEqual(hidden.content, .balance("30.3M"))
         XCTAssertNil(hidden.balanceCurrencyText)
+        XCTAssertEqual(
+            MenuBarMultiUsageIcon.stackedValueText(for: hidden),
+            "30.3M"
+        )
+        XCTAssertTrue(hidden.accessibilityLabel.contains("余额 30301762"))
+        XCTAssertFalse(hidden.accessibilityLabel.contains("积分"))
+        XCTAssertNotEqual(
+            MenuBarMultiUsageIcon.stackedValueText(for: shown),
+            MenuBarMultiUsageIcon.stackedValueText(for: hidden)
+        )
     }
 
     func test隐藏单位时百分比仍按原取整规则并去掉百分号() {

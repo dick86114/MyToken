@@ -325,6 +325,56 @@ final class GitHubUpdateServiceTests: XCTestCase {
         XCTAssertEqual(finalProgress, 1, accuracy: 0.001)
     }
 
+    func test下载更新超过大小上限时中止并清理半成品() async throws {
+        let payload = Data(repeating: 9, count: 2048)
+        for includesContentLength in [true, false] {
+            let stub = URLProtocolStub.makeSession { request in
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(
+                        url: try XCTUnwrap(request.url),
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: includesContentLength ? ["Content-Length": "2048"] : nil
+                    )
+                )
+                return (response, payload)
+            }
+            let service = GitHubUpdateService(
+                session: stub.session,
+                currentVersion: "1.0.0",
+                mirrorBaseProvider: { nil },
+                maxDownloadBytes: 1024
+            )
+            let update = AppUpdate(
+                version: "1.1.0",
+                releaseURL: URL(string: "https://example.com/release")!,
+                downloadURL: URL(string: "https://example.com/MyToken.dmg")!,
+                notes: "",
+                assetName: "MyToken.dmg",
+                expectedSHA256: Self.sha256Hex(payload)
+            )
+            let outputURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("MyToken-\(update.version).dmg")
+            try? FileManager.default.removeItem(at: outputURL)
+
+            do {
+                _ = try await service.download(update) { _ in }
+                XCTFail("超过大小上限时应拒绝下载")
+            } catch let error as UpdateServiceError {
+                guard case let .downloadFailed(reason) = error else {
+                    return XCTFail("应抛出 downloadFailed，实际为 \(error)")
+                }
+                XCTAssertTrue(reason.contains("上限"), reason)
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: outputURL.path))
+            let leftovers = try FileManager.default.contentsOfDirectory(
+                at: FileManager.default.temporaryDirectory,
+                includingPropertiesForKeys: nil
+            ).filter { $0.lastPathComponent.hasPrefix(".MyToken-\(update.version).dmg.") }
+            XCTAssertEqual(leftovers.map(\.lastPathComponent), [])
+        }
+    }
+
     func test下载更新时API的asset摘要匹配则通过校验() async throws {
         let payload = Data("trusted-dmg-bytes".utf8)
         let digest = Self.sha256Hex(payload)

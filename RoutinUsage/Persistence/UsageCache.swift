@@ -36,7 +36,11 @@ final class UsageCache: UsageCaching, @unchecked Sendable {
         if values.isEmpty {
             defaults.removeObject(forKey: storageKey)
         } else {
-            defaults.set(try JSONEncoder().encode(values), forKey: storageKey)
+            let envelope = UsageCacheEnvelope(
+                schemaVersion: Self.currentSchemaVersion,
+                snapshots: values
+            )
+            defaults.set(try JSONEncoder().encode(envelope), forKey: storageKey)
         }
     }
 

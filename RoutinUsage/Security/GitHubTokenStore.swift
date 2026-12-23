@@ -7,18 +7,36 @@ protocol GitHubTokenStoring: Sendable {
     func tokenMask() -> String?
 }
 
-/// GitHub 令牌保存在应用偏好存储中，避免启动时触发系统钥匙串授权。
+/// GitHub 令牌保存在应用本地存储中，避免启动时触发系统钥匙串授权。
+/// 生产路径写入应用私有目录（文件 0600）；`defaults` 初始化器保留给旧版迁移与隔离测试。
 final class AppLocalGitHubTokenStore: GitHubTokenStoring, @unchecked Sendable {
-    private let defaults: UserDefaults
+    static let storageKey = "github.update.token"
+
+    private let defaults: UserDefaults?
+    private let secretFileStore: PrivateSecretFileStore?
     private let storageKey: String
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.storageKey = "github.update.token"
+        self.secretFileStore = nil
+        self.storageKey = Self.storageKey
+    }
+
+    init(secretFileStore: PrivateSecretFileStore) {
+        self.defaults = nil
+        self.secretFileStore = secretFileStore
+        self.storageKey = Self.storageKey
     }
 
     func readToken() -> String? {
-        defaults.string(forKey: storageKey)?
+        let raw: String?
+        if let secretFileStore {
+            raw = (try? secretFileStore.readData(forKey: storageKey))
+                .map { String(decoding: $0, as: UTF8.self) }
+        } else {
+            raw = defaults?.string(forKey: storageKey)
+        }
+        return raw?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .nonEmpty
     }
@@ -28,11 +46,19 @@ final class AppLocalGitHubTokenStore: GitHubTokenStoring, @unchecked Sendable {
             removeToken()
             return
         }
-        defaults.set(normalized, forKey: storageKey)
+        if let secretFileStore {
+            try secretFileStore.writeData(Data(normalized.utf8), forKey: storageKey)
+        } else {
+            defaults?.set(normalized, forKey: storageKey)
+        }
     }
 
     func removeToken() {
-        defaults.removeObject(forKey: storageKey)
+        if let secretFileStore {
+            try? secretFileStore.delete(forKey: storageKey)
+        } else {
+            defaults?.removeObject(forKey: storageKey)
+        }
     }
 
     func tokenMask() -> String? {

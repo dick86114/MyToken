@@ -475,6 +475,56 @@ final class UsageShareCardTests: XCTestCase {
         XCTAssertEqual(content.metrics[1].title, "本 Key 剩余积分")
     }
 
+    func test分享卡未知单位在标签不含单位时向主数值补全单位() throws {
+        let now = date(2026, 9, 20, 21, 40)
+        let state = makeState(
+            name: "New API",
+            providerID: .newAPI,
+            snapshot: UsageSnapshot(
+                planName: "New API",
+                kind: .periodic,
+                fiveHour: nil,
+                weekly: nil,
+                token: nil,
+                allowedModels: [],
+                fetchedAt: now,
+                providerID: .newAPI,
+                metrics: [
+                    NormalizedUsageMetric(
+                        id: "balance",
+                        label: "账户余额",
+                        value: Decimal(3800),
+                        unit: .currency,
+                        presentation: .balance,
+                        semantic: .balance,
+                        currencyCode: "点券",
+                        healthState: .normal
+                    ),
+                    NormalizedUsageMetric(
+                        id: "today-consumption",
+                        label: "今日消费",
+                        value: Decimal(3800),
+                        unit: .currency,
+                        presentation: .value,
+                        semantic: .value,
+                        currencyCode: "点券",
+                        healthState: .normal
+                    )
+                ]
+            )
+        )
+
+        let content = try XCTUnwrap(
+            UsageShareContentBuilder.build(state: state, now: now, timeZone: timeZone)
+        )
+
+        XCTAssertEqual(content.metrics.map(\.id), ["balance", "today-consumption"])
+        XCTAssertEqual(content.metrics[0].title, "账户余额")
+        XCTAssertEqual(content.metrics[0].headline, "3.8k 点券")
+        XCTAssertEqual(content.metrics[1].title, "今日消费")
+        XCTAssertEqual(content.metrics[1].headline, "3.8k 点券")
+    }
+
     func test分享功能已接入弹窗和凭证页() throws {
         let popover = try TestSourceReader.read(["RoutinUsage", "Views", "UsagePopoverView.swift"])
         let row = try TestSourceReader.read(["RoutinUsage", "Views", "UsageRowView.swift"])
