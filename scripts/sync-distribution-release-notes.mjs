@@ -14,9 +14,8 @@ const PLATFORM_HEADINGS = {
 };
 
 // 平台标题：兼容大小写与标题前后空白；要求 `##` 后紧跟空白，避免误匹配 `###`。
+// 平台段边界只认平台标题（`## macOS` / `## Android`），段内其他 `##` / `###` 标题原样保留。
 const PLATFORM_HEADING_RE = /^[ \t]*##[ \t]+(macOS|Android)[ \t]*$/i;
-// 二级标题是平台段结束边界；`##` 后不是空白（如 `###`）时不算边界。
-const LEVEL2_HEADING_RE = /^[ \t]*##[ \t]/;
 
 export function extractReleaseNotes(body, platform) {
   const label = PLATFORM_HEADINGS[platform];
@@ -53,7 +52,7 @@ export function extractReleaseNotes(body, platform) {
 
   let endIndex = lines.length;
   for (let index = platformHeadingIndex + 1; index < lines.length; index += 1) {
-    if (LEVEL2_HEADING_RE.test(lines[index])) {
+    if (PLATFORM_HEADING_RE.test(lines[index])) {
       endIndex = index;
       break;
     }

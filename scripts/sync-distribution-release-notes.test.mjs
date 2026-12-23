@@ -88,6 +88,54 @@ test('平台标题匹配兼容大小写与前后空白，且不把 ### 作为段
   assert.equal(extractReleaseNotes(body, 'android'), '安卓说明\n');
 });
 
+test('平台段内保留 Markdown 二级/三级标题，不把其他 ## 标题当作段边界', () => {
+  const body =
+    '## Android\n' +
+    '安卓开头\n\n' +
+    '## 更新内容\n' +
+    '- 新增国内分发源\n\n' +
+    '### 修复项\n' +
+    '- 修复更新校验\n\n' +
+    '## macOS\n' +
+    'macOS 开头\n\n' +
+    '## 更新内容\n' +
+    '- mac 新增\n\n' +
+    '### 修复项\n' +
+    '- mac 修复\n';
+  const expectedAndroid =
+    '安卓开头\n\n## 更新内容\n- 新增国内分发源\n\n### 修复项\n- 修复更新校验\n';
+  const expectedMac =
+    'macOS 开头\n\n## 更新内容\n- mac 新增\n\n### 修复项\n- mac 修复\n';
+  const androidNotes = extractReleaseNotes(body, 'android');
+  const macNotes = extractReleaseNotes(body, 'mac');
+  assert.equal(androidNotes, expectedAndroid);
+  assert.equal(macNotes, expectedMac);
+  assert.deepEqual(Buffer.from(androidNotes, 'utf8'), Buffer.from(expectedAndroid, 'utf8'));
+  assert.deepEqual(Buffer.from(macNotes, 'utf8'), Buffer.from(expectedMac, 'utf8'));
+  assertNoOuterWhitespaceAndSingleTrailingNewline(androidNotes);
+  assertNoOuterWhitespaceAndSingleTrailingNewline(macNotes);
+});
+
+test('平台段在下一个平台标题处结束，两个先后顺序均正确', () => {
+  const androidThenMac =
+    '## Android\n安卓正文\n\n## 更新内容\n- 安卓条目\n\n' +
+    '## macOS\nmac 正文\n\n### 修复项\n- mac 条目\n';
+  assert.equal(
+    extractReleaseNotes(androidThenMac, 'android'),
+    '安卓正文\n\n## 更新内容\n- 安卓条目\n',
+  );
+  assert.equal(extractReleaseNotes(androidThenMac, 'mac'), 'mac 正文\n\n### 修复项\n- mac 条目\n');
+
+  const macThenAndroid =
+    '## macOS\nmac 正文\n\n## 更新内容\n- mac 条目\n\n' +
+    '## Android\n安卓正文\n\n### 修复项\n- 安卓条目\n';
+  assert.equal(extractReleaseNotes(macThenAndroid, 'mac'), 'mac 正文\n\n## 更新内容\n- mac 条目\n');
+  assert.equal(
+    extractReleaseNotes(macThenAndroid, 'android'),
+    '安卓正文\n\n### 修复项\n- 安卓条目\n',
+  );
+});
+
 test('CRLF 正文与多余首尾空白行会被规范为单个换行结尾', () => {
   const body = '## macOS\r\n\r\n  说明文本  \r\n\r\n\r\n## Android\r\n安卓\r\n';
   assert.equal(extractReleaseNotes(body, 'mac'), '说明文本\n');
