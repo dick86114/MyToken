@@ -188,30 +188,42 @@ final class UsageFormatterTests: XCTestCase {
     }
 
     func test单位去重按大小写与词边界判断且不误吞分字符() {
-        // 大小写不敏感 + trim：标签已含 HKD/hkd 时不重复追加单位。
+        // HKD 已是已知货币，按符号显示；未知单位的去重行为由 contextIncludesUnit 与 credits 用例覆盖。
+        XCTAssertTrue(CurrencyFormatting.contextIncludesUnit("余额（HKD）", code: "hkd"))
+        XCTAssertTrue(CurrencyFormatting.contextIncludesUnit("  hkd 余额  ", code: "HKD"))
+        XCTAssertFalse(CurrencyFormatting.contextIncludesUnit("余额 HKDX", code: "HKD"))
         XCTAssertEqual(
             UsageFormatter.currencyTextWithUnit(
                 Decimal(1234),
                 currencyCode: "hkd",
                 context: "余额（HKD）"
             ),
+            "HK$1234.00"
+        )
+        // 大小写不敏感 + trim：未知单位在标签已含时不重复追加。
+        XCTAssertEqual(
+            UsageFormatter.currencyTextWithUnit(
+                Decimal(1234),
+                currencyCode: "credits",
+                context: "余额（credits）"
+            ),
             "1.2k"
         )
         XCTAssertEqual(
             UsageFormatter.exactCurrencyText(
                 Decimal(1234),
-                currencyCode: "HKD",
-                context: "  hkd 余额  "
+                currencyCode: "CREDITS",
+                context: "  credits 余额  "
             ),
             "1,234"
         )
         XCTAssertEqual(
             UsageFormatter.currencyTextWithUnit(
                 Decimal(1234),
-                currencyCode: "HKD",
-                context: "余额 HKDX"
+                currencyCode: "credits",
+                context: "余额 creditsX"
             ),
-            "1.2k HKD"
+            "1.2k credits"
         )
         // 单字符 CJK 单位「分」不能吞掉「积分」里的「分」。
         XCTAssertEqual(

@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AccountSnapshot, Credential, NormalizedMetric } from '../../src/domain/types'
 import {
   alertForSnapshot,
   alertText,
+  contextIncludesUnit,
   displayPercent,
   formatCompactNumber,
   formatCurrency,
@@ -330,12 +333,26 @@ describe('credit compact formatting', () => {
     expect(formatCompactNumber(999999999)).toBe('1B')
     expect(formatCompactNumber(100005)).toBe('100k')
     expect(formatCompactNumber(100.005)).toBe('100.01')
+    expect(formatCompactNumber(999949000000)).toBe('999.9B')
+    expect(formatCompactNumber(999950000000)).toBe('1T')
+    expect(formatCompactNumber(1000000000000)).toBe('1T')
+    expect(formatCompactNumber(1500000000000)).toBe('1.5T')
+    expect(formatCompactNumber(-0.001)).toBe('0')
+    expect(formatCompactNumber(-0.004)).toBe('0')
+    expect(formatCompactNumber(-0.005)).toBe('-0.01')
+    expect(formatCompactNumber(-999950000000)).toBe('-1T')
   })
 
   it('applies compact display only to unknown units', () => {
     expect(isUnknownCurrency('积分')).toBe(true)
     expect(isUnknownCurrency('CNY')).toBe(false)
     expect(isUnknownCurrency('EUR')).toBe(false)
+    expect(isUnknownCurrency('GBP')).toBe(false)
+    expect(isUnknownCurrency('£')).toBe(false)
+    expect(isUnknownCurrency('JPY')).toBe(false)
+    expect(isUnknownCurrency('HKD')).toBe(false)
+    expect(isUnknownCurrency('hkd')).toBe(false)
+    expect(isUnknownCurrency('AUD')).toBe(false)
     expect(isUnknownCurrency('单位')).toBe(false)
     expect(isUnknownCurrency('')).toBe(false)
 
@@ -343,11 +360,82 @@ describe('credit compact formatting', () => {
     expect(formatCurrency(30301762, '积分')).toBe('30.3M')
     // Known currencies keep their existing symbol/precision rules.
     expect(formatCurrency(128.4, 'CNY')).toBe('¥128.40')
-    expect(formatCurrency(1234, 'CNY')).toBe('¥1234')
+    expect(formatCurrency(1234, 'CNY')).toBe('¥1234.00')
     expect(formatCurrency(0.64, 'USD')).toBe('$0.64')
-    expect(formatCurrency(3800, '单位')).toBe('单位3800')
-    expect(formatCurrency(100, 'EUR')).toBe('EUR 100.00')
+    expect(formatCurrency(3800, '单位')).toBe('单位 3800.00')
+    expect(formatCurrency(100, 'EUR')).toBe('€100.00')
+    expect(formatCurrency(12.36, 'GBP')).toBe('£12.36')
+    expect(formatCurrency(12.36, '£')).toBe('£12.36')
+    expect(formatCurrency(1200, 'JPY')).toBe('JP¥1200.00')
+    expect(formatCurrency(12.3, 'hkd')).toBe('HK$12.30')
+    expect(formatCurrency(12.36, '￥')).toBe('¥12.36')
+    expect(formatCurrency(12.36, '人民币')).toBe('¥12.36')
+    expect(formatCurrency(12.36, '元')).toBe('¥12.36')
+    expect(formatCurrency(12.36, 'US$')).toBe('$12.36')
+    expect(formatCurrency(100, 'AUD')).toBe('AUD 100.00')
     expect(formatCurrency(5, '')).toBe('5.00')
+  })
+
+  it('deduplicates units in context with case-insensitive word boundaries', () => {
+    expect(contextIncludesUnit('余额（HKD）', 'hkd')).toBe(true)
+    expect(contextIncludesUnit('  hkd 余额  ', 'HKD')).toBe(true)
+    expect(contextIncludesUnit('余额 HKDX', 'HKD')).toBe(false)
+    expect(contextIncludesUnit('本 Key 剩余积分', '分')).toBe(false)
+    expect(contextIncludesUnit('余额（分）', '分')).toBe(true)
+    expect(contextIncludesUnit(' 剩余积分 ', '积分')).toBe(true)
+    expect(contextIncludesUnit('余额', '积分')).toBe(false)
+    expect(formatCurrencyExact(3800, '积分', ' 剩余积分 ')).toBe('3,800')
+    expect(formatCurrencyExact(3800, '积分', '余额')).toBe('3,800 积分')
+  })
+
+  it('matches shared/currency-contracts/currency-format-v1.json', () => {
+    const canon = JSON.parse(
+      readFileSync(
+        resolve(process.cwd(), '../shared/currency-contracts/currency-format-v1.json'),
+        'utf8',
+      ),
+    ) as {
+      symbols: Record<string, string>
+      knownCurrencies: { unsymbolizedCodes: string[] }
+      unknownCurrency: { examples: Record<string, string> }
+      unitDeduplication: {
+        cases: Array<{ context: string; code: string; includesUnit: boolean }>
+      }
+      currencyVectors: Array<{
+        input: string | null
+        normalized: string
+        unknown: boolean
+        kind: string
+        symbol: string | null
+      }>
+    }
+    for (const [code, symbol] of Object.entries(canon.symbols)) {
+      expect(formatCurrency(100, code), `symbol ${code}`).toBe(`${symbol}100.00`)
+    }
+    for (const code of canon.knownCurrencies.unsymbolizedCodes) {
+      expect(formatCurrency(100, code), `prefix ${code}`).toBe(`${code} 100.00`)
+    }
+    for (const [input, expected] of Object.entries(canon.unknownCurrency.examples)) {
+      expect(formatCompactNumber(Number(input)), `compact ${input}`).toBe(expected)
+    }
+    for (const item of canon.unitDeduplication.cases) {
+      expect(contextIncludesUnit(item.context, item.code), `${item.context}/${item.code}`).toBe(
+        item.includesUnit,
+      )
+    }
+    for (const vector of canon.currencyVectors) {
+      expect(isUnknownCurrency(vector.input), `unknown ${String(vector.input)}`).toBe(
+        vector.unknown,
+      )
+      if (vector.input === null) continue
+      if (vector.kind === 'known-symbol') {
+        expect(formatCurrency(100, vector.input)).toBe(`${vector.symbol}100.00`)
+      } else if (vector.kind === 'known-code-prefix') {
+        expect(formatCurrency(100, vector.input)).toBe(`${vector.normalized} 100.00`)
+      } else if (vector.kind === 'empty-legacy') {
+        expect(formatCurrency(100, vector.input)).toBe('100.00')
+      }
+    }
   })
 
   it('formats exact grouped credit values with the unit', () => {

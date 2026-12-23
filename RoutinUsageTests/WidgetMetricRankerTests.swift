@@ -128,6 +128,85 @@ final class WidgetMetricRankerTests: XCTestCase {
         XCTAssertEqual(selection.primary?.id, "balance")
         XCTAssertEqual(selection.orderedMetrics.map(\.id), ["balance", "key-remaining"])
     }
+
+    func test_ranker_cases_cover_every_provider_and_stepfun_orders_plan_status() throws {
+        let fixture = try WidgetContractFixture.load(bundle: Bundle(for: Self.self))
+        let capabilitiesURL = try XCTUnwrap(
+            Bundle(for: Self.self).url(forResource: "provider-capabilities", withExtension: "json"),
+            "缺少 provider-capabilities.json 测试资源"
+        )
+        let root = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: capabilitiesURL)) as? [String: Any]
+        )
+        let providers = try XCTUnwrap(root["providers"] as? [[String: Any]])
+        let expectedProviderIDs = Set(try providers.map { try XCTUnwrap($0["providerId"] as? String) })
+        let coveredProviderIDs = Set(fixture.cases.map(\.providerID))
+        XCTAssertEqual(coveredProviderIDs, expectedProviderIDs)
+
+        let metrics = [
+            WidgetSnapshotMetric(
+                id: "period-2592000",
+                label: "30 天用量",
+                used: Decimal(50),
+                limit: Decimal(100),
+                remaining: Decimal(50),
+                unit: .token,
+                presentation: .progress,
+                semantic: .usedQuota,
+                healthState: .normal
+            ),
+            WidgetSnapshotMetric(
+                id: "plan-status",
+                label: "订阅状态",
+                value: Decimal(1),
+                unit: .boolean,
+                presentation: .status,
+                semantic: .status,
+                healthState: .normal
+            ),
+            WidgetSnapshotMetric(
+                id: "availability",
+                label: "账户状态",
+                value: Decimal(1),
+                unit: .boolean,
+                presentation: .status,
+                semantic: .status,
+                healthState: .normal
+            ),
+            WidgetSnapshotMetric(
+                id: "bonus-bonus",
+                label: "加油包额度",
+                used: Decimal(44),
+                limit: Decimal(100),
+                remaining: Decimal(56),
+                unit: .token,
+                presentation: .progress,
+                semantic: .usedQuota,
+                healthState: .normal
+            ),
+            WidgetSnapshotMetric(
+                id: "plan-total",
+                label: "本月额度",
+                used: Decimal(63),
+                limit: Decimal(100),
+                remaining: Decimal(37),
+                unit: .token,
+                presentation: .progress,
+                semantic: .usedQuota,
+                healthState: .normal
+            ),
+        ]
+        let selection = WidgetMetricRanker.rank(
+            providerID: "stepfun",
+            metrics: metrics,
+            fixedMetricID: nil,
+            capacity: 5
+        )
+        XCTAssertEqual(
+            selection.orderedMetrics.map(\.id),
+            ["plan-total", "bonus-bonus", "availability", "plan-status", "period-2592000"]
+        )
+    }
 }
 
 struct WidgetContractFixture: Decodable {

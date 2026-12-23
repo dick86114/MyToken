@@ -3,7 +3,6 @@ import XCTest
 
 final class TransferSchemaTests: XCTestCase {
     private let credentialNames = ["routin-bearer", "deepseek-bearer", "glm-bearer", "volcengine-access-key"]
-    private let usageNames = ["routin-periodic", "deepseek-balance", "glm-usage", "volcengine-usage"]
     private var fixtureBundle: Bundle { Bundle(for: TransferSchemaTests.self) }
 
     func test凭证fixtures可解析且不包含明文秘密() throws {
@@ -38,12 +37,16 @@ final class TransferSchemaTests: XCTestCase {
         XCTAssertThrowsError(try JSONDecoder().decode(TransferCredential.self, from: JSONSerialization.data(withJSONObject: metadataObject)))
     }
 
-    func test所有usageFixtures通过TransferSchemaCodec解析RFC3339日期() throws {
-        for name in usageNames {
-            let url = try XCTUnwrap(fixtureBundle.url(forResource: name, withExtension: "json"))
-            let package = try TransferSchemaCodec.decode(Data(contentsOf: url))
-            XCTAssertEqual(package.schemaVersion, 1, name)
-        }
+    func test迁移包样例通过TransferSchemaCodec解析RFC3339日期() throws {
+        let url = try XCTUnwrap(
+            fixtureBundle.url(forResource: "sample-transfer-package", withExtension: "json"),
+            "缺少 sample-transfer-package.json 测试资源"
+        )
+        let package = try TransferSchemaCodec.decode(Data(contentsOf: url))
+        XCTAssertEqual(package.schemaVersion, 1)
+        XCTAssertEqual(package.credentials.first?.providerId, "volcengine")
+        XCTAssertEqual(package.credentials.first?.metadata["planType"], "agent")
+        XCTAssertEqual(package.secretEnvelope.entries.first?.accessKeyID, "YWstZHVtbXk")
     }
 
     func test未知字段被Swift忽略且codec输出包含显式secretEnvelope() throws {

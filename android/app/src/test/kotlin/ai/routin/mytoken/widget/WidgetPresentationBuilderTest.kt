@@ -9,13 +9,26 @@ import ai.routin.mytoken.domain.model.UsageMetricPresentation
 import ai.routin.mytoken.domain.model.UsageMetricSemantic
 import ai.routin.mytoken.domain.model.UsageMetricUnit
 import ai.routin.mytoken.domain.model.UsageSnapshot
+import java.io.File
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Test
+
+private fun JsonObject.contractValue(key: String): JsonElement =
+    this[key] ?: error("missing contract key: $key")
+
+private fun JsonElement.contractValue(key: String): JsonElement =
+    this.jsonObject.contractValue(key)
 
 class WidgetPresentationBuilderTest {
 
@@ -349,12 +362,78 @@ class WidgetPresentationBuilderTest {
             ).credential?.primary?.valueText ?: error("missing primary metric")
         }
 
-        assertEquals("3800.00 单位", balanceText("3800", "单位"))
-        assertEquals("3800.00 ￥", balanceText("3800", "￥"))
-        assertEquals("3800.00 人民币", balanceText("3800", "人民币"))
-        assertEquals("3800.00 US$", balanceText("3800", "US$"))
+        assertEquals("单位 3800.00", balanceText("3800", "单位"))
+        assertEquals("¥3800.00", balanceText("3800", "￥"))
+        assertEquals("¥3800.00", balanceText("3800", "人民币"))
+        assertEquals("¥3800.00", balanceText("3800", "元"))
+        assertEquals("$3800.00", balanceText("3800", "US$"))
+        assertEquals("£3800.00", balanceText("3800", "GBP"))
+        assertEquals("JP¥3800.00", balanceText("3800", "JPY"))
+        assertEquals("HK$3800.00", balanceText("3800", "hkd"))
+        assertEquals("AUD 3800.00", balanceText("3800", "aud"))
         assertEquals("3800.00", balanceText("3800", null))
         assertEquals("3.8k", balanceText("3800", "积分"))
+    }
+
+    @Test
+    fun `widget currency formatting matches shared contract`() {
+        val canon = Json.parseToJsonElement(
+            File(
+                File(requireNotNull(System.getProperty("widget.contracts.dir"))),
+                "../currency-contracts/currency-format-v1.json",
+            ).readText(),
+        ).jsonObject
+        val credential = credential(ProviderId.Grsai)
+        fun balanceText(raw: String, currency: String?): String {
+            val snapshot = UsageSnapshot(
+                credentialId = credential.id,
+                fetchedAt = Instant.parse("2026-12-22T08:00:00Z"),
+                metrics = listOf(
+                    UsageMetric(
+                        id = "balance",
+                        label = "余额",
+                        value = BigDecimal(raw),
+                        unit = UsageMetricUnit.Currency,
+                        presentation = UsageMetricPresentation.Balance,
+                        semantic = UsageMetricSemantic.Balance,
+                        currencyCode = currency,
+                        healthState = UsageMetricHealthState.Normal,
+                    ),
+                ),
+            )
+            return WidgetPresentationBuilder.makeCredentialPresentation(
+                credential,
+                snapshot,
+                WidgetSizeKind.Standard,
+            ).credential?.primary?.valueText ?: error("missing primary metric")
+        }
+
+        val symbols = canon.contractValue("symbols").jsonObject
+        for ((code, symbol) in symbols) {
+            assertEquals(
+                "widget symbol($code)",
+                symbol.jsonPrimitive.content + "100.00",
+                balanceText("100", code),
+            )
+        }
+        for (code in canon.contractValue("knownCurrencies").contractValue("unsymbolizedCodes").jsonArray) {
+            val raw = code.jsonPrimitive.content
+            assertEquals("widget prefix($raw)", "$raw 100.00", balanceText("100", raw))
+        }
+        assertEquals("AUD 100.00", balanceText("100", "aud"))
+        assertEquals("100.00", balanceText("100", null))
+        assertEquals("100.00", balanceText("100", ""))
+        assertEquals("¥100.00", balanceText("100", "￥"))
+        assertEquals("$100.00", balanceText("100", "us$"))
+
+        val examples = canon.contractValue("unknownCurrency").contractValue("examples").jsonObject
+        for ((input, expected) in examples) {
+            assertEquals(
+                "widget compact($input)",
+                expected.jsonPrimitive.content,
+                balanceText(input, "积分"),
+            )
+        }
     }
 
     @Test
@@ -365,17 +444,29 @@ class WidgetPresentationBuilderTest {
             "0.5" to "0.5",
             "128.50" to "128.5",
             "999" to "999",
+            "999.94" to "999.94",
+            "999.95" to "1k",
             "999.99" to "1k",
             "1000" to "1k",
             "1234" to "1.2k",
             "12345" to "12.3k",
             "123456" to "123.5k",
+            "999949" to "999.9k",
             "999950" to "1M",
             "1000000" to "1M",
             "30301762" to "30.3M",
             "100000000" to "100M",
             "1250000000" to "1.3B",
+            "999949000000" to "999.9B",
+            "999950000000" to "1T",
+            "1000000000000" to "1T",
+            "1500000000000" to "1.5T",
+            "-0.001" to "0",
+            "-0.004" to "0",
+            "-0.005" to "-0.01",
             "-1500" to "-1.5k",
+            "-999.95" to "-1k",
+            "-999950000000" to "-1T",
         )
         cases.forEach { (raw, expected) ->
             val snapshot = UsageSnapshot(

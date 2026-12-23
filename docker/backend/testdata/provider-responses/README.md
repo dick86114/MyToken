@@ -1,11 +1,15 @@
 # Provider response fixtures
 
-These fixtures are the Docker-only golden samples for the provider
-adapters in `docker/backend/internal/providers`. They live under `testdata/`
-so the Phase 1 hard constraint (all new code and test assets inside `docker/`)
-holds; the shared cross-platform contracts remain
-`shared/provider-contracts/` and `shared/fixtures/usage/`. Each file contains
-one or more cases:
+These fixtures are the canonical (12 providers) upstream response golden
+samples for all MyToken clients: the Docker provider adapters
+(`docker/backend/internal/providers`) and the Chrome extension adapter contract
+tests (`extension/tests/providers/provider-fixtures.test.ts`) read them
+directly. They live under `testdata/` so the Phase 1 hard constraint (all new
+code and test assets inside `docker/`) holds; the shared cross-platform
+contracts remain `shared/provider-contracts/` (capabilities),
+`shared/transfer-schema/` (transfer package) and `shared/backup-schema/`
+(ConfigurationBackupV1). `shared/fixtures/usage/` is a pointer README only.
+Each file contains one or more cases:
 
 ```json
 {
@@ -45,8 +49,9 @@ one or more cases:
   `value`, `currency`, `resetAt`); omitted numeric fields must stay `nil`, never
   zero.
 - Secrets in fixtures are obvious dummies. No real credentials belong here.
-- The pre-existing `shared/fixtures/usage/*.json` files are
-  `ConfigurationBackupV1` samples, not upstream responses.
+- `shared/fixtures/usage/` is a pointer README to this canonical directory; its
+  former `TransferPackageV1` shell samples were removed (a minimal valid
+  package now lives at `shared/transfer-schema/sample-transfer-package.json`).
 
 ## Coverage
 

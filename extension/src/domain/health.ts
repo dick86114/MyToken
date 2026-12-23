@@ -268,29 +268,53 @@ export function displayPercent(snapshot: AccountSnapshot): number {
   return 0
 }
 
-/** ISO/custom currency codes that already have a stable display convention. */
-const KNOWN_CURRENCIES = new Set([
-  'CNY',
-  'RMB',
-  '¥',
-  '￥',
-  '人民币',
-  'USD',
-  '$',
-  'US$',
-  'EUR',
-  '€',
-  '单位',
+// CURRENCY_CONTRACT_TABLE_BEGIN
+/** 已知货币代码/别名到符号的映射；与 shared/currency-contracts/currency-format-v1.json 对齐。 */
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  "CNY": "¥",
+  "RMB": "¥",
+  "¥": "¥",
+  "￥": "¥",
+  "人民币": "¥",
+  "元": "¥",
+  "USD": "$",
+  "$": "$",
+  "US$": "$",
+  "EUR": "€",
+  "€": "€",
+  "GBP": "£",
+  "£": "£",
+  "JPY": "JP¥",
+  "HKD": "HK$",
+}
+// CURRENCY_CONTRACT_TABLE_END
+
+// CURRENCY_CONTRACT_UNSYMBOLIZED_BEGIN
+/** 无符号但仍是已知单位的币种码，按「CODE + 空格 + 金额」显示，不进入紧凑格式。 */
+const UNSYMBOLIZED_CURRENCY_CODES = new Set<string>([
+  "单位",
 ])
+// CURRENCY_CONTRACT_UNSYMBOLIZED_END
+
+function normalizedCurrencyKey(currency: string | null | undefined): string {
+  return (currency ?? '').trim().toUpperCase()
+}
+
+function isKnownCurrency(currency: string | null | undefined): boolean {
+  const key = normalizedCurrencyKey(currency)
+  if (!key) return false
+  if (key in CURRENCY_SYMBOLS || UNSYMBOLIZED_CURRENCY_CODES.has(key)) return true
+  return /^[A-Z]{3}$/.test(key)
+}
 
 /**
  * Unknown units such as Grsai credits ("积分") should use the compact credit
  * display instead of a currency prefix. Empty currency stays in the legacy
  * bare-amount branch.
  */
-export function isUnknownCurrency(currency: string): boolean {
-  const code = currency.trim()
-  return code !== '' && !KNOWN_CURRENCIES.has(code.toUpperCase())
+export function isUnknownCurrency(currency: string | null | undefined): boolean {
+  const code = (currency ?? '').trim()
+  return code !== '' && !isKnownCurrency(code)
 }
 
 function expandDecimal(value: number): string {
@@ -332,15 +356,17 @@ function formatScaled(value: bigint, decimals: number): string {
 }
 
 const COMPACT_UNITS = [
+  { exponent: 12, suffix: 'T', threshold: 1e12 },
   { exponent: 9, suffix: 'B', threshold: 1e9 },
   { exponent: 6, suffix: 'M', threshold: 1e6 },
   { exponent: 3, suffix: 'k', threshold: 1e3 },
 ] as const
 
 /**
- * Compact k/M/B number without a unit, using decimal-safe BigInt scaling.
+ * Compact k/M/B/T number without a unit, using decimal-safe BigInt scaling.
  * At or above 1000 the mantissa keeps one decimal (half-up) and carries to
  * the next unit when it rounds to 1000; below 1000 it keeps up to two.
+ * Tiny negatives that round to zero render as "0".
  */
 export function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value)) return String(value)
@@ -350,9 +376,10 @@ export function formatCompactNumber(value: number): string {
   const { digits, scale } = decimalParts(magnitude)
 
   if (magnitude < 1e3) {
-    // 999.99 rounds to 1000.0 at one decimal, which carries to 1k.
+    // 999.95 rounds to 1000.0 at one decimal, which carries to 1k.
     if (roundToDecimals(digits, scale, 1) >= 10_000n) return `${sign}1k`
     const hundredths = roundToDecimals(digits, scale, 2)
+    if (hundredths === 0n) return '0'
     if (hundredths >= 100_000n) return `${sign}1k`
     return `${sign}${formatScaled(hundredths, 2)}`
   }
@@ -384,25 +411,71 @@ export function formatExactNumber(value: number): string {
 /**
  * Full-precision value with its unit for tooltips, alerts and accessibility
  * (e.g. `30,301,762 积分`). Known currencies keep the existing format.
+ * When `context` already contains the unit, the unit is not appended twice.
  */
-export function formatCurrencyExact(value: number, currency: string): string {
-  if (!isUnknownCurrency(currency)) return formatCurrency(value, currency)
-  return `${formatExactNumber(value)} ${currency.trim()}`
+export function formatCurrencyExact(
+  value: number,
+  currency: string | null | undefined,
+  context?: string | null,
+): string {
+  const code = (currency ?? '').trim()
+  if (!isUnknownCurrency(code)) return formatCurrency(value, currency)
+  const grouped = formatExactNumber(value)
+  if (!code || (context && contextIncludesUnit(context, code))) return grouped
+  return `${grouped} ${code}`
+}
+
+/** Whether a display context already contains the currency/unit text. */
+export function contextIncludesUnit(
+  context: string | null | undefined,
+  code: string | null | undefined,
+): boolean {
+  const trimmedContext = (context ?? '').trim()
+  const trimmedCode = (code ?? '').trim()
+  if (!trimmedContext || !trimmedCode) return false
+  const lowerContext = trimmedContext.toLowerCase()
+  const lowerCode = trimmedCode.toLowerCase()
+  const hasAsciiAlphanumeric = /[A-Za-z0-9]/.test(trimmedCode)
+  const singleCjkLetter = [...trimmedCode].length === 1 && /\p{L}/u.test(trimmedCode)
+  let start = 0
+  while (start <= lowerContext.length - lowerCode.length) {
+    const index = lowerContext.indexOf(lowerCode, start)
+    if (index < 0) return false
+    const before = index > 0 ? lowerContext[index - 1] : null
+    const after =
+      index + lowerCode.length < lowerContext.length
+        ? lowerContext[index + lowerCode.length]
+        : null
+    let allowed = true
+    if (hasAsciiAlphanumeric) {
+      allowed =
+        !(before && /[A-Za-z0-9]/.test(before)) && !(after && /[A-Za-z0-9]/.test(after))
+    } else if (singleCjkLetter) {
+      allowed = !(before && /\p{L}/u.test(before)) && !(after && /\p{L}/u.test(after))
+    }
+    if (allowed) return true
+    start = index + 1
+  }
+  return false
 }
 
 /**
- * Primary-value format: known currencies keep their symbol format; unknown
- * units such as "积分" render as compact k/M/B numbers without the unit.
+ * Primary-value format: known currencies keep their symbol format (two
+ * decimals, unsymbolized known codes as `CODE amount`); unknown units such as
+ * "积分" render as compact k/M/B/T numbers without the unit.
  */
-export function formatCurrency(value: number, currency: string): string {
-  if (isUnknownCurrency(currency)) return formatCompactNumber(value)
-  const digits = Math.abs(value) >= 1000 ? 0 : 2
-  const amount = value.toFixed(digits)
-  if (currency === 'CNY' || currency === '¥') return `¥${amount}`
-  if (currency === 'USD' || currency === '$') return `$${amount}`
-  if (currency === '单位') return `单位${amount}`
-  if (!currency) return amount
-  return `${currency} ${amount}`
+export function formatCurrency(
+  value: number,
+  currency: string | null | undefined,
+): string {
+  const code = (currency ?? '').trim()
+  if (isUnknownCurrency(code)) return formatCompactNumber(value)
+  const amount = value.toFixed(2)
+  if (!code) return amount
+  const key = code.toUpperCase()
+  const symbol = CURRENCY_SYMBOLS[key]
+  if (symbol) return `${symbol}${amount}`
+  return `${key} ${amount}`
 }
 
 export function formatResetRelative(resetAt: number, now = Date.now()): string {

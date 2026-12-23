@@ -220,42 +220,76 @@ internal fun formatResetCardCompact(instant: Instant): String =
 internal fun formatCommandCodeAmount(value: BigDecimal?): String =
     value?.setScale(2, java.math.RoundingMode.HALF_UP)?.toPlainString() ?: "-"
 
-private val knownCurrencyCodes = setOf(
-    "CNY", "RMB", "¥", "￥", "人民币",
-    "USD", "$", "US$",
-    "EUR", "€",
+// CURRENCY_CONTRACT_TABLE_BEGIN
+/** 已知货币代码/别名到符号的映射；与 shared/currency-contracts/currency-format-v1.json 对齐。 */
+private val currencySymbols: Map<String, String> = mapOf(
+    "CNY" to "¥",
+    "RMB" to "¥",
+    "¥" to "¥",
+    "￥" to "¥",
+    "人民币" to "¥",
+    "元" to "¥",
+    "USD" to "$",
+    "$" to "$",
+    "US$" to "$",
+    "EUR" to "€",
+    "€" to "€",
+    "GBP" to "£",
+    "£" to "£",
+    "JPY" to "JP¥",
+    "HKD" to "HK$",
+)
+// CURRENCY_CONTRACT_TABLE_END
+
+// CURRENCY_CONTRACT_UNSYMBOLIZED_BEGIN
+private val unsymbolizedCurrencyCodes: Set<String> = setOf(
     "单位",
 )
+// CURRENCY_CONTRACT_UNSYMBOLIZED_END
+
 private val compactUnits = listOf(
     BigDecimal("1000") to "k",
     BigDecimal("1000000") to "M",
     BigDecimal("1000000000") to "B",
+    BigDecimal("1000000000000") to "T",
 )
 private val compactThousand = BigDecimal("1000")
+
+internal fun isKnownCurrencyCode(currencyCode: String?): Boolean {
+    val trimmed = currencyCode?.trim().orEmpty()
+    if (trimmed.isEmpty()) return false
+    val key = trimmed.uppercase()
+    if (currencySymbols.containsKey(key) || key in unsymbolizedCurrencyCodes) return true
+    return key.length == 3 && key.all { it in 'A'..'Z' }
+}
 
 /** 仅真正未知的单位（如 Grsai 的「积分」）走紧凑数字展示；已知币种与空币种保持原格式。 */
 internal fun isUnknownCurrencyCode(currencyCode: String?): Boolean {
     val code = currencyCode?.trim().orEmpty()
-    return code.isNotEmpty() && code.uppercase() !in knownCurrencyCodes
+    return code.isNotEmpty() && !isKnownCurrencyCode(code)
+}
+
+internal fun currencySymbolFor(currencyCode: String?): String? {
+    val key = currencyCode?.trim().orEmpty().uppercase()
+    return currencySymbols[key]
 }
 
 internal fun formatCurrency(value: BigDecimal?, currencyCode: String?): String {
-    val amount = value?.setScale(2, RoundingMode.HALF_UP)?.toPlainString() ?: "-"
+    if (value == null) return "-"
+    val amount = value.setScale(2, RoundingMode.HALF_UP).toPlainString()
     val code = currencyCode?.trim().orEmpty()
+    if (code.isEmpty()) return amount
     if (isUnknownCurrencyCode(code)) return formatCompactIntegral(value)
-    return when (code.uppercase()) {
-        "CNY", "RMB", "¥" -> "¥$amount"
-        "USD", "$" -> "\$$amount"
-        "EUR", "€" -> "€$amount"
-        "" -> amount
-        else -> "$amount $code"
-    }
+    val key = code.uppercase()
+    val symbol = currencySymbols[key]
+    return if (symbol != null) "$symbol$amount" else "$key $amount"
 }
 
 /**
- * 紧凑数字（不带单位）：k=10³ / M=10⁶ / B=10⁹。
+ * 紧凑数字（不带单位）：k=10³ / M=10⁶ / B=10⁹ / T=10¹²。
  * 尾数四舍五入保留 1 位小数并去掉末尾 .0；舍入后达到 1000 升一级；
- * < 1000 四舍五入保留最多 2 位小数，舍入（按 1 位小数）达到 1000 进位 1k。
+ * < 1000 四舍五入保留最多 2 位小数，舍入（按 1 位小数）达到 1000 进位 1k；
+ * 负数舍入后为 0 输出 "0"。
  */
 internal fun formatCompactIntegral(value: BigDecimal?): String {
     if (value == null) return "-"
@@ -266,7 +300,9 @@ internal fun formatCompactIntegral(value: BigDecimal?): String {
     val level = compactUnits.indexOfLast { abs >= it.first }
     if (level < 0) {
         if (abs.setScale(1, RoundingMode.HALF_UP) >= compactThousand) return "${prefix}1k"
-        return prefix + stripCompactDecimal(abs.setScale(2, RoundingMode.HALF_UP))
+        val rounded = abs.setScale(2, RoundingMode.HALF_UP)
+        if (rounded.signum() == 0) return "0"
+        return prefix + stripCompactDecimal(rounded)
     }
     var unitLevel = level
     while (unitLevel < compactUnits.lastIndex) {
@@ -283,14 +319,70 @@ internal fun formatCompactIntegral(value: BigDecimal?): String {
 private fun stripCompactDecimal(value: BigDecimal): String =
     if (value.signum() == 0) "0" else value.stripTrailingZeros().toPlainString()
 
-/** 完整精确值 + 单位（如 `30,301,762 积分`），供无障碍朗读、提示与告警文案使用。 */
-internal fun formatCurrencyExact(value: BigDecimal?, currencyCode: String?): String {
-    if (!isUnknownCurrencyCode(currencyCode)) return formatCurrency(value, currencyCode)
+/** 完整精确值 + 单位（如 `30,301,762 积分`），供无障碍朗读、提示与告警文案使用；context 已含单位时不重复追加。 */
+internal fun formatCurrencyExact(
+    value: BigDecimal?,
+    currencyCode: String?,
+    context: String? = null,
+): String {
     if (value == null) return "-"
+    if (!isUnknownCurrencyCode(currencyCode)) return formatCurrency(value, currencyCode)
     val number = formatExactNumber(value)
     val code = currencyCode?.trim().orEmpty()
-    return if (code.isEmpty()) number else "$number $code"
+    if (code.isEmpty() || (context != null && contextIncludesUnit(context, code))) return number
+    return "$number $code"
 }
+
+/** 未知币种主数值紧凑显示；context 已含单位时不重复追加，已知币种沿用金额格式。 */
+internal fun formatCurrencyWithUnit(
+    value: BigDecimal?,
+    currencyCode: String?,
+    context: String? = null,
+): String {
+    if (value == null) return "-"
+    val code = currencyCode?.trim().orEmpty()
+    if (!isUnknownCurrencyCode(code)) return formatCurrency(value, code)
+    val compact = formatCompactIntegral(value)
+    if (context != null && contextIncludesUnit(context, code)) return compact
+    return "$compact $code"
+}
+
+/** 判断上下文是否已包含单位：trim + 大小写不敏感 + ASCII/单字符 CJK 词边界。 */
+internal fun contextIncludesUnit(context: String?, code: String?): Boolean {
+    val trimmedContext = context?.trim().orEmpty()
+    val trimmedCode = code?.trim().orEmpty()
+    if (trimmedContext.isEmpty() || trimmedCode.isEmpty()) return false
+    val lowerContext = trimmedContext.lowercase()
+    val lowerCode = trimmedCode.lowercase()
+    var searchStart = 0
+    while (true) {
+        val index = lowerContext.indexOf(lowerCode, searchStart)
+        if (index < 0) return false
+        val before = if (index > 0) lowerContext[index - 1] else null
+        val afterIndex = index + lowerCode.length
+        val after = if (afterIndex < lowerContext.length) lowerContext[afterIndex] else null
+        if (boundariesAllowMatch(before, after, trimmedCode)) return true
+        searchStart = index + 1
+    }
+}
+
+private fun boundariesAllowMatch(before: Char?, after: Char?, code: String): Boolean {
+    val hasAsciiAlphanumeric = code.any { it.isAsciiAlphanumeric() }
+    if (hasAsciiAlphanumeric) {
+        if (before?.isAsciiAlphanumeric() == true) return false
+        if (after?.isAsciiAlphanumeric() == true) return false
+        return true
+    }
+    if (code.length == 1 && code[0].isLetter()) {
+        if (before?.isLetter() == true) return false
+        if (after?.isLetter() == true) return false
+        return true
+    }
+    return true
+}
+
+private fun Char.isAsciiAlphanumeric(): Boolean =
+    this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
 
 private fun formatExactNumber(value: BigDecimal?): String {
     if (value == null) return "-"

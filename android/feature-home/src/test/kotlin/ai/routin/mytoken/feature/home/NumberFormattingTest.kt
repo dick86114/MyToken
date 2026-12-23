@@ -56,11 +56,17 @@ class NumberFormattingTest {
 
     @Test
     fun knownUnitlessAndSymbolCurrenciesKeepLegacyFormats() {
-        assertEquals("3800.00 单位", formatCurrency(BigDecimal("3800"), "单位"))
-        assertEquals("3800.00 ￥", formatCurrency(BigDecimal("3800"), "￥"))
-        assertEquals("3800.00 人民币", formatCurrency(BigDecimal("3800"), "人民币"))
-        assertEquals("3800.00 US$", formatCurrency(BigDecimal("3800"), "US$"))
-        assertEquals("3800.00 us$", formatCurrency(BigDecimal("3800"), "us$"))
+        assertEquals("单位 3800.00", formatCurrency(BigDecimal("3800"), "单位"))
+        assertEquals("¥3800.00", formatCurrency(BigDecimal("3800"), "￥"))
+        assertEquals("¥3800.00", formatCurrency(BigDecimal("3800"), "人民币"))
+        assertEquals("¥3800.00", formatCurrency(BigDecimal("3800"), "元"))
+        assertEquals("$3800.00", formatCurrency(BigDecimal("3800"), "US$"))
+        assertEquals("$3800.00", formatCurrency(BigDecimal("3800"), "us$"))
+        assertEquals("£3800.00", formatCurrency(BigDecimal("3800"), "GBP"))
+        assertEquals("£3800.00", formatCurrency(BigDecimal("3800"), "£"))
+        assertEquals("JP¥3800.00", formatCurrency(BigDecimal("3800"), "JPY"))
+        assertEquals("HK$3800.00", formatCurrency(BigDecimal("3800"), "hkd"))
+        assertEquals("AUD 3800.00", formatCurrency(BigDecimal("3800"), "aud"))
         assertEquals("123.45", formatCurrency(BigDecimal("123.446"), "自定义"))
 
         assertFalse(isUnknownCurrencyCode("单位"))
@@ -68,6 +74,12 @@ class NumberFormattingTest {
         assertFalse(isUnknownCurrencyCode("人民币"))
         assertFalse(isUnknownCurrencyCode("US$"))
         assertFalse(isUnknownCurrencyCode("cny"))
+        assertFalse(isUnknownCurrencyCode("GBP"))
+        assertFalse(isUnknownCurrencyCode("£"))
+        assertFalse(isUnknownCurrencyCode("JPY"))
+        assertFalse(isUnknownCurrencyCode("HKD"))
+        assertFalse(isUnknownCurrencyCode("hkd"))
+        assertFalse(isUnknownCurrencyCode("AUD"))
         assertTrue(isUnknownCurrencyCode("积分"))
         assertTrue(isUnknownCurrencyCode("credits"))
     }
@@ -117,6 +129,19 @@ class NumberFormattingTest {
         assertEquals("-1.3B", formatCurrency(BigDecimal("-1250000000"), "积分"))
         assertEquals("-0.5", formatCurrency(BigDecimal("-0.5"), "积分"))
         assertEquals("0", formatCurrency(BigDecimal("0.004"), "积分"))
+        assertEquals("0", formatCurrency(BigDecimal("-0.001"), "积分"))
+        assertEquals("0", formatCurrency(BigDecimal("-0.004"), "积分"))
+        assertEquals("-0.01", formatCurrency(BigDecimal("-0.005"), "积分"))
+        assertEquals("0", formatCurrency(BigDecimal("-0.0"), "积分"))
+        assertEquals("999.94", formatCurrency(BigDecimal("999.94"), "积分"))
+        assertEquals("1k", formatCurrency(BigDecimal("999.95"), "积分"))
+        assertEquals("-999.94", formatCurrency(BigDecimal("-999.94"), "积分"))
+        assertEquals("-1k", formatCurrency(BigDecimal("-999.95"), "积分"))
+        assertEquals("999.9B", formatCurrency(BigDecimal("999949000000"), "积分"))
+        assertEquals("1T", formatCurrency(BigDecimal("999950000000"), "积分"))
+        assertEquals("1T", formatCurrency(BigDecimal("1000000000000"), "积分"))
+        assertEquals("1.5T", formatCurrency(BigDecimal("1500000000000"), "积分"))
+        assertEquals("-1T", formatCurrency(BigDecimal("-999950000000"), "积分"))
         assertEquals("-", formatCurrency(null, "积分"))
         // 空币种不再走紧凑数字，保持原「纯数值（两位小数）」行为。
         assertEquals("30301762.00", formatCurrency(BigDecimal("30301762"), null))
@@ -132,8 +157,25 @@ class NumberFormattingTest {
         assertEquals("0 积分", formatCurrencyExact(BigDecimal("0.00"), "积分"))
         assertEquals("-1,500 积分", formatCurrencyExact(BigDecimal("-1500"), "积分"))
         assertEquals("12.00", formatCurrencyExact(BigDecimal("12.00"), null))
-        assertEquals("3800.00 单位", formatCurrencyExact(BigDecimal("3800"), "单位"))
+        assertEquals("单位 3800.00", formatCurrencyExact(BigDecimal("3800"), "单位"))
         assertEquals("¥12.36", formatCurrencyExact(BigDecimal("12.36"), "CNY"))
         assertEquals("-", formatCurrencyExact(null, "积分"))
+    }
+
+    @Test
+    fun unitDeduplicationUsesCaseInsensitiveWordBoundaries() {
+        assertEquals("3.8k 积分", formatCurrencyWithUnit(BigDecimal("3800"), "积分", "余额"))
+        assertEquals("3.8k", formatCurrencyWithUnit(BigDecimal("3800"), "积分", " 剩余积分 "))
+        // HKD 已是已知货币，按符号格式显示；context 去重规则由 contextIncludesUnit 单独覆盖。
+        assertEquals("HK$1234.00", formatCurrencyWithUnit(BigDecimal("1234"), "hkd", "余额（HKD）"))
+        assertEquals("1.2k", formatCurrencyWithUnit(BigDecimal("1234"), "credits", "余额 credits"))
+        assertEquals("1.2k credits", formatCurrencyWithUnit(BigDecimal("1234"), "credits", "余额 creditsX"))
+        assertEquals("3.8k 分", formatCurrencyWithUnit(BigDecimal("3800"), "分", "本 Key 剩余积分"))
+        assertEquals("3,800", formatCurrencyExact(BigDecimal("3800"), "分", "余额（分）"))
+        assertEquals("3,800 积分", formatCurrencyExact(BigDecimal("3800"), "积分", "余额"))
+        assertTrue(contextIncludesUnit("  hkd 余额  ", "HKD"))
+        assertFalse(contextIncludesUnit("余额 HKDX", "HKD"))
+        assertFalse(contextIncludesUnit("本 Key 剩余积分", "分"))
+        assertTrue(contextIncludesUnit("余额（分）", "分"))
     }
 }

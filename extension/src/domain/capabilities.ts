@@ -195,10 +195,10 @@ export const PROVIDERS: Record<ProviderID, ProviderDefinition> = {
         label: '套餐类型（PlanType）',
         type: 'select',
         required: true,
-        defaultValue: 'coding',
+        defaultValue: 'agent',
         options: [
-          { value: 'coding', label: 'Coding Plan' },
           { value: 'agent', label: 'Personal Agent Plan' },
+          { value: 'coding', label: 'Coding Plan' },
         ],
       },
     ],

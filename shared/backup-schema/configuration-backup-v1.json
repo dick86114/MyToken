@@ -1,0 +1,255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mytoken.routin.ai/schema/configuration-backup/v1",
+  "title": "MyToken ConfigurationBackupV1",
+  "description": "跨端配置备份契约（macOS ConfigurationBackup.swift / Docker backend internal/transfer / Chrome 扩展 domain/backup.ts 共用）。full 备份包含明文 secret；masked 备份的 secret 为空字符串，仅用于核对/诊断，不可导入。",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["schemaVersion", "exportedAt", "settings", "credentials"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "exportedAt": { "type": "string", "format": "date-time" },
+    "settings": { "$ref": "#/$defs/settings" },
+    "credentials": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/credential" }
+    }
+  },
+  "$defs": {
+    "uuid": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+    },
+    "colorComponent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["red", "green", "blue", "alpha"],
+      "properties": {
+        "red": { "type": "number", "minimum": 0, "maximum": 1 },
+        "green": { "type": "number", "minimum": 0, "maximum": 1 },
+        "blue": { "type": "number", "minimum": 0, "maximum": 1 },
+        "alpha": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "menuBarColorRules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "warningThreshold",
+        "criticalThreshold",
+        "normalColor",
+        "warningColor",
+        "criticalColor"
+      ],
+      "properties": {
+        "warningThreshold": { "type": "integer", "minimum": 1, "maximum": 99 },
+        "criticalThreshold": { "type": "integer", "minimum": 1, "maximum": 99 },
+        "normalColor": { "$ref": "#/$defs/colorComponent" },
+        "warningColor": { "$ref": "#/$defs/colorComponent" },
+        "criticalColor": { "$ref": "#/$defs/colorComponent" }
+      },
+      "description": "warningThreshold < criticalThreshold"
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["low", "high"],
+      "properties": {
+        "low": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "high": { "type": "integer", "minimum": 1, "maximum": 100 }
+      },
+      "description": "1 <= low < high <= 100"
+    },
+    "displayOrder": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["menuBarCredentialIDs", "popoverCredentialIDs"],
+      "properties": {
+        "menuBarCredentialIDs": {
+          "type": "array",
+          "maxItems": 5,
+          "items": { "$ref": "#/$defs/uuid" }
+        },
+        "popoverCredentialIDs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/uuid" }
+        }
+      }
+    },
+    "alertThreshold": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["level"],
+      "properties": {
+        "level": { "enum": ["low", "high"] },
+        "value": { "type": ["number", "null"] }
+      }
+    },
+    "alertRule": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "metricID", "isEnabled", "valueSource", "comparator", "thresholds"],
+      "properties": {
+        "id": { "type": "string" },
+        "metricID": { "type": "string" },
+        "isEnabled": { "type": "boolean" },
+        "valueSource": {
+          "enum": ["usedPercent", "remainingPercent", "absoluteValue", "healthState"]
+        },
+        "comparator": {
+          "enum": ["greaterThanOrEqual", "lessThanOrEqual", "becomesUnhealthy"]
+        },
+        "thresholds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/alertThreshold" }
+        },
+        "currencyCode": { "type": ["string", "null"] }
+      }
+    },
+    "credentialUsagePreference": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["notificationsEnabled", "alertRules"],
+      "properties": {
+        "menuBarMetricID": { "type": ["string", "null"] },
+        "menuBarStyle": { "enum": ["progressBar", "shortCodePercent"] },
+        "menuBarStyleOwnership": { "enum": ["automatic", "manual", "legacyAutoSwitch"] },
+        "menuBarAutoSwitchThreshold": { "type": "integer", "minimum": 0, "maximum": 99 },
+        "menuBarStyleAutoSwitchCompleted": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "alertRules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/alertRule" }
+        }
+      }
+    },
+    "globalShortcut": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["keyCode", "modifiers", "keyLabel"],
+      "properties": {
+        "keyCode": { "type": "integer", "minimum": 0 },
+        "modifiers": { "type": "integer", "minimum": 0 },
+        "keyLabel": { "type": "string" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "refreshMinutes",
+        "displayDimension",
+        "usageCardDensity",
+        "appearance",
+        "appTheme",
+        "ringStyle",
+        "headerDecoration",
+        "progressStyle",
+        "menuBarStyle",
+        "notificationsEnabled",
+        "thresholds",
+        "menuBarColorRules",
+        "launchAtLogin",
+        "updateChannel",
+        "updateCDNBase",
+        "displayOrder",
+        "credentialUsagePreferences"
+      ],
+      "properties": {
+        "refreshMinutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
+        "displayDimension": { "enum": ["fiveHour", "weekly"] },
+        "usageCardDensity": { "enum": ["minimal", "compact", "full"] },
+        "appearance": { "enum": ["system", "light", "dark"] },
+        "appTheme": { "enum": ["default", "amber", "obsidian", "fjord", "celadon", "sand", "iris"] },
+        "ringStyle": { "enum": ["focus", "progress"] },
+        "headerDecoration": { "enum": ["none", "paper", "metal", "glass", "liquidGlass", "crease"] },
+        "progressStyle": { "enum": ["line", "segment"] },
+        "menuBarStyle": {
+          "enum": ["percent", "aliasLogoProgress", "logoProgress", "aliasVerticalBar", "aliasPercent"]
+        },
+        "menuBarHidesUnits": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "thresholds": { "$ref": "#/$defs/thresholds" },
+        "menuBarColorRules": { "$ref": "#/$defs/menuBarColorRules" },
+        "launchAtLogin": { "type": "boolean" },
+        "globalShortcutEnabled": { "type": "boolean" },
+        "globalShortcut": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/globalShortcut" }] },
+        "updateChannel": { "enum": ["direct", "cdn"] },
+        "updateCDNBase": { "type": "string", "format": "uri", "minLength": 1 },
+        "displayOrder": { "$ref": "#/$defs/displayOrder" },
+        "credentialUsagePreferences": {
+          "type": "object",
+          "description": "键为凭证 UUID，值为 CredentialUsagePreferences。",
+          "additionalProperties": { "$ref": "#/$defs/credentialUsagePreference" }
+        }
+      }
+    },
+    "credential": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "id",
+        "name",
+        "secret",
+        "sortOrder",
+        "isEnabled",
+        "providerID",
+        "credentialKind",
+        "metadata"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "显示名称；不得以 plan- 开头（大小写不敏感）。"
+        },
+        "secret": {
+          "type": "string",
+          "description": "full 备份含明文 secret；masked 备份为空字符串且不可导入。"
+        },
+        "sortOrder": { "type": "integer", "minimum": 0 },
+        "isEnabled": { "type": "boolean" },
+        "providerID": {
+          "enum": [
+            "routin",
+            "deepseek",
+            "glm",
+            "volcengine",
+            "newAPI",
+            "commandCode",
+            "xiaomi",
+            "opencode",
+            "stepfun",
+            "minimax",
+            "opendesign",
+            "grsai"
+          ]
+        },
+        "credentialKind": {
+          "enum": ["bearerAPIKey", "apiKey", "accessKeyPair"]
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "与 macOS/Go/扩展 metadata allowlist 一致的 9 键白名单；其余键导出丢弃、导入拒绝。",
+          "properties": {
+            "baseURL": { "type": "string", "format": "uri" },
+            "userID": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+            "region": { "type": "string" },
+            "planType": { "enum": ["agent", "coding"] },
+            "usageKind": { "enum": ["periodic", "tokenPack", "api", "plan"] },
+            "websiteURL": { "type": "string", "format": "uri" },
+            "balanceWarningThreshold": {
+              "type": "string",
+              "pattern": "^[0-9]+(?:\\.[0-9]+)?$"
+            },
+            "workspaceId": { "type": "string" },
+            "accessKeyID": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

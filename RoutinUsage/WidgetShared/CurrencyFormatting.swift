@@ -5,22 +5,56 @@ import Foundation
 /// 该文件同时被 `RoutinUsage` 与 `RoutinUsageWidget` 两个 target 编译，
 /// 仅依赖 Foundation，不引用 App 专属类型，确保两端展示口径保持一致。
 enum CurrencyFormatting {
-    /// 已知货币代码与符号别名；未列出的非空代码按「未知单位」（如「积分」）处理。
-    private static let knownCodes: Set<String> = [
-        "CNY", "RMB", "¥", "￥", "人民币",
-        "USD", "$", "US$",
-        "EUR", "€",
+    // CURRENCY_CONTRACT_TABLE_BEGIN
+    /// 已知货币代码/别名到符号的映射；与 shared/currency-contracts/currency-format-v1.json 对齐。
+    static let contractSymbols: [String: String] = [
+        "CNY": "¥",
+        "RMB": "¥",
+        "¥": "¥",
+        "￥": "¥",
+        "人民币": "¥",
+        "元": "¥",
+        "USD": "$",
+        "$": "$",
+        "US$": "$",
+        "EUR": "€",
+        "€": "€",
+        "GBP": "£",
+        "£": "£",
+        "JPY": "JP¥",
+        "HKD": "HK$"
+    ]
+    // CURRENCY_CONTRACT_TABLE_END
+
+    // CURRENCY_CONTRACT_UNSYMBOLIZED_BEGIN
+    /// 无符号但仍是已知单位的币种码，按「CODE + 空格 + 金额」显示，不进入紧凑格式。
+    static let contractUnsymbolizedCodes: Set<String> = [
         "单位"
     ]
+    // CURRENCY_CONTRACT_UNSYMBOLIZED_END
 
     static func normalizedCode(_ currencyCode: String?) -> String {
         currencyCode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
+    static func normalizedKey(_ currencyCode: String?) -> String {
+        normalizedCode(currencyCode).uppercased()
+    }
+
+    /// 已知币种/单位：符号别名、无符号已知码、或 ISO-4217 三字母码（大小写不敏感）。
+    static func isKnownCurrencyCode(_ code: String) -> Bool {
+        let key = normalizedKey(code)
+        guard !key.isEmpty else { return false }
+        if contractSymbols[key] != nil { return true }
+        if contractUnsymbolizedCodes.contains(key) { return true }
+        let scalars = key.unicodeScalars
+        return scalars.count == 3 && scalars.allSatisfy { $0.value >= 65 && $0.value <= 90 }
+    }
+
     static func isUnknownCurrencyCode(_ code: String) -> Bool {
         let trimmed = normalizedCode(code)
         guard !trimmed.isEmpty else { return false }
-        return !knownCodes.contains(trimmed.uppercased())
+        return !isKnownCurrencyCode(trimmed)
     }
 
     static func usesUnknownCurrencyUnit(_ currencyCode: String?) -> Bool {
@@ -29,15 +63,12 @@ enum CurrencyFormatting {
     }
 
     static func currencySymbol(for currencyCode: String?) -> String {
-        let normalized = normalizedCode(currencyCode).uppercased()
-        switch normalized {
-        case "CNY", "RMB", "¥", "￥", "人民币": return "¥"
-        case "USD", "$", "US$": return "$"
-        case "EUR", "€": return "€"
-        default:
-            let trimmed = normalizedCode(currencyCode)
-            return trimmed.isEmpty ? "元" : trimmed
-        }
+        let trimmed = normalizedCode(currencyCode)
+        if trimmed.isEmpty { return "元" }
+        let key = trimmed.uppercased()
+        if let symbol = contractSymbols[key] { return symbol }
+        // 无符号已知码沿用「CODE + 空格 + 金额」格式。
+        return key + " "
     }
 
     /// 已知币种保留两位小数并前置符号；未知币种按 k/M/B/T 紧凑显示且不带单位。

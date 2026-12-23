@@ -1,19 +1,33 @@
 import { providerLabel } from '../api/providers'
 import type { UsageMetric } from '../api/types'
 
+// CURRENCY_CONTRACT_TABLE_BEGIN
+/** 已知货币代码/别名到符号的映射；与 shared/currency-contracts/currency-format-v1.json 对齐。 */
 const CURRENCY_SYMBOLS: Record<string, string> = {
-  CNY: '¥',
-  RMB: '¥',
-  '¥': '¥',
-  USD: '$',
-  '$': '$',
-  EUR: '€',
-  '€': '€',
-  GBP: '£',
-  '£': '£',
-  JPY: 'JP¥',
-  HKD: 'HK$',
+  "CNY": "¥",
+  "RMB": "¥",
+  "¥": "¥",
+  "￥": "¥",
+  "人民币": "¥",
+  "元": "¥",
+  "USD": "$",
+  "$": "$",
+  "US$": "$",
+  "EUR": "€",
+  "€": "€",
+  "GBP": "£",
+  "£": "£",
+  "JPY": "JP¥",
+  "HKD": "HK$",
 }
+// CURRENCY_CONTRACT_TABLE_END
+
+// CURRENCY_CONTRACT_UNSYMBOLIZED_BEGIN
+/** 无符号但仍是已知单位的币种码，按「CODE + 空格 + 金额」显示，不进入紧凑格式。 */
+const UNSYMBOLIZED_CURRENCY_CODES = new Set<string>([
+  "单位",
+])
+// CURRENCY_CONTRACT_UNSYMBOLIZED_END
 
 interface ResolvedCurrency {
   rawCode: string
@@ -22,28 +36,11 @@ interface ResolvedCurrency {
   known: boolean
 }
 
-/**
- * Known currency codes aligned with macOS UsageFormatter / extension health.ts,
- * plus the symbol codes this app already formatted (GBP/£/JPY/HKD). Only truly
- * unknown units such as Grsai「积分」use the compact credit display.
- */
-const KNOWN_CURRENCIES = new Set([
-  'CNY',
-  'RMB',
-  '¥',
-  '￥',
-  '人民币',
-  'USD',
-  '$',
-  'US$',
-  'EUR',
-  '€',
-  '单位',
-  'GBP',
-  '£',
-  'JPY',
-  'HKD',
-])
+function isKnownCurrencyKey(key: string): boolean {
+  if (!key) return false
+  if (key in CURRENCY_SYMBOLS || UNSYMBOLIZED_CURRENCY_CODES.has(key)) return true
+  return /^[A-Z]{3}$/.test(key)
+}
 
 function resolveCurrency(currency: string | null | undefined): ResolvedCurrency {
   const rawCode = (currency ?? 'CNY').trim()
@@ -51,9 +48,9 @@ function resolveCurrency(currency: string | null | undefined): ResolvedCurrency 
   return {
     rawCode,
     code,
-    symbol: CURRENCY_SYMBOLS[rawCode] ?? CURRENCY_SYMBOLS[code],
-    // An empty code keeps the pre-existing space-prefixed fallback rather than compacting.
-    known: code === '' || KNOWN_CURRENCIES.has(code),
+    symbol: code ? CURRENCY_SYMBOLS[code] : undefined,
+    // An empty code keeps the pre-existing bare-amount fallback rather than compacting.
+    known: code === '' || isKnownCurrencyKey(code),
   }
 }
 
@@ -109,13 +106,14 @@ function formatScaledInteger(scaled: bigint, decimals: number): string {
   return fractional ? `${integerPart}.${fractional}` : integerPart.toString()
 }
 
-const UNIT_SUFFIX: Record<number, string> = { 3: 'k', 6: 'M', 9: 'B' }
+const UNIT_SUFFIX: Record<number, string> = { 3: 'k', 6: 'M', 9: 'B', 12: 'T' }
 
 /**
  * Compact credit-like number without a currency label:
- * k=10^3 / M=10^6 / B=10^9, one decimal (half-up) for >=1000, up to two
- * decimals for <1000, trimming trailing zeros. Rounds up a unit when the
- * mantissa reaches 1000 (999,950→1M, 999,999,999→1B).
+ * k=10^3 / M=10^6 / B=10^9 / T=10^12, one decimal (half-up) for >=1000, up to
+ * two decimals for <1000, trimming trailing zeros. Rounds up a unit when the
+ * mantissa reaches 1000 (999.95→1k, 999,950→1M, 999,950,000,000→1T).
+ * Tiny negatives that round to zero render as "0".
  */
 export function formatCompactNumber(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === '') return '—'
@@ -131,18 +129,20 @@ export function formatCompactNumber(value: number | string | null | undefined): 
   const isAtLeast = (power: number) => coeff >= pow10(power + parts.scale)
 
   if (!isAtLeast(3)) {
+    // 999.95 rounds to 1000.0 at one decimal and carries to 1k.
+    const tenths = roundHalfUp(coeff, parts.scale - 1)
+    if (tenths >= 10000n) return `${sign}1k`
     const hundredths = roundHalfUp(coeff, parts.scale - 2)
     if (hundredths === 0n) return '0'
-    // 999.99 and values rounding to 1000.00 promote to 1k per the shared spec.
     if (hundredths >= 99999n) return `${sign}1k`
     return `${sign}${formatScaledInteger(hundredths, 2)}`
   }
 
-  let unitPower: number = isAtLeast(9) ? 9 : isAtLeast(6) ? 6 : 3
+  let unitPower: number = isAtLeast(12) ? 12 : isAtLeast(9) ? 9 : isAtLeast(6) ? 6 : 3
   for (;;) {
     // Mantissa with one decimal: round(value / 10^unitPower * 10).
     const tenths = roundHalfUp(coeff, parts.scale + unitPower - 1)
-    if (tenths >= 10000n && unitPower < 9) {
+    if (tenths >= 10000n && unitPower < 12) {
       unitPower += 3
       continue
     }
@@ -165,16 +165,16 @@ export function formatMoney(
   if (!Number.isFinite(numeric)) return String(amount)
   const { code, symbol, known } = resolveCurrency(currency)
   if (!symbol && known) {
-    // Known unsymbolized codes (单位/￥/人民币/US$ and the empty fallback) keep
-    // the original `code + space + number` presentation without compacting.
+    // Known unsymbolized codes (单位, ISO codes such as AUD) and the empty
+    // fallback keep the legacy number presentation without compacting.
     const formatted = new Intl.NumberFormat('zh-CN', {
       minimumFractionDigits: 0,
       maximumFractionDigits: 2,
     }).format(numeric)
-    return `${code} ${formatted}`
+    return code ? `${code} ${formatted}` : formatted
   }
   if (!symbol) return formatCompactNumber(amount)
-  // CNY/USD 等已知币种仍保留原有符号与小数格式。
+  // CNY/USD 等已知币种保留原有符号与小数格式。
   const formatted = new Intl.NumberFormat('zh-CN', {
     minimumFractionDigits: options.trimZero ? 0 : 2,
     maximumFractionDigits: 2,
@@ -182,13 +182,49 @@ export function formatMoney(
   return `${symbol}${formatted}`
 }
 
+/** Whether a display context already contains the currency/unit text. */
+export function contextIncludesUnit(
+  context: string | null | undefined,
+  code: string | null | undefined,
+): boolean {
+  const trimmedContext = (context ?? '').trim()
+  const trimmedCode = (code ?? '').trim()
+  if (!trimmedContext || !trimmedCode) return false
+  const lowerContext = trimmedContext.toLowerCase()
+  const lowerCode = trimmedCode.toLowerCase()
+  const hasAsciiAlphanumeric = /[A-Za-z0-9]/.test(trimmedCode)
+  const singleCjkLetter = [...trimmedCode].length === 1 && /\p{L}/u.test(trimmedCode)
+  let start = 0
+  while (start <= lowerContext.length - lowerCode.length) {
+    const index = lowerContext.indexOf(lowerCode, start)
+    if (index < 0) return false
+    const before = index > 0 ? lowerContext[index - 1] : null
+    const after =
+      index + lowerCode.length < lowerContext.length
+        ? lowerContext[index + lowerCode.length]
+        : null
+    let allowed = true
+    if (hasAsciiAlphanumeric) {
+      allowed =
+        !(before && /[A-Za-z0-9]/.test(before)) && !(after && /[A-Za-z0-9]/.test(after))
+    } else if (singleCjkLetter) {
+      allowed = !(before && /\p{L}/u.test(before)) && !(after && /\p{L}/u.test(after))
+    }
+    if (allowed) return true
+    start = index + 1
+  }
+  return false
+}
+
 /**
  * Exact value with its unit for tooltips, titles and aria labels, e.g.
  * `30,301,762 积分`. Known currencies return the normal monetary format.
+ * When `context` already contains the unit, the unit is not appended twice.
  */
 export function formatMoneyExact(
   amount: number | string | null | undefined,
   currency: string | null | undefined,
+  context?: string | null,
 ): string {
   if (amount === null || amount === undefined || amount === '') return '—'
   const numeric = typeof amount === 'number' ? amount : Number(amount)
@@ -200,7 +236,8 @@ export function formatMoneyExact(
     maximumFractionDigits: 2,
   }).format(numeric)
   const unit = rawCode || code
-  return unit ? `${formatted} ${unit}` : formatted
+  if (!unit || (context && contextIncludesUnit(context, unit))) return formatted
+  return `${formatted} ${unit}`
 }
 
 /**
@@ -211,6 +248,7 @@ export function formatMoneyExact(
 export function formatMoneyCompactWithUnit(
   amount: number | string | null | undefined,
   currency: string | null | undefined,
+  context?: string | null,
 ): string {
   if (amount === null || amount === undefined || amount === '') return '—'
   const numeric = typeof amount === 'number' ? amount : Number(amount)
@@ -219,7 +257,8 @@ export function formatMoneyCompactWithUnit(
   if (known) return formatMoney(amount, currency)
   const compact = formatCompactNumber(amount)
   const unit = rawCode || code
-  return unit ? `${compact} ${unit}` : compact
+  if (!unit || (context && contextIncludesUnit(context, unit))) return compact
+  return `${compact} ${unit}`
 }
 
 export function formatNumber(value: number | string | null | undefined): string {

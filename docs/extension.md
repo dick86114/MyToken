@@ -109,15 +109,22 @@ pnpm e2e           # Playwright 端到端测试（真实加载 dist/ 扩展）
   因此该路径变更也会触发扩展 CI；`shared/provider-contracts` 变更同样触发扩展与官网 CI。
 - 扩展自身不做 401/429 服务端鉴权，也不含任何云端中转；Docker 模式的鉴权与缓存由自建服务端负责。
 
-## StepFun 授权手工验证（e2e 自动化留待后续）
+## StepFun 授权手工验证（真实授权弹窗不纳入 Playwright 自动化）
 
-Playwright 无法稳定驱动真实 Chrome 的 `chrome.permissions.request` 授权弹窗，StepFun 站点权限的完整
-交互目前按以下步骤人工验证：
+Chrome 的真实 `chrome.permissions.request` 站点授权弹窗无法由 Playwright 驱动：headless Chromium 下请求会保持
+pending（既不允许也不拒绝，无法点击弹窗），不能作为 CI 断言；因此 CI 只覆盖 `domain/permissions.ts` 的单测
+（允许 / 拒绝 / 缺少权限 / 重试提示）与扩展构建红线，StepFun 站点权限的完整交互按以下步骤人工验证：
 
 1. 加载构建后的 `extension/dist`（或 Release zip 解压目录），打开设置页「凭证管理」，新增 StepFun 凭证
-   （选择 API 按量或 Step Plan），填写 API Key。
+   （选择「API 按量」或「Step Plan」；「API 按量」为默认计费方式），填写 API Key。
 2. 点击「保存」或「测连」，确认浏览器弹出 `https://api.stepfun.com/*` 的站点访问授权提示；选择允许后
-   保存成功，拒绝后界面显示带「再次点击保存或测连」指引的错误，且不会误报网络失败。
-3. 在 Chrome 扩展管理页确认安装时未预授予 StepFun 主机权限，仅在授权后才可在后台刷新中请求该站点；
-   `chrome.permissions.contains` 检查通过后卡片可正常显示 StepFun 数据。
-4. 在设置页填写自定义 `http://` Docker/New API/服务器地址时，确认界面出现明文警告且未勾选确认前无法连接。
+   保存成功（`chrome.permissions.contains` 为 true），测连可正常连通。
+3. **拒绝/关闭提示**：选择拒绝或关闭弹窗后，界面应显示
+   `未授予 https://api.stepfun.com/* 的站点访问权限，无法访问该供应商接口。请再次点击「保存」或「测连」，并在浏览器弹出的授权提示中选择「允许」。`
+   且不会保存该凭证或误报网络失败；再次点击「保存」或「测连」应重新弹出授权提示并可在允许后完成保存/测连。
+4. **缺少权限的后台刷新**：若授权后又在扩展管理页撤回站点权限，后台刷新报错应提示
+   `缺少 https://api.stepfun.com/* 的站点访问权限，无法访问该供应商接口。请前往设置页「凭证管理」，点击该凭证的「测连」或重新保存以授权该站点。`
+   而非静默失败或回显密钥。
+5. 在 Chrome 扩展管理页确认安装时未预授予 StepFun 主机权限（`manifest.json` 中仅列入
+   `optional_host_permissions`），仅在授权后才可在后台刷新中请求该站点；卡片可正常显示 StepFun 数据。
+6. 在设置页填写自定义 `http://` Docker/New API/服务器地址时，确认界面出现明文警告且未勾选确认前无法连接。

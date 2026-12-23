@@ -106,7 +106,11 @@ targets:
         buildPhase: resources
       - path: shared/fixtures/credentials
         buildPhase: resources
-      - path: shared/fixtures/usage
+      - path: shared/fixtures/backup
+        buildPhase: resources
+      - path: shared/currency-contracts/currency-format-v1.json
+        buildPhase: resources
+      - path: shared/backup-schema/configuration-backup-v1.json
         buildPhase: resources
       - path: shared/transfer-schema
         buildPhase: resources

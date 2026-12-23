@@ -76,8 +76,8 @@ final class WidgetPresentationBuilderTests: XCTestCase {
             + credentialPresentation.secondary
         let valuesByID = Dictionary(uniqueKeysWithValues: texts.map { ($0.id, $0.valueText) })
 
-        XCTAssertEqual(valuesByID["history"], "3,323,413")
-        XCTAssertEqual(valuesByID["cache-miss"], "1,200,000")
+        XCTAssertEqual(valuesByID["total-tokens"], "3,323,413")
+        XCTAssertEqual(valuesByID["input-tokens"], "1,200,000")
     }
 
     func test_grsai_credits_use_compact_value_text_without_unit() throws {
@@ -146,6 +146,13 @@ final class WidgetPresentationBuilderTests: XCTestCase {
             ("￥", "12.36", "¥12.36"),
             ("人民币", "12.36", "¥12.36"),
             ("US$", "12.36", "$12.36"),
+            ("GBP", "8.25", "£8.25"),
+            ("£", "8.25", "£8.25"),
+            ("JPY", "1200", "JP¥1200.00"),
+            ("hkd", "12.3", "HK$12.30"),
+            ("元", "12.36", "¥12.36"),
+            ("AUD", "100", "AUD 100.00"),
+            ("单位", "12.36", "单位 12.36"),
             ("EUR", "7.2", "€7.20"),
             (nil, "12.36", "元12.36"),
             ("", "12.36", "元12.36"),
@@ -185,7 +192,20 @@ final class WidgetPresentationBuilderTests: XCTestCase {
         XCTAssertEqual(presentation.accessibilityText, "3,800 积分")
         XCTAssertFalse(presentation.accessibilityText.contains("账户余额"))
 
-        let upperCaseDedup = makeMetric(
+        let unknownWithUnit = makeMetric(
+            id: "balance",
+            label: "余额（credits）",
+            value: Decimal(1234),
+            unit: .currency,
+            presentation: .balance,
+            currencyCode: "credits"
+        )
+        let dedupPresentation = try XCTUnwrap(primaryPresentation(for: [unknownWithUnit]).primary)
+        XCTAssertEqual(dedupPresentation.valueText, "1.2k")
+        XCTAssertEqual(dedupPresentation.accessibilityText, "1,234")
+
+        // HKD/hkd 是已知币种，按共享契约显示 HK$ 符号而非紧凑数字。
+        let knownCurrency = makeMetric(
             id: "balance",
             label: "余额（HKD）",
             value: Decimal(1234),
@@ -193,9 +213,9 @@ final class WidgetPresentationBuilderTests: XCTestCase {
             presentation: .balance,
             currencyCode: "hkd"
         )
-        let dedupPresentation = try XCTUnwrap(primaryPresentation(for: [upperCaseDedup]).primary)
-        XCTAssertEqual(dedupPresentation.valueText, "1.2k")
-        XCTAssertEqual(dedupPresentation.accessibilityText, "1,234")
+        let knownPresentation = try XCTUnwrap(primaryPresentation(for: [knownCurrency]).primary)
+        XCTAssertEqual(knownPresentation.valueText, "HK$1234.00")
+        XCTAssertTrue(CurrencyFormatting.contextIncludesUnit("余额（HKD）", code: "hkd"))
     }
 
     private func makeMetric(

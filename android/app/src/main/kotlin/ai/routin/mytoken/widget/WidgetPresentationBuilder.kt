@@ -185,21 +185,27 @@ object WidgetPresentationBuilder {
     }
 
     private fun currency(value: BigDecimal?, code: String?): String {
-        val amount = value?.setScale(2, RoundingMode.HALF_UP)?.toPlainString() ?: "-"
+        if (value == null) return "-"
+        val amount = value.setScale(2, RoundingMode.HALF_UP).toPlainString()
         val normalized = code?.trim().orEmpty()
+        if (normalized.isEmpty()) return amount
         if (isUnknownCurrencyCode(normalized)) return compactIntegral(value)
-        return when (normalized.uppercase()) {
-            "CNY", "RMB", "¥" -> "¥$amount"
-            "USD", "$" -> "\$$amount"
-            "EUR", "€" -> "€$amount"
-            "" -> amount
-            else -> "$amount $normalized"
-        }
+        val key = normalized.uppercase()
+        val symbol = CURRENCY_SYMBOLS[key]
+        return if (symbol != null) "$symbol$amount" else "$key $amount"
     }
 
     /** 与 feature-home 的 formatCurrency 同步：仅真正未知单位（如「积分」）走紧凑数字，其余保持原格式。 */
+    private fun isKnownCurrencyCode(currencyCode: String): Boolean {
+        val key = currencyCode.trim().uppercase()
+        if (key.isEmpty()) return false
+        if (CURRENCY_SYMBOLS.containsKey(key) || key in UNSYMBOLIZED_CURRENCY_CODES) return true
+        return key.length == 3 && key.all { it in 'A'..'Z' }
+    }
+
     private fun isUnknownCurrencyCode(currencyCode: String): Boolean =
-        currencyCode.isNotEmpty() && currencyCode.uppercase() !in KNOWN_CURRENCY_CODES
+        currencyCode.isNotEmpty() && !isKnownCurrencyCode(currencyCode)
+
     private fun compactIntegral(value: BigDecimal?): String {
         if (value == null) return "-"
         if (value.signum() == 0) return "0"
@@ -209,7 +215,9 @@ object WidgetPresentationBuilder {
         val level = COMPACT_UNITS.indexOfLast { abs >= it.first }
         if (level < 0) {
             if (abs.setScale(1, RoundingMode.HALF_UP) >= COMPACT_THOUSAND) return "${prefix}1k"
-            return prefix + stripCompactDecimal(abs.setScale(2, RoundingMode.HALF_UP))
+            val rounded = abs.setScale(2, RoundingMode.HALF_UP)
+            if (rounded.signum() == 0) return "0"
+            return prefix + stripCompactDecimal(rounded)
         }
         var unitLevel = level
         while (unitLevel < COMPACT_UNITS.lastIndex) {
@@ -242,14 +250,35 @@ object WidgetPresentationBuilder {
         BigDecimal("1000") to "k",
         BigDecimal("1000000") to "M",
         BigDecimal("1000000000") to "B",
+        BigDecimal("1000000000000") to "T",
     )
     private val COMPACT_THOUSAND = BigDecimal("1000")
-    private val KNOWN_CURRENCY_CODES = setOf(
-        "CNY", "RMB", "¥", "￥", "人民币",
-        "USD", "$", "US$",
-        "EUR", "€",
+
+    // CURRENCY_CONTRACT_TABLE_BEGIN
+    private val CURRENCY_SYMBOLS: Map<String, String> = mapOf(
+        "CNY" to "¥",
+        "RMB" to "¥",
+        "¥" to "¥",
+        "￥" to "¥",
+        "人民币" to "¥",
+        "元" to "¥",
+        "USD" to "$",
+        "$" to "$",
+        "US$" to "$",
+        "EUR" to "€",
+        "€" to "€",
+        "GBP" to "£",
+        "£" to "£",
+        "JPY" to "JP¥",
+        "HKD" to "HK$",
+    )
+    // CURRENCY_CONTRACT_TABLE_END
+
+    // CURRENCY_CONTRACT_UNSYMBOLIZED_BEGIN
+    private val UNSYMBOLIZED_CURRENCY_CODES: Set<String> = setOf(
         "单位",
     )
+    // CURRENCY_CONTRACT_UNSYMBOLIZED_END
 
     private val RESET_CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 }

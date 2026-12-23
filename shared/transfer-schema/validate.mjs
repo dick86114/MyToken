@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const schemaPath = resolve(root, 'shared/transfer-schema/transfer-schema-v1.json')
 const capabilitiesPath = resolve(root, 'shared/provider-contracts/provider-capabilities.json')
-const usageDir = resolve(root, 'shared/fixtures/usage')
+const samplePackagePath = resolve(root, 'shared/transfer-schema/sample-transfer-package.json')
 const credentialDir = resolve(root, 'shared/fixtures/credentials')
 
 const errors = []
@@ -294,13 +294,10 @@ checkSchemaInvariants(schema)
 let packageCount = 0
 let credentialCount = 0
 
-for (const file of readdirSync(usageDir).sort()) {
-  const label = `shared/fixtures/usage/${file}`
-  const value = readJson(resolve(usageDir, file))
-  errors.push(...validateAgainst(schema, value, label))
-  checkPackageSemantics(value, label)
-  packageCount += 1
-}
+const samplePackage = readJson(samplePackagePath)
+errors.push(...validateAgainst(schema, samplePackage, 'shared/transfer-schema/sample-transfer-package.json'))
+checkPackageSemantics(samplePackage, 'shared/transfer-schema/sample-transfer-package.json')
+packageCount += 1
 
 for (const file of readdirSync(credentialDir).sort()) {
   const label = `shared/fixtures/credentials/${file}`
