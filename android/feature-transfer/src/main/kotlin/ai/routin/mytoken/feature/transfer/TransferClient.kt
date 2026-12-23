@@ -29,7 +29,8 @@ class TransferClient(
     private val clock: Clock = Clock.systemUTC(),
     private val connectTimeoutMillis: Int = 10_000,
     private val readTimeoutMillis: Int = 15_000,
-    private val keyPairFactory: () -> EphemeralKeyPair = CryptoSession::generateEphemeralKeyPair
+    // 生产默认工厂显式绑定 CryptoSession 的 SecureRandom 默认随机源；测试可注入固定密钥对。
+    private val keyPairFactory: () -> EphemeralKeyPair = { CryptoSession.generateEphemeralKeyPair() }
 ) {
     suspend fun connect(payload: TransferQrCodePayload): Result<EncryptedTransferPackage> =
         withContext(Dispatchers.IO) {

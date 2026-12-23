@@ -716,6 +716,8 @@ private fun CredentialEditorRoute(
         onToggleSecretVisible = editorViewModel::toggleSecretVisible,
         onTestConnection = editorViewModel::testConnection,
         onSave = editorViewModel::save,
+        onConfirmPlainHttpSave = editorViewModel::confirmPlainHttpSave,
+        onCancelPlainHttpSave = editorViewModel::dismissPlainHttpConfirmation,
     )
     if (editorState.saveCompleted) {
         LaunchedEffect(editorState.saveCompleted) {

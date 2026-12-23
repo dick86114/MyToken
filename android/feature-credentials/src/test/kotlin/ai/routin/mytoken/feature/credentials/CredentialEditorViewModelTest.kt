@@ -553,4 +553,157 @@ class CredentialEditorViewModelTest {
         assertTrue(vm.state.value.saveCompleted)
         assertTrue(alertThresholdStore.state.value.isEmpty())
     }
+    @Test
+    fun savingNewAPIPlainHttpRequiresExplicitConfirmation() = runTest(dispatcher) {
+        val vm = newViewModel()
+        advanceUntilIdle()
+        vm.setProviderId(ProviderId.NewAPI)
+        vm.setName("中转")
+        vm.setApiKey("sk-newapi")
+        vm.setBaseURL("http://192.168.1.10:3000/api/")
+        vm.setUserID("42")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.usesPlainHttpNewAPI)
+
+        vm.save()
+        advanceUntilIdle()
+
+        val pending = vm.state.value
+        assertFalse(pending.saveCompleted)
+        assertTrue(pending.pendingPlainHttpConfirmation)
+        assertTrue(repository.saved.value.isEmpty())
+        assertNull(pending.validationError)
+
+        vm.confirmPlainHttpSave()
+        advanceUntilIdle()
+
+        val savedState = vm.state.value
+        assertTrue(savedState.saveCompleted)
+        assertFalse(savedState.pendingPlainHttpConfirmation)
+        val saved = repository.saved.value.single().first
+        assertEquals(ProviderId.NewAPI, saved.providerId)
+        assertEquals("http://192.168.1.10:3000", saved.metadata[CredentialMetadataKey.BaseURL])
+        assertEquals("42", saved.metadata[CredentialMetadataKey.UserID])
+    }
+
+    @Test
+    fun savingNewAPIHttpsSkipsPlainHttpConfirmation() = runTest(dispatcher) {
+        val vm = newViewModel()
+        advanceUntilIdle()
+        vm.setProviderId(ProviderId.NewAPI)
+        vm.setName("中转")
+        vm.setApiKey("sk-newapi")
+        vm.setBaseURL("https://api.example.com/v1")
+        vm.setUserID("42")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.usesPlainHttpNewAPI)
+
+        vm.save()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.saveCompleted)
+        assertFalse(vm.state.value.pendingPlainHttpConfirmation)
+        assertEquals(
+            "https://api.example.com/v1",
+            repository.saved.value.single().first.metadata[CredentialMetadataKey.BaseURL],
+        )
+    }
+
+    @Test
+    fun dismissingPlainHttpConfirmationKeepsFormAndSkipsSave() = runTest(dispatcher) {
+        val vm = newViewModel()
+        advanceUntilIdle()
+        vm.setProviderId(ProviderId.NewAPI)
+        vm.setName("中转")
+        vm.setApiKey("sk-newapi")
+        vm.setBaseURL("http://192.168.1.10:3000")
+        vm.setUserID("42")
+        vm.save()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.pendingPlainHttpConfirmation)
+
+        vm.dismissPlainHttpConfirmation()
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.pendingPlainHttpConfirmation)
+        assertFalse(vm.state.value.saveCompleted)
+        assertTrue(repository.saved.value.isEmpty())
+        assertEquals("http://192.168.1.10:3000", vm.state.value.baseURL)
+    }
+
+    @Test
+    fun editingBaseURLOrProviderClearsPendingPlainHttpConfirmation() = runTest(dispatcher) {
+        val vm = newViewModel()
+        advanceUntilIdle()
+        vm.setProviderId(ProviderId.NewAPI)
+        vm.setName("中转")
+        vm.setApiKey("sk-newapi")
+        vm.setBaseURL("http://192.168.1.10:3000")
+        vm.setUserID("42")
+        vm.save()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.pendingPlainHttpConfirmation)
+
+        vm.setBaseURL("https://api.example.com")
+        advanceUntilIdle()
+        assertFalse(vm.state.value.pendingPlainHttpConfirmation)
+        assertFalse(vm.state.value.usesPlainHttpNewAPI)
+
+        vm.setBaseURL("http://192.168.1.10:3000")
+        vm.save()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.pendingPlainHttpConfirmation)
+        vm.setProviderId(ProviderId.DeepSeek)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.pendingPlainHttpConfirmation)
+    }
+
+    @Test
+    fun editingExistingPlainHttpNewAPICredentialIsNotInvalidatedAndConfirmsOnSave() = runTest(dispatcher) {
+        val existing = Credential(
+            id = UUID.randomUUID(),
+            providerId = ProviderId.NewAPI,
+            credentialKind = CredentialKind.BearerApiKey,
+            name = "局域网中转",
+            isEnabled = true,
+            sortOrder = 0,
+            metadata = mapOf(
+                CredentialMetadataKey.BaseURL to "http://192.168.1.10:3000",
+                CredentialMetadataKey.UserID to "42",
+            ),
+        )
+        repository = StaticCredentialRepository(
+            listOf(existing),
+            mapOf(existing.id to CredentialSecret.BearerToken("sk-newapi")),
+        )
+        val vm = CredentialEditorViewModel(
+            repository = repository,
+            providers = providers,
+            alertThresholdStore = alertThresholdStore,
+            credentialId = existing.id,
+        )
+        advanceUntilIdle()
+
+        val loaded = vm.state.value
+        assertFalse(loaded.isNew)
+        assertTrue(loaded.usesPlainHttpNewAPI)
+        assertEquals("http://192.168.1.10:3000", loaded.baseURL)
+        assertEquals("sk-newapi", loaded.apiKey)
+        // 打开已有 http 凭证不会改写或阻断；仅保存时要求显式确认。
+        assertTrue(repository.saved.value.isEmpty())
+
+        vm.save()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.pendingPlainHttpConfirmation)
+        assertTrue(repository.saved.value.isEmpty())
+
+        vm.confirmPlainHttpSave()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.saveCompleted)
+        assertEquals(existing.id, repository.saved.value.single().first.id)
+        assertEquals(
+            "http://192.168.1.10:3000",
+            repository.saved.value.single().first.metadata[CredentialMetadataKey.BaseURL],
+        )
+    }
 }

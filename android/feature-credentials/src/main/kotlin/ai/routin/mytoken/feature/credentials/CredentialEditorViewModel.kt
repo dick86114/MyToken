@@ -50,7 +50,17 @@ data class CredentialEditorUiState(
     val testSucceeded: Boolean? = null,
     val validationError: String? = null,
     val saveCompleted: Boolean = false,
-)
+    val pendingPlainHttpConfirmation: Boolean = false,
+) {
+    /**
+     * 当前 NewAPI 接口地址是否可解析为明文 `http://`：编辑页据此显示与
+     * ServerSync 一致的「连接未加密」警告，保存前要求显式确认。
+     * 已有 http 凭证仍可正常加载与刷新，不因该标志失效。
+     */
+    val usesPlainHttpNewAPI: Boolean
+        get() = providerId == ProviderId.NewAPI &&
+            CredentialEditorValidation.isPlainHttpBaseURL(baseURL)
+}
 
 /**
  * Editor state holder for a single credential ([credentialId] == null means "new").
@@ -167,6 +177,7 @@ class CredentialEditorViewModel(
                 testResultMessage = null,
                 testSucceeded = null,
                 validationError = null,
+                pendingPlainHttpConfirmation = false,
             )
         }
     }
@@ -188,7 +199,9 @@ class CredentialEditorViewModel(
     fun setAccessKeyID(value: String) = _state.update { it.copy(accessKeyID = value) }
     fun setSecretAccessKey(value: String) = _state.update { it.copy(secretAccessKey = value) }
     fun setRegion(value: String) = _state.update { it.copy(region = value) }
-    fun setBaseURL(value: String) = _state.update { it.copy(baseURL = value) }
+    fun setBaseURL(value: String) = _state.update {
+        it.copy(baseURL = value, pendingPlainHttpConfirmation = false)
+    }
     fun setUserID(value: String) = _state.update { it.copy(userID = value) }
     fun setXiaomiUsageKind(value: String) = _state.update { it.copy(xiaomiUsageKind = value) }
     fun setWebsiteURL(value: String) = _state.update { it.copy(websiteURL = value) }
@@ -220,13 +233,43 @@ class CredentialEditorViewModel(
     }
 
     fun save() {
+        requestSave(plainHttpConfirmed = false)
+    }
+
+    /** 用户在明文 HTTP 确认弹窗中选择「仍然保存」：完成本次显式确认后继续保存。 */
+    fun confirmPlainHttpSave() {
+        requestSave(plainHttpConfirmed = true)
+    }
+
+    /** 用户取消明文 HTTP 确认弹窗：不保存，保留表单内容。 */
+    fun dismissPlainHttpConfirmation() {
+        _state.update { it.copy(pendingPlainHttpConfirmation = false) }
+    }
+
+    private fun requestSave(plainHttpConfirmed: Boolean) {
         if (_state.value.isSaving) return
         viewModelScope.launch {
-            _state.update { it.copy(isSaving = true, validationError = null) }
+            _state.update {
+                it.copy(
+                    isSaving = true,
+                    validationError = null,
+                    pendingPlainHttpConfirmation = false,
+                )
+            }
             val validated = try {
                 CredentialEditorValidation.validate(_state.value.providerId, formFields())
             } catch (error: CredentialValidationException) {
                 _state.update { it.copy(isSaving = false, validationError = requireNotNull(error.message)) }
+                return@launch
+            }
+            // 协议仅允许 http/https；新增/编辑保存明文 http 地址前必须显式确认，
+            // 已有凭证不在此处失效。
+            val requiresPlainHttpConfirmation = !plainHttpConfirmed &&
+                CredentialEditorValidation.isPlainHttpBaseURL(
+                    validated.metadata[CredentialMetadataKey.BaseURL].orEmpty(),
+                )
+            if (requiresPlainHttpConfirmation) {
+                _state.update { it.copy(isSaving = false, pendingPlainHttpConfirmation = true) }
                 return@launch
             }
             val state = _state.value

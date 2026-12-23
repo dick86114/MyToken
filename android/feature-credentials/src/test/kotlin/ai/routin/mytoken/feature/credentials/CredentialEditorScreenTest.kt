@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.performClick
@@ -115,6 +116,8 @@ class CredentialEditorScreenTest {
                     onToggleSecretVisible = viewModel::toggleSecretVisible,
                     onTestConnection = viewModel::testConnection,
                     onSave = viewModel::save,
+                    onConfirmPlainHttpSave = viewModel::confirmPlainHttpSave,
+                    onCancelPlainHttpSave = viewModel::dismissPlainHttpConfirmation,
                 )
             }
         }
@@ -593,5 +596,71 @@ class CredentialEditorScreenTest {
             .assertIsDisplayed()
         // 按量余额没有百分比指标，隐藏每凭证提醒阈值。
         composeRule.onNodeWithText("提醒阈值（可选）", useUnmergedTree = true).assertDoesNotExist()
+    }
+    @Test
+    fun newAPIPlainHttpShowsUnencryptedWarningAndHidesForHttps() {
+        setContent()
+        viewModel.setProviderId(ProviderId.NewAPI)
+        composeRule.waitForIdle()
+        viewModel.setBaseURL("http://192.168.1.10:3000")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("editor_newapi_http_warning", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("连接未加密").assertExists()
+        composeRule.onNodeWithText(
+            "http:// 会以明文传输 API Key 与用量查询请求。建议改用 HTTPS，或仅在可信局域网中使用。",
+        ).assertExists()
+
+        viewModel.setBaseURL("https://api.example.com")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("editor_newapi_http_warning").assertDoesNotExist()
+        composeRule.onNodeWithText("连接未加密").assertDoesNotExist()
+
+        // 非 NewAPI 供应商不显示该警告。
+        viewModel.setBaseURL("http://192.168.1.10:3000")
+        viewModel.setProviderId(ProviderId.DeepSeek)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("editor_newapi_http_warning").assertDoesNotExist()
+    }
+
+    @Test
+    fun savingPlainHttpNewAPIRequiresExplicitConfirmationDialog() {
+        setContent()
+        viewModel.setProviderId(ProviderId.NewAPI)
+        viewModel.setName("中转")
+        viewModel.setApiKey("sk-newapi")
+        viewModel.setBaseURL("http://192.168.1.10:3000/api/")
+        viewModel.setUserID("42")
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("保存").performClick()
+        waitUntilVm { viewModel.state.value.pendingPlainHttpConfirmation }
+        composeRule.waitForIdle()
+
+        // 确认前不保存。
+        assertTrue(repository.saved.value.isEmpty())
+        composeRule.onNodeWithText("确认使用明文 HTTP？").assertExists()
+        composeRule.onNodeWithText("该接口地址使用 http://", substring = true).assertExists()
+        assertTrue(composeRule.onAllNodesWithText("连接未加密").fetchSemanticsNodes().isNotEmpty())
+
+        composeRule.onNodeWithText("取消").performClick()
+        waitUntilVm { !viewModel.state.value.pendingPlainHttpConfirmation }
+        composeRule.waitForIdle()
+        assertTrue(repository.saved.value.isEmpty())
+        assertFalse(viewModel.state.value.saveCompleted)
+
+        composeRule.onNodeWithText("保存").performClick()
+        waitUntilVm { viewModel.state.value.pendingPlainHttpConfirmation }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("仍然保存").performClick()
+        waitUntilVm { viewModel.state.value.saveCompleted }
+        composeRule.waitForIdle()
+
+        val saved = repository.saved.value.single().first
+        assertEquals(ProviderId.NewAPI, saved.providerId)
+        assertEquals("http://192.168.1.10:3000", saved.metadata[CredentialMetadataKey.BaseURL])
+        assertEquals("42", saved.metadata[CredentialMetadataKey.UserID])
     }
 }

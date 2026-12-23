@@ -4,6 +4,8 @@ import ai.routin.mytoken.core.alerts.PercentThresholdRange
 import ai.routin.mytoken.core.ui.MyTokenAdaptiveContent
 import ai.routin.mytoken.core.ui.MyTokenButton
 import ai.routin.mytoken.core.ui.MyTokenButtonTone
+import ai.routin.mytoken.core.ui.MyTokenDialog
+import ai.routin.mytoken.core.ui.MyTokenDialogTone
 import ai.routin.mytoken.core.ui.MyTokenLayoutMode
 import ai.routin.mytoken.core.ui.MyTokenRadius
 import ai.routin.mytoken.core.ui.MyTokenRangeSlider
@@ -11,6 +13,7 @@ import ai.routin.mytoken.core.ui.MyTokenSegmented
 import ai.routin.mytoken.core.ui.MyTokenSection
 import ai.routin.mytoken.core.ui.MyTokenSize
 import ai.routin.mytoken.core.ui.MyTokenSlider
+import ai.routin.mytoken.core.ui.MyTokenSpacing
 import ai.routin.mytoken.core.ui.MyTokenSurface
 import ai.routin.mytoken.core.ui.MyTokenSwitch
 import ai.routin.mytoken.core.ui.MyTokenTextField
@@ -38,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -46,6 +50,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -104,6 +109,8 @@ fun CredentialEditorScreen(
     onToggleSecretVisible: () -> Unit,
     onTestConnection: () -> Unit,
     onSave: () -> Unit,
+    onConfirmPlainHttpSave: () -> Unit = {},
+    onCancelPlainHttpSave: () -> Unit = {},
     layoutMode: MyTokenLayoutMode = MyTokenLayoutMode.Compact,
     topBarStatusPadding: Boolean = true,
 ) {
@@ -368,6 +375,11 @@ fun CredentialEditorScreen(
                                     .fillMaxWidth()
                                     .testTag("editor_base_url"),
                             )
+                            if (state.usesPlainHttpNewAPI) {
+                                EditorPlainHttpWarning(
+                                    modifier = Modifier.testTag("editor_newapi_http_warning"),
+                                )
+                            }
                             MyTokenTextField(
                                 value = state.userID,
                                 onValueChange = onUserIDChange,
@@ -539,6 +551,38 @@ fun CredentialEditorScreen(
                 }
             }
         }
+    }
+
+    if (state.pendingPlainHttpConfirmation) {
+        MyTokenDialog(
+            title = "确认使用明文 HTTP？",
+            subtitle = "连接未加密",
+            icon = Icons.Outlined.WarningAmber,
+            tone = MyTokenDialogTone.Warning,
+            onDismissRequest = onCancelPlainHttpSave,
+            content = {
+                Text(
+                    text = "该接口地址使用 http://，API Key 与用量查询请求会以明文传输。" +
+                        "建议改用 HTTPS，或仅在可信局域网中使用。",
+                    style = MyTokenType.body,
+                    color = colors.ink,
+                )
+            },
+            actions = {
+                MyTokenButton(
+                    text = "取消",
+                    onClick = onCancelPlainHttpSave,
+                    modifier = Modifier.weight(1f),
+                    tone = MyTokenButtonTone.Neutral,
+                )
+                MyTokenButton(
+                    text = "仍然保存",
+                    onClick = onConfirmPlainHttpSave,
+                    modifier = Modifier.weight(1f),
+                    tone = MyTokenButtonTone.Primary,
+                )
+            },
+        )
     }
 
     if (providerSheetOpen) {
@@ -798,6 +842,48 @@ private fun ProviderTile(
                     .align(Alignment.TopEnd)
                     .size(12.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun EditorPlainHttpWarning(modifier: Modifier = Modifier) {
+    val colors = MyTokenThemeTokens.colors
+    MyTokenSurface(
+        modifier = modifier.fillMaxWidth(),
+        surfaceRole = MyTokenVisualPolicy.SurfaceRole.Control,
+        shape = RoundedCornerShape(MyTokenRadius.inner),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(MyTokenSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(MyTokenSpacing.sm),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 5.dp)
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(colors.warningFill),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "连接未加密",
+                    style = MyTokenType.label,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.warningText,
+                )
+                Text(
+                    text = "http:// 会以明文传输 API Key 与用量查询请求。建议改用 HTTPS，或仅在可信局域网中使用。",
+                    style = MyTokenType.body,
+                    color = colors.ink,
+                )
+            }
         }
     }
 }
