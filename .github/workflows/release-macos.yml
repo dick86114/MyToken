@@ -31,7 +31,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       RELEASE_VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: 同步发布基线
@@ -103,7 +103,7 @@ jobs:
           shasum -a 256 MyToken.dmg "${dmg_name}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: 创建 macOS Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           target_commitish: master
           tag_name: v${{ inputs.version }}
@@ -119,3 +119,48 @@ jobs:
             build/dist/MyToken.dmg
             build/dist/${{ env.dmg_name }}
             build/dist/SHA256SUMS.txt
+      - name: 准备分发源发布说明
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          notes_file="${RUNNER_TEMP}/macos-release-notes.md"
+          printf '%s\n' "${RELEASE_NOTES}" > "${notes_file}"
+          echo "dist_notes_file=${notes_file}" >> "$GITHUB_ENV"
+      - name: 解析分发源架构
+        run: |
+          case "$(uname -m)" in
+            arm64) dist_arch="arm64" ;;
+            x86_64) dist_arch="x86_64" ;;
+            *) echo "::error::不支持的分发源架构：$(uname -m)"; exit 1 ;;
+          esac
+          echo "dist_arch=${dist_arch}" >> "$GITHUB_ENV"
+      # GitHub Release 已创建成功后再同步国内分发源；token 只从 Secrets 传入，
+      # 由 composite action 写入受限临时配置，不出现在命令行或日志中。
+      - name: 同步发布到国内分发源
+        id: publish_dist
+        uses: dick86114/app-update-platform/actions/publish-dist@acd68cb6acac594a7a166f3bcc2334653de3160d # commit acd68cb6
+        with:
+          base-url: https://download.ali.idickies.cc
+          token: ${{ secrets.DIST_PUBLISH_TOKEN }}
+          product: mytoken
+          platform: mac
+          channel: stable
+          version: ${{ inputs.version }}
+          arch: ${{ env.dist_arch }}
+          file: build/dist/${{ env.dmg_name }}
+          notes-file: ${{ env.dist_notes_file }}
+          release-page-url: https://github.com/dick86114/MyToken/releases/tag/v${{ inputs.version }}
+      - name: 国内分发源同步失败提示
+        if: failure() && steps.publish_dist.outcome == 'failure'
+        run: |
+          echo "::error::GitHub Release 已成功，国内分发源同步失败，需手动补发（使用 sync-distribution.yml）"
+          {
+            echo "## 国内分发源同步失败"
+            echo
+            echo "GitHub Release 已成功，国内分发源同步失败，需手动补发（使用 sync-distribution.yml）。"
+            echo
+            echo "- 产品：mytoken"
+            echo "- 平台：mac"
+            echo "- 版本：v${RELEASE_VERSION}"
+            echo "- 手动补发：运行 sync-distribution.yml，填写 platform=mac、tag=v${RELEASE_VERSION}、arch、version=${RELEASE_VERSION}"
+          } >> "$GITHUB_STEP_SUMMARY"

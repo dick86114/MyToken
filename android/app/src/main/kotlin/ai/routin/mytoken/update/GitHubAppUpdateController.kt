@@ -61,6 +61,12 @@ class GitHubAppUpdateController(
     private val downloadOverride: (suspend (String, File) -> Unit)? = null,
     /** APK 下载字节上限（测试可注入更小值）。 */
     private val maxApkBytes: Long = MAX_APK_BYTES,
+    /** 国内分发源清单地址；默认走阿里云分发平台，仅在 stable 通道启用。 */
+    private val distributionManifestUrl: String = DistributionUpdateSource.DEFAULT_MANIFEST_URL,
+    /** 国内分发源安装包 URL 必须命中的主机。 */
+    private val distributionAllowedHost: String = DistributionUpdateSource.DEFAULT_HOST,
+    /** 发布通道；preview 等非 stable 通道仍只走 GitHub。 */
+    private val releaseChannel: String = "stable",
 ) : AppUpdateController {
 
     private val probe: suspend (String) -> Int
@@ -281,6 +287,10 @@ class GitHubAppUpdateController(
                 }
             }
 
+            // 测试注入下载路径同样强制大小上限，避免绕过真实 HTTP 分支的限制。
+            if (temporary.length() > maxApkBytes) {
+                throw IOException("更新包超过大小上限")
+            }
             // 清单带 sha256 时先校验临时文件，未通过绝不进入安装器。
             update.sha256?.let { expected ->
                 if (!sha256Hex(temporary).equals(expected, ignoreCase = true)) {
@@ -320,26 +330,65 @@ class GitHubAppUpdateController(
         if (mirror != null && url.startsWith("https://github.com/")) "$mirror/$url" else url
 
     /**
-     * 更新检测顺序：Release 清单 latest.json → GitHub API → releases.atom。
-     * 前一级失败（404 / 网络 / 解析错误）时继续下一级；Atom 不含资产列表时
-     * 仍按命名约定探测 APK。无镜像时也直连 github.com 回退，避免 API 匿名
-     * 限流或代理拦截后完全检测不到更新。
+     * 更新检测顺序（stable 通道）：国内分发源清单 → GitHub Release 清单 latest.json
+     * → GitHub API → releases.atom；preview 通道仍只认 GitHub 三级链路。
+     * 前一级失败（404 / 网络 / 解析 / 字段非法 / URL 非法 / 无匹配资产）时继续下一级，
+     * Atom 不含资产列表时仍按命名约定探测 APK。
      */
     private suspend fun fetchLatestRelease(mirror: String?): AvailableRelease {
-        val release: AvailableRelease = try {
-            fetchLatestReleaseFromManifest(mirror)
-        } catch (manifestError: IOException) {
+        val release: AvailableRelease = if (
+            releaseChannel == STABLE_CHANNEL && distributionManifestUrl.isNotBlank()
+        ) {
             try {
-                fetchLatestReleaseFromApi()
-            } catch (apiError: IOException) {
-                try {
-                    fetchLatestReleaseFromAtom(mirror)
-                } catch (atomError: IOException) {
-                    throw selectFetchError(manifestError, apiError, atomError)
-                }
+                fetchLatestReleaseFromDistribution()
+            } catch (distributionError: IOException) {
+                ai.routin.mytoken.core.diagnostics.AppLog.log(
+                    ai.routin.mytoken.core.diagnostics.AppLogLevel.Warning,
+                    "update_distribution_fallback",
+                    distributionError.message ?: "国内更新源检测失败",
+                )
+                fetchLatestReleaseFromGitHub(mirror, distributionError)
             }
+        } else {
+            fetchLatestReleaseFromGitHub(mirror, distributionError = null)
         }
         return release.copy(downloadUrl = applyMirror(release.downloadUrl, mirror))
+    }
+
+    private suspend fun fetchLatestReleaseFromGitHub(
+        mirror: String?,
+        distributionError: IOException?,
+    ): AvailableRelease = try {
+        fetchLatestReleaseFromManifest(mirror)
+    } catch (manifestError: IOException) {
+        try {
+            fetchLatestReleaseFromApi()
+        } catch (apiError: IOException) {
+            try {
+                fetchLatestReleaseFromAtom(mirror)
+            } catch (atomError: IOException) {
+                throw selectFetchError(distributionError, manifestError, apiError, atomError)
+            }
+        }
+    }
+
+    /** 国内分发源清单；响应大小沿用 AND-08 上限，字段与安装包地址必须严格合法。 */
+    private suspend fun fetchLatestReleaseFromDistribution(): AvailableRelease {
+        val body = network(
+            distributionManifestUrl,
+            mapOf("Accept" to "application/json"),
+        ).body
+        if (body.toByteArray(Charsets.UTF_8).size > MAX_METADATA_RESPONSE_BYTES) {
+            throw IOException("国内更新源响应内容过大")
+        }
+        val release = DistributionUpdateSource.parseManifest(body, distributionAllowedHost)
+        return AvailableRelease(
+            version = release.version,
+            notes = release.notes,
+            downloadUrl = release.downloadUrl,
+            versionCode = release.versionCode,
+            sha256 = release.sha256,
+        )
     }
 
     /** 清单由发布流程随 Release 上传，固定从 latest Release 的资产地址读取。 */
@@ -865,6 +914,7 @@ class GitHubAppUpdateController(
         internal const val MAX_METADATA_RESPONSE_BYTES = 2 * 1024 * 1024
         internal const val MAX_APK_BYTES = 512L * 1024 * 1024
         internal const val MAX_REDIRECTS = 5
+        private const val STABLE_CHANNEL = "stable"
         private const val TIMEOUT_MESSAGE = "网络连接超时，请稍后重试"
 
         private val VERSION_NAME_REGEX = Regex("^[0-9]+(?:\\.[0-9]+)+$")
@@ -906,17 +956,27 @@ class GitHubAppUpdateController(
             return output.toByteArray()
         }
 
-        /** 多级回退都失败时，选出对用户最有诊断价值的错误。 */
+        /** 多级回退都失败时，选出对用户最有诊断价值的错误；保留国内源与 GitHub 两侧原因。 */
         private fun selectFetchError(
+            distributionError: IOException?,
             manifestError: IOException,
             apiError: IOException,
             atomError: IOException,
         ): IOException {
-            val errors = listOf(manifestError, apiError, atomError)
-            return errors.firstOrNull { it.isNetworkUnavailable() }
-                ?: errors.firstOrNull { it.isRateLimited() }
-                ?: errors.firstOrNull { it is SocketTimeoutException }
-                ?: apiError
+            val errors = listOfNotNull(distributionError, manifestError, apiError, atomError)
+            errors.firstOrNull { it.isNetworkUnavailable() }?.let { return it }
+            errors.firstOrNull { it.isRateLimited() }?.let { return it }
+            errors.firstOrNull { it is SocketTimeoutException }?.let { return it }
+            if (distributionError != null) {
+                val distributionReason = distributionError.message
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "更新检查失败"
+                val githubReason = apiError.message
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "更新检查失败"
+                return IOException("国内更新源：$distributionReason；GitHub：$githubReason")
+            }
+            return apiError
         }
 
         private fun Throwable.isRateLimited(): Boolean =

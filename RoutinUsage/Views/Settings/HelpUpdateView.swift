@@ -263,6 +263,13 @@ struct HelpUpdateView: View {
         githubTokenMessageTone = .info
     }
 
+    private var updateSourcePreferenceBinding: Binding<UpdateSourcePreference> {
+        Binding(
+            get: { environment.updateSourcePreferences.preference },
+            set: { environment.updateSourcePreferences.setPreference($0) }
+        )
+    }
+
     private var updateSection: some View {
         @Bindable var settings = environment.settings
         return SettingsGroup(
@@ -270,6 +277,24 @@ struct HelpUpdateView: View {
             subtitle: "选择检查与下载更新时使用的网络通道。"
         ) {
             VStack(alignment: .leading, spacing: 10) {
+                SettingsSegmentedControl(
+                    options: UpdateSourcePreference.allCases,
+                    selection: updateSourcePreferenceBinding,
+                    title: { preference in
+                        preference.title
+                    },
+                    accessibilityLabel: "更新来源"
+                )
+
+                Text("当前更新通道：\(environment.updateSourcePreferences.preference.channelSummary)")
+                    .font(SettingsTypography.secondary)
+                    .foregroundStyle(.secondary)
+
+                SettingsHintText(text: environment.updateSourcePreferences.preference.detail)
+
+                SettingsRowDivider()
+                    .padding(.vertical, 2)
+
                 SettingsSegmentedControl(
                     options: UpdateChannel.allCases,
                     selection: $settings.updateChannel,

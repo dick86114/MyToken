@@ -64,6 +64,7 @@ actor AuthorizationCachingNotificationSender: NotificationSending {
 @Observable
 final class AppEnvironment {
     let settings: AppSettings
+    let updateSourcePreferences: UpdateSourcePreferences
     let store: UsageStore
     let loginItemManager: any LoginItemManaging
     let providerRegistry: ProviderRegistry?
@@ -124,9 +125,11 @@ final class AppEnvironment {
         serverSyncPasswordStore: any ServerSyncPasswordStoring = AppLocalServerSyncPasswordStore(
             secretFileStore: PrivateSecretFileStore()
         ),
-        serverSyncAddressStore: any ServerSyncAddressStoring = AppLocalServerSyncAddressStore()
+        serverSyncAddressStore: any ServerSyncAddressStoring = AppLocalServerSyncAddressStore(),
+        updateSourcePreferences: UpdateSourcePreferences? = nil
     ) {
         self.settings = settings
+        self.updateSourcePreferences = updateSourcePreferences ?? UpdateSourcePreferences()
         self.store = store
         settings.importLegacyDisplayOrder(allIDs: store.orderedKeyIDs)
         self.refreshScheduler = refreshScheduler
@@ -250,6 +253,12 @@ final class AppEnvironment {
         }
         store.migrateMenuBarAutoSwitchPreferencesIfNeeded()
 
+        let updateSourcePreferences = UpdateSourcePreferences(defaults: defaults)
+        let updateSourcePreferenceReader = UpdateSourcePreferenceReader(defaults: defaults)
+        let gitHubUpdateService = GitHubUpdateService(
+            logWriter: logWriter,
+            tokenProvider: { [gitHubTokenStore] in gitHubTokenStore.readToken() }
+        )
         return AppEnvironment(
             settings: settings,
             store: store,
@@ -258,9 +267,15 @@ final class AppEnvironment {
             keyRepository: keyRepository,
             apiClient: apiClient,
             notificationSender: notificationSender,
-            updateService: GitHubUpdateService(
-                logWriter: logWriter,
-                tokenProvider: { [gitHubTokenStore] in gitHubTokenStore.readToken() }
+            updateService: PreferredUpdateService(
+                github: gitHubUpdateService,
+                distribution: DistributionUpdateService(
+                    session: .shared,
+                    currentVersion: gitHubUpdateService.currentVersion,
+                    logWriter: logWriter
+                ),
+                preferenceProvider: { updateSourcePreferenceReader.current() },
+                logWriter: logWriter
             ),
             releaseHistoryCache: UserDefaultsReleaseHistoryCache(defaults: defaults),
             releaseHistoryAppVersion: RoutinUsageApp.currentVersion,
@@ -270,7 +285,8 @@ final class AppEnvironment {
             widgetSnapshotSynchronizer: widgetSnapshotSynchronizer,
             gitHubTokenStore: gitHubTokenStore,
             serverSyncPasswordStore: serverSyncPasswordStore,
-            serverSyncAddressStore: serverSyncAddressStore
+            serverSyncAddressStore: serverSyncAddressStore,
+            updateSourcePreferences: updateSourcePreferences
         )
     }
 
