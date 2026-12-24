@@ -4,6 +4,7 @@ import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -58,6 +59,8 @@ class SettingsScreenTest {
         onInstallDownloadedUpdate: () -> Unit = {},
         onGitHubTokenSave: (String) -> Unit = {},
         onGitHubTokenRemove: () -> Unit = {},
+        usageAnalyticsEnabled: Boolean = false,
+        onUsageAnalyticsEnabledChange: (Boolean) -> Unit = {},
         logExportState: LogExportUiState = LogExportUiState.Idle,
         onExportLogs: () -> Unit = {},
         onShareLogs: () -> Unit = {},
@@ -92,6 +95,7 @@ class SettingsScreenTest {
                         display = displayState,
                         update = UpdateSettings(
                             githubTokenMask = tokenMask,
+                            usageAnalyticsEnabled = usageAnalyticsEnabled,
                         ),
                     ),
                     appVersion = "0.1.0",
@@ -110,6 +114,7 @@ class SettingsScreenTest {
                     onInstallDownloadedUpdate = onInstallDownloadedUpdate,
                     onGitHubTokenSave = onGitHubTokenSave,
                     onGitHubTokenRemove = onGitHubTokenRemove,
+                    onUsageAnalyticsEnabledChange = onUsageAnalyticsEnabledChange,
                     logExportState = logExportState,
                     onExportLogs = onExportLogs,
                     onShareLogs = onShareLogs,
@@ -451,6 +456,33 @@ class SettingsScreenTest {
         assertEquals(null, savedToken)
         composeRule.onNodeWithTag("settings_update_settings_dialog", useUnmergedTree = true)
             .assertDoesNotExist()
+    }
+
+    @Test
+    fun updateSettingsDialogHasUsageAnalyticsSwitchOffByDefaultAndTogglesImmediately() {
+        var toggled: Boolean? = null
+        setContent(onUsageAnalyticsEnabledChange = { toggled = it })
+
+        scrollToAbout()
+        composeRule.onNodeWithTag("settings_update_settings")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("settings_update_settings_dialog", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("usage_analytics_setting", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、用量或任何个人数据",
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("匿名使用统计").assertIsOff()
+
+        composeRule.onNodeWithContentDescription("匿名使用统计").performClick()
+
+        assertEquals(true, toggled)
+        // 开关实时生效，无需点击保存按钮，弹窗也不会被关闭。
+        composeRule.onNodeWithTag("settings_update_settings_dialog", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 
     @Test

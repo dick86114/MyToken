@@ -1,5 +1,9 @@
 package ai.routin.mytoken
 
+import ai.routin.mytoken.analytics.AndroidUsageAnalyticsDeviceInfo
+import ai.routin.mytoken.analytics.AppPreferencesUsageAnalyticsStore
+import ai.routin.mytoken.analytics.HttpUrlConnectionUsageAnalyticsTransport
+import ai.routin.mytoken.analytics.UsageAnalyticsReporter
 import ai.routin.mytoken.core.security.AndroidKeystoreSecretStore
 import ai.routin.mytoken.data.alerts.DataStoreAlertStateStore
 import ai.routin.mytoken.data.alerts.DataStoreCredentialAlertThresholdStore
@@ -24,7 +28,13 @@ import ai.routin.mytoken.security.KeystoreGitHubTokenStore
 import ai.routin.mytoken.update.GitHubAppUpdateController
 import android.content.Context
 import androidx.room.Room
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Hand-rolled app graph (a full DI framework is out of scope for Task 9; Task 11 may
@@ -36,6 +46,10 @@ class AppGraph(context: Context) {
 
     /** 打开应用刷新每次进程只触发一次，配置变化重建 Activity 保持静默。 */
     internal val openAppRefreshGate = OpenAppRefreshGate()
+
+    /** 匿名使用统计上报独立于主流程，全部在 IO 协程静默执行。 */
+    private val usageAnalyticsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val usageAnalyticsLaunchRequested = AtomicBoolean(false)
 
     val database: MyTokenDatabase by lazy {
         Room.databaseBuilder(appContext, MyTokenDatabase::class.java, MyTokenDatabase.NAME)
@@ -165,5 +179,50 @@ class AppGraph(context: Context) {
             ),
             gitHubTokenProvider = { gitHubTokenStore.readToken() },
         )
+    }
+
+    /**
+     * 匿名使用统计上报器：默认关闭，仅在用户主动开启开关后发送匿名心跳。
+     * 复用设置 DataStore 持久化开关、installId、上次尝试时间与版本。
+     */
+    val usageAnalyticsReporter: UsageAnalyticsReporter by lazy {
+        val packageInfo = runCatching {
+            appContext.packageManager
+                .getPackageInfo(appContext.packageName, 0)
+        }.getOrNull()
+        UsageAnalyticsReporter(
+            transport = HttpUrlConnectionUsageAnalyticsTransport(),
+            store = AppPreferencesUsageAnalyticsStore(AppPreferencesRepository(appContext)),
+            deviceInfo = AndroidUsageAnalyticsDeviceInfo(),
+            appVersion = packageInfo?.versionName ?: "0.1.0",
+            versionCode = packageInfo?.longVersionCode ?: 0L,
+        )
+    }
+
+    /** 应用启动后非阻塞尝试上报一次；每次进程只触发一次，失败静默。 */
+    fun startUsageAnalyticsOnLaunch() {
+        if (!usageAnalyticsLaunchRequested.compareAndSet(false, true)) return
+        usageAnalyticsScope.launch {
+            try {
+                usageAnalyticsReporter.reportOnLaunch()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // 匿名统计失败必须静默，不影响启动、更新检查或任何页面。
+            }
+        }
+    }
+
+    /** 用户在设置中打开开关时立即尝试上报一次（同一次运行不重复）。 */
+    fun triggerUsageAnalyticsOnEnable() {
+        usageAnalyticsScope.launch {
+            try {
+                usageAnalyticsReporter.reportOnEnable()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // 同启动路径：所有异常静默，策略细节由 reporter 记录脱敏日志。
+            }
+        }
     }
 }
