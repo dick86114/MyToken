@@ -1,20 +1,18 @@
-# 在版本标签或手动触发时，把 MyToken Docker 镜像发布到 Docker Hub。
+# 仅在手动触发（workflow_dispatch）时，把 MyToken Docker 镜像发布到 Docker Hub。
+# 不随应用 v* 标签推送自动发布；Docker 镜像版本线为 0.1.x，与应用版本解耦。
 # 镜像名固定为 <DOCKERHUB_USERNAME>/mytoken，需要在仓库中配置两个 secrets：
 #   DOCKERHUB_USERNAME — Docker Hub 用户名
 #   DOCKERHUB_TOKEN    — Docker Hub Access Token（需要 Read & Write 权限）
 # 每个架构在对应平台的原生 runner 上构建并以 digest 推送，最后由 merge 任务
 # 合并成多架构 manifest list。
 name: 发布 Docker 镜像
-run-name: 发布 Docker 镜像 ${{ inputs.version && format('v{0}', inputs.version) || github.ref_name }}
+run-name: 发布 Docker 镜像 ${{ inputs.version && format('v{0}', inputs.version) || '（手动触发）' }}
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号（例如 6.3.3；带 - 的预发布版本不会更新 latest）'
+        description: '发布版本号（例如 0.1.0；带 - 的预发布版本不会更新 latest）'
         required: true
         type: string
 
@@ -39,9 +37,7 @@ jobs:
       - name: 计算版本与镜像标签
         id: meta
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          # push tag 时为空；workflow_dispatch 时取手动输入的版本号。
+          # workflow_dispatch 的 version 输入为必填，直接作为镜像版本号。
           VERSION_INPUT: ${{ github.event.inputs.version }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
@@ -52,11 +48,7 @@ jobs:
             exit 1
           fi
 
-          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
-            version="${VERSION_INPUT#v}"
-          else
-            version="${REF_NAME#v}"
-          fi
+          version="${VERSION_INPUT#v}"
 
           # 只接受 X.Y.Z 或 X.Y.Z-预发布后缀，避免把任意输入拼进镜像 tag。
           if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
