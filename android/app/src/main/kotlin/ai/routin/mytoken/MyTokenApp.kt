@@ -209,6 +209,10 @@ fun MyTokenApp(
             gitHubTokenStore = graph.gitHubTokenStore,
             updateController = graph.appUpdateController,
             appIconChanger = graph.launcherIconController,
+            onUsageAnalyticsEnabledChanged = { enabled ->
+                // 仅在用户打开开关时立即尝试上报一次；关闭后不再发请求。
+                if (enabled) graph.triggerUsageAnalyticsOnEnable()
+            },
         )
     }
 
@@ -269,6 +273,11 @@ fun MyTokenApp(
         if (graph.openAppRefreshGate.consume(settingsState.refresh.openAppRefresh)) {
             homeViewModel.refreshAll(settingsState.refresh.retryOnFailure)
         }
+    }
+
+    // 匿名使用统计：默认关闭，应用启动后非阻塞在 IO 协程尝试一次；不阻塞启动与更新检查。
+    LaunchedEffect(Unit) {
+        graph.startUsageAnalyticsOnLaunch()
     }
 
     val layoutMode = rememberMyTokenLayoutMode()
@@ -367,6 +376,7 @@ fun MyTokenApp(
                         onInstallDownloadedUpdate = settingsViewModel::installDownloadedUpdate,
                         onGitHubTokenSave = settingsViewModel::setGitHubToken,
                         onGitHubTokenRemove = settingsViewModel::removeGitHubToken,
+                        onUsageAnalyticsEnabledChange = settingsViewModel::setUsageAnalyticsEnabled,
                         logExportState = logExportState,
                         onExportLogs = logExportController::export,
                         onShareLogs = logExportController::share,

@@ -44,6 +44,7 @@ class SettingsViewModelTest {
 
     private fun viewModel(
         appIconChanger: AppIconChanger = AppIconChanger { },
+        onUsageAnalyticsEnabledChanged: (Boolean) -> Unit = {},
     ) = SettingsViewModel(
         refreshStore,
         displayStore,
@@ -52,6 +53,7 @@ class SettingsViewModelTest {
         gitHubTokenStore,
         updateController,
         appIconChanger,
+        onUsageAnalyticsEnabledChanged,
     )
 
     @Test
@@ -197,6 +199,30 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         assertEquals("GitHub 令牌保存失败，请重试", vm.state.value.update.githubTokenError)
+    }
+
+    @Test
+    fun usageAnalyticsDefaultsOffPersistsAndNotifiesReporter() = runTest(dispatcher) {
+        val events = mutableListOf<Boolean>()
+        val vm = viewModel(onUsageAnalyticsEnabledChanged = { events += it })
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.update.usageAnalyticsEnabled)
+        assertEquals(emptyList<Boolean>(), events)
+
+        vm.setUsageAnalyticsEnabled(true)
+        advanceUntilIdle()
+
+        assertTrue(updateStore.state.value.usageAnalyticsEnabled)
+        assertTrue(vm.state.value.update.usageAnalyticsEnabled)
+        assertEquals(listOf(true), events)
+
+        vm.setUsageAnalyticsEnabled(false)
+        advanceUntilIdle()
+
+        assertFalse(updateStore.state.value.usageAnalyticsEnabled)
+        assertFalse(vm.state.value.update.usageAnalyticsEnabled)
+        assertEquals(listOf(true, false), events)
     }
 
 }

@@ -42,6 +42,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.outlined.ArrowCircleUp
+import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Info
@@ -90,6 +91,7 @@ import ai.routin.mytoken.core.ui.MyTokenReportTicketShape
 import ai.routin.mytoken.core.ui.MyTokenRadius
 import ai.routin.mytoken.core.ui.MyTokenRow
 import ai.routin.mytoken.core.ui.MyTokenSection
+import ai.routin.mytoken.core.ui.MyTokenSwitch
 import ai.routin.mytoken.core.ui.MyTokenSize
 import ai.routin.mytoken.core.ui.MyTokenSpacing
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
@@ -172,6 +174,7 @@ fun SettingsScreen(
     onInstallDownloadedUpdate: () -> Unit = {},
     onGitHubTokenSave: (String) -> Unit = {},
     onGitHubTokenRemove: () -> Unit = {},
+    onUsageAnalyticsEnabledChange: (Boolean) -> Unit = {},
     logExportState: LogExportUiState = LogExportUiState.Idle,
     onExportLogs: () -> Unit = {},
     onShareLogs: () -> Unit = {},
@@ -615,6 +618,8 @@ fun SettingsScreen(
         UpdateSettingsDialog(
             tokenMask = state.update.githubTokenMask,
             tokenError = state.update.githubTokenError,
+            usageAnalyticsEnabled = state.update.usageAnalyticsEnabled,
+            onUsageAnalyticsEnabledChange = onUsageAnalyticsEnabledChange,
             onSave = { token ->
                 if (!token.isNullOrBlank()) onGitHubTokenSave(token)
                 showUpdateSettings = false
@@ -669,11 +674,13 @@ private fun BreathingUpdateArrow(onClick: () -> Unit) {
     }
 }
 
-/** 更新设置弹窗：说明分发源优先级，仅保留可选 GitHub 令牌设置。 */
+/** 更新设置弹窗：说明分发源优先级，提供匿名使用统计开关与可选 GitHub 令牌。 */
 @Composable
 private fun UpdateSettingsDialog(
     tokenMask: String?,
     tokenError: String?,
+    usageAnalyticsEnabled: Boolean,
+    onUsageAnalyticsEnabledChange: (Boolean) -> Unit,
     onSave: (String?) -> Unit,
     onRemoveToken: () -> Unit,
     onDismiss: () -> Unit,
@@ -683,7 +690,7 @@ private fun UpdateSettingsDialog(
 
     MyTokenDialog(
         title = "更新设置",
-        subtitle = "仅可选配置 GitHub 令牌",
+        subtitle = "匿名使用统计与可选 GitHub 令牌",
         icon = Icons.Outlined.Handyman,
         tone = MyTokenDialogTone.Info,
         onDismissRequest = onDismiss,
@@ -696,6 +703,32 @@ private fun UpdateSettingsDialog(
                     color = colors.muted,
                     modifier = Modifier.testTag("update_source_policy"),
                 )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("usage_analytics_setting"),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    MyTokenRow(
+                        icon = Icons.Outlined.Analytics,
+                        title = "匿名使用统计",
+                        iconTint = colors.actionFill,
+                        iconSize = 22.dp,
+                        trailing = {
+                            MyTokenSwitch(
+                                checked = usageAnalyticsEnabled,
+                                onCheckedChange = onUsageAnalyticsEnabledChange,
+                                contentDescription = "匿名使用统计",
+                            )
+                        },
+                    )
+                    Text(
+                        text = "开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、用量或任何个人数据",
+                        style = MyTokenType.caption,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("usage_analytics_description"),
+                    )
+                }
                 Text(
                     text = "GitHub 令牌（可选）",
                     style = MyTokenType.label,

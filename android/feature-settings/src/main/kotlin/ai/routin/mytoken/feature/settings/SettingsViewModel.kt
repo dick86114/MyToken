@@ -36,6 +36,8 @@ class SettingsViewModel(
     private val updateController: AppUpdateController,
     /** 由 app 模块注入；单测默认 no-op，避免设置项逻辑依赖 PackageManager。 */
     private val appIconChanger: AppIconChanger = AppIconChanger { },
+    /** 匿名使用统计开关变化后通知上报器（由 app 模块接线，默认 no-op）。 */
+    private val onUsageAnalyticsEnabledChanged: (Boolean) -> Unit = {},
 ) : ViewModel() {
 
     private val gitHubToken = MutableStateFlow(GitHubTokenUiState())
@@ -122,6 +124,12 @@ class SettingsViewModel(
 
     fun setCredentialFailureAlertsEnabled(enabled: Boolean) =
         launch { notificationStore.setCredentialFailureAlertsEnabled(enabled) }
+
+    /** 匿名使用统计开关：先持久化再通知上报器立即尝试（关闭时上报器不会发请求）。 */
+    fun setUsageAnalyticsEnabled(enabled: Boolean) = launch {
+        updateStore.setUsageAnalyticsEnabled(enabled)
+        onUsageAnalyticsEnabledChanged(enabled)
+    }
 
     fun setGitHubToken(token: String) {
         val normalized = token.trim()

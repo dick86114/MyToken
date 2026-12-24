@@ -72,6 +72,9 @@ class FakeNotificationSettingsStore(
 class FakeUpdateSettingsStore(initial: UpdateSettings = UpdateSettings()) : UpdateSettingsStore {
     val state = MutableStateFlow(initial)
     override val settings: Flow<UpdateSettings> = state
+
+    override suspend fun setUsageAnalyticsEnabled(enabled: Boolean) =
+        state.update { it.copy(usageAnalyticsEnabled = enabled) }
 }
 
 class FakeGitHubTokenStore(initialToken: String? = null) : GitHubTokenStore {

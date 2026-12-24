@@ -363,9 +363,36 @@ stable 通道的可用更新说明（设置页与首页更新弹窗）继续来�
 GitHub 官方域名（`github.com` / `*.github.com` / `*.githubusercontent.com`），拒绝明文
 降级与第三方主机；国内分发源安装包 URL 不会被改写。
 
-设置页「更新设置」只保留可选的 GitHub 令牌配置，并固定说明「更新优先走阿里云分发源，
+设置页「更新设置」保留可选的 GitHub 令牌配置，并固定说明「更新优先走阿里云分发源，
 失败自动回退 GitHub 官方直连」，不再提供 CDN 镜像选项或镜像源选择。旧版本持久化的
 `updateMirrorBase` 不再被读取，升级后首次读取偏好时自动清理。
+
+## 匿名使用统计
+
+「设置 → 关于 → 更新设置」提供「匿名使用统计」开关，**默认关闭**，开关实时持久化到设置
+DataStore，无保存按钮。关闭时不发送任何请求，也不生成匿名设备 ID；只有用户主动开启后才会
+上报。说明文案：开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布
+与更新节奏；不包含账号、密钥、用量或任何个人数据。
+
+- **端点**：`POST https://download.ali.idickies.cc/api/v1/telemetry`，`Content-Type:
+  application/json`，连接与读取超时均不超过 8 秒。
+- **请求体**（只有以下字段）：
+  ```json
+  {"schemaVersion":1,"product":"mytoken","platform":"android","installId":"<uuid v4>","appVersion":"6.6.0","versionCode":6600,"arch":"arm64-v8a","osVersion":"15","locale":"zh-CN"}
+  ```
+  `installId` 首次上报时用随机 UUID v4 生成并持久化，之后保持不变（关闭开关也不删除）；
+  `appVersion` / `versionCode` 取自当前安装包；`arch` 取 `Build.SUPPORTED_ABIS.firstOrNull()`
+  （缺省 `universal`），`osVersion` 取 `Build.VERSION.RELEASE`，`locale` 取
+  `Locale.getDefault().toLanguageTag()`，后两者截断到 32 字符并剔除控制字符。
+- **触发与节流**：应用启动后非阻塞在 IO 协程尝试上报；距上次尝试不足 24 小时不重复上报；
+  本地记录的上报版本与当前版本不同（应用更新后首次启动）立即上报；用户打开开关时立即尝试
+  上报一次；同一次运行最多尝试一次。成功或失败都会更新上次尝试时间与版本，失败静默（仅记录
+  状态码/异常类型，不弹错、不影响启动、更新检测与下载、不崩溃），也不重试风暴。关闭开关后
+  不再发任何请求。
+- **隐私**：不记录明文 installId 到日志；不上报账号、API Key、Token、Cookie、用量、余额、
+  广告 ID 或任何页面内容；不新增第三方依赖（使用系统 `HttpURLConnection`）。实现见
+  `app/src/main/kotlin/ai/routin/mytoken/analytics/`，单测覆盖默认关闭、持久化、请求契约、
+  24 小时节流、版本变化立即上报、同次运行去重、失败静默与 IO 调度。
 
 错误文案：HTTP 403/429 显示「GitHub 接口受限流，可在更新设置填写 GitHub 令牌」；
 DNS/连接失败显示「网络不可用，请检查网络连接后重试」；超时与其他错误保留原有提示。
