@@ -18,7 +18,7 @@ class AppPreferencesReleaseNotesCacheStore(
 ) : ReleaseNotesCacheStore {
 
     override val cachedReleases: Flow<List<AppReleaseHistoryItem>?> =
-        repository.releaseNotesCache.map { json -> decode(json) }
+        repository.releaseNotesCacheV2.map { json -> decode(json) }
 
     override suspend fun save(releases: List<AppReleaseHistoryItem>) {
         val array = JSONArray()
@@ -31,7 +31,7 @@ class AppPreferencesReleaseNotesCacheStore(
                     .put("publishedAt", release.publishedAt ?: "")
             )
         }
-        repository.setReleaseNotesCache(array.toString())
+        repository.setReleaseNotesCacheV2(array.toString())
     }
 
     private fun decode(json: String): List<AppReleaseHistoryItem>? {

@@ -16,14 +16,27 @@ internal data class DistributionRelease(
     val sha256: String,
 )
 
+/** 国内分发源历史索引（history.json）单条记录；已按契约校验并规范化为可展示数据。 */
+internal data class DistributionHistoryItem(
+    val version: String,
+    val notes: String,
+    /** 为空表示清单缺失或地址非法，由控制器回落到 GitHub Release 链接。 */
+    val releasePageUrl: String?,
+    val publishedAt: String?,
+)
+
 /**
- * 解析并校验 schemaVersion 1 更新指针（`latest.json`）。
+ * 解析并校验 schemaVersion 1 更新指针（`latest.json`）与历史索引（`history.json`）。
  * 任一步字段非法都抛 `IOException`，供控制器自动回退 GitHub 通道并保留失败原因。
  */
 internal object DistributionUpdateSource {
     const val DEFAULT_HOST = "download.ali.idickies.cc"
     const val DEFAULT_MANIFEST_URL =
         "https://download.ali.idickies.cc/manifests/mytoken/android/stable/latest.json"
+    const val DEFAULT_HISTORY_URL =
+        "https://download.ali.idickies.cc/manifests/mytoken/android/stable/history.json"
+
+    private const val MAX_HISTORY_ITEMS = 100
 
     private const val EXPECTED_SCHEMA_VERSION = 1L
     private const val EXPECTED_PRODUCT = "mytoken"
@@ -87,6 +100,92 @@ internal object DistributionUpdateSource {
             downloadUrl = downloadUrl,
             sha256 = sha256.lowercase(Locale.US),
         )
+    }
+
+    /**
+     * 解析 `history.json`：校验 envelope 身份字段与 `releases` 数组，逐条校验版本号与字段类型，
+     * 跳过重复与非法条目，按 semver 降序最多返回 100 条。未知字段宽容忽略；
+     * envelope 非法或没有任何有效条目时抛 `IOException`，触发 GitHub 历史回退。
+     *
+     * `releasePageURL` 允许缺失/为空；非空但不是合法 HTTPS 绝对地址时按缺失处理（返回 null），
+     * 由调用方回落到 GitHub Release 链接，避免把非法地址透传给 UI。
+     */
+    internal fun parseHistory(body: String): List<DistributionHistoryItem> {
+        val json = try {
+            JSONObject(body)
+        } catch (error: JSONException) {
+            throw IOException("国内更新源历史解析失败", error)
+        }
+        val schemaVersion = parseInteger(json.opt("schemaVersion"))
+        if (schemaVersion != EXPECTED_SCHEMA_VERSION) {
+            throw IOException("国内更新源历史 schemaVersion 无效")
+        }
+        if (json.opt("product") as? String != EXPECTED_PRODUCT) {
+            throw IOException("国内更新源历史 product 不匹配")
+        }
+        if (json.opt("platform") as? String != EXPECTED_PLATFORM) {
+            throw IOException("国内更新源历史 platform 不匹配")
+        }
+        if (json.opt("channel") as? String != EXPECTED_CHANNEL) {
+            throw IOException("国内更新源历史 channel 不匹配")
+        }
+        val releases = json.optJSONArray("releases")
+            ?: throw IOException("国内更新源历史缺少 releases")
+
+        val seenVersions = mutableSetOf<String>()
+        val items = mutableListOf<DistributionHistoryItem>()
+        for (index in 0 until releases.length()) {
+            val entry = releases.optJSONObject(index) ?: continue
+            val item = parseHistoryItem(entry) ?: continue
+            if (!seenVersions.add(item.version)) continue
+            items += item
+        }
+        if (items.isEmpty()) {
+            throw IOException("国内更新源历史为空")
+        }
+        return items
+            .sortedWith { left, right ->
+                GitHubAppUpdateController.compareVersions(right.version, left.version)
+            }
+            .take(MAX_HISTORY_ITEMS)
+    }
+
+    private fun parseHistoryItem(json: JSONObject): DistributionHistoryItem? {
+        val version = (json.opt("version") as? String)?.trim().orEmpty()
+        if (!SEMVER_REGEX.matches(version)) return null
+
+        val notes = when {
+            !json.has("notes") || json.isNull("notes") -> ""
+            else -> json.opt("notes") as? String ?: return null
+        }
+        val publishedAt = (json.opt("publishedAt") as? String)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val releasePageUrl = when {
+            !json.has("releasePageURL") || json.isNull("releasePageURL") -> null
+            else -> {
+                val raw = json.opt("releasePageURL") as? String ?: return null
+                normalizeReleasePageUrl(raw)
+            }
+        }
+        return DistributionHistoryItem(
+            version = version,
+            notes = notes,
+            releasePageUrl = releasePageUrl,
+            publishedAt = publishedAt,
+        )
+    }
+
+    private fun normalizeReleasePageUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        if (!uri.isAbsolute) return null
+        if (uri.scheme?.lowercase(Locale.US) != "https") return null
+        if (uri.host?.lowercase(Locale.US).isNullOrBlank()) return null
+        if (uri.rawUserInfo != null) return null
+        return trimmed
     }
 
     private fun parseVersionCode(json: JSONObject): Long? {

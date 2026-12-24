@@ -1,8 +1,15 @@
 package ai.routin.mytoken.update
 
+import ai.routin.mytoken.core.diagnostics.AppLog
+import ai.routin.mytoken.core.diagnostics.AppLogStore
+import ai.routin.mytoken.data.preferences.AppPreferencesRepository
+import ai.routin.mytoken.feature.settings.AppPreferencesReleaseNotesCacheStore
 import ai.routin.mytoken.feature.settings.AppUpdateUiState
 import ai.routin.mytoken.feature.settings.AppReleaseHistoryUiState
 import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import java.io.Closeable
 import java.io.File
@@ -13,11 +20,16 @@ import java.net.Socket
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1427,6 +1439,308 @@ class GitHubAppUpdateControllerTest {
                 "https://evil.example/files/a.apk",
             ),
         )
+    }
+
+    @Test
+    fun stable历史优先阿里云history且不请求GitHub() = runBlocking {
+        val requested = mutableListOf<String>()
+        val headersByUrl = mutableMapOf<String, Map<String, String>>()
+        val controller = GitHubAppUpdateController(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            currentVersionName = "6.5.9",
+            network = { url, headers ->
+                requested += url
+                headersByUrl[url] = headers
+                when (url) {
+                    DistributionUpdateSource.DEFAULT_HISTORY_URL -> UpdateResponse(
+                        distributionHistoryJson(
+                            releases = listOf(
+                                historyEntry(
+                                    version = "6.5.9",
+                                    notes = "阿里云当前版本说明",
+                                    releasePageURL = "https://github.com/dick86114/MyToken/releases/tag/v6.5.9",
+                                ),
+                                historyEntry(
+                                    version = "6.5.8",
+                                    notes = "阿里云旧版本说明",
+                                    releasePageURL = null,
+                                ),
+                            )
+                        )
+                    )
+                    else -> throw IOException("不应请求其他地址：$url")
+                }
+            },
+        )
+
+        controller.loadReleaseHistory()
+        val state = awaitHistoryLoaded(controller)
+
+        assertEquals(listOf("6.5.9", "6.5.8"), state.releases.map { it.version })
+        assertEquals("阿里云当前版本说明", state.releases.first().releaseNotes)
+        assertEquals(
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.9",
+            state.releases.first().releaseUrl,
+        )
+        assertEquals("2026-12-23T17:33:22Z", state.releases.first().publishedAt)
+        assertEquals(
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.8",
+            state.releases.last().releaseUrl,
+        )
+        assertEquals(
+            "application/json",
+            headersByUrl[DistributionUpdateSource.DEFAULT_HISTORY_URL]?.get("Accept"),
+        )
+        assertEquals(listOf(DistributionUpdateSource.DEFAULT_HISTORY_URL), requested)
+        assertTrue("阿里云历史成功时不应请求 GitHub：$requested", requested.none { it.contains("github") })
+    }
+
+    @Test
+    fun 阿里云history返回404时记录告警并回退GitHubAPI链路() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val logStore = AppLogStore(File(context.cacheDir, "update-history-log-${System.nanoTime()}"))
+        AppLog.install(logStore)
+        val requested = mutableListOf<String>()
+        val apiBody = """
+        [
+          {"tag_name":"android-v6.5.9","html_url":"https://github.com/dick86114/MyToken/releases/tag/android-v6.5.9","body":"GitHub说明","published_at":"2026-12-23T17:33:22Z"}
+        ]
+        """.trimIndent()
+        val controller = GitHubAppUpdateController(
+            context = context,
+            currentVersionName = "6.5.9",
+            network = { url, _ ->
+                requested += url
+                when {
+                    url == DistributionUpdateSource.DEFAULT_HISTORY_URL -> throw UpdateHttpException(404)
+                    url.startsWith("https://api.github.com") -> UpdateResponse(apiBody)
+                    else -> throw IOException("不应请求其他地址：$url")
+                }
+            },
+        )
+
+        controller.loadReleaseHistory()
+        val state = awaitHistoryLoaded(controller)
+
+        assertEquals(listOf("6.5.9"), state.releases.map { it.version })
+        assertEquals("GitHub说明", state.releases.first().releaseNotes)
+        assertEquals(
+            listOf(
+                DistributionUpdateSource.DEFAULT_HISTORY_URL,
+                "https://api.github.com/repos/dick86114/MyToken/releases?per_page=100&page=1",
+            ),
+            requested,
+        )
+        val logText = logStore.recentText()
+        assertTrue(
+            "应记录阿里云历史回退告警：$logText",
+            logText.contains("[warning] update_distribution_history_fallback"),
+        )
+    }
+
+    @Test
+    fun 阿里云history非法JSON或非法envelope时回退GitHub历史链路() = runBlocking {
+        val invalidBodies = listOf(
+            "{broken json",
+            distributionHistoryJson().replace("\"schemaVersion\": 1,", "\"schemaVersion\": 2,"),
+            distributionHistoryJson().replace("\"platform\": \"android\"", "\"platform\": \"mac\""),
+            """{"schemaVersion":1,"product":"mytoken","platform":"android","channel":"stable","releases":[]}""",
+            "x".repeat(GitHubAppUpdateController.MAX_METADATA_RESPONSE_BYTES + 1),
+        )
+        for (body in invalidBodies) {
+            val requested = mutableListOf<String>()
+            val apiBody = """
+            [
+              {"tag_name":"android-v6.5.9","html_url":"https://github.com/dick86114/MyToken/releases/tag/android-v6.5.9","body":"GitHub说明"}
+            ]
+            """.trimIndent()
+            val controller = GitHubAppUpdateController(
+                context = ApplicationProvider.getApplicationContext<Context>(),
+                currentVersionName = "6.5.9",
+                network = { url, _ ->
+                    requested += url
+                    when {
+                        url == DistributionUpdateSource.DEFAULT_HISTORY_URL -> UpdateResponse(body)
+                        url.startsWith("https://api.github.com") -> UpdateResponse(apiBody)
+                        else -> throw IOException("不应请求其他地址：$url")
+                    }
+                },
+            )
+
+            controller.loadReleaseHistory()
+            val state = awaitHistoryLoaded(controller)
+
+            val label = "body=${body.take(40)}"
+            assertEquals(label, listOf("6.5.9"), state.releases.map { it.version })
+            assertEquals(label, "GitHub说明", state.releases.first().releaseNotes)
+            assertEquals(
+                label,
+                listOf(
+                    DistributionUpdateSource.DEFAULT_HISTORY_URL,
+                    "https://api.github.com/repos/dick86114/MyToken/releases?per_page=100&page=1",
+                ),
+                requested.take(2),
+            )
+        }
+    }
+
+    @Test
+    fun preview通道历史不请求阿里云history() = runBlocking {
+        val requested = mutableListOf<String>()
+        val apiBody = """
+        [
+          {"tag_name":"android-v6.5.9","html_url":"https://github.com/dick86114/MyToken/releases/tag/android-v6.5.9","body":"preview通道说明"}
+        ]
+        """.trimIndent()
+        val controller = GitHubAppUpdateController(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            currentVersionName = "6.5.9",
+            releaseChannel = "preview",
+            network = { url, _ ->
+                requested += url
+                when {
+                    url.startsWith("https://api.github.com") -> UpdateResponse(apiBody)
+                    else -> throw IOException("preview 通道不应请求：$url")
+                }
+            },
+        )
+
+        controller.loadReleaseHistory()
+        val state = awaitHistoryLoaded(controller)
+
+        assertEquals(listOf("6.5.9"), state.releases.map { it.version })
+        assertTrue(
+            "preview 通道不应请求阿里云历史：$requested",
+            requested.none { it.startsWith("https://download.ali.idickies.cc") },
+        )
+        assertEquals(
+            listOf("https://api.github.com/repos/dick86114/MyToken/releases?per_page=100&page=1"),
+            requested,
+        )
+    }
+
+    @Test
+    fun 阿里云history的releasePageUrl为空或非法时回落GitHub链接() = runBlocking {
+        val history = distributionHistoryJson(
+            releases = listOf(
+                historyEntry("6.5.9", "缺失链接", null),
+                historyEntry("6.5.8", "空链接", ""),
+                historyEntry("6.5.7", "http 链接", "http://github.com/dick86114/MyToken/releases/tag/v6.5.7"),
+                historyEntry("6.5.6", "相对链接", "/dick86114/MyToken/releases/tag/v6.5.6"),
+                historyEntry("6.5.5", "合法链接", "https://github.com/dick86114/MyToken/releases/tag/v6.5.5"),
+            )
+        )
+        val controller = GitHubAppUpdateController(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            currentVersionName = "6.5.9",
+            network = { url, _ ->
+                if (url == DistributionUpdateSource.DEFAULT_HISTORY_URL) {
+                    UpdateResponse(history)
+                } else {
+                    throw IOException("不应请求：$url")
+                }
+            },
+        )
+
+        controller.loadReleaseHistory()
+        val state = awaitHistoryLoaded(controller)
+
+        assertEquals(
+            listOf("6.5.9", "6.5.8", "6.5.7", "6.5.6", "6.5.5"),
+            state.releases.map { it.version },
+        )
+        for (version in listOf("6.5.9", "6.5.8", "6.5.7", "6.5.6")) {
+            assertEquals(
+                "https://github.com/dick86114/MyToken/releases/tag/v$version",
+                state.releases.first { it.version == version }.releaseUrl,
+            )
+        }
+        assertEquals(
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.5",
+            state.releases.first { it.version == "6.5.5" }.releaseUrl,
+        )
+    }
+
+    @Test
+    fun 阿里云history写入v2缓存并清理旧GitHub缓存key() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File(context.cacheDir, "controller-history-cache-${System.nanoTime()}.preferences_pb")
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        val legacyKey = stringPreferencesKey("releaseNotesCache")
+        val v2Key = stringPreferencesKey("releaseNotesCacheV2")
+        val legacyJson =
+            """[{"version":"6.5.9","releaseNotes":"旧 GitHub 缓存","releaseUrl":"https://github.com/old","publishedAt":""}]"""
+        try {
+            dataStore.edit { it[legacyKey] = legacyJson }
+            val store = AppPreferencesReleaseNotesCacheStore(
+                AppPreferencesRepository(context, dataStore)
+            )
+            assertNull("旧 v1 缓存不应被读出", store.cachedReleases.first())
+
+            val controller = GitHubAppUpdateController(
+                context = context,
+                currentVersionName = "6.5.9",
+                cacheStore = store,
+                network = { url, _ ->
+                    if (url == DistributionUpdateSource.DEFAULT_HISTORY_URL) {
+                        UpdateResponse(distributionHistoryJson())
+                    } else {
+                        throw IOException("不应请求其他地址：$url")
+                    }
+                },
+            )
+            controller.loadCachedReleaseHistory()
+            controller.loadReleaseHistory()
+            val state = awaitHistoryLoaded(controller)
+
+            assertEquals("阿里云更新说明", state.releases.first().releaseNotes)
+            val prefs = dataStore.data.first()
+            assertTrue(prefs.contains(v2Key))
+            assertNull(prefs[legacyKey])
+            assertEquals("阿里云更新说明", store.cachedReleases.first()?.first()?.releaseNotes)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    private suspend fun awaitHistoryLoaded(
+        controller: GitHubAppUpdateController,
+    ): AppReleaseHistoryUiState.Loaded = withTimeout(5_000) {
+        controller.releaseHistoryState.first { it is AppReleaseHistoryUiState.Loaded }
+    } as AppReleaseHistoryUiState.Loaded
+
+    private fun distributionHistoryJson(
+        releases: List<String> = listOf(historyEntry()),
+    ): String = """
+        {
+          "schemaVersion": 1,
+          "product": "mytoken",
+          "platform": "android",
+          "channel": "stable",
+          "generatedAt": "2026-12-24T02:00:00Z",
+          "releases": [
+            ${releases.joinToString(",\n    ")}
+          ]
+        }
+    """.trimIndent()
+
+    private fun historyEntry(
+        version: String = "6.5.9",
+        notes: String = "阿里云更新说明",
+        releasePageURL: String? = "https://github.com/dick86114/MyToken/releases/tag/v$version",
+        publishedAt: String = "2026-12-23T17:33:22Z",
+    ): String {
+        val urlField = if (releasePageURL == null) "null" else "\"$releasePageURL\""
+        return """
+        {
+          "version": "$version",
+          "publishedAt": "$publishedAt",
+          "notes": "$notes",
+          "releasePageURL": $urlField
+        }
+        """.trimIndent()
     }
 
     private suspend fun awaitUpdateState(

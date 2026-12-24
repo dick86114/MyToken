@@ -59,6 +59,24 @@ class ReleaseHistoryCacheRegressionTest {
         assertEquals(listOf(currentRelease, oldRelease), cache.snapshot.first())
     }
 
+    @Test
+    fun 升级后无v2缓存时按设置页流程重新获取并写入新缓存() = runBlocking {
+        val requestCount = AtomicInteger()
+        val cache = FakeReleaseNotesCacheStore(initial = null)
+        val controller = controller(cache, requestCount)
+
+        // SettingsScreen 打开历史版本时会同时触发读缓存与主动刷新。
+        controller.loadCachedReleaseHistory()
+        controller.loadReleaseHistory()
+        val state = withTimeout(5_000) {
+            controller.releaseHistoryState.first { it is AppReleaseHistoryUiState.Loaded }
+        } as AppReleaseHistoryUiState.Loaded
+
+        assertEquals(1, requestCount.get())
+        assertEquals(listOf("1.1.0", "1.0.0"), state.releases.map { it.version })
+        assertEquals(listOf(currentRelease, oldRelease), cache.snapshot.first())
+    }
+
     private fun controller(
         cache: ReleaseNotesCacheStore,
         requestCount: AtomicInteger,
@@ -66,6 +84,8 @@ class ReleaseHistoryCacheRegressionTest {
         context = ApplicationProvider.getApplicationContext<Context>(),
         currentVersionName = "1.1.0",
         cacheStore = cache,
+        // 本回归只覆盖 GitHub 缓存行为；阿里云历史由 GitHubAppUpdateControllerTest 覆盖。
+        distributionHistoryUrl = "",
         network = { _, _ ->
             requestCount.incrementAndGet()
             UpdateResponse(
@@ -87,7 +107,7 @@ class ReleaseHistoryCacheRegressionTest {
     )
 
     private class FakeReleaseNotesCacheStore(
-        initial: List<AppReleaseHistoryItem>,
+        initial: List<AppReleaseHistoryItem>? = null,
     ) : ReleaseNotesCacheStore {
         private val state = MutableStateFlow(initial)
         override val cachedReleases: Flow<List<AppReleaseHistoryItem>?> = state
