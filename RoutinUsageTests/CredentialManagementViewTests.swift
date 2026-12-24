@@ -648,7 +648,7 @@ final class CredentialManagementViewTests: XCTestCase {
         XCTAssertTrue(rowSource.contains("删除凭证"))
     }
 
-    func test凭证管理界面默认全部收起并在出现时重置分组展开状态() throws {
+    func test凭证管理界面默认全部收起并在出现及设置窗口重新打开时重置分组展开状态() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "Settings", "CredentialManagementView.swift"
         ])
@@ -656,8 +656,15 @@ final class CredentialManagementViewTests: XCTestCase {
             "RoutinUsage", "Views", "Settings", "CredentialManagementModel.swift"
         ])
 
+        let receiveStart = try XCTUnwrap(
+            source.range(
+                of: ".onReceive(NotificationCenter.default.publisher(for: .myTokenSettingsWindowWillShow))"
+            )
+        )
+        let appearStart = try XCTUnwrap(source.range(of: ".onAppear"))
+        let receiveBlock = source[receiveStart.lowerBound..<appearStart.lowerBound]
+        XCTAssertTrue(receiveBlock.contains("model.collapseAllGroups()"))
         XCTAssertTrue(source.contains(".onAppear"))
-        XCTAssertTrue(source.contains("model.collapseAllGroups()"))
         XCTAssertTrue(
             source.contains(
                 "let isExpanded = model.expandedProviderIDs.contains(group.provider.id)"
@@ -671,6 +678,44 @@ final class CredentialManagementViewTests: XCTestCase {
         XCTAssertFalse(modelSource.contains("initialProviderID"))
         XCTAssertFalse(modelSource.contains("attentionProviderID"))
         XCTAssertFalse(modelSource.contains("expandedProviderIDs = ["))
+    }
+
+    func test打开设置窗口每次都会发出收起凭证分组通知() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "App", "StatusBarController.swift"
+        ])
+
+        XCTAssertTrue(
+            source.contains(
+                "static let myTokenSettingsWindowWillShow = Notification.Name(\"myTokenSettingsWindowWillShow\")"
+            )
+        )
+        let functionStart = try XCTUnwrap(
+            source.range(of: "@objc private func openSettingsWindow()")
+        )
+        let functionEnd = try XCTUnwrap(
+            source.range(of: "private func makeSettingsWindow()")
+        )
+        let body = source[functionStart.lowerBound..<functionEnd.lowerBound]
+        XCTAssertTrue(body.contains("NotificationCenter.default.post("))
+        XCTAssertTrue(body.contains("name: .myTokenSettingsWindowWillShow"))
+        XCTAssertTrue(body.contains("object: self"))
+        XCTAssertEqual(
+            body.components(separatedBy: ".myTokenSettingsWindowWillShow").count - 1,
+            1
+        )
+
+        // 通知在缓存窗口和新建窗口共用同一路径上发出，设置首次打开由 onAppear 兜底。
+        let presentStart = try XCTUnwrap(
+            source.range(of: "func presentCredential(_ keyID: UUID)")
+        )
+        let presentEnd = try XCTUnwrap(source.range(of: "func start()"))
+        let presentBody = source[presentStart.lowerBound..<presentEnd.lowerBound]
+        XCTAssertTrue(presentBody.contains("func presentSettings()"))
+        XCTAssertEqual(
+            presentBody.components(separatedBy: "openSettingsWindow()").count - 1,
+            2
+        )
     }
 
     func test页面视觉与可访问性约束作为补充() throws {

@@ -115,6 +115,9 @@ struct CredentialManagementView: View {
             detailsState = state
             environment.consumePendingSettingsCredentialID(keyID)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .myTokenSettingsWindowWillShow)) { _ in
+            model.collapseAllGroups()
+        }
         .onAppear {
             model.collapseAllGroups()
         }
