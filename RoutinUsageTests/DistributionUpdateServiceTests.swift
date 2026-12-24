@@ -8,6 +8,9 @@ final class DistributionUpdateServiceTests: XCTestCase {
     private static let manifestURL = URL(
         string: "https://download.ali.idickies.cc/manifests/mytoken/mac/stable/latest.json"
     )!
+    private static let historyURL = URL(
+        string: "https://download.ali.idickies.cc/manifests/mytoken/mac/stable/history.json"
+    )!
     private static let domesticDownloadURL =
         "https://download.ali.idickies.cc/files/mytoken/mac/6.5.8/MyToken-6.5.8-arm64.dmg"
 
@@ -18,7 +21,17 @@ final class DistributionUpdateServiceTests: XCTestCase {
             DistributionUpdateService.defaultManifestURL.absoluteString,
             "https://download.ali.idickies.cc/manifests/mytoken/mac/stable/latest.json"
         )
+        XCTAssertEqual(
+            DistributionUpdateService.defaultHistoryURL.absoluteString,
+            "https://download.ali.idickies.cc/manifests/mytoken/mac/stable/history.json"
+        )
         XCTAssertEqual(DistributionManifest.allowedHost, "download.ali.idickies.cc")
+        let derived = DistributionUpdateService(
+            session: .shared,
+            manifestURL: Self.manifestURL,
+            currentVersion: "6.5.7"
+        )
+        XCTAssertEqual(derived.historyURL, Self.historyURL)
     }
 
     func test解析合法manifest并映射字段() throws {
@@ -533,6 +546,569 @@ final class DistributionUpdateServiceTests: XCTestCase {
         XCTAssertEqual(second?.downloadURL.host, "github.com")
     }
 
+    // MARK: - 阿里云历史索引 history.json
+
+    func test解析阿里云historyJson映射历史条目并宽容未知字段() throws {
+        let releases = """
+        [
+          \(Self.historyReleaseJSON(version: "6.5.8", notesJSON: "\"旧版本说明\"", publishedAtJSON: "\"2026-12-22T10:00:00Z\"", releasePageURLJSON: "\"https://github.com/dick86114/MyToken/releases/tag/v6.5.8\"", extraFields: "\"unknown\":{\"ignored\":1}")),
+          \(Self.historyReleaseJSON(version: "6.5.9", notesJSON: "\"## macOS\\n- 新增历史索引\"", publishedAtJSON: "\"2026-12-23T17:33:22Z\"", releasePageURLJSON: "\"\"", extraFields: "\"mandatory\":true,\"minSupportedVersion\":\"6.5.0\"")),
+          \(Self.historyReleaseJSON(version: "6.5.7", notesJSON: nil, publishedAtJSON: "\"2026-12-21T08:00:00Z\"", releasePageURLJSON: nil))
+        ]
+        """
+        let history = try DistributionReleaseHistory.parse(
+            json: Self.historyJSON(
+                releasesJSON: releases,
+                extraFields: "\"unknown\":{\"ignored\":true}"
+            )
+        )
+
+        XCTAssertEqual(history.schemaVersion, 1)
+        XCTAssertEqual(history.product, "mytoken")
+        XCTAssertEqual(history.platform, "mac")
+        XCTAssertEqual(history.channel, "stable")
+        XCTAssertEqual(
+            history.generatedAt,
+            ISO8601DateFormatter().date(from: "2026-12-24T02:00:00Z")
+        )
+        XCTAssertEqual(history.releases.map(\.version), ["6.5.9", "6.5.8", "6.5.7"])
+        XCTAssertTrue(history.issues.isEmpty)
+        XCTAssertEqual(history.releases[0].notes, "## macOS\n- 新增历史索引")
+        XCTAssertEqual(
+            history.releases[0].publishedAt,
+            ISO8601DateFormatter().date(from: "2026-12-23T17:33:22Z")
+        )
+        XCTAssertEqual(history.releases[0].mandatory, true)
+        XCTAssertEqual(history.releases[0].minSupportedVersion, "6.5.0")
+        XCTAssertNil(history.releases[0].releasePageURL)
+        XCTAssertEqual(
+            history.releases[1].releasePageURL?.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.8"
+        )
+        XCTAssertEqual(history.releases[2].notes, "")
+        XCTAssertNil(history.releases[2].releasePageURL)
+
+        let items = history.historyItems()
+        XCTAssertEqual(items.map(\.version), ["6.5.9", "6.5.8", "6.5.7"])
+        XCTAssertEqual(items[0].notes, "## macOS\n- 新增历史索引")
+        XCTAssertEqual(
+            items[0].releaseURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.9"
+        )
+        XCTAssertEqual(items[1].notes, "旧版本说明")
+        XCTAssertEqual(
+            items[1].releaseURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.8"
+        )
+        XCTAssertEqual(
+            items[2].releaseURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.7"
+        )
+        XCTAssertEqual(
+            items[0].publishedAt,
+            ISO8601DateFormatter().date(from: "2026-12-23T17:33:22Z")
+        )
+    }
+
+    func test历史索引跳过非法条目并回落非法发布页地址() throws {
+        let releases = """
+        [
+          \(Self.historyReleaseJSON(version: "6.5.9", notesJSON: "\"有效条目\"")),
+          \(Self.historyReleaseJSON(version: "v6.5.10", notesJSON: "\"带 v 无效\"")),
+          \(Self.historyReleaseJSON(version: "6.5", notesJSON: "\"两段无效\"")),
+          \(Self.historyReleaseJSON(version: "6.5.6", publishedAtJSON: "\"not-a-date\"")),
+          \(Self.historyReleaseJSON(version: "6.5.5", publishedAtJSON: nil)),
+          \(Self.historyReleaseJSON(version: "6.5.4", notesJSON: "123")),
+          \(Self.historyReleaseJSON(version: "6.5.3", releasePageURLJSON: "\"javascript:alert(1)\"")),
+          \(Self.historyReleaseJSON(version: "6.5.2", releasePageURLJSON: "\"https://evil.example/a\\nb\"")),
+          \(Self.historyReleaseJSON(version: "6.5.1", releasePageURLJSON: "\"ftp://example.com/v6.5.1\"")),
+          \(Self.historyReleaseJSON(version: "6.5.9", notesJSON: "\"重复版本\"")),
+          "not-an-object",
+          "123"
+        ]
+        """
+        let history = try DistributionReleaseHistory.parse(json: Self.historyJSON(releasesJSON: releases))
+
+        XCTAssertEqual(history.releases.map(\.version), ["6.5.9", "6.5.3", "6.5.2", "6.5.1"])
+        XCTAssertEqual(history.releases[0].notes, "有效条目", "重复版本应保留首次出现的条目")
+        let skipped = history.issues.filter { $0.kind == .skippedEntry }
+        XCTAssertEqual(skipped.count, 7)
+        XCTAssertTrue(skipped.allSatisfy { !$0.reason.isEmpty })
+        let urlFallbacks = history.issues.filter { $0.kind == .releaseURLFallback }
+        XCTAssertEqual(urlFallbacks.map(\.version), ["6.5.3", "6.5.2", "6.5.1"])
+        XCTAssertTrue(history.releases.dropFirst().allSatisfy { $0.releasePageURL == nil })
+
+        let items = history.historyItems()
+        XCTAssertEqual(
+            items.dropFirst().map(\.releaseURL.absoluteString),
+            [
+                "https://github.com/dick86114/MyToken/releases/tag/v6.5.3",
+                "https://github.com/dick86114/MyToken/releases/tag/v6.5.2",
+                "https://github.com/dick86114/MyToken/releases/tag/v6.5.1"
+            ]
+        )
+    }
+
+    func test历史索引非法envelope或无有效条目时抛错() {
+        let invalidCases: [(String, String)] = [
+            ("schemaVersion 2", Self.historyJSON(schemaVersion: 2)),
+            ("product 不匹配", Self.historyJSON(product: "other")),
+            ("platform 不匹配", Self.historyJSON(platform: "android")),
+            ("channel 不匹配", Self.historyJSON(channel: "beta")),
+            ("JSON 损坏", "{not json"),
+            ("releases 非数组", Self.historyJSON(releasesJSON: #"{"version":"6.5.9"}"#)),
+            ("缺少 releases", Self.historyJSON(includeReleases: false)),
+            ("空 releases", Self.historyJSON(releasesJSON: "[]")),
+            (
+                "全部条目非法",
+                Self.historyJSON(releasesJSON: "[\(Self.historyReleaseJSON(version: "bad"))]")
+            )
+        ]
+
+        for (name, json) in invalidCases {
+            XCTAssertThrowsError(try DistributionReleaseHistory.parse(json: json), name) { error in
+                guard case UpdateServiceError.invalidResponse = error else {
+                    return XCTFail("\(name) 应抛出 invalidResponse，实际为 \(error)")
+                }
+            }
+        }
+    }
+
+    func test历史索引按版本倒序且最多100条() throws {
+        var entries: [String] = []
+        for index in 0..<105 {
+            entries.append(Self.historyReleaseJSON(
+                version: "1.0.\(index)",
+                notesJSON: "\"版本 \(index)\""
+            ))
+        }
+        entries.insert(
+            Self.historyReleaseJSON(version: "1.0.104", notesJSON: "\"重复首次\""),
+            at: 0
+        )
+        let history = try DistributionReleaseHistory.parse(
+            json: Self.historyJSON(releasesJSON: "[" + entries.joined(separator: ",") + "]")
+        )
+
+        XCTAssertEqual(history.releases.count, 100)
+        XCTAssertEqual(history.releases.first?.version, "1.0.104")
+        XCTAssertEqual(history.releases.first?.notes, "重复首次")
+        XCTAssertEqual(history.releases.last?.version, "1.0.5")
+    }
+
+    func test阿里云历史请求成功解析并记录日志() async throws {
+        let payload = Self.historyJSON(releasesJSON: """
+        [
+          \(Self.historyReleaseJSON(version: "6.5.8", notesJSON: "\"旧版本说明\"", publishedAtJSON: "\"2026-12-22T10:00:00Z\"")),
+          \(Self.historyReleaseJSON(version: "6.5.9", notesJSON: "\"阿里云更新说明\"", publishedAtJSON: "\"2026-12-23T17:33:22Z\"", releasePageURLJSON: "\"https://github.com/dick86114/MyToken/releases/tag/v6.5.9\"", extraFields: "\"mandatory\":false,\"minSupportedVersion\":null"))
+        ]
+        """)
+        let recorder = DistributionRequestRecorder()
+        let stub = URLProtocolStub.makeSession { request in
+            let url = try XCTUnwrap(request.url)
+            recorder.append(url)
+            XCTAssertEqual(url, Self.historyURL)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/json")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "User-Agent"), "MyToken/6.5.7")
+            let response = try XCTUnwrap(
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            )
+            return (response, Data(payload.utf8))
+        }
+        let logger = DistributionLogWriter()
+        let service = DistributionUpdateService(
+            session: stub.session,
+            currentVersion: "6.5.7",
+            logWriter: logger
+        )
+
+        let history = try await service.fetchReleaseHistory()
+
+        XCTAssertEqual(history.map(\.version), ["6.5.9", "6.5.8"])
+        XCTAssertEqual(history.first?.notes, "阿里云更新说明")
+        XCTAssertEqual(
+            history.first?.releaseURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.9"
+        )
+        XCTAssertEqual(
+            history.first?.publishedAt,
+            ISO8601DateFormatter().date(from: "2026-12-23T17:33:22Z")
+        )
+        XCTAssertEqual(
+            history.last?.releaseURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.8"
+        )
+        XCTAssertEqual(recorder.urls.map(\.absoluteString), [Self.historyURL.absoluteString])
+        let events = await logger.events
+        XCTAssertEqual(events.first, "update_history_started")
+        XCTAssertTrue(events.contains("update_history_response"))
+        XCTAssertTrue(events.contains("update_history_loaded"))
+    }
+
+    func test阿里云历史HTTP404与非法响应抛出并记日志() async throws {
+        let payloads: [(Int, String, String)] = [
+            (404, "", "update_history_failed"),
+            (500, Self.historyJSON(), "update_history_failed"),
+            (200, Self.historyJSON(releasesJSON: "[]"), "update_history_invalid"),
+            (200, "{not json", "update_history_invalid")
+        ]
+        for (status, body, expectedEvent) in payloads {
+            let stub = URLProtocolStub.makeSession { request in
+                let url = try XCTUnwrap(request.url)
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)
+                )
+                return (response, Data(body.utf8))
+            }
+            let logger = DistributionLogWriter()
+            let service = DistributionUpdateService(
+                session: stub.session,
+                currentVersion: "6.5.7",
+                logWriter: logger
+            )
+            do {
+                _ = try await service.fetchReleaseHistory()
+                XCTFail("HTTP \(status) 无效响应应抛出错误")
+            } catch let error as UpdateServiceError {
+                switch error {
+                case let .unavailable(reason):
+                    XCTAssertTrue(reason.contains("HTTP \(status)"), reason)
+                case let .invalidResponse(reason):
+                    XCTAssertTrue(reason.contains("国内更新源历史"), reason)
+                default:
+                    XCTFail("不应抛出 \(error)")
+                }
+            }
+            let events = await logger.events
+            XCTAssertTrue(events.contains(expectedEvent), "\(events)")
+        }
+    }
+
+    func test阿里云历史网络失败与响应过大抛出错误() async throws {
+        let networkStub = URLProtocolStub.makeSession { _ in
+            throw URLError(.timedOut)
+        }
+        let networkLogger = DistributionLogWriter()
+        let networkService = DistributionUpdateService(
+            session: networkStub.session,
+            currentVersion: "6.5.7",
+            logWriter: networkLogger
+        )
+        do {
+            _ = try await networkService.fetchReleaseHistory()
+            XCTFail("网络失败应抛出错误")
+        } catch let error as UpdateServiceError {
+            guard case let .unavailable(reason) = error else {
+                return XCTFail("应抛出 unavailable，实际为 \(error)")
+            }
+            XCTAssertTrue(reason.contains("网络请求超时"), reason)
+        }
+        let networkEvents = await networkLogger.events
+        XCTAssertTrue(networkEvents.contains("update_history_network_failed"))
+
+        let payload = Self.historyJSON()
+        let largeStub = URLProtocolStub.makeSession { request in
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            )
+            return (response, Data(payload.utf8))
+        }
+        let largeLogger = DistributionLogWriter()
+        let largeService = DistributionUpdateService(
+            session: largeStub.session,
+            currentVersion: "6.5.7",
+            logWriter: largeLogger,
+            maxHistoryBytes: 16
+        )
+        do {
+            _ = try await largeService.fetchReleaseHistory()
+            XCTFail("超过大小上限应抛出错误")
+        } catch let error as UpdateServiceError {
+            guard case let .invalidResponse(reason) = error else {
+                return XCTFail("应抛出 invalidResponse，实际为 \(error)")
+            }
+            XCTAssertTrue(reason.contains("过大"), reason)
+        }
+        let largeEvents = await largeLogger.events
+        XCTAssertTrue(largeEvents.contains("update_history_too_large"))
+    }
+
+    func test国内源优先时更新日志走阿里云历史且不访问GitHub() async throws {
+        let payload = Self.historyJSON(releasesJSON: """
+        [
+          \(Self.historyReleaseJSON(version: "6.5.8", notesJSON: "\"阿里云说明 6.5.8\"", publishedAtJSON: "\"2026-12-22T10:00:00Z\"")),
+          \(Self.historyReleaseJSON(version: "6.5.9", notesJSON: "\"阿里云说明 6.5.9\"", publishedAtJSON: "\"2026-12-23T17:33:22Z\"", releasePageURLJSON: "\"https://github.com/dick86114/MyToken/releases/tag/v6.5.9\"")),
+          \(Self.historyReleaseJSON(version: "6.5.7", releasePageURLJSON: "\"javascript:alert(1)\""))
+        ]
+        """)
+        let recorder = DistributionRequestRecorder()
+        let stub = URLProtocolStub.makeSession { request in
+            let url = try XCTUnwrap(request.url)
+            recorder.append(url)
+            XCTAssertEqual(url, Self.historyURL)
+            let response = try XCTUnwrap(
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            )
+            return (response, Data(payload.utf8))
+        }
+        let logger = DistributionLogWriter()
+        let service = PreferredUpdateService(
+            github: GitHubUpdateService(session: stub.session, currentVersion: "6.5.7", logWriter: logger),
+            preferenceProvider: { .domesticPreferred },
+            logWriter: logger
+        )
+
+        let history = try await service.fetchReleaseHistory()
+
+        XCTAssertEqual(history.map(\.version), ["6.5.9", "6.5.8", "6.5.7"])
+        XCTAssertEqual(history[0].notes, "阿里云说明 6.5.9")
+        XCTAssertEqual(history[1].notes, "阿里云说明 6.5.8")
+        XCTAssertEqual(
+            history[2].releaseURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.7"
+        )
+        XCTAssertEqual(recorder.urls.map(\.absoluteString), [Self.historyURL.absoluteString])
+        let events = await logger.events
+        XCTAssertTrue(events.contains("update_history_loaded"))
+        XCTAssertTrue(events.contains("update_history_release_url_fallback"))
+        XCTAssertFalse(events.contains("update_history_distribution_fallback"))
+    }
+
+    func test国内源历史失败时回退GitHub并记录warning日志() async throws {
+        let githubReleases = """
+        [
+          \(Self.githubReleaseJSON(version: "6.5.8")),
+          \(Self.githubReleaseJSON(version: "6.5.7"))
+        ]
+        """
+        let invalidHistory = Self.historyJSON(releasesJSON: "[]")
+        let distributionResponses: [(Int, String)] = [(404, ""), (200, invalidHistory)]
+        for (status, body) in distributionResponses {
+            let stub = URLProtocolStub.makeSession { request in
+                let url = try XCTUnwrap(request.url)
+                if url == Self.historyURL {
+                    let response = try XCTUnwrap(
+                        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)
+                    )
+                    return (response, Data(body.utf8))
+                }
+                if url == GitHubUpdateService.releasesURL {
+                    let response = try XCTUnwrap(
+                        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+                    )
+                    return (response, Data(githubReleases.utf8))
+                }
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)
+                )
+                return (response, Data())
+            }
+            let logger = DistributionLogWriter()
+            let service = PreferredUpdateService(
+                github: GitHubUpdateService(session: stub.session, currentVersion: "6.5.7", logWriter: logger),
+                preferenceProvider: { .domesticPreferred },
+                logWriter: logger
+            )
+
+            let history = try await service.fetchReleaseHistory()
+
+            XCTAssertEqual(history.map(\.version), ["6.5.8", "6.5.7"])
+            XCTAssertEqual(history.first?.notes, "GitHub 说明")
+            let entries = await logger.entries
+            let fallback = entries.first { $0.event == "update_history_distribution_fallback" }
+            XCTAssertEqual(fallback?.level, .warning)
+            XCTAssertTrue(fallback?.details?.contains("preference=domesticPreferred") == true)
+        }
+    }
+
+    func testGitHub优先时历史先GitHub失败后回退阿里云并记录日志() async throws {
+        let payload = Self.historyJSON(releasesJSON: """
+        [
+          \(Self.historyReleaseJSON(version: "6.5.9", notesJSON: "\"阿里云说明\"", publishedAtJSON: "\"2026-12-23T17:33:22Z\"", releasePageURLJSON: "\"https://github.com/dick86114/MyToken/releases/tag/v6.5.9\""))
+        ]
+        """)
+        let stub = URLProtocolStub.makeSession { request in
+            let url = try XCTUnwrap(request.url)
+            let status: Int
+            if url == GitHubUpdateService.releasesURL
+                || url == GitHubUpdateService.releasesPageURL
+                || url == GitHubUpdateService.releasesAtomURL {
+                status = 503
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)
+                )
+                return (response, Data())
+            }
+            if url == Self.historyURL {
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+                )
+                return (response, Data(payload.utf8))
+            }
+            let response = try XCTUnwrap(
+                HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)
+            )
+            return (response, Data())
+        }
+        let logger = DistributionLogWriter()
+        let service = PreferredUpdateService(
+            github: GitHubUpdateService(session: stub.session, currentVersion: "6.5.7", logWriter: logger),
+            preferenceProvider: { .githubPreferred },
+            logWriter: logger
+        )
+
+        let history = try await service.fetchReleaseHistory()
+
+        XCTAssertEqual(history.map(\.version), ["6.5.9"])
+        XCTAssertEqual(history.first?.notes, "阿里云说明")
+        let entries = await logger.entries
+        let fallback = entries.first { $0.event == "update_history_github_fallback" }
+        XCTAssertEqual(fallback?.level, .warning)
+        XCTAssertTrue(fallback?.details?.contains("preference=githubPreferred") == true)
+    }
+
+    func test仅GitHub模式历史不访问阿里云() async throws {
+        let githubReleases = """
+        [
+          \(Self.githubReleaseJSON(version: "6.5.8")),
+          \(Self.githubReleaseJSON(version: "6.5.7"))
+        ]
+        """
+        let recorder = DistributionRequestRecorder()
+        let stub = URLProtocolStub.makeSession { request in
+            let url = try XCTUnwrap(request.url)
+            recorder.append(url)
+            if url == Self.historyURL {
+                XCTFail("仅 GitHub 模式不应访问阿里云历史")
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)
+                )
+                return (response, Data())
+            }
+            if url == GitHubUpdateService.releasesURL {
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+                )
+                return (response, Data(githubReleases.utf8))
+            }
+            let response = try XCTUnwrap(
+                HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)
+            )
+            return (response, Data())
+        }
+        let logger = DistributionLogWriter()
+        let service = PreferredUpdateService(
+            github: GitHubUpdateService(session: stub.session, currentVersion: "6.5.7", logWriter: logger),
+            preferenceProvider: { .githubOnly },
+            logWriter: logger
+        )
+
+        let history = try await service.fetchReleaseHistory()
+
+        XCTAssertEqual(history.map(\.version), ["6.5.8", "6.5.7"])
+        XCTAssertFalse(recorder.urls.contains(Self.historyURL))
+        let events = await logger.events
+        XCTAssertFalse(events.contains("update_history_started"))
+    }
+
+    func test历史两条通道都失败时合并展示原因() async throws {
+        for preference in [UpdateSourcePreference.domesticPreferred, .githubPreferred] {
+            let stub = URLProtocolStub.makeSession { request in
+                let url = try XCTUnwrap(request.url)
+                if url == Self.historyURL {
+                    let response = try XCTUnwrap(
+                        HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)
+                    )
+                    return (response, Data())
+                }
+                if url == GitHubUpdateService.releasesURL {
+                    let response = try XCTUnwrap(
+                        HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)
+                    )
+                    return (response, Data(#"{"message":"API rate limit exceeded"}"#.utf8))
+                }
+                if url == GitHubUpdateService.releasesPageURL {
+                    let response = try XCTUnwrap(
+                        HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)
+                    )
+                    return (response, Data())
+                }
+                if url == GitHubUpdateService.releasesAtomURL {
+                    let response = try XCTUnwrap(
+                        HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil, headerFields: nil)
+                    )
+                    return (response, Data())
+                }
+                let response = try XCTUnwrap(
+                    HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil)
+                )
+                return (response, Data())
+            }
+            let logger = DistributionLogWriter()
+            let service = PreferredUpdateService(
+                github: GitHubUpdateService(session: stub.session, currentVersion: "6.5.7", logWriter: logger),
+                preferenceProvider: { preference },
+                logWriter: logger
+            )
+
+            do {
+                _ = try await service.fetchReleaseHistory()
+                XCTFail("两条通道都失败时应抛出错误")
+            } catch let error as UpdateServiceError {
+                guard case let .unavailable(reason) = error else {
+                    return XCTFail("应映射为 unavailable，实际为 \(error)")
+                }
+                XCTAssertTrue(reason.contains("国内更新源失败："), reason)
+                XCTAssertTrue(reason.contains("HTTP 404"), reason)
+                XCTAssertTrue(reason.contains("GitHub 更新源失败："), reason)
+                XCTAssertTrue(reason.contains("HTTP 500"), reason)
+                if preference == .domesticPreferred {
+                    XCTAssertTrue(reason.hasPrefix("国内更新源失败："), reason)
+                } else {
+                    XCTAssertTrue(reason.hasPrefix("GitHub 更新源失败："), reason)
+                }
+            }
+            let events = await logger.events
+            XCTAssertTrue(events.contains("update_history_fallback_failed"))
+        }
+    }
+
+    func test更新完成弹窗展示阿里云清单来源的更新说明与发布页() async throws {
+        let payload = Self.manifestJSON(
+            notes: "阿里云清单更新说明",
+            releasePageURL: "https://github.com/dick86114/MyToken/releases/tag/v6.5.8"
+        )
+        let stub = URLProtocolStub.makeSession { request in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url, Self.manifestURL)
+            let response = try XCTUnwrap(
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+            )
+            return (response, Data(payload.utf8))
+        }
+        let service = PreferredUpdateService(
+            github: GitHubUpdateService(session: stub.session, currentVersion: "6.5.7"),
+            preferenceProvider: { .domesticPreferred }
+        )
+        let checked = try await service.checkForUpdate()
+        let update = try XCTUnwrap(checked)
+
+        let suiteName = "DistributionUpdateServiceTests.notice-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        UpdateCompletionNotice.record(update: update, previousVersion: "6.5.7", defaults: defaults)
+        let notice = try XCTUnwrap(UpdateCompletionNotice.consume(defaults: defaults))
+
+        XCTAssertEqual(notice.version, "6.5.8")
+        XCTAssertEqual(notice.notes, "阿里云清单更新说明")
+        XCTAssertEqual(
+            notice.releaseURL.absoluteString,
+            "https://github.com/dick86114/MyToken/releases/tag/v6.5.8"
+        )
+        XCTAssertEqual(notice.publishedAt, ISO8601DateFormatter().date(from: "2026-12-23T12:00:00Z"))
+    }
+
     // MARK: - 下载校验复用既有 SHA-256 与流式上限
 
     func test国内源更新沿用SHA256校验且不改写下载地址() async throws {
@@ -761,16 +1337,68 @@ final class DistributionUpdateServiceTests: XCTestCase {
         """
     }
 
+    private static func historyReleaseJSON(
+        version: String? = "6.5.9",
+        versionCodeJSON: String? = "0",
+        notesJSON: String? = "\"阿里云更新说明\"",
+        publishedAtJSON: String? = "\"2026-12-23T17:33:22Z\"",
+        releasePageURLJSON: String? = nil,
+        extraFields: String = ""
+    ) -> String {
+        var fields: [String] = []
+        if let version { fields.append("\"version\":\"\(version)\"") }
+        if let versionCodeJSON { fields.append("\"versionCode\":\(versionCodeJSON)") }
+        if let publishedAtJSON { fields.append("\"publishedAt\":\(publishedAtJSON)") }
+        if let notesJSON { fields.append("\"notes\":\(notesJSON)") }
+        if let releasePageURLJSON { fields.append("\"releasePageURL\":\(releasePageURLJSON)") }
+        if !extraFields.isEmpty { fields.append(extraFields) }
+        return "{" + fields.joined(separator: ",") + "}"
+    }
+
+    private static func historyJSON(
+        schemaVersion: Int = 1,
+        product: String = "mytoken",
+        platform: String = "mac",
+        channel: String = "stable",
+        includeReleases: Bool = true,
+        releasesJSON: String? = nil,
+        extraFields: String = ""
+    ) -> String {
+        let releasesField = includeReleases
+            ? "\"releases\":\(releasesJSON ?? "[\(historyReleaseJSON())]")"
+            : ""
+        var fields = [
+            "\"schemaVersion\":\(schemaVersion)",
+            "\"product\":\"\(product)\"",
+            "\"platform\":\"\(platform)\"",
+            "\"channel\":\"\(channel)\"",
+            "\"generatedAt\":\"2026-12-24T02:00:00Z\""
+        ]
+        if !releasesField.isEmpty { fields.append(releasesField) }
+        if !extraFields.isEmpty { fields.append(extraFields) }
+        return "{" + fields.joined(separator: ",") + "}"
+    }
+
     private static func sha256Hex(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }
 
 private actor DistributionLogWriter: AppLogWriting {
-    private(set) var events: [String] = []
+    struct Entry: Sendable {
+        let level: AppLogLevel
+        let event: String
+        let details: String?
+    }
+
+    private(set) var entries: [Entry] = []
+
+    var events: [String] {
+        entries.map(\.event)
+    }
 
     func log(level: AppLogLevel, event: String, details: String?) async {
-        events.append(event)
+        entries.append(Entry(level: level, event: event, details: details))
     }
 
     func recentText(maxCharacters: Int) async -> String {

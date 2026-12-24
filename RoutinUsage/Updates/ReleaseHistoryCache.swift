@@ -12,7 +12,9 @@ protocol ReleaseHistoryCacheStoring {
 }
 
 struct UserDefaultsReleaseHistoryCache: ReleaseHistoryCacheStoring {
-    static let storageKey = "releaseHistoryCache.v1"
+    /// v2 起历史优先来自阿里云分发源；升级后不读取 v1（旧 GitHub 来源缓存）数据。
+    static let storageKey = "releaseHistoryCache.v2"
+    static let legacyStorageKey = "releaseHistoryCache.v1"
 
     let defaults: UserDefaults
 
@@ -33,5 +35,6 @@ struct UserDefaultsReleaseHistoryCache: ReleaseHistoryCacheStoring {
         let cache = CachedReleaseHistory(appVersion: appVersion, releases: releases)
         guard let data = try? JSONEncoder().encode(cache) else { return }
         defaults.set(data, forKey: Self.storageKey)
+        defaults.removeObject(forKey: Self.legacyStorageKey)
     }
 }

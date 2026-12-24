@@ -92,6 +92,7 @@ final class HelpUpdateViewTests: XCTestCase {
         XCTAssertFalse(preferences.contains("直连/镜像"))
         XCTAssertFalse(preferences.contains("CDN 加速"))
         XCTAssertTrue(preferences.contains("https://download.ali.idickies.cc/manifests/mytoken/mac/stable/latest.json"))
+        XCTAssertTrue(preferences.contains("https://download.ali.idickies.cc/manifests/mytoken/mac/stable/history.json"))
         XCTAssertTrue(environment.contains("PreferredUpdateService("))
         XCTAssertTrue(environment.contains("DistributionUpdateService("))
         XCTAssertTrue(environment.contains("UpdateSourcePreferenceReader(defaults: defaults)"))
