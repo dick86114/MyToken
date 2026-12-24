@@ -115,6 +115,9 @@ struct CredentialManagementView: View {
             detailsState = state
             environment.consumePendingSettingsCredentialID(keyID)
         }
+        .onAppear {
+            model.collapseAllGroups()
+        }
         .onChange(of: model.filter.status) { _, _ in
             model.expandGroupsForActiveFilter()
         }

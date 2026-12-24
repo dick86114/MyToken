@@ -98,7 +98,7 @@ final class CredentialManagementViewTests: XCTestCase {
         XCTAssertFalse(model.visibleStates.contains { $0.configuration.id == otherProvider.id })
     }
 
-    func test摘要统计需注意凭证并默认展开异常供应商() async throws {
+    func test摘要统计需注意凭证且默认收起全部分组() async throws {
         let context = CredentialManagementTestContext()
         defer { context.cleanUp() }
         let healthy = try context.addCredential(name: "正常账号", providerID: .routin)
@@ -113,8 +113,9 @@ final class CredentialManagementViewTests: XCTestCase {
         XCTAssertEqual(model.disabledCount, 1)
         XCTAssertEqual(model.attentionCount, 1)
         XCTAssertEqual(model.providerCount, 3)
-        XCTAssertEqual(model.expandedProviderIDs, Set([.glm]))
-        // 需注意只做视觉提示，不把 GLM 分组提到列表顶部。
+        XCTAssertTrue(model.expandedProviderIDs.isEmpty)
+        XCTAssertFalse(model.allVisibleGroupsExpanded)
+        // 需注意只做视觉提示，不自动展开也不把 GLM 分组提到列表顶部。
         XCTAssertEqual(model.groups.map(\.provider.id), [.routin, .deepseek, .glm])
 
         let failingState = try XCTUnwrap(context.store.state(for: failing.id))
@@ -289,15 +290,27 @@ final class CredentialManagementViewTests: XCTestCase {
         XCTAssertEqual(model.attention(for: state)?.title, "每周用量 需注意")
     }
 
-    func test默认只展开一个供应商并支持全部展开收起() throws {
+    func test默认全部收起并支持手动展开收起与全部展开收起() throws {
         let context = CredentialManagementTestContext()
         defer { context.cleanUp() }
         _ = try context.addCredential(name: "Routin 账号", providerID: .routin)
         _ = try context.addCredential(name: "DeepSeek 账号", providerID: .deepseek)
         let model = context.makeModel()
 
+        XCTAssertTrue(model.expandedProviderIDs.isEmpty)
+        XCTAssertFalse(model.allVisibleGroupsExpanded)
+
+        model.toggleProviderExpansion(.routin)
         XCTAssertEqual(model.expandedProviderIDs, Set([.routin]))
         XCTAssertFalse(model.allVisibleGroupsExpanded)
+
+        model.toggleProviderExpansion(.routin)
+        XCTAssertTrue(model.expandedProviderIDs.isEmpty)
+
+        model.setProviderExpanded(.deepseek, expanded: true)
+        XCTAssertEqual(model.expandedProviderIDs, Set([.deepseek]))
+        model.setProviderExpanded(.deepseek, expanded: false)
+        XCTAssertTrue(model.expandedProviderIDs.isEmpty)
 
         model.toggleAllVisibleGroups()
         XCTAssertEqual(model.expandedProviderIDs, Set([.routin, .deepseek]))
@@ -306,6 +319,49 @@ final class CredentialManagementViewTests: XCTestCase {
         model.toggleAllVisibleGroups()
         XCTAssertTrue(model.expandedProviderIDs.isEmpty)
         XCTAssertFalse(model.allVisibleGroupsExpanded)
+
+        model.toggleAllVisibleGroups()
+        model.collapseAllGroups()
+        XCTAssertTrue(model.expandedProviderIDs.isEmpty)
+        XCTAssertFalse(model.allVisibleGroupsExpanded)
+    }
+
+    func test无筛选不自动展开且筛选搜索后展开相关分组() throws {
+        let context = CredentialManagementTestContext()
+        defer { context.cleanUp() }
+        let routin = try context.addCredential(name: "Routin 账号", providerID: .routin)
+        let deepseek = try context.addCredential(name: "DeepSeek 账号", providerID: .deepseek)
+        let disabled = try context.addCredential(name: "DeepSeek 停用账号", providerID: .deepseek)
+        _ = try context.repository.setEnabled(id: disabled.id, enabled: false)
+        context.store.reloadConfigurations()
+        let model = context.makeModel()
+
+        XCTAssertTrue(model.expandedProviderIDs.isEmpty)
+        model.expandGroupsForActiveFilter()
+        XCTAssertTrue(model.expandedProviderIDs.isEmpty)
+
+        model.filter.status = .enabled
+        model.expandGroupsForActiveFilter()
+        XCTAssertEqual(
+            model.visibleStates.map(\.configuration.id),
+            [routin.id, deepseek.id]
+        )
+        XCTAssertEqual(model.expandedProviderIDs, Set([.routin, .deepseek]))
+
+        model.filter = CredentialFilter()
+        model.collapseAllGroups()
+        model.filter.searchText = "Routin"
+        model.expandGroupsForActiveFilter()
+        XCTAssertEqual(model.expandedProviderIDs, Set([.routin]))
+
+        model.filter = CredentialFilter()
+        model.expandGroupsForActiveFilter()
+        XCTAssertEqual(model.expandedProviderIDs, Set([.routin]))
+
+        model.collapseAllGroups()
+        model.filter.provider = .deepseek
+        model.setProviderExpanded(.deepseek, expanded: true)
+        XCTAssertEqual(model.expandedProviderIDs, Set([.deepseek]))
     }
 
     func test状态和搜索筛选同步更新供应商计数() throws {
@@ -590,6 +646,31 @@ final class CredentialManagementViewTests: XCTestCase {
         XCTAssertTrue(rowSource.contains("Menu {"))
         XCTAssertTrue(rowSource.contains("分享用量"))
         XCTAssertTrue(rowSource.contains("删除凭证"))
+    }
+
+    func test凭证管理界面默认全部收起并在出现时重置分组展开状态() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "CredentialManagementView.swift"
+        ])
+        let modelSource = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "CredentialManagementModel.swift"
+        ])
+
+        XCTAssertTrue(source.contains(".onAppear"))
+        XCTAssertTrue(source.contains("model.collapseAllGroups()"))
+        XCTAssertTrue(
+            source.contains(
+                "let isExpanded = model.expandedProviderIDs.contains(group.provider.id)"
+            )
+        )
+        XCTAssertTrue(source.contains(#"parts.append(isExpanded ? "已展开" : "已收起")"#))
+        // 用户主动筛选后仍保留自动展开相关分组的行为。
+        XCTAssertTrue(source.contains("model.expandGroupsForActiveFilter()"))
+        XCTAssertTrue(source.contains("model.setProviderExpanded(providerID, expanded: true)"))
+        XCTAssertTrue(modelSource.contains("var expandedProviderIDs: Set<ProviderID> = []"))
+        XCTAssertFalse(modelSource.contains("initialProviderID"))
+        XCTAssertFalse(modelSource.contains("attentionProviderID"))
+        XCTAssertFalse(modelSource.contains("expandedProviderIDs = ["))
     }
 
     func test页面视觉与可访问性约束作为补充() throws {
