@@ -45,11 +45,15 @@ class AppPreferencesRepository(
     /**
      * 旧版本曾持久化的 CDN 镜像前缀（`updateMirrorBase`）已废弃：更新回退只走 GitHub
      * 官方直连。首次读取或收集偏好时移除该历史键，避免升级后仍残留或被误用。
+     * 旧版 `releaseNotesCache`（v1）同理清理，确保升级后不会复用旧 GitHub 历史缓存。
      */
     val preferences: Flow<AppPreferences> = dataStore.data
         .onEach { prefs ->
-            if (prefs.contains(LEGACY_UPDATE_MIRROR_BASE)) {
-                dataStore.edit { it.remove(LEGACY_UPDATE_MIRROR_BASE) }
+            val legacyKeys = listOf(LEGACY_UPDATE_MIRROR_BASE, LEGACY_RELEASE_NOTES_CACHE)
+            if (legacyKeys.any { prefs.contains(it) }) {
+                dataStore.edit { prefsToClean ->
+                    legacyKeys.forEach { prefsToClean.remove(it) }
+                }
             }
         }
         .map { prefs ->
@@ -111,12 +115,16 @@ class AppPreferencesRepository(
         dataStore.edit { it[CREDENTIAL_FAILURE_ALERTS_ENABLED] = enabled }
     }
 
-    val releaseNotesCache: Flow<String> = dataStore.data.map { prefs ->
-        prefs[RELEASE_NOTES_CACHE].orEmpty()
+    /** 更新日志缓存（v2）：与旧 GitHub 历史缓存隔离，首次读取不继承旧值。 */
+    val releaseNotesCacheV2: Flow<String> = dataStore.data.map { prefs ->
+        prefs[RELEASE_NOTES_CACHE_V2].orEmpty()
     }
 
-    suspend fun setReleaseNotesCache(json: String) {
-        dataStore.edit { it[RELEASE_NOTES_CACHE] = json }
+    suspend fun setReleaseNotesCacheV2(json: String) {
+        dataStore.edit {
+            it[RELEASE_NOTES_CACHE_V2] = json
+            it.remove(LEGACY_RELEASE_NOTES_CACHE)
+        }
     }
 
     private companion object {
@@ -131,6 +139,8 @@ class AppPreferencesRepository(
         val CREDENTIAL_FAILURE_ALERTS_ENABLED = booleanPreferencesKey("credentialFailureAlertsEnabled")
         /** 旧版 CDN 镜像前缀键，仅用于一次性迁移清理。 */
         val LEGACY_UPDATE_MIRROR_BASE = stringPreferencesKey("updateMirrorBase")
-        val RELEASE_NOTES_CACHE = stringPreferencesKey("releaseNotesCache")
+        /** 旧版 GitHub 历史缓存键，升级后忽略并清理。 */
+        val LEGACY_RELEASE_NOTES_CACHE = stringPreferencesKey("releaseNotesCache")
+        val RELEASE_NOTES_CACHE_V2 = stringPreferencesKey("releaseNotesCacheV2")
     }
 }

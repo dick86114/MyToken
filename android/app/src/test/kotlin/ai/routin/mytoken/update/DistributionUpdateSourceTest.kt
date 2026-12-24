@@ -2,6 +2,8 @@ package ai.routin.mytoken.update
 
 import java.io.IOException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -220,8 +222,184 @@ class DistributionUpdateSourceTest {
             "https://download.ali.idickies.cc/manifests/mytoken/android/stable/latest.json",
             DistributionUpdateSource.DEFAULT_MANIFEST_URL,
         )
+        assertEquals(
+            "https://download.ali.idickies.cc/manifests/mytoken/android/stable/history.json",
+            DistributionUpdateSource.DEFAULT_HISTORY_URL,
+        )
         assertEquals("download.ali.idickies.cc", DistributionUpdateSource.DEFAULT_HOST)
     }
+
+    @Test
+    fun `history 解析成功并按语义版本降序保留字段`() {
+        val body = historyJson(
+            releases = listOf(
+                historyRelease(version = "6.5.8", notes = "旧版说明", publishedAt = "2026-12-20T10:00:00Z"),
+                historyRelease(version = "6.5.10", notes = "新版说明", publishedAt = "2026-12-23T10:00:00Z"),
+                historyRelease(version = "6.5.9", notes = "中间版本"),
+            )
+        )
+
+        val items = DistributionUpdateSource.parseHistory(body)
+
+        assertEquals(listOf("6.5.10", "6.5.9", "6.5.8"), items.map { it.version })
+        val newest = items.first()
+        assertEquals("新版说明", newest.notes)
+        assertEquals("https://github.com/dick86114/MyToken/releases/tag/v6.5.10", newest.releasePageUrl)
+        assertEquals("2026-12-23T10:00:00Z", newest.publishedAt)
+        assertEquals("旧版说明", items.last().notes)
+    }
+
+    @Test
+    fun `history 条目缺失或非法字段时宽容处理并跳过非法条目`() {
+        val body = """
+            {
+              "schemaVersion": 1,
+              "product": "mytoken",
+              "platform": "android",
+              "channel": "stable",
+              "generatedAt": "2026-12-24T02:00:00Z",
+              "unknownField": {"nested": true},
+              "releases": [
+                {"version": "6.5.9"},
+                {"version": "6.5.8", "notes": null, "publishedAt": null, "releasePageURL": null, "versionCode": 6508, "mandatory": false, "minSupportedVersion": null},
+                {"version": "6.5.7", "notes": "说明", "releasePageURL": ""},
+                {"version": "6.5.6", "notes": "说明", "releasePageURL": "http://github.com/dick86114/MyToken/releases/tag/v6.5.6"},
+                {"version": "6.5.5", "notes": "说明", "releasePageURL": "/relative/path"},
+                {"version": "6.5.4", "notes": "说明", "releasePageURL": "not-a-url"},
+                {"version": "6.5.3", "notes": "说明", "releasePageURL": "https://example.com/releases/v6.5.3"},
+                {"version": "6.5.2", "notes": 123},
+                {"version": "6.5", "notes": "两段版本"},
+                {"version": "v6.5.1", "notes": "带 v"},
+                {"notes": "缺少版本"},
+                "not-an-object"
+              ]
+            }
+        """.trimIndent()
+
+        val items = DistributionUpdateSource.parseHistory(body)
+
+        assertEquals(
+            listOf("6.5.9", "6.5.8", "6.5.7", "6.5.6", "6.5.5", "6.5.4", "6.5.3"),
+            items.map { it.version },
+        )
+        val missing = items.first { it.version == "6.5.9" }
+        assertEquals("", missing.notes)
+        assertNull(missing.releasePageUrl)
+        assertNull(missing.publishedAt)
+        val nullFields = items.first { it.version == "6.5.8" }
+        assertEquals("", nullFields.notes)
+        assertNull(nullFields.releasePageUrl)
+        assertNull(nullFields.publishedAt)
+        for (version in listOf("6.5.7", "6.5.6", "6.5.5", "6.5.4")) {
+            assertNull(
+                "$version 的非法 releasePageURL 应回落为 null",
+                items.first { it.version == version }.releasePageUrl,
+            )
+        }
+        assertEquals(
+            "https://example.com/releases/v6.5.3",
+            items.first { it.version == "6.5.3" }.releasePageUrl,
+        )
+        assertFalse(items.any { it.version in setOf("6.5.2", "6.5", "v6.5.1") })
+    }
+
+    @Test
+    fun `history envelope 非法时拒绝并抛错`() {
+        val invalidBodies = listOf(
+            "schemaVersion=2" to historyJson(schemaVersion = 2),
+            "缺少 schemaVersion" to historyJson().replace("\"schemaVersion\": 1,", ""),
+            "product 错误" to historyJson(product = "other"),
+            "platform 错误" to historyJson(platform = "mac"),
+            "channel 错误" to historyJson(channel = "preview"),
+            "releases 非数组" to """
+                {"schemaVersion":1,"product":"mytoken","platform":"android","channel":"stable","releases":"oops"}
+            """.trimIndent(),
+            "缺少 releases" to """
+                {"schemaVersion":1,"product":"mytoken","platform":"android","channel":"stable"}
+            """.trimIndent(),
+            "JSON 损坏" to "{broken json",
+        )
+        for ((name, body) in invalidBodies) {
+            val error = assertThrows(name, IOException::class.java) {
+                DistributionUpdateSource.parseHistory(body)
+            }
+            assertTrue("$name 应给出原因：${error.message}", !error.message.isNullOrBlank())
+        }
+    }
+
+    @Test
+    fun `history 空 releases 或无有效条目时拒绝`() {
+        val bodies = listOf(
+            """
+                {"schemaVersion":1,"product":"mytoken","platform":"android","channel":"stable","releases":[]}
+            """.trimIndent(),
+            """
+                {"schemaVersion":1,"product":"mytoken","platform":"android","channel":"stable","releases":[{"version":"bad"},{"notes":"缺少版本"}]}
+            """.trimIndent(),
+        )
+        for (body in bodies) {
+            val error = assertThrows(IOException::class.java) {
+                DistributionUpdateSource.parseHistory(body)
+            }
+            assertTrue(!error.message.isNullOrBlank())
+        }
+    }
+
+    @Test
+    fun `history 去重并按版本降序限制最多 100 条`() {
+        val releases = buildList {
+            add(historyRelease(version = "6.5.9", notes = "首次"))
+            add(historyRelease(version = "6.5.9", notes = "重复"))
+            for (index in 1..105) {
+                add(historyRelease(version = "5.0.$index", notes = "说明$index"))
+            }
+        }
+
+        val items = DistributionUpdateSource.parseHistory(historyJson(releases = releases))
+
+        assertEquals(100, items.size)
+        assertEquals("6.5.9", items.first().version)
+        assertEquals("首次", items.first().notes)
+        assertEquals("5.0.105", items[1].version)
+        assertEquals("5.0.7", items.last().version)
+        assertEquals(100, items.map { it.version }.distinct().size)
+    }
+
+    private fun historyJson(
+        schemaVersion: Int = 1,
+        product: String = "mytoken",
+        platform: String = "android",
+        channel: String = "stable",
+        releases: List<String> = listOf(historyRelease()),
+    ): String = """
+        {
+          "schemaVersion": $schemaVersion,
+          "product": "$product",
+          "platform": "$platform",
+          "channel": "$channel",
+          "generatedAt": "2026-12-24T02:00:00Z",
+          "releases": [
+            ${releases.joinToString(",\n    ")}
+          ]
+        }
+    """.trimIndent()
+
+    private fun historyRelease(
+        version: String = "6.5.9",
+        notes: String = "更新说明",
+        publishedAt: String = "2026-12-23T17:33:22Z",
+        releasePageURL: String = "https://github.com/dick86114/MyToken/releases/tag/v$version",
+    ): String = """
+        {
+          "version": "$version",
+          "versionCode": 0,
+          "publishedAt": "$publishedAt",
+          "notes": "$notes",
+          "mandatory": false,
+          "minSupportedVersion": null,
+          "releasePageURL": "$releasePageURL"
+        }
+    """.trimIndent()
 
     private fun distributionManifestJson(
         schemaVersion: Int = 1,

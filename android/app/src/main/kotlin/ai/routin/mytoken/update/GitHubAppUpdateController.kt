@@ -39,8 +39,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * 应用内更新。stable 通道优先请求阿里云分发源清单，失败时依次回退 GitHub 官方
- * Release 清单、API 与 Atom；preview 通道只走 GitHub 官方直连。APK 只来自本仓库
+ * 应用内更新。stable 通道优先请求阿里云分发源清单与历史索引，失败时依次回退 GitHub
+ * 官方 Release 清单、API 与 Atom；preview 通道只走 GitHub 官方直连。APK 只来自本仓库
  * 的 HTTPS release asset 或国内分发源，下载完成后交给系统安装器，Android 仍会
  * 展示最终安装确认。
  */
@@ -63,6 +63,8 @@ class GitHubAppUpdateController(
     private val maxApkBytes: Long = MAX_APK_BYTES,
     /** 国内分发源清单地址；默认走阿里云分发平台，仅在 stable 通道启用。 */
     private val distributionManifestUrl: String = DistributionUpdateSource.DEFAULT_MANIFEST_URL,
+    /** 国内分发源历史索引地址；默认走阿里云分发平台，仅在 stable 通道启用。 */
+    private val distributionHistoryUrl: String = DistributionUpdateSource.DEFAULT_HISTORY_URL,
     /** 国内分发源安装包 URL 必须命中的主机。 */
     private val distributionAllowedHost: String = DistributionUpdateSource.DEFAULT_HOST,
     /** 发布通道；preview 等非 stable 通道仍只走 GitHub。 */
@@ -519,7 +521,29 @@ class GitHubAppUpdateController(
         }
     }
 
-    private suspend fun fetchReleaseHistoryWithFallback(): List<AppReleaseHistoryItem> = try {
+    /**
+     * 历史版本获取顺序：stable 且配置了国内分发源历史地址时先请求阿里云 `history.json`，
+     * 失败（404 / 网络 / 解析 / 非法 envelope / 无有效条目）记录告警后回退现有
+     * GitHub API → HTML → Atom 链路；preview 通道只走 GitHub 链路。
+     * 历史失败不能拖垮整个更新页，因此阿里云失败不覆盖 GitHub 侧的错误结果。
+     */
+    private suspend fun fetchReleaseHistoryWithFallback(): List<AppReleaseHistoryItem> =
+        if (releaseChannel == STABLE_CHANNEL && distributionHistoryUrl.isNotBlank()) {
+            try {
+                fetchReleaseHistoryFromDistribution()
+            } catch (distributionError: IOException) {
+                ai.routin.mytoken.core.diagnostics.AppLog.log(
+                    ai.routin.mytoken.core.diagnostics.AppLogLevel.Warning,
+                    "update_distribution_history_fallback",
+                    distributionError.message ?: "国内更新源历史获取失败",
+                )
+                fetchReleaseHistoryFromGitHub()
+            }
+        } else {
+            fetchReleaseHistoryFromGitHub()
+        }
+
+    private suspend fun fetchReleaseHistoryFromGitHub(): List<AppReleaseHistoryItem> = try {
         fetchReleaseHistory()
     } catch (error: IOException) {
         try {
@@ -528,6 +552,28 @@ class GitHubAppUpdateController(
             fetchReleaseHistoryFromAtom()
         }
     }
+
+    /** 阿里云历史索引；响应大小沿用 AND-08 上限，解析结果缺失/非法 releasePageUrl 回落 GitHub。 */
+    private suspend fun fetchReleaseHistoryFromDistribution(): List<AppReleaseHistoryItem> {
+        val body = network(
+            distributionHistoryUrl,
+            mapOf("Accept" to "application/json"),
+        ).body
+        if (body.toByteArray(Charsets.UTF_8).size > MAX_METADATA_RESPONSE_BYTES) {
+            throw IOException("国内更新源历史响应内容过大")
+        }
+        return DistributionUpdateSource.parseHistory(body).map { item ->
+            AppReleaseHistoryItem(
+                version = item.version,
+                releaseNotes = item.notes,
+                releaseUrl = item.releasePageUrl ?: fallbackReleasePageUrl(item.version),
+                publishedAt = item.publishedAt,
+            )
+        }
+    }
+
+    private fun fallbackReleasePageUrl(version: String): String =
+        "https://github.com/$repository/releases/tag/v$version"
 
     private suspend fun fetchReleaseHistoryFromAtom(): List<AppReleaseHistoryItem> {
         val body = network(

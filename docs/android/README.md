@@ -340,6 +340,25 @@ receiver、action、旧组件 id 与 `credential_<id>` 旧配置键，桌面已�
    仍可完成更新检测。
 
 preview 通道只走 GitHub 官方三级链路（Release 清单 → API → Atom），不进入国内分发源。
+
+### 更新日志与历史版本
+
+stable 通道的「查看历史版本」、当前版本更新日志与更新说明优先读取阿里云分发平台的
+静态历史索引
+`https://download.ali.idickies.cc/manifests/mytoken/android/stable/history.json`
+（`schemaVersion=1`，`product=mytoken`、`platform=android`、`channel=stable`）。
+历史条目按 semver 降序、最多 100 条，展示 `version`、`notes`、`publishedAt` 与
+`releasePageURL`；`notes` 缺失按空串处理，`releasePageURL` 缺失、为空或不是合法
+HTTPS 绝对地址时回落到 `https://github.com/dick86114/MyToken/releases/tag/v<版本>`，
+重复与非法条目跳过，未知字段宽容忽略。索引缺失、404、解析失败、envelope 非法或没有任何
+有效条目时记录 `update_distribution_history_fallback` 告警，并自动回退既有 GitHub
+API → HTML → Atom 历史链路，不会导致整个更新页失败。preview 通道历史仍只走 GitHub。
+
+stable 通道的可用更新说明（设置页与首页更新弹窗）继续来自更新检测命中的清单：阿里云
+`latest.json` 可用时直接使用其 `notes`，与阿里云历史同源。更新日志本地缓存使用独立键
+`releaseNotesCacheV2`，升级后忽略并清理旧的 `releaseNotesCache` 缓存，首次进入设置页
+不会复用旧 GitHub 历史缓存。
+
 下载阶段沿用 512 MiB 大小上限与 SHA-256 强制校验；重定向白名单只允许 HTTPS 同源跳转或
 GitHub 官方域名（`github.com` / `*.github.com` / `*.githubusercontent.com`），拒绝明文
 降级与第三方主机；国内分发源安装包 URL 不会被改写。
