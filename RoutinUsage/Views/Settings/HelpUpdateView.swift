@@ -277,6 +277,15 @@ struct HelpUpdateView: View {
         )
     }
 
+    private var usageAnalyticsBinding: Binding<Bool> {
+        Binding(
+            get: { environment.usageAnalyticsReporter.isEnabled },
+            set: { enabled in
+                _ = environment.usageAnalyticsReporter.setEnabled(enabled)
+            }
+        )
+    }
+
     private var updateSection: some View {
         SettingsGroup(
             title: "应用更新",
@@ -292,6 +301,20 @@ struct HelpUpdateView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .accessibilityLabel("自动更新")
+                }
+
+                SettingsRowDivider()
+                    .padding(.vertical, 2)
+
+                SettingsRow(
+                    systemImage: "chart.bar.xaxis",
+                    title: "匿名使用统计",
+                    detail: "开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、用量或任何个人数据。"
+                ) {
+                    Toggle("匿名使用统计", isOn: usageAnalyticsBinding)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .accessibilityLabel("匿名使用统计")
                 }
 
                 SettingsRowDivider()

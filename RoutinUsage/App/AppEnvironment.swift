@@ -111,6 +111,7 @@ final class AppEnvironment {
     @ObservationIgnored private let logWriter: any AppLogWriting
     @ObservationIgnored private let updateCheckScheduler: any UpdateCheckScheduling
     @ObservationIgnored private let notificationTaskYield: @Sendable () async -> Void
+    @ObservationIgnored let usageAnalyticsReporter: UsageAnalyticsReporter
     @ObservationIgnored let gitHubTokenStore: any GitHubTokenStoring
     @ObservationIgnored let serverSyncPasswordStore: any ServerSyncPasswordStoring
     @ObservationIgnored let serverSyncAddressStore: any ServerSyncAddressStoring
@@ -155,7 +156,8 @@ final class AppEnvironment {
         updateSourcePreferences: UpdateSourcePreferences? = nil,
         updatePreferences: AppUpdatePreferences? = nil,
         stagingStore: UpdateStagingStore? = nil,
-        updateInstaller: (any UpdateInstalling)? = nil
+        updateInstaller: (any UpdateInstalling)? = nil,
+        usageAnalyticsReporter: UsageAnalyticsReporter? = nil
     ) {
         self.settings = settings
         self.updateSourcePreferences = updateSourcePreferences ?? UpdateSourcePreferences()
@@ -178,6 +180,7 @@ final class AppEnvironment {
         self.logWriter = logWriter
         self.updateCheckScheduler = updateCheckScheduler ?? UpdateCheckScheduler()
         self.notificationTaskYield = notificationTaskYield
+        self.usageAnalyticsReporter = usageAnalyticsReporter ?? UsageAnalyticsReporter(logWriter: logWriter)
         self.gitHubTokenStore = gitHubTokenStore
         self.serverSyncPasswordStore = serverSyncPasswordStore
         self.serverSyncAddressStore = serverSyncAddressStore
@@ -293,6 +296,12 @@ final class AppEnvironment {
             logWriter: logWriter,
             tokenProvider: { [gitHubTokenStore] in gitHubTokenStore.readToken() }
         )
+        let usageAnalyticsReporter = UsageAnalyticsReporter(
+            defaults: defaults,
+            session: .shared,
+            appVersion: RoutinUsageApp.currentVersion,
+            logWriter: logWriter
+        )
         return AppEnvironment(
             settings: settings,
             store: store,
@@ -321,7 +330,8 @@ final class AppEnvironment {
             serverSyncPasswordStore: serverSyncPasswordStore,
             serverSyncAddressStore: serverSyncAddressStore,
             updateSourcePreferences: updateSourcePreferences,
-            updatePreferences: AppUpdatePreferences(defaults: defaults)
+            updatePreferences: AppUpdatePreferences(defaults: defaults),
+            usageAnalyticsReporter: usageAnalyticsReporter
         )
     }
 
@@ -353,6 +363,9 @@ final class AppEnvironment {
             }
         }
         _ = beginUpdateCheckIfNeeded(requiresStarted: true)
+
+        // 匿名使用统计仅在用户开启后于后台尝试，绝不阻塞启动或更新检查。
+        usageAnalyticsReporter.start()
 
         await store.refreshAll()
         guard isStarted else {
@@ -1041,6 +1054,7 @@ final class AppEnvironment {
         releaseHistoryTask = nil
         cancelActiveUpdateCheck()
         cancelAutoDownloadTask()
+        usageAnalyticsReporter.stop()
     }
 
     deinit {
