@@ -130,18 +130,7 @@ final class CredentialManagementModel {
         self.ordering = ordering
         self.updateCredential = updateCredential
         self.now = now
-
-        let usedProviderIDs = Set(store.states.values.map(\.configuration.providerID))
-        let attentionProviderID = ProviderID.allCases.first { providerID in
-            store.states.values.contains { state in
-                state.configuration.providerID == providerID
-                    && Self.attention(for: state, now: now()) != nil
-            }
-        }
-        if let initialProviderID = attentionProviderID
-            ?? ProviderID.allCases.first(where: usedProviderIDs.contains) {
-            expandedProviderIDs = [initialProviderID]
-        }
+        // 默认收起所有供应商分组；仅在用户主动展开、筛选或添加/启用凭证时展开。
     }
 
     convenience init(
@@ -274,6 +263,10 @@ final class CredentialManagementModel {
         } else {
             expandedProviderIDs.remove(providerID)
         }
+    }
+
+    func collapseAllGroups() {
+        expandedProviderIDs.removeAll()
     }
 
     func toggleProviderExpansion(_ providerID: ProviderID) {

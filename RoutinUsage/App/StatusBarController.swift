@@ -639,6 +639,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         window.makeKeyAndOrderFront(nil)
         SettingsWindowActivationPolicy.register(window)
         NSApp.activate(ignoringOtherApps: true)
+        NotificationCenter.default.post(
+            name: .myTokenSettingsWindowWillShow,
+            object: self
+        )
     }
 
     private func makeSettingsWindow() -> NSWindow {
@@ -675,6 +679,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
 extension Notification.Name {
     static let myTokenPresentCredential = Notification.Name("myTokenPresentCredential")
+    static let myTokenSettingsWindowWillShow = Notification.Name("myTokenSettingsWindowWillShow")
 }
 
 @MainActor
