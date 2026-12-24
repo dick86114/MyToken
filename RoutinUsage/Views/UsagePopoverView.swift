@@ -8,10 +8,12 @@ struct UsagePopoverView: View {
     typealias ShowVersionDetails = @MainActor () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Bindable var store: UsageStore
     @Bindable var settings: AppSettings
     let updateStatus: AppUpdateStatus
+    let isInstallingUpdate: Bool
     let checkForUpdates: CheckForUpdates
     let installAvailableUpdate: InstallAvailableUpdate
     let refreshCredential: @MainActor (UUID) async -> Void
@@ -25,6 +27,7 @@ struct UsagePopoverView: View {
     @State private var selectedUpdate: AppUpdate?
     @State private var showRefreshSuccess = false
     @State private var isUpdateChipHovered = false
+    @State private var isReadyBannerButtonHovered = false
     @State private var isBrandLogoHovered = false
     @State private var dragCoordinator = UsageCardDragCoordinator()
 
@@ -32,6 +35,7 @@ struct UsagePopoverView: View {
         store: UsageStore,
         settings: AppSettings,
         updateStatus: AppUpdateStatus = .idle,
+        isInstallingUpdate: Bool = false,
         checkForUpdates: @escaping CheckForUpdates = {},
         installAvailableUpdate: @escaping InstallAvailableUpdate = {},
         refreshCredential: @escaping @MainActor (UUID) async -> Void = { _ in },
@@ -43,6 +47,7 @@ struct UsagePopoverView: View {
         self.store = store
         self.settings = settings
         self.updateStatus = updateStatus
+        self.isInstallingUpdate = isInstallingUpdate
         self.checkForUpdates = checkForUpdates
         self.installAvailableUpdate = installAvailableUpdate
         self.refreshCredential = refreshCredential
@@ -54,6 +59,11 @@ struct UsagePopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if let update = updateStatus.readyToInstallUpdate {
+                readyToInstallBanner(update)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+
             headerBand
 
             ScrollView(.vertical, showsIndicators: false) {
@@ -113,6 +123,95 @@ struct UsagePopoverView: View {
         .overlay {
             updateReleaseOverlay
         }
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.18),
+            value: updateStatus.readyToInstallUpdate
+        )
+    }
+
+    /// 已下载待重启提示条：固定在弹窗最顶部，不遮挡工具条与列表。
+    private func readyToInstallBanner(_ update: AppUpdate) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(band.accent)
+                    .accessibilityHidden(true)
+
+                Text("新版本 v\(update.version) 已下载完成 · 重启即可完成更新")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(band.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .truncationMode(.tail)
+                    .accessibilityLabel("新版本 v\(update.version) 已下载完成，重启即可完成更新")
+
+                Spacer(minLength: 6)
+
+                Button {
+                    Task { await installAvailableUpdate() }
+                } label: {
+                    HStack(spacing: 5) {
+                        if isInstallingUpdate {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.75)
+                                .accessibilityHidden(true)
+                        }
+                        Text(isInstallingUpdate ? "正在更新…" : "重启并更新")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 11)
+                    .frame(height: 26)
+                    .background {
+                        Capsule(style: .continuous)
+                            .fill(
+                                band.accent.opacity(
+                                    isInstallingUpdate
+                                        ? 0.65
+                                        : (isReadyBannerButtonHovered ? 0.88 : 1)
+                                )
+                            )
+                    }
+                    .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(isInstallingUpdate)
+                .onHover { isReadyBannerButtonHovered = $0 }
+                .animation(
+                    reduceMotion ? nil : .easeOut(duration: 0.14),
+                    value: isReadyBannerButtonHovered
+                )
+                .focusable(true)
+                .help(isInstallingUpdate ? "正在更新，请稍候" : "安装已下载的新版本并重新启动 MyToken")
+                .accessibilityLabel(
+                    isInstallingUpdate
+                        ? "正在更新到 v\(update.version)"
+                        : "重启并更新到 v\(update.version)"
+                )
+                .accessibilityHint("安装已下载的新版本并重新启动 MyToken")
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 7)
+            .frame(minHeight: 40)
+
+            Rectangle()
+                .fill(band.ink.opacity(0.10))
+                .frame(height: 0.8)
+        }
+        .background {
+            Rectangle()
+                .fill(band.accent.opacity(colorScheme == .dark ? 0.18 : 0.11))
+        }
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(band.accent)
+                .frame(width: 3)
+        }
+        .accessibilityElement(children: .contain)
     }
 
     /// 票头：品牌栏 + 标题/筛选。背景材质由整个弹窗的底面统一绘制，
@@ -271,6 +370,41 @@ private extension UsagePopoverView {
             .animation(.easeOut(duration: 0.14), value: isUpdateChipHovered)
             .help("查看 v\(update.version) 更新详情")
             .accessibilityLabel("发现新版本 v\(update.version)，查看更新详情")
+        } else if case let .autoDownloading(update, progress) = updateStatus {
+            autoDownloadChip(update, progress: progress)
+        } else if case let .readyToInstall(update) = updateStatus {
+            Button {
+                selectedUpdate = update
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("v\(update.version) 已下载")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .foregroundStyle(band.ink)
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background {
+                    Capsule(style: .continuous)
+                        .fill(band.ink.opacity(isUpdateChipHovered ? 0.16 : 0.09))
+                }
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            band.ink.opacity(isUpdateChipHovered ? 0.26 : 0.14),
+                            lineWidth: 1
+                        )
+                }
+                .contentShape(Capsule(style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .onHover { isUpdateChipHovered = $0 }
+            .animation(.easeOut(duration: 0.14), value: isUpdateChipHovered)
+            .help("查看 v\(update.version) 更新详情")
+            .accessibilityLabel("新版本 v\(update.version) 已下载完成，查看更新详情")
         } else {
             Button {
                 showVersionDetails()
@@ -289,12 +423,50 @@ private extension UsagePopoverView {
         }
     }
 
+    private func autoDownloadChip(_ update: AppUpdate, progress: Double?) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 11, weight: .semibold))
+            Text("正在下载 v\(update.version)")
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .lineLimit(1)
+            if let progress {
+                Text("\(Int((progress * 100).rounded()))%")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+        }
+        .foregroundStyle(band.ink)
+        .padding(.horizontal, 7)
+        .frame(height: 22)
+        .background {
+            Capsule(style: .continuous)
+                .fill(band.ink.opacity(0.09))
+        }
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(band.ink.opacity(0.14), lineWidth: 1)
+        }
+        .help("正在后台自动下载新版本")
+        .accessibilityLabel(
+            progress.map {
+                "正在下载 v\(update.version)，已完成 \(Int($0 * 100))%"
+            } ?? "正在下载 v\(update.version)"
+        )
+    }
+
     var checkForUpdatesHelp: String {
         switch updateStatus {
         case .checking:
             return "正在检查更新"
         case .downloading:
             return "正在下载更新"
+        case .autoDownloading:
+            return "正在后台自动下载新版本"
+        case .readyToInstall:
+            return "新版本已下载，重启即可完成更新"
         case .failed:
             return "检查更新（上次检查失败）"
         case .idle, .available, .completed:
@@ -308,6 +480,10 @@ private extension UsagePopoverView {
             return "正在检查更新"
         case .downloading:
             return "正在下载更新"
+        case let .autoDownloading(update, _):
+            return "正在后台下载 v\(update.version)"
+        case let .readyToInstall(update):
+            return "新版本 v\(update.version) 已下载，重启即可完成更新"
         case .failed:
             return "检查更新，上次检查失败，点击重试"
         case .idle, .available, .completed:
@@ -316,10 +492,12 @@ private extension UsagePopoverView {
     }
 
     var isDownloadingUpdate: Bool {
-        if case .downloading = updateStatus {
+        switch updateStatus {
+        case .downloading, .autoDownloading:
             return true
+        default:
+            return false
         }
-        return false
     }
 
     @ViewBuilder
@@ -1018,6 +1196,21 @@ private struct UpdateReleasePopup: View {
         case .downloading(let progress):
             downloadingContent(progress)
 
+        case let .autoDownloading(_, progress):
+            downloadingContent(progress, isAutomatic: true)
+
+        case .readyToInstall:
+            VStack(alignment: .leading, spacing: 12) {
+                Text("新版本 v\(update.version) 已下载完成，重启即可完成更新。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(mutedText)
+                notesCard
+                HStack(spacing: 10) {
+                    laterButton
+                    installButton(title: "重启并更新")
+                }
+            }
+
         case .completed(let version):
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill")
@@ -1050,10 +1243,10 @@ private struct UpdateReleasePopup: View {
         }
     }
 
-    private func downloadingContent(_ progress: Double?) -> some View {
+    private func downloadingContent(_ progress: Double?, isAutomatic: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("正在下载更新")
+                Text(isAutomatic ? "正在后台自动下载更新" : "正在下载更新")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 8)
@@ -1069,19 +1262,27 @@ private struct UpdateReleasePopup: View {
                 .progressViewStyle(.linear)
                 .tint(accent)
 
-            Text("下载完成后将自动安装并重启 MyToken")
+            Text(
+                isAutomatic
+                    ? "下载完成后将在弹窗顶部提示重启并更新"
+                    : "下载完成后将自动安装并重启 MyToken"
+            )
                 .font(.system(size: 12))
                 .foregroundStyle(mutedText)
 
             HStack {
                 Spacer(minLength: 8)
                 ghostButton(title: "后台更新", action: onBackground)
-                    .help("隐藏更新窗口，在底部继续查看下载进度")
+                    .help("隐藏更新窗口，在弹窗顶部或设置页查看下载进度")
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
-            progress.map { "正在下载更新，已完成 \(Int($0 * 100))%" } ?? "正在下载更新"
+            progress.map {
+                isAutomatic
+                    ? "正在后台自动下载更新，已完成 \(Int($0 * 100))%"
+                    : "正在下载更新，已完成 \(Int($0 * 100))%"
+            } ?? (isAutomatic ? "正在后台自动下载更新" : "正在下载更新")
         )
     }
 
@@ -1119,12 +1320,16 @@ private struct UpdateReleasePopup: View {
     }
 
     private var installButton: some View {
+        installButton(title: "立即更新")
+    }
+
+    private func installButton(title: String) -> some View {
         Button {
             onInstall()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.down")
-                Text("立即更新")
+                Text(title)
             }
             .font(.system(size: 14, weight: .semibold))
             .foregroundStyle(Color.white)
@@ -1138,7 +1343,7 @@ private struct UpdateReleasePopup: View {
                 .fill(accent.opacity(isInstallHovered ? 0.88 : 1))
         }
         .onHover { isInstallHovered = $0 }
-        .accessibilityLabel("立即更新到 v\(update.version)")
+        .accessibilityLabel("\(title)到 v\(update.version)")
     }
 
     private func ghostButton(

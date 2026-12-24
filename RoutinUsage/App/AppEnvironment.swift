@@ -14,9 +14,27 @@ enum AppUpdateStatus: Equatable {
     case idle
     case checking
     case available(AppUpdate)
+    /// 自动后台下载中，携带目标版本与进度。
+    case autoDownloading(AppUpdate, progress: Double?)
+    /// 安装包已下载并暂存，等待用户点击「重启并更新」。
+    case readyToInstall(AppUpdate)
     case downloading(progress: Double?)
     case completed(String)
     case failed(String)
+
+    var readyToInstallUpdate: AppUpdate? {
+        if case let .readyToInstall(update) = self {
+            return update
+        }
+        return nil
+    }
+
+    var autoDownloadingState: (update: AppUpdate, progress: Double?)? {
+        if case let .autoDownloading(update, progress) = self {
+            return (update, progress)
+        }
+        return nil
+    }
 }
 
 /// 更新检测来源：自动检测失败保持静默，只有用户手动检测才提示失败。
@@ -74,6 +92,8 @@ final class AppEnvironment {
     /// 全局快捷键注册失败时的提示（例如被其他应用占用）。
     var globalShortcutRegistrationError: String?
     private(set) var updateStatus: AppUpdateStatus = .idle
+    private(set) var autoUpdateEnabled: Bool
+    private(set) var isInstallingStagedUpdate = false
     private(set) var releaseHistoryState: AppReleaseHistoryState = .idle
     private(set) var updateCompletionNotice: UpdateCompletionNotice?
     private(set) var diagnosticsExportMessage: String?
@@ -83,6 +103,9 @@ final class AppEnvironment {
     @ObservationIgnored private let apiClient: any UsageFetching
     @ObservationIgnored private let notificationSender: any NotificationSending
     @ObservationIgnored private let updateService: any UpdateChecking
+    @ObservationIgnored private let updatePreferences: AppUpdatePreferences
+    @ObservationIgnored private let stagingStore: UpdateStagingStore
+    @ObservationIgnored private let updateInstaller: any UpdateInstalling
     @ObservationIgnored private let releaseHistoryCache: (any ReleaseHistoryCacheStoring)?
     @ObservationIgnored private let releaseHistoryAppVersion: String
     @ObservationIgnored private let logWriter: any AppLogWriting
@@ -101,6 +124,9 @@ final class AppEnvironment {
     @ObservationIgnored private var releaseHistoryTask: Task<Void, Never>?
     @ObservationIgnored private var updateCheckGeneration = 0
     @ObservationIgnored private var updateStatusBeforeChecking: AppUpdateStatus?
+    @ObservationIgnored private var autoDownloadTask: Task<Void, Never>?
+    @ObservationIgnored private var autoDownloadGeneration = 0
+    @ObservationIgnored private var stagedUpdate: StagedUpdate?
 
     init(
         settings: AppSettings,
@@ -126,7 +152,10 @@ final class AppEnvironment {
             secretFileStore: PrivateSecretFileStore()
         ),
         serverSyncAddressStore: any ServerSyncAddressStoring = AppLocalServerSyncAddressStore(),
-        updateSourcePreferences: UpdateSourcePreferences? = nil
+        updateSourcePreferences: UpdateSourcePreferences? = nil,
+        updatePreferences: AppUpdatePreferences? = nil,
+        stagingStore: UpdateStagingStore? = nil,
+        updateInstaller: (any UpdateInstalling)? = nil
     ) {
         self.settings = settings
         self.updateSourcePreferences = updateSourcePreferences ?? UpdateSourcePreferences()
@@ -139,6 +168,11 @@ final class AppEnvironment {
         self.notificationSender = notificationSender
         self.applicationNotificationCenter = applicationNotificationCenter
         self.updateService = updateService
+        let resolvedUpdatePreferences = updatePreferences ?? AppUpdatePreferences()
+        self.updatePreferences = resolvedUpdatePreferences
+        self.autoUpdateEnabled = resolvedUpdatePreferences.isEnabled
+        self.stagingStore = stagingStore ?? UpdateStagingStore()
+        self.updateInstaller = updateInstaller ?? SystemUpdateInstaller()
         self.releaseHistoryCache = releaseHistoryCache
         self.releaseHistoryAppVersion = releaseHistoryAppVersion
         self.logWriter = logWriter
@@ -286,7 +320,8 @@ final class AppEnvironment {
             gitHubTokenStore: gitHubTokenStore,
             serverSyncPasswordStore: serverSyncPasswordStore,
             serverSyncAddressStore: serverSyncAddressStore,
-            updateSourcePreferences: updateSourcePreferences
+            updateSourcePreferences: updateSourcePreferences,
+            updatePreferences: AppUpdatePreferences(defaults: defaults)
         )
     }
 
@@ -427,8 +462,34 @@ final class AppEnvironment {
         await task.value
     }
 
+    func setAutoUpdateEnabled(_ enabled: Bool) {
+        guard autoUpdateEnabled != enabled else { return }
+        autoUpdateEnabled = enabled
+        updatePreferences.setEnabled(enabled)
+        guard !isInstallingStagedUpdate else { return }
+
+        switch updateStatus {
+        case let .available(update) where enabled:
+            startAutoDownload(for: update)
+        case let .autoDownloading(update, _) where !enabled:
+            cancelAutoDownload(restoring: update)
+        default:
+            break
+        }
+    }
+
     func installAvailableUpdate() async {
-        guard case let .available(update) = updateStatus else { return }
+        switch updateStatus {
+        case let .available(update):
+            await installUpdateByDownloading(update)
+        case let .readyToInstall(update):
+            await installStagedUpdate(update)
+        default:
+            return
+        }
+    }
+
+    private func installUpdateByDownloading(_ update: AppUpdate) async {
         await logWriter.log(
             level: .info,
             event: "update_install_started",
@@ -442,7 +503,7 @@ final class AppEnvironment {
             defer {
                 try? FileManager.default.removeItem(at: dmgURL)
             }
-            try await UpdateInstaller.install(
+            try await updateInstaller.install(
                 dmgURL: dmgURL,
                 update: update,
                 previousVersion: RoutinUsageApp.currentVersion,
@@ -452,6 +513,72 @@ final class AppEnvironment {
         } catch is CancellationError {
             await logWriter.log(level: .warning, event: "update_install_cancelled", details: nil)
             updateStatus = .available(update)
+        } catch let error as UpdateServiceError {
+            await logWriter.log(
+                level: .error,
+                event: "update_install_failed",
+                details: String(describing: error)
+            )
+            updateStatus = .failed(Self.updateErrorDescription(error))
+        } catch {
+            await logWriter.log(
+                level: .error,
+                event: "update_install_failed",
+                details: String(describing: error)
+            )
+            updateStatus = .failed("安装更新失败，请下载后手动安装")
+        }
+    }
+
+    private func installStagedUpdate(_ update: AppUpdate) async {
+        guard !isInstallingStagedUpdate else { return }
+        isInstallingStagedUpdate = true
+        defer { isInstallingStagedUpdate = false }
+
+        guard let staged = stagedUpdate,
+              staged.update.version == update.version else {
+            stagedUpdate = nil
+            await stagingStore.clear()
+            await logWriter.log(
+                level: .warning,
+                event: "update_staged_file_invalid",
+                details: "version=\(update.version) reason=missing_record"
+            )
+            await installUpdateByDownloading(update)
+            return
+        }
+
+        let isValid = await stagingStore.validate(staged)
+        guard isValid else {
+            stagedUpdate = nil
+            await stagingStore.clear()
+            await logWriter.log(
+                level: .warning,
+                event: "update_staged_file_invalid",
+                details: "version=\(update.version) reason=validation_failed"
+            )
+            await installUpdateByDownloading(update)
+            return
+        }
+
+        await logWriter.log(
+            level: .info,
+            event: "update_install_started",
+            details: "version=\(update.version) source=staged"
+        )
+        do {
+            try await updateInstaller.install(
+                dmgURL: staged.fileURL,
+                update: update,
+                previousVersion: RoutinUsageApp.currentVersion,
+                logWriter: logWriter
+            )
+            stagedUpdate = nil
+            await stagingStore.clear()
+            updateStatus = .completed(update.version)
+        } catch is CancellationError {
+            await logWriter.log(level: .warning, event: "update_install_cancelled", details: nil)
+            // 保留已暂存的安装包，等待用户再次点击「重启并更新」。
         } catch let error as UpdateServiceError {
             await logWriter.log(
                 level: .error,
@@ -913,11 +1040,13 @@ final class AppEnvironment {
         releaseHistoryTask?.cancel()
         releaseHistoryTask = nil
         cancelActiveUpdateCheck()
+        cancelAutoDownloadTask()
     }
 
     deinit {
         updateCheckTask?.cancel()
         releaseHistoryTask?.cancel()
+        autoDownloadTask?.cancel()
     }
 }
 
@@ -937,7 +1066,9 @@ private extension AppEnvironment {
         if let updateCheckTask {
             return updateCheckTask
         }
-        guard updateStatus != .checking, !isDownloadingUpdate else { return nil }
+        guard updateStatus != .checking,
+              !isDownloadingUpdate,
+              !isInstallingStagedUpdate else { return nil }
 
         let previousStatus = updateStatus
         updateCheckGeneration &+= 1
@@ -969,7 +1100,7 @@ private extension AppEnvironment {
                 outcome = .failed("检查更新失败：\(GitHubUpdateService.errorReason(for: error))")
             }
             guard let self else { return }
-            self.finishUpdateCheck(
+            await self.finishUpdateCheck(
                 outcome,
                 generation: generation,
                 requiresStarted: requiresStarted,
@@ -985,7 +1116,7 @@ private extension AppEnvironment {
         generation: Int,
         requiresStarted: Bool,
         source: UpdateCheckSource
-    ) {
+    ) async {
         guard generation == updateCheckGeneration else { return }
         updateCheckTask = nil
         let previousStatus = updateStatusBeforeChecking ?? .idle
@@ -995,22 +1126,46 @@ private extension AppEnvironment {
 
         switch outcome {
         case let .success(update):
-            updateStatus = update.map(AppUpdateStatus.available) ?? .idle
-            if let update {
-                notifyUpdateAvailable(update)
-            }
+            await applyUpdateCheckSuccess(update)
         case .cancelled:
             updateStatus = previousStatus
         case let .failed(message):
-            if case .available = previousStatus {
+            switch previousStatus {
+            case .available, .readyToInstall:
+                // 保留已有可安装或已下载待重启的更新，后台失败不覆盖。
                 updateStatus = previousStatus
-            } else if source == .user {
-                // 手动检测失败才提示，并保留具体原因。
-                updateStatus = .failed(message)
-            } else {
-                // 自动检测失败保持静默：沿用上一次状态，避免启动/周期检查弹红字。
-                updateStatus = previousStatus
+            default:
+                if source == .user {
+                    // 手动检测失败才提示，并保留具体原因。
+                    updateStatus = .failed(message)
+                } else {
+                    // 自动检测失败保持静默：沿用上一次状态，避免启动/周期检查弹红字。
+                    updateStatus = previousStatus
+                }
             }
+        }
+    }
+
+    private func applyUpdateCheckSuccess(_ update: AppUpdate?) async {
+        guard let update else {
+            stagedUpdate = nil
+            await stagingStore.clear()
+            updateStatus = .idle
+            return
+        }
+        if let staged = await stagingStore.loadStagedUpdate(for: update) {
+            stagedUpdate = staged
+            updateStatus = .readyToInstall(staged.update)
+            notifyUpdateAvailable(update)
+            return
+        }
+        stagedUpdate = nil
+        await stagingStore.clear()
+        notifyUpdateAvailable(update)
+        if autoUpdateEnabled {
+            startAutoDownload(for: update)
+        } else {
+            updateStatus = .available(update)
         }
     }
 
@@ -1025,10 +1180,12 @@ private extension AppEnvironment {
     }
 
     var isDownloadingUpdate: Bool {
-        if case .downloading = updateStatus {
+        switch updateStatus {
+        case .downloading, .autoDownloading:
             return true
+        default:
+            return false
         }
-        return false
     }
 
     func setUpdateDownloadProgress(_ progress: Double?) {
@@ -1036,6 +1193,145 @@ private extension AppEnvironment {
             return
         }
         updateStatus = .downloading(progress: progress.map { min(max($0, 0), 1) })
+    }
+
+    func startAutoDownload(for update: AppUpdate) {
+        guard autoUpdateEnabled, !isInstallingStagedUpdate else {
+            updateStatus = .available(update)
+            return
+        }
+        autoDownloadGeneration &+= 1
+        let generation = autoDownloadGeneration
+        autoDownloadTask?.cancel()
+        updateStatus = .autoDownloading(update, progress: nil)
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.runAutoDownload(update: update, generation: generation)
+        }
+        autoDownloadTask = task
+    }
+
+    private func runAutoDownload(update: AppUpdate, generation: Int) async {
+        let updateService = updateService
+        let stagingStore = stagingStore
+        let logWriter = logWriter
+        let token = UUID().uuidString
+        var downloadedURL: URL?
+
+        do {
+            try Task.checkCancellation()
+            guard isCurrentAutoDownload(generation: generation, version: update.version) else {
+                return
+            }
+            let url = try await updateService.download(update) { [weak self] progress in
+                await self?.setAutoDownloadProgress(
+                    progress,
+                    updateVersion: update.version,
+                    generation: generation
+                )
+            }
+            downloadedURL = url
+            guard isCurrentAutoDownload(generation: generation, version: update.version) else {
+                try? FileManager.default.removeItem(at: url)
+                return
+            }
+            let staged = try await stagingStore.stage(
+                downloadedURL: url,
+                update: update,
+                token: token
+            )
+            downloadedURL = nil
+            guard isCurrentAutoDownload(generation: generation, version: update.version) else {
+                await stagingStore.discard(token: token)
+                return
+            }
+            stagedUpdate = staged
+            updateStatus = .readyToInstall(update)
+            autoDownloadTask = nil
+            await logWriter.log(
+                level: .info,
+                event: "update_auto_download_succeeded",
+                details: "version=\(update.version)"
+            )
+        } catch is CancellationError {
+            if let downloadedURL {
+                try? FileManager.default.removeItem(at: downloadedURL)
+            }
+            await stagingStore.discard(token: token)
+            guard generation == autoDownloadGeneration else { return }
+            autoDownloadTask = nil
+            stagedUpdate = nil
+            updateStatus = .available(update)
+            await logWriter.log(
+                level: .warning,
+                event: "update_auto_download_cancelled",
+                details: "version=\(update.version)"
+            )
+        } catch {
+            if let downloadedURL {
+                try? FileManager.default.removeItem(at: downloadedURL)
+            }
+            await stagingStore.discard(token: token)
+            guard generation == autoDownloadGeneration else { return }
+            autoDownloadTask = nil
+            stagedUpdate = nil
+            updateStatus = .available(update)
+            await logWriter.log(
+                level: .warning,
+                event: "update_auto_download_failed",
+                details: "version=\(update.version) error=\(GitHubUpdateService.reasonDescription(error))"
+            )
+        }
+    }
+
+    private func isCurrentAutoDownload(generation: Int, version: String) -> Bool {
+        guard generation == autoDownloadGeneration, autoUpdateEnabled else {
+            return false
+        }
+        guard let state = updateStatus.autoDownloadingState else {
+            return false
+        }
+        return state.update.version == version
+    }
+
+    private func setAutoDownloadProgress(
+        _ progress: Double?,
+        updateVersion: String,
+        generation: Int
+    ) {
+        guard generation == autoDownloadGeneration, autoUpdateEnabled else {
+            return
+        }
+        guard case let .autoDownloading(update, _) = updateStatus,
+              update.version == updateVersion else {
+            return
+        }
+        updateStatus = .autoDownloading(
+            update,
+            progress: progress.map { min(max($0, 0), 1) }
+        )
+    }
+
+    func cancelAutoDownload(restoring update: AppUpdate) {
+        autoDownloadGeneration &+= 1
+        autoDownloadTask?.cancel()
+        autoDownloadTask = nil
+        stagedUpdate = nil
+        updateStatus = .available(update)
+        let logWriter = logWriter
+        Task {
+            await logWriter.log(
+                level: .info,
+                event: "update_auto_download_cancelled",
+                details: "version=\(update.version) reason=disabled"
+            )
+        }
+    }
+
+    func cancelAutoDownloadTask() {
+        autoDownloadGeneration &+= 1
+        autoDownloadTask?.cancel()
+        autoDownloadTask = nil
     }
 
     func synchronizeStoreSettings() {

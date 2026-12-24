@@ -575,6 +575,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         checkForUpdatesItem.target = self
         checkForUpdatesItem.isEnabled = environment.updateStatus != .checking
             && !isDownloadingUpdate
+            && !environment.isInstallingStagedUpdate
         menu.addItem(checkForUpdatesItem)
         menu.addItem(.separator())
 
@@ -621,10 +622,12 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private var isDownloadingUpdate: Bool {
-        if case .downloading = environment.updateStatus {
+        switch environment.updateStatus {
+        case .downloading, .autoDownloading:
             return true
+        default:
+            return false
         }
-        return false
     }
 
     @objc private func openSettingsWindow() {
@@ -685,6 +688,7 @@ private struct StatusPopoverContent: View {
             store: environment.store,
             settings: environment.settings,
             updateStatus: environment.updateStatus,
+            isInstallingUpdate: environment.isInstallingStagedUpdate,
             checkForUpdates: environment.checkForUpdates,
             installAvailableUpdate: environment.installAvailableUpdate,
             refreshCredential: environment.refreshCredential(_:),

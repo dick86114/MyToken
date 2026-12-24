@@ -70,6 +70,12 @@ enum IssueReporter {
             return "检查中"
         case let .available(update):
             return "发现 \(update.version)"
+        case let .autoDownloading(update, progress):
+            return progress.map {
+                "自动下载中 \(update.version) \(Int($0 * 100))%"
+            } ?? "自动下载中 \(update.version)"
+        case let .readyToInstall(update):
+            return "已下载待重启 \(update.version)"
         case let .downloading(progress):
             return progress.map { "下载中 \(Int($0 * 100))%" } ?? "下载中"
         case let .completed(version):
