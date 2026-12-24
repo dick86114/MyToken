@@ -283,7 +283,7 @@ CI（GitHub Actions）：`.github/workflows/docker-ci.yml` 在 PR/push 命中
 `go vet ./...` + `go test -race ./...`（在 `docker/backend`）与 Web
 `pnpm install --frozen-lockfile && pnpm lint && pnpm test && pnpm build`（在
 `docker/web`）。`.github/workflows/docker-publish.yml` 的 `build` / `merge` 依赖
-`test` job，标签或手动发布镜像前必须先通过同一组测试门禁。本地可用相同命令复现
+`test` job，手动发布镜像前必须先通过同一组测试门禁。本地可用相同命令复现
 （见上方「本地开发与测试」）。
 
 12 家供应商的 canonical 响应夹具位于 `backend/testdata/provider-responses/`
@@ -335,17 +335,19 @@ GitHub Actions 工作流 [`.github/workflows/docker-publish.yml`](../.github/wor
 
 触发方式：
 
-- **版本标签**：推送形如 `v6.3.3` 的 tag（匹配 `v*`）时自动构建；
-- **手动发布**：在 GitHub Actions 中运行「发布 Docker 镜像」，填写 `version`
-  （例如 `6.3.3`，可带 `v` 前缀）。手动触发时请在「Use workflow from」选择
-  与版本对应的 tag 或分支，构建内容以所选 ref 为准。
+- **仅手动发布**：在 GitHub Actions 中运行「发布 Docker 镜像」，填写 `version`
+  （例如 `0.1.0`，可带 `v` 前缀）。手动触发时请在「Use workflow from」选择
+  要构建的 tag 或分支，构建内容以所选 ref 为准。
+
+工作流只由 `workflow_dispatch` 触发，不再随应用 `v*` 标签推送自动发布；Docker 镜像
+版本线为 `0.1.x`，与应用 `v6.x` 标签解耦。输入的 `version` 即镜像版本号。
 
 标签规则：
 
 | 版本 | 推送的镜像标签 |
 | --- | --- |
-| `v6.3.3`（正式版） | `6.3.3`、`latest` |
-| `v6.4.0-rc.1`（预发布） | `6.4.0-rc.1`（不更新 `latest`） |
+| `0.1.0`（正式版） | `0.1.0`、`latest` |
+| `0.2.0-rc.1`（预发布） | `0.2.0-rc.1`（不更新 `latest`） |
 
 构建平台为 `linux/amd64` 与 `linux/arm64`：两个架构分别在原生 runner
 （`ubuntu-latest` 构建 amd64、`ubuntu-24.04-arm` 构建 arm64）上并行构建并推送单架构
@@ -366,9 +368,6 @@ manifest，因此不再使用 QEMU 模拟。层缓存使用 GitHub Actions 缓�
 ```bash
 docker pull <DOCKERHUB_USERNAME>/mytoken:latest
 ```
-
-> 由其他 workflow 使用 `GITHUB_TOKEN` 创建的 tag（例如现有 macOS 发布流程）不会
-> 再次触发本工作流；遇到这种情况请用 `workflow_dispatch` 手动发布。
 
 ## 服务器部署
 
