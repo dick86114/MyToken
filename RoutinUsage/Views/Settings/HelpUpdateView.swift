@@ -270,12 +270,33 @@ struct HelpUpdateView: View {
         )
     }
 
+    private var autoUpdateBinding: Binding<Bool> {
+        Binding(
+            get: { environment.autoUpdateEnabled },
+            set: { environment.setAutoUpdateEnabled($0) }
+        )
+    }
+
     private var updateSection: some View {
         SettingsGroup(
             title: "应用更新",
-            subtitle: "选择检查与下载更新时使用的网络通道。"
+            subtitle: "设置自动下载并选择检查与下载更新时使用的网络通道。"
         ) {
             VStack(alignment: .leading, spacing: 10) {
+                SettingsRow(
+                    systemImage: "arrow.down.circle",
+                    title: "自动更新",
+                    detail: "检测到新版本后自动下载，下载完成后在弹窗顶部提示重启并更新"
+                ) {
+                    Toggle("自动更新", isOn: autoUpdateBinding)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .accessibilityLabel("自动更新")
+                }
+
+                SettingsRowDivider()
+                    .padding(.vertical, 2)
+
                 SettingsSegmentedControl(
                     options: UpdateSourcePreference.allCases,
                     selection: updateSourcePreferenceBinding,
@@ -325,6 +346,10 @@ struct HelpUpdateView: View {
             .accessibilityLabel("正在检查更新")
         case let .available(update):
             availableUpdate(update)
+        case let .autoDownloading(update, progress):
+            downloadingUpdate(progress, version: update.version)
+        case let .readyToInstall(update):
+            readyToInstallUpdate(update)
         case let .downloading(progress):
             downloadingUpdate(progress)
         case let .completed(version):
@@ -377,10 +402,55 @@ struct HelpUpdateView: View {
         }
     }
 
-    private func downloadingUpdate(_ progress: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func readyToInstallUpdate(_ update: AppUpdate) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsNotice(
+                tone: .success,
+                message: "重启即可完成更新。",
+                title: "新版本 v\(update.version) 已下载完成",
+                systemImage: "checkmark.circle.fill"
+            )
+
+            UpdateNotesView(notes: update.notes, style: .reading)
+
+            HStack(spacing: 12) {
+                Button(environment.isInstallingStagedUpdate ? "正在更新…" : "重启并更新") {
+                    Task { await environment.installAvailableUpdate() }
+                }
+                .liquidGlassButton(prominent: true)
+                .disabled(environment.isInstallingStagedUpdate)
+                .accessibilityLabel(
+                    environment.isInstallingStagedUpdate
+                        ? "正在更新到 v\(update.version)"
+                        : "重启并更新到 v\(update.version)"
+                )
+                .accessibilityHint("安装已下载的新版本并重新启动 MyToken")
+
+                Link("查看发布说明", destination: update.releaseURL)
+                    .font(SettingsTypography.secondary)
+                    .buttonStyle(SettingsPressFeedbackButtonStyle(pressedScale: 0.99))
+                    .accessibilityLabel("查看发布说明")
+
+                Spacer(minLength: 0)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func downloadingUpdate(_ progress: Double?, version: String? = nil) -> some View {
+        let title = version.map { "正在下载 v\($0)" } ?? "正在下载更新"
+        let accessibilityText: String
+        if let progress {
+            let percent = Int(progress * 100)
+            accessibilityText = version == nil
+                ? "正在下载更新，已完成 \(percent)%"
+                : "\(title)，已完成 \(percent)%"
+        } else {
+            accessibilityText = title
+        }
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("正在下载更新")
+                Text(title)
                     .font(SettingsTypography.body)
                 Spacer(minLength: 8)
 
@@ -398,9 +468,7 @@ struct HelpUpdateView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            progress.map { "正在下载更新，已完成 \(Int($0 * 100))%" } ?? "正在下载更新"
-        )
+        .accessibilityLabel(accessibilityText)
     }
 
     private var feedbackSection: some View {

@@ -621,7 +621,9 @@ final class AppLifecycleTests: XCTestCase {
         )
 
         await environment.start()
-        await 等待条件 { await service.checkCount == 1 }
+        await 等待条件 {
+            await service.checkCount == 1 && environment.updateStatus == .available(update)
+        }
         XCTAssertEqual(environment.updateStatus, .available(update))
         scheduler.fireTick()
         await 等待条件 {
@@ -651,7 +653,9 @@ final class AppLifecycleTests: XCTestCase {
         )
 
         await environment.start()
-        await 等待条件 { await service.checkCount == 1 }
+        await 等待条件 {
+            await service.checkCount == 1 && environment.updateStatus == .available(update)
+        }
         XCTAssertEqual(environment.updateStatus, .available(update))
         scheduler.fireTick()
         await 等待条件 {
@@ -1025,8 +1029,10 @@ private struct AppLifecycleTestContext {
         updateCheckScheduler: any UpdateCheckScheduling,
         notificationTaskYield: @escaping @Sendable () async -> Void = { await Task.yield() },
         logWriter: any AppLogWriting = NoopAppLogWriter(),
-        providerRegistry: ProviderRegistry? = nil
+        providerRegistry: ProviderRegistry? = nil,
+        autoUpdateEnabled: Bool = false
     ) -> AppEnvironment {
+        defaults.set(autoUpdateEnabled, forKey: AutoUpdatePreference.defaultsKey)
         let settings = AppSettings(defaults: defaults)
         settings.notificationsEnabled = notificationsEnabled
         let store = UsageStore(
@@ -1062,7 +1068,8 @@ private struct AppLifecycleTestContext {
             updateCheckScheduler: updateCheckScheduler,
             notificationTaskYield: notificationTaskYield,
             logWriter: logWriter,
-            providerRegistry: providerRegistry
+            providerRegistry: providerRegistry,
+            updatePreferences: AppUpdatePreferences(defaults: defaults)
         )
     }
 

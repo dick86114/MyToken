@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 import Foundation
 
-struct AppUpdate: Equatable, Sendable {
+struct AppUpdate: Equatable, Sendable, Codable {
     let version: String
     let releaseURL: URL
     let downloadURL: URL
@@ -1572,24 +1572,65 @@ enum UpdateAppLauncher {
     }
 }
 
+protocol UpdateInstalling: Sendable {
+    func install(
+        dmgURL: URL,
+        update: AppUpdate,
+        previousVersion: String?,
+        logWriter: any AppLogWriting
+    ) async throws
+}
+
+struct SystemUpdateInstaller: UpdateInstalling {
+    func install(
+        dmgURL: URL,
+        update: AppUpdate,
+        previousVersion: String?,
+        logWriter: any AppLogWriting
+    ) async throws {
+        try await UpdateInstaller.install(
+            dmgURL: dmgURL,
+            update: update,
+            previousVersion: previousVersion,
+            logWriter: logWriter
+        )
+    }
+}
+
 enum UpdateInstaller {
+    typealias InstallOperation = @Sendable (URL, String) async throws -> URL
+    typealias LaunchOperation = @MainActor @Sendable (URL, AppUpdate, any AppLogWriting) -> Void
+
     static func install(
         dmgURL: URL,
         appName: String = "MyToken",
         update: AppUpdate,
         previousVersion: String?,
-        logWriter: any AppLogWriting = AppLogStore.shared
+        logWriter: any AppLogWriting = AppLogStore.shared,
+        defaults: UserDefaults = .standard,
+        install: InstallOperation? = nil,
+        launch: LaunchOperation? = nil
     ) async throws {
-        let worker = UpdateInstallationWorker()
-        let destination = try await worker.install(dmgURL: dmgURL, appName: appName)
+        let destination: URL
+        if let install {
+            destination = try await install(dmgURL, appName)
+        } else {
+            let worker = UpdateInstallationWorker()
+            destination = try await worker.install(dmgURL: dmgURL, appName: appName)
+        }
         UpdateCompletionNotice.record(
             update: update,
-            previousVersion: previousVersion
+            previousVersion: previousVersion,
+            defaults: defaults
         )
-        await UpdateAppLauncher.launch(
-            destination: destination,
-            update: update,
-            logWriter: logWriter
-        )
+        if let launch {
+            await launch(destination, update, logWriter)
+        } else {
+            await UpdateAppLauncher.launch(
+                destination: destination,
+                update: update,
+                logWriter: logWriter
+            )
+        }
     }
 }
