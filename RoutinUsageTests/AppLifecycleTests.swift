@@ -465,6 +465,58 @@ final class AppLifecycleTests: XCTestCase {
         XCTAssertEqual(context.scheduler.stopCount, 1)
     }
 
+    func test匿名统计上报失败不影响启动与更新检查() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        _ = try context.repository.add(name: "主账号", secret: "plan-main-0001")
+        await context.fetcher.setResponse(.success(makeSnapshot()), for: "plan-main-0001")
+        context.defaults.set(true, forKey: UsageAnalyticsPreference.enabledKey)
+
+        let (session, registration) = URLProtocolStub.makeSession { _ in
+            throw URLError(.timedOut)
+        }
+        let reporter = UsageAnalyticsReporter(
+            defaults: context.defaults,
+            session: session,
+            appVersion: "6.6.0",
+            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            installIDGenerator: { UUID() }
+        )
+        let service = LifecycleUpdateService(result: .none)
+        let scheduler = LifecycleUpdateSchedulerSpy()
+        let environment = context.makeEnvironment(
+            updateService: service,
+            updateCheckScheduler: scheduler,
+            usageAnalyticsReporter: reporter
+        )
+        defer { environment.stop() }
+
+        await environment.start()
+        await 等待条件 { registration.requestCount == 1 }
+        await 等待条件 {
+            context.defaults.object(forKey: UsageAnalyticsPreference.lastAttemptAtKey) != nil
+        }
+        await 等待条件 { await service.checkCount == 1 }
+
+        XCTAssertEqual(registration.requestCount, 1)
+        XCTAssertEqual(scheduler.startCount, 1)
+        XCTAssertTrue(reporter.isEnabled)
+        XCTAssertEqual(
+            context.defaults.double(forKey: UsageAnalyticsPreference.lastAttemptAtKey),
+            1_800_000_000,
+            accuracy: 0.001
+        )
+        let next = UsageAnalyticsReporter(
+            defaults: context.defaults,
+            session: session,
+            appVersion: "6.6.0",
+            now: { Date(timeIntervalSince1970: 1_800_000_060) },
+            installIDGenerator: { UUID() }
+        )
+        XCTAssertNil(next.start(), "失败后 24 小时内不重复上报")
+        XCTAssertNil(environment.usageAnalyticsReporter.start(), "同一次运行不重复上报")
+    }
+
     func test启动立即检查更新并启动六小时调度() async throws {
         let context = try makeContext()
         defer { context.cleanUp() }
@@ -1030,7 +1082,8 @@ private struct AppLifecycleTestContext {
         notificationTaskYield: @escaping @Sendable () async -> Void = { await Task.yield() },
         logWriter: any AppLogWriting = NoopAppLogWriter(),
         providerRegistry: ProviderRegistry? = nil,
-        autoUpdateEnabled: Bool = false
+        autoUpdateEnabled: Bool = false,
+        usageAnalyticsReporter: UsageAnalyticsReporter? = nil
     ) -> AppEnvironment {
         defaults.set(autoUpdateEnabled, forKey: AutoUpdatePreference.defaultsKey)
         let settings = AppSettings(defaults: defaults)
@@ -1069,7 +1122,9 @@ private struct AppLifecycleTestContext {
             notificationTaskYield: notificationTaskYield,
             logWriter: logWriter,
             providerRegistry: providerRegistry,
-            updatePreferences: AppUpdatePreferences(defaults: defaults)
+            updatePreferences: AppUpdatePreferences(defaults: defaults),
+            usageAnalyticsReporter: usageAnalyticsReporter
+                ?? UsageAnalyticsReporter(defaults: defaults, logWriter: logWriter)
         )
     }
 
