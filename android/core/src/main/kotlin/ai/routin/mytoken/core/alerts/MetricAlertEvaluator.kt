@@ -2,6 +2,7 @@ package ai.routin.mytoken.core.alerts
 
 import ai.routin.mytoken.domain.model.AppError
 import ai.routin.mytoken.domain.model.Credential
+import ai.routin.mytoken.domain.model.ProviderDisplayNames
 import ai.routin.mytoken.domain.model.ProviderId
 import ai.routin.mytoken.domain.model.UsageHealthThresholds
 import ai.routin.mytoken.domain.model.UsageMetric
@@ -414,18 +415,6 @@ class MetricAlertEvaluator {
     }
 }
 
-/** Display names mirrored from :feature-home's ProviderCatalog (kept dependency-free). */
-fun providerDisplayName(providerId: ProviderId): String = when (providerId) {
-    ProviderId.Routin -> "Routin"
-    ProviderId.DeepSeek -> "DeepSeek"
-    ProviderId.Glm -> "智谱 GLM"
-    ProviderId.Volcengine -> "火山方舟"
-    ProviderId.NewAPI -> "New API"
-    ProviderId.CommandCode -> "Command Code"
-    ProviderId.Xiaomi -> "小米 MiMo"
-    ProviderId.OpenCode -> "OpenCode"
-    ProviderId.StepFun -> "阶跃星辰"
-    ProviderId.MiniMax -> "MiniMax"
-    ProviderId.OpenDesign -> "OpenDesign"
-    ProviderId.Grsai -> "Grsai"
-}
+/** 通知显示名：委托 domain 唯一真源 [ProviderDisplayNames]，保留本函数供现有调用点/测试使用。 */
+fun providerDisplayName(providerId: ProviderId): String =
+    ProviderDisplayNames.displayName(providerId)

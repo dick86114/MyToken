@@ -21,6 +21,7 @@ import ai.routin.mytoken.core.ui.MyTokenThemeTokens
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.core.ui.MyTokenVisualPolicy
 import ai.routin.mytoken.core.ui.ProviderLogoPlate
+import ai.routin.mytoken.core.ui.ProviderLogos
 import ai.routin.mytoken.domain.model.CredentialKind
 import ai.routin.mytoken.domain.model.ProviderId
 import androidx.compose.foundation.background
@@ -654,7 +655,7 @@ private fun ProviderRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ProviderLogoPlate(
-                painter = painterResource(providerLogoRes(providerId)),
+                painter = painterResource(ProviderLogos.logoRes(providerId)),
                 contentDescription = ProviderNames.displayName(providerId),
                 size = 40.dp,
                 shape = RoundedCornerShape(10.dp),
@@ -812,7 +813,7 @@ private fun ProviderTile(
     ) {
         Column {
             ProviderLogoPlate(
-                painter = painterResource(providerLogoRes(provider)),
+                painter = painterResource(ProviderLogos.logoRes(provider)),
                 contentDescription = null,
                 size = 26.dp,
                 shape = RoundedCornerShape(7.dp),

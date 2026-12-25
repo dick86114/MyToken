@@ -1,4 +1,4 @@
-package ai.routin.mytoken.feature.home
+package ai.routin.mytoken.core.currency
 
 import java.io.File
 import java.math.BigDecimal
@@ -35,13 +35,17 @@ class CurrencyFormattingContractTest {
     fun symbolsMatchSharedCanon() {
         val symbols = canon.contractValue("symbols").jsonObject
         for ((code, symbol) in symbols) {
-            assertEquals("currencySymbolFor($code)", symbol.jsonPrimitive.content, currencySymbolFor(code))
+            assertEquals(
+                "currencySymbolFor($code)",
+                symbol.jsonPrimitive.content,
+                CurrencyFormatting.currencySymbolFor(code),
+            )
         }
         val unsymbolized = canon.contractValue("knownCurrencies").contractValue("unsymbolizedCodes").jsonArray
         for (code in unsymbolized) {
             val raw = code.jsonPrimitive.content
-            assertNull(raw, currencySymbolFor(raw))
-            assertFalse(raw, isUnknownCurrencyCode(raw))
+            assertNull(raw, CurrencyFormatting.currencySymbolFor(raw))
+            assertFalse(raw, CurrencyFormatting.isUnknownCurrencyCode(raw))
         }
     }
 
@@ -55,20 +59,27 @@ class CurrencyFormattingContractTest {
             val unknown = obj.contractValue("unknown").jsonPrimitive.boolean
             val kind = obj.contractValue("kind").jsonPrimitive.content
             val symbol = obj["symbol"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.contentOrNull
-            assertEquals("unknown($input)", unknown, isUnknownCurrencyCode(input ?: ""))
+            assertEquals("unknown($input)", unknown, CurrencyFormatting.isUnknownCurrencyCode(input ?: ""))
             when (kind) {
                 "known-symbol" -> {
-                    assertEquals("symbol($input)", symbol, currencySymbolFor(input))
-                    val formatted = formatCurrency(BigDecimal("100"), input)
+                    assertEquals("symbol($input)", symbol, CurrencyFormatting.currencySymbolFor(input))
+                    val formatted = CurrencyFormatting.formatCurrency(BigDecimal("100"), input)
                     assertTrue("$input -> $formatted", formatted.startsWith(symbol!!))
                 }
                 "known-code-prefix" -> {
                     val normalized = obj.contractValue("normalized").jsonPrimitive.content
-                    assertNull("symbol($input)", currencySymbolFor(input))
-                    assertEquals("prefix($input)", "${normalized} 100.00", formatCurrency(BigDecimal("100"), input))
+                    assertNull("symbol($input)", CurrencyFormatting.currencySymbolFor(input))
+                    assertEquals(
+                        "prefix($input)",
+                        "${normalized} 100.00",
+                        CurrencyFormatting.formatCurrency(BigDecimal("100"), input),
+                    )
                 }
                 "empty-legacy" -> {
-                    assertFalse("empty should not compact", formatCurrency(BigDecimal("100"), input).contains("k"))
+                    assertFalse(
+                        "empty should not compact",
+                        CurrencyFormatting.formatCurrency(BigDecimal("100"), input).contains("k"),
+                    )
                 }
             }
         }
@@ -81,7 +92,7 @@ class CurrencyFormattingContractTest {
             assertEquals(
                 "compact($input)",
                 expected.jsonPrimitive.content,
-                formatCurrency(BigDecimal(input), "积分"),
+                CurrencyFormatting.formatCurrency(BigDecimal(input), "积分"),
             )
         }
     }
@@ -94,7 +105,11 @@ class CurrencyFormattingContractTest {
             val context = obj.contractValue("context").jsonPrimitive.content
             val code = obj.contractValue("code").jsonPrimitive.content
             val includes = obj.contractValue("includesUnit").jsonPrimitive.boolean
-            assertEquals("$context / $code", includes, contextIncludesUnit(context, code))
+            assertEquals(
+                "$context / $code",
+                includes,
+                CurrencyFormatting.contextIncludesUnit(context, code),
+            )
         }
     }
 }

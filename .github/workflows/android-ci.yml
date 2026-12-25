@@ -36,6 +36,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
       # GitHub 托管的 ubuntu runner 预装 Android SDK（ANDROID_HOME 已指向
       # commandlinetools）；显式声明便于在自托管 runner 上复用同一工作流。

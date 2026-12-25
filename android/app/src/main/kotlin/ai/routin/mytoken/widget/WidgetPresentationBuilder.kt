@@ -1,5 +1,6 @@
 package ai.routin.mytoken.widget
 
+import ai.routin.mytoken.core.currency.CurrencyFormatting
 import ai.routin.mytoken.domain.model.Credential
 import ai.routin.mytoken.domain.model.ProviderId
 import ai.routin.mytoken.domain.model.UsageMetric
@@ -126,14 +127,14 @@ object WidgetPresentationBuilder {
 
     private fun valueText(metric: UsageMetric, percent: Double?): String = when (metric.presentation) {
         UsageMetricPresentation.Progress -> percent?.let { "${it.roundToInt()}%" } ?: "-"
-        UsageMetricPresentation.Balance -> currency(metric.value, metric.currencyCode)
+        UsageMetricPresentation.Balance -> CurrencyFormatting.formatCurrency(metric.value, metric.currencyCode)
         UsageMetricPresentation.Status -> if (metric.healthState == UsageMetricHealthState.Unavailable) {
             "不可用"
         } else {
             "可用"
         }
         UsageMetricPresentation.Value -> when (metric.unit) {
-            UsageMetricUnit.Currency -> currency(metric.value, metric.currencyCode)
+            UsageMetricUnit.Currency -> CurrencyFormatting.formatCurrency(metric.value, metric.currencyCode)
             UsageMetricUnit.Request -> metric.value?.let { grouped(it) + " 次" } ?: "-"
             UsageMetricUnit.Boolean_ -> if (metric.value == BigDecimal.ZERO) "否" else "是"
             UsageMetricUnit.Token, UsageMetricUnit.Text -> metric.value?.let(::grouped) ?: "-"
@@ -184,56 +185,6 @@ object WidgetPresentationBuilder {
         else -> WidgetMetricSeverity.Normal
     }
 
-    private fun currency(value: BigDecimal?, code: String?): String {
-        if (value == null) return "-"
-        val amount = value.setScale(2, RoundingMode.HALF_UP).toPlainString()
-        val normalized = code?.trim().orEmpty()
-        if (normalized.isEmpty()) return amount
-        if (isUnknownCurrencyCode(normalized)) return compactIntegral(value)
-        val key = normalized.uppercase()
-        val symbol = CURRENCY_SYMBOLS[key]
-        return if (symbol != null) "$symbol$amount" else "$key $amount"
-    }
-
-    /** 与 feature-home 的 formatCurrency 同步：仅真正未知单位（如「积分」）走紧凑数字，其余保持原格式。 */
-    private fun isKnownCurrencyCode(currencyCode: String): Boolean {
-        val key = currencyCode.trim().uppercase()
-        if (key.isEmpty()) return false
-        if (CURRENCY_SYMBOLS.containsKey(key) || key in UNSYMBOLIZED_CURRENCY_CODES) return true
-        return key.length == 3 && key.all { it in 'A'..'Z' }
-    }
-
-    private fun isUnknownCurrencyCode(currencyCode: String): Boolean =
-        currencyCode.isNotEmpty() && !isKnownCurrencyCode(currencyCode)
-
-    private fun compactIntegral(value: BigDecimal?): String {
-        if (value == null) return "-"
-        if (value.signum() == 0) return "0"
-        val negative = value.signum() < 0
-        val abs = value.abs()
-        val prefix = if (negative) "-" else ""
-        val level = COMPACT_UNITS.indexOfLast { abs >= it.first }
-        if (level < 0) {
-            if (abs.setScale(1, RoundingMode.HALF_UP) >= COMPACT_THOUSAND) return "${prefix}1k"
-            val rounded = abs.setScale(2, RoundingMode.HALF_UP)
-            if (rounded.signum() == 0) return "0"
-            return prefix + stripCompactDecimal(rounded)
-        }
-        var unitLevel = level
-        while (unitLevel < COMPACT_UNITS.lastIndex) {
-            val mantissa = abs.divide(COMPACT_UNITS[unitLevel].first, 1, RoundingMode.HALF_UP)
-            if (mantissa < COMPACT_THOUSAND) {
-                return prefix + stripCompactDecimal(mantissa) + COMPACT_UNITS[unitLevel].second
-            }
-            unitLevel++
-        }
-        val mantissa = abs.divide(COMPACT_UNITS[unitLevel].first, 1, RoundingMode.HALF_UP)
-        return prefix + stripCompactDecimal(mantissa) + COMPACT_UNITS[unitLevel].second
-    }
-
-    private fun stripCompactDecimal(value: BigDecimal): String =
-        if (value.signum() == 0) "0" else value.stripTrailingZeros().toPlainString()
-
     private fun grouped(value: BigDecimal): String {
         val format = DecimalFormat("#,##0.##")
         format.isGroupingUsed = true
@@ -245,40 +196,6 @@ object WidgetPresentationBuilder {
     /** 单凭证聚焦环最多三个；扫描额度更大的候选集再按进度过滤。 */
     private const val VISIBLE_METRIC_CAPACITY = 3
     private const val METRIC_SCAN_CAPACITY = 6
-
-    private val COMPACT_UNITS = listOf(
-        BigDecimal("1000") to "k",
-        BigDecimal("1000000") to "M",
-        BigDecimal("1000000000") to "B",
-        BigDecimal("1000000000000") to "T",
-    )
-    private val COMPACT_THOUSAND = BigDecimal("1000")
-
-    // CURRENCY_CONTRACT_TABLE_BEGIN
-    private val CURRENCY_SYMBOLS: Map<String, String> = mapOf(
-        "CNY" to "¥",
-        "RMB" to "¥",
-        "¥" to "¥",
-        "￥" to "¥",
-        "人民币" to "¥",
-        "元" to "¥",
-        "USD" to "$",
-        "$" to "$",
-        "US$" to "$",
-        "EUR" to "€",
-        "€" to "€",
-        "GBP" to "£",
-        "£" to "£",
-        "JPY" to "JP¥",
-        "HKD" to "HK$",
-    )
-    // CURRENCY_CONTRACT_TABLE_END
-
-    // CURRENCY_CONTRACT_UNSYMBOLIZED_BEGIN
-    private val UNSYMBOLIZED_CURRENCY_CODES: Set<String> = setOf(
-        "单位",
-    )
-    // CURRENCY_CONTRACT_UNSYMBOLIZED_END
 
     private val RESET_CLOCK_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 }

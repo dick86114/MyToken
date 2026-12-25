@@ -2,6 +2,7 @@ package ai.routin.mytoken.feature.credentials
 
 import ai.routin.mytoken.core.alerts.CredentialAlertThresholdStore
 import ai.routin.mytoken.domain.model.Credential
+import ai.routin.mytoken.domain.model.ProviderDisplayNames
 import ai.routin.mytoken.domain.model.ProviderId
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -136,18 +137,6 @@ class CredentialListViewModel(
 }
 
 object ProviderNames {
-    fun displayName(providerId: ProviderId): String = when (providerId) {
-        ProviderId.Routin -> "Routin"
-        ProviderId.DeepSeek -> "DeepSeek"
-        ProviderId.Glm -> "智谱 GLM"
-        ProviderId.Volcengine -> "火山方舟"
-        ProviderId.NewAPI -> "New API"
-        ProviderId.CommandCode -> "Command Code"
-        ProviderId.Xiaomi -> "小米 MiMo"
-        ProviderId.OpenCode -> "OpenCode"
-        ProviderId.StepFun -> "阶跃星辰"
-        ProviderId.MiniMax -> "MiniMax"
-        ProviderId.OpenDesign -> "OpenDesign"
-        ProviderId.Grsai -> "Grsai"
-    }
+    fun displayName(providerId: ProviderId): String =
+        ProviderDisplayNames.displayName(providerId)
 }

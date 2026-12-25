@@ -4,6 +4,7 @@ import ai.routin.mytoken.domain.model.Credential
 import ai.routin.mytoken.domain.model.CredentialKind
 import ai.routin.mytoken.domain.model.CredentialMetadataKey
 import ai.routin.mytoken.domain.model.CredentialSecret
+import ai.routin.mytoken.domain.model.ProviderDisplayNames
 import ai.routin.mytoken.domain.model.ProviderId
 import java.util.UUID
 
@@ -272,20 +273,8 @@ object ServerSyncProviderNames {
     fun displayName(rawValue: String): String =
         ProviderId.fromRawValue(rawValue)?.let(::displayName) ?: rawValue
 
-    fun displayName(providerId: ProviderId): String = when (providerId) {
-        ProviderId.Routin -> "Routin"
-        ProviderId.DeepSeek -> "DeepSeek"
-        ProviderId.Glm -> "智谱 GLM"
-        ProviderId.Volcengine -> "火山方舟"
-        ProviderId.NewAPI -> "New API"
-        ProviderId.CommandCode -> "Command Code"
-        ProviderId.Xiaomi -> "小米 MiMo"
-        ProviderId.OpenCode -> "OpenCode"
-        ProviderId.StepFun -> "阶跃星辰"
-        ProviderId.MiniMax -> "MiniMax"
-        ProviderId.OpenDesign -> "OpenDesign"
-        ProviderId.Grsai -> "Grsai"
-    }
+    fun displayName(providerId: ProviderId): String =
+        ProviderDisplayNames.displayName(providerId)
 }
 
 /** 覆盖本地确认与警告文案，与 macOS `ServerSyncModel` 保持一致。 */

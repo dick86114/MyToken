@@ -35,5 +35,13 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.13")
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     testImplementation("androidx.work:work-testing:2.9.1")
+}
+
+tasks.withType<Test>().configureEach {
+    systemProperty(
+        "currency.contracts.dir",
+        rootProject.file("../shared/currency-contracts").absolutePath,
+    )
 }
