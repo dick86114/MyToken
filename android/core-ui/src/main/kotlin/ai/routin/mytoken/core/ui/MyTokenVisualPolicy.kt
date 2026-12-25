@@ -30,7 +30,6 @@ object MyTokenVisualPolicy {
 
     val outerRadiusDp: Dp = MyTokenRadius.card
     val innerRadiusDp: Dp = MyTokenRadius.inner
-    val buttonRadiusDp: Dp = MyTokenRadius.inner
 
     fun materialFor(role: SurfaceRole): Material = when (role) {
         SurfaceRole.Modal -> Material.Overlay

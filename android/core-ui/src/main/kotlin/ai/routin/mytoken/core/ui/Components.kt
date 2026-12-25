@@ -35,7 +35,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -511,25 +510,6 @@ private fun RangeSliderTrack(
         )
     }
 }
-
-/** 筛选 chip：未选中 subtle，选中 ink；不使用强调色底。 */
-@Composable
-fun myTokenFilterChipColors(selected: Boolean) = FilterChipDefaults.filterChipColors(
-    containerColor = MyTokenThemeTokens.colors.subtle,
-    labelColor = MyTokenThemeTokens.colors.muted,
-    selectedContainerColor = MyTokenThemeTokens.colors.ink,
-    selectedLabelColor = MyTokenThemeTokens.colors.surface,
-)
-
-@Composable
-fun myTokenFilterChipBorder(selected: Boolean) = FilterChipDefaults.filterChipBorder(
-    enabled = true,
-    selected = selected,
-    borderColor = MyTokenThemeTokens.colors.line,
-    selectedBorderColor = Color.Transparent,
-    borderWidth = 1.dp,
-    selectedBorderWidth = 0.dp,
-)
 
 /**
  * 输入框：标签在框上方，48dp 高度，subtle 底 + 1px 描边。

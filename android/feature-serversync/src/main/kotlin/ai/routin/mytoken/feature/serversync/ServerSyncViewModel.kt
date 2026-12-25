@@ -353,7 +353,6 @@ class ServerSyncViewModel(
         val usernameSnapshot = current.username.trim()
         val rememberSnapshot = current.rememberPassword
         val directionSnapshot = current.direction
-        val isAutomatic = origin == ConnectionOrigin.AUTOMATIC
         val generation = ++connectGeneration
         connectJob = viewModelScope.launch {
             when (directionSnapshot) {

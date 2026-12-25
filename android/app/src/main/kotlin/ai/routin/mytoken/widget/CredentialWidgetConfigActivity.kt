@@ -163,10 +163,6 @@ class CredentialWidgetConfigActivity : ComponentActivity() {
             }
         }
     }
-
-    companion object {
-        const val ACTION_EDIT_WIDGET = "ai.routin.mytoken.action.EDIT_WIDGET_CREDENTIAL"
-    }
 }
 
 @Composable

@@ -298,18 +298,3 @@ internal fun WidgetLoadingSkeleton(
         ) {}
     }
 }
-
-@Composable
-internal fun WidgetTinyLabel(
-    text: String,
-    styles: WidgetGlanceStyles,
-    modifier: GlanceModifier = GlanceModifier,
-    maxLines: Int = 1,
-    accent: Boolean = false,
-) {
-    if (accent) {
-        Text(text = text, modifier = modifier, style = styles.accent(8.sp, FontWeight.Bold), maxLines = maxLines)
-    } else {
-        Text(text = text, modifier = modifier, style = styles.muted(8.sp), maxLines = maxLines)
-    }
-}
