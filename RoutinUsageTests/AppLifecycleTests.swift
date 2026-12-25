@@ -184,7 +184,6 @@ final class AppLifecycleTests: XCTestCase {
             refreshScheduler: scheduler,
             loginItemManager: LifecycleLoginItemManager(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: sender,
             applicationNotificationCenter: NotificationCenter()
         )
@@ -288,7 +287,6 @@ final class AppLifecycleTests: XCTestCase {
             refreshScheduler: scheduler,
             loginItemManager: LifecycleLoginItemManager(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: notificationSender,
             applicationNotificationCenter: NotificationCenter()
         )
@@ -331,7 +329,6 @@ final class AppLifecycleTests: XCTestCase {
             refreshScheduler: context.refreshScheduler,
             loginItemManager: loginItemManager,
             keyRepository: context.repository,
-            apiClient: context.fetcher,
             notificationSender: context.notificationSender,
             applicationNotificationCenter: context.applicationNotificationCenter
         )
@@ -1015,7 +1012,6 @@ private struct AppLifecycleTestContext {
             refreshScheduler: refreshScheduler,
             loginItemManager: LifecycleLoginItemManager(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: notificationSender,
             applicationNotificationCenter: applicationNotificationCenter,
             updateService: updateService,

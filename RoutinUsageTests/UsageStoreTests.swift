@@ -685,6 +685,28 @@ final class UsageStoreTests: XCTestCase {
         XCTAssertEqual(store.state(for: key.id)?.snapshot, freshSnapshot)
     }
 
+    func test验证快照覆盖后旧刷新结果不会回写新状态() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-validation-race-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let staleSnapshot = makeSnapshot(planName: "旧刷新结果", percent: 96, fetchedAt: context.now)
+        let validatedSnapshot = makeSnapshot(planName: "验证后新数据", percent: 20, fetchedAt: context.now)
+        let fetcher = ScriptedUsageFetcher(responses: [secret: .suspended])
+        let store = context.makeStore(fetcher: fetcher)
+
+        let oldRefresh = Task { await store.refresh(keyID: key.id) }
+        await fetcher.waitUntilRequested(secret)
+        await store.applyValidatedSnapshot(validatedSnapshot, for: key.id, validatedAt: context.now)
+        await fetcher.resume(secret, with: .success(staleSnapshot))
+        await oldRefresh.value
+
+        XCTAssertEqual(store.state(for: key.id)?.snapshot, validatedSnapshot)
+        XCTAssertEqual(store.state(for: key.id)?.lastSuccessAt, validatedSnapshot.fetchedAt)
+        XCTAssertEqual(try context.cache.load(for: key.id), validatedSnapshot)
+        XCTAssertFalse(store.isRefreshing)
+    }
+
     func test刷新跨过显示阈值时切换为百分比() async throws {
         let context = try makeContext()
         defer { context.cleanUp() }

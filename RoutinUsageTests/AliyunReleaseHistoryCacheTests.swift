@@ -178,7 +178,6 @@ final class AliyunReleaseHistoryCacheTests: XCTestCase {
             refreshScheduler: CacheTestRefreshScheduler(),
             loginItemManager: CacheTestLoginItemManager(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: notificationSender,
             applicationNotificationCenter: NotificationCenter(),
             updateService: updateService,

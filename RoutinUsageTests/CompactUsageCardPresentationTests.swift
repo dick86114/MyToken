@@ -41,22 +41,6 @@ final class CompactUsageCardPresentationTests: XCTestCase {
         )
     }
 
-    func test高占用显示即将耗尽且余额不误报() {
-        XCTAssertTrue(
-            CompactUsageCardPresentation.isNearlyExhausted(metrics: [
-                progressMetric(id: "five-hour", percent: 96, health: .critical)
-            ])
-        )
-        XCTAssertFalse(
-            CompactUsageCardPresentation.isNearlyExhausted(metrics: [balanceMetric()])
-        )
-        XCTAssertFalse(
-            CompactUsageCardPresentation.isNearlyExhausted(metrics: [
-                progressMetric(id: "weekly", percent: 19, health: .normal)
-            ])
-        )
-    }
-
     func test环形百分比最多一位小数() {
         XCTAssertEqual(CompactUsageCardPresentation.compactPercentText(96), "96%")
         XCTAssertEqual(CompactUsageCardPresentation.compactPercentText(21.34), "21%")

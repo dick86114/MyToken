@@ -9,6 +9,62 @@ final class CredentialEditorValidationTests: XCTestCase {
         XCTAssertEqual(CredentialVisibility.iconName(isVisible: true), "eye")
     }
 
+    func testRoutin凭证校验保留plan类型与官网地址并拒绝非法输入() throws {
+        let input = try CredentialEditorValidation.validate(
+            providerID: .routin,
+            name: " 主账号 ",
+            apiKey: "plan-valid-1234",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: "",
+            planType: "coding",
+            websiteURL: "https://example.com/dashboard"
+        )
+        XCTAssertEqual(input.providerID, .routin)
+        XCTAssertEqual(input.credentialKind, .bearerAPIKey)
+        XCTAssertEqual(input.name, "主账号")
+        XCTAssertEqual(input.secret, "plan-valid-1234")
+        XCTAssertEqual(input.metadata["planType"], "coding")
+        XCTAssertEqual(input.metadata["websiteURL"], "https://example.com/dashboard")
+
+        XCTAssertThrowsError(try CredentialEditorValidation.validate(
+            providerID: .routin,
+            name: "主账号",
+            apiKey: "sk-invalid",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: ""
+        )) { error in
+            XCTAssertEqual(error as? UsageStoreError, .invalidSecret)
+        }
+
+        XCTAssertThrowsError(try CredentialEditorValidation.validate(
+            providerID: .routin,
+            name: "plan-valid-9999",
+            apiKey: "plan-valid-9999",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: ""
+        )) { error in
+            XCTAssertEqual(error as? UsageStoreError, .invalidSecret)
+        }
+
+        XCTAssertThrowsError(try CredentialEditorValidation.validate(
+            providerID: .routin,
+            name: " \n ",
+            apiKey: "plan-valid-1234",
+            accessKeyID: "",
+            secretAccessKey: "",
+            region: "",
+            balanceWarningThreshold: ""
+        )) { error in
+            XCTAssertEqual(error as? UsageStoreError, .invalidName)
+        }
+    }
+
     func test火山配置默认套餐类型为agent并保留coding选项() throws {
         let agent = try CredentialEditorValidation.validate(
             providerID: .volcengine,

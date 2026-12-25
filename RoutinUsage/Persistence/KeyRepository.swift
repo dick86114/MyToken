@@ -140,23 +140,6 @@ final class KeyRepository {
         persist(normalized(configurations))
     }
 
-    func move(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var configurations = list()
-        let validSource = source.filter { configurations.indices.contains($0) }
-        guard !validSource.isEmpty, (0...configurations.count).contains(destination) else {
-            return
-        }
-
-        let moving = validSource.map { configurations[$0] }
-        for index in validSource.reversed() {
-            configurations.remove(at: index)
-        }
-        let removedBeforeDestination = validSource.filter { $0 < destination }.count
-        let insertionIndex = destination - removedBeforeDestination
-        configurations.insert(contentsOf: moving, at: insertionIndex)
-        persist(normalized(configurations))
-    }
-
     struct CredentialImport {
         let configuration: KeyConfiguration
         let secret: String

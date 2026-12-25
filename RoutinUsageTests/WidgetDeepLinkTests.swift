@@ -98,7 +98,6 @@ private struct DeepLinkTestContext {
             refreshScheduler: RefreshScheduler(),
             loginItemManager: LoginItemManager(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: NotificationSenderFake(authorized: false),
             applicationNotificationCenter: NotificationCenter()
         )

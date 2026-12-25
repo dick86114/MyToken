@@ -23,22 +23,6 @@ enum CompactUsageCardPresentation {
         return .valueTiles
     }
 
-    static func isNearlyExhausted(
-        metrics: [NormalizedUsageMetric],
-        rules: MenuBarColorRules = .standard
-    ) -> Bool {
-        metrics.contains { metric in
-            guard metric.presentation == .progress else { return false }
-            if metric.healthState == .critical {
-                return true
-            }
-            guard let percent = metric.displayedPercent else {
-                return false
-            }
-            return UsageMetricPresentation.tone(for: percent, rules: rules) == .critical
-        }
-    }
-
     static func compactPercentText(_ value: Double?) -> String {
         UsageFormatter.displayPercentText(value)
     }

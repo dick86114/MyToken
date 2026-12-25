@@ -99,7 +99,6 @@ final class AppEnvironment {
 
     @ObservationIgnored private let refreshScheduler: any RefreshScheduling
     @ObservationIgnored private let keyRepository: KeyRepository
-    @ObservationIgnored private let apiClient: any UsageFetching
     @ObservationIgnored private let notificationSender: any NotificationSending
     @ObservationIgnored private let updateService: any UpdateChecking
     @ObservationIgnored private let updatePreferences: AppUpdatePreferences
@@ -134,7 +133,6 @@ final class AppEnvironment {
         refreshScheduler: any RefreshScheduling,
         loginItemManager: any LoginItemManaging,
         keyRepository: KeyRepository,
-        apiClient: any UsageFetching,
         notificationSender: any NotificationSending,
         applicationNotificationCenter: NotificationCenter = .default,
         updateService: any UpdateChecking = NoUpdateService(),
@@ -165,7 +163,6 @@ final class AppEnvironment {
         self.refreshScheduler = refreshScheduler
         self.loginItemManager = loginItemManager
         self.keyRepository = keyRepository
-        self.apiClient = apiClient
         self.notificationSender = notificationSender
         self.applicationNotificationCenter = applicationNotificationCenter
         self.updateService = updateService
@@ -307,7 +304,6 @@ final class AppEnvironment {
             refreshScheduler: RefreshScheduler(),
             loginItemManager: LoginItemManager(),
             keyRepository: keyRepository,
-            apiClient: apiClient,
             notificationSender: notificationSender,
             updateService: PreferredUpdateService(
                 github: gitHubUpdateService,
@@ -776,7 +772,6 @@ final class AppEnvironment {
             metadata: input.metadata
         )
         let snapshot = try await provider.validate(credential, now: validationTime)
-        let previousSecret = try keyRepository.read(id: id)
         _ = try keyRepository.update(
             id: id,
             name: input.name,

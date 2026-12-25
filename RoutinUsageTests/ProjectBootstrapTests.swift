@@ -338,7 +338,7 @@ final class ProjectBootstrapTests: XCTestCase {
         XCTAssertTrue(source.contains("guard !environment.store.orderedKeyIDs.isEmpty else {"))
         XCTAssertTrue(source.contains("openSettingsWindow()"))
         XCTAssertTrue(source.contains("window.makeKeyAndOrderFront(nil)"))
-        XCTAssertFalse(source.contains(".sheet(isPresented: $environment.showsOnboarding)"))
+        XCTAssertFalse(source.contains("OnboardingView"))
     }
 
     @MainActor
