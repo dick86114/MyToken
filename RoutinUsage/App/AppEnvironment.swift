@@ -600,11 +600,11 @@ final class AppEnvironment {
     }
 
     func openIssueReport() async {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let version = RoutinUsageApp.currentVersion
         let context = IssueReportContext(
             version: version,
             operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
-            architecture: IssueReporter.architecture(),
+            architecture: AppRuntimeInfo.architecture,
             updateStatus: IssueReporter.statusDescription(updateStatus),
             logs: await logWriter.recentText(maxCharacters: IssueReporter.maxLogCharacters)
         )
@@ -644,7 +644,7 @@ final class AppEnvironment {
         let metadata = DiagnosticsReportMetadata(
             version: RoutinUsageApp.currentVersion,
             operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
-            architecture: IssueReporter.architecture(),
+            architecture: AppRuntimeInfo.architecture,
             exportedAt: Date(),
             updateStatus: IssueReporter.statusDescription(updateStatus),
             refreshMinutes: settings.refreshMinutes,

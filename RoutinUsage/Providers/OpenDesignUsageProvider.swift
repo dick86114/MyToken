@@ -27,8 +27,7 @@ struct OpenDesignUsageProvider: UsageProvider {
 
     init(session: URLSession = .shared) {
         self.session = session
-        self.descriptor = ProviderRegistry.builtInDescriptors
-            .first(where: { $0.id == .opendesign })!
+        self.descriptor = ProviderRegistry.descriptor(for: .opendesign)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {
@@ -382,60 +381,6 @@ struct OpenDesignUsageProvider: UsageProvider {
 
 // MARK: - Decoding
 
-/// 同时接受 JSON 数字与字符串的 Decimal 解码（credits / 金额字段偶发以字符串序列化）。
-private struct OpenDesignFlexibleDecimal: Decodable {
-    let value: Decimal
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let number = try? container.decode(Decimal.self) {
-            value = number
-            return
-        }
-        if let string = try? container.decode(String.self),
-           let number = Decimal(string: string.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            value = number
-            return
-        }
-        throw DecodingError.dataCorruptedError(
-            in: container,
-            debugDescription: "无法解析为 Decimal"
-        )
-    }
-}
-
-/// 时间戳字段容忍 ISO-8601 字符串（含/不含小数秒）与秒/毫秒数字；解析失败时返回 nil。
-private struct OpenDesignFlexibleDate: Decodable {
-    let date: Date?
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let string = try? container.decode(String.self) {
-            date = Self.parseISO8601(string.trimmingCharacters(in: .whitespacesAndNewlines))
-            return
-        }
-        if let numeric = try? container.decode(Double.self) {
-            // 毫秒时间戳（13 位）与秒时间戳（10 位）按量级区分。
-            let seconds = numeric > 1_000_000_000_000 ? numeric / 1_000 : numeric
-            date = Date(timeIntervalSince1970: seconds)
-            return
-        }
-        date = nil
-    }
-
-    private static func parseISO8601(_ string: String) -> Date? {
-        guard !string.isEmpty else { return nil }
-        let withFractional = ISO8601DateFormatter()
-        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFractional.date(from: string) {
-            return date
-        }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: string)
-    }
-}
-
 private struct OpenDesignCurrentWorkspaceResponse: Decodable {
     let activeWorkspaceId: String?
     let workspaceId: String?
@@ -453,7 +398,7 @@ private struct OpenDesignCurrentWorkspaceResponse: Decodable {
 }
 
 private struct OpenDesignPreflightResponse: Decodable {
-    let balanceUsd: OpenDesignFlexibleDecimal?
+    let balanceUsd: FlexibleDecimal?
     let codingPlan: OpenDesignCodingPlan?
 }
 
@@ -465,15 +410,15 @@ private struct OpenDesignCodingPlan: Decodable {
 
 private struct OpenDesignWindow: Decodable {
     let durationSeconds: Int?
-    let usedCredits: OpenDesignFlexibleDecimal?
-    let limitCredits: OpenDesignFlexibleDecimal?
-    let remainingCredits: OpenDesignFlexibleDecimal?
-    let windowStart: OpenDesignFlexibleDate?
-    let resetsAt: OpenDesignFlexibleDate?
+    let usedCredits: FlexibleDecimal?
+    let limitCredits: FlexibleDecimal?
+    let remainingCredits: FlexibleDecimal?
+    let windowStart: FlexibleDate?
+    let resetsAt: FlexibleDate?
 }
 
 private struct OpenDesignBillingSummaryResponse: Decodable {
-    let creditsPerUsd: OpenDesignFlexibleDecimal?
+    let creditsPerUsd: FlexibleDecimal?
     let membershipTier: String?
     let subscriptionStatus: String?
 }

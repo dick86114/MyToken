@@ -89,9 +89,7 @@ final class WidgetSnapshotSynchronizer {
         return WidgetSnapshotCredential(
             id: configuration.id,
             providerID: configuration.providerID.rawValue,
-            providerName: ProviderRegistry.builtInDescriptors
-                .first { $0.id == configuration.providerID }?
-                .displayName ?? configuration.providerID.rawValue,
+            providerName: ProviderRegistry.descriptor(for: configuration.providerID).displayName,
             name: configuration.name,
             planName: state.snapshot?.planName ?? "",
             isEnabled: configuration.isEnabled,

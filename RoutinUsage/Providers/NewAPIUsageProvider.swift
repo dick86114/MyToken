@@ -29,7 +29,7 @@ struct NewAPIUsageProvider: UsageProvider {
 
     init(session: URLSession = .shared) {
         self.session = session
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .newAPI })!
+        self.descriptor = ProviderRegistry.descriptor(for: .newAPI)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {

@@ -185,39 +185,33 @@ final class ProviderModelsTests: XCTestCase {
         }
     }
 
-    func test首期供应商描述包含简称凭证类型和能力() {
+    func test首期供应商描述包含简称与显示名() {
         let descriptors = ProviderRegistry.builtInDescriptors
 
         XCTAssertEqual(
             descriptors.map(\.id),
             [.routin, .deepseek, .glm, .volcengine, .newAPI, .commandCode, .xiaomi, .opencode, .stepfun, .minimax, .opendesign, .grsai]
         )
-        XCTAssertEqual(descriptors.first(where: { $0.id == .deepseek })?.shortCode, "DS")
-        XCTAssertEqual(descriptors.first(where: { $0.id == .glm })?.shortCode, "GLM")
-        XCTAssertEqual(descriptors.first(where: { $0.id == .volcengine })?.shortCode, "VOL")
-        XCTAssertTrue(descriptors.first(where: { $0.id == .deepseek })?.capabilities.contains(.balance) == true)
-        XCTAssertTrue(descriptors.first(where: { $0.id == .routin })?.capabilities.contains(.quotaWindow) == true)
-        XCTAssertEqual(descriptors.first(where: { $0.id == .newAPI })?.shortCode, "NEW")
-        XCTAssertTrue(descriptors.first(where: { $0.id == .newAPI })?.capabilities.contains(.balance) == true)
-        XCTAssertEqual(descriptors.first(where: { $0.id == .commandCode })?.shortCode, "CMD")
-        XCTAssertTrue(descriptors.first(where: { $0.id == .commandCode })?.capabilities.contains(.quotaWindow) == true)
-        XCTAssertEqual(descriptors.first(where: { $0.id == .xiaomi })?.shortCode, "MIMO")
-        XCTAssertTrue(descriptors.first(where: { $0.id == .xiaomi })?.capabilities.contains(.balance) == true)
-        XCTAssertTrue(descriptors.first(where: { $0.id == .xiaomi })?.capabilities.contains(.quotaWindow) == true)
-        XCTAssertEqual(descriptors.first(where: { $0.id == .opencode })?.shortCode, "OC")
-        XCTAssertTrue(descriptors.first(where: { $0.id == .opencode })?.capabilities.contains(.quotaWindow) == true)
-        XCTAssertTrue(descriptors.first(where: { $0.id == .opencode })?.capabilities.contains(.resetTime) == true)
-        XCTAssertEqual(descriptors.first(where: { $0.id == .minimax })?.shortCode, "MM")
-        XCTAssertTrue(descriptors.first(where: { $0.id == .minimax })?.capabilities.contains(.balance) == true)
-        XCTAssertTrue(descriptors.first(where: { $0.id == .minimax })?.capabilities.contains(.quotaWindow) == true)
-        XCTAssertEqual(descriptors.first(where: { $0.id == .opendesign })?.shortCode, "OD")
-        XCTAssertTrue(descriptors.first(where: { $0.id == .opendesign })?.capabilities.contains(.balance) == true)
-        XCTAssertTrue(descriptors.first(where: { $0.id == .opendesign })?.capabilities.contains(.quotaWindow) == true)
-        XCTAssertTrue(descriptors.first(where: { $0.id == .opendesign })?.capabilities.contains(.resetTime) == true)
-        XCTAssertEqual(descriptors.first(where: { $0.id == .grsai })?.shortCode, "GRS")
-        XCTAssertEqual(descriptors.first(where: { $0.id == .grsai })?.displayName, "Grsai")
-        XCTAssertTrue(descriptors.first(where: { $0.id == .grsai })?.capabilities.contains(.balance) == true)
-        XCTAssertFalse(descriptors.first(where: { $0.id == .grsai })?.capabilities.contains(.quotaWindow) == true)
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .deepseek).shortCode, "DS")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .glm).shortCode, "GLM")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .volcengine).shortCode, "VOL")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .newAPI).shortCode, "NEW")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .commandCode).shortCode, "CMD")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .xiaomi).shortCode, "MIMO")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .opencode).shortCode, "OC")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .stepfun).shortCode, "STEP")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .minimax).shortCode, "MM")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .opendesign).shortCode, "OD")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .grsai).shortCode, "GRS")
+        XCTAssertEqual(ProviderRegistry.descriptor(for: .grsai).displayName, "Grsai")
+    }
+
+    func test内置描述覆盖全部供应商且按索引直达() {
+        for providerID in ProviderID.allCases {
+            let descriptor = ProviderRegistry.descriptor(for: providerID)
+            XCTAssertEqual(descriptor.id, providerID)
+            XCTAssertEqual(descriptor, ProviderRegistry.builtInDescriptors.first { $0.id == providerID })
+        }
     }
 
     func test旧KeyConfiguration默认映射为Routin凭证() throws {

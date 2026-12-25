@@ -161,7 +161,7 @@ final class UsageAnalyticsReporterTests: XCTestCase {
         XCTAssertFalse(locale.contains("\u{0007}"))
         XCTAssertFalse(locale.contains("\n"))
 
-        XCTAssertTrue(["arm64", "x86_64"].contains(UsageAnalyticsDeviceInfo.architecture()))
+        XCTAssertTrue(["arm64", "x86_64"].contains(AppRuntimeInfo.architecture))
         XCTAssertFalse(UsageAnalyticsDeviceInfo.osVersion().isEmpty)
         XCTAssertLessThanOrEqual(UsageAnalyticsDeviceInfo.locale().count, 32)
     }

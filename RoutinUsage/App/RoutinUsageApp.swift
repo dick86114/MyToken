@@ -42,7 +42,7 @@ struct RoutinUsageApp: App {
     nonisolated static let releasesURL = URL(string: "https://github.com/dick86114/MyToken/releases")!
 
     nonisolated static var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        AppRuntimeInfo.bundleVersion(fallback: "—")
     }
 
     @NSApplicationDelegateAdaptor(RoutinUsageAppDelegate.self) private var appDelegate

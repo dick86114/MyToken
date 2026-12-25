@@ -237,16 +237,14 @@ struct MenuBarManagementView: View {
                     .lineLimit(1)
             } else {
                 ForEach(menuBarStates, id: \.configuration.id) { state in
-                    if let descriptor = descriptor(for: state) {
-                        MenuBarIndicatorPreview(
-                            state: state,
-                            descriptor: descriptor,
-                            metric: menuBarMetric(for: state),
-                            style: menuBarStyle(for: state),
-                            hidesUnits: environment.settings.menuBarHidesUnits
-                        )
-                        .equatable()
-                    }
+                    MenuBarIndicatorPreview(
+                        state: state,
+                        descriptor: descriptor(for: state),
+                        metric: menuBarMetric(for: state),
+                        style: menuBarStyle(for: state),
+                        hidesUnits: environment.settings.menuBarHidesUnits
+                    )
+                    .equatable()
                 }
             }
         }
@@ -353,17 +351,15 @@ struct MenuBarManagementView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 14)
 
-                if let descriptor = descriptor(for: state) {
-                    MenuBarIndicatorPreview(
-                        state: state,
-                        descriptor: descriptor,
-                        metric: menuBarMetric(for: state),
-                        style: menuBarStyle(for: state),
-                        hidesUnits: environment.settings.menuBarHidesUnits
-                    )
-                    .equatable()
-                    .frame(width: 44, height: 26)
-                }
+                MenuBarIndicatorPreview(
+                    state: state,
+                    descriptor: descriptor(for: state),
+                    metric: menuBarMetric(for: state),
+                    style: menuBarStyle(for: state),
+                    hidesUnits: environment.settings.menuBarHidesUnits
+                )
+                .equatable()
+                .frame(width: 44, height: 26)
 
                 providerLogo(for: state, size: 24)
 
@@ -517,8 +513,8 @@ struct MenuBarManagementView: View {
         )
     }
 
-    private func descriptor(for state: KeyUsageState) -> ProviderDescriptor? {
-        ProviderRegistry.builtInDescriptors.first { $0.id == state.configuration.providerID }
+    private func descriptor(for state: KeyUsageState) -> ProviderDescriptor {
+        ProviderRegistry.descriptor(for: state.configuration.providerID)
     }
 
     private func menuBarMetric(for state: KeyUsageState) -> NormalizedUsageMetric? {
@@ -646,7 +642,7 @@ struct MenuBarManagementView: View {
     }
 
     private func providerName(for state: KeyUsageState) -> String {
-        descriptor(for: state)?.displayName ?? state.configuration.providerID.rawValue
+        descriptor(for: state).displayName
     }
 
     private func planName(for configuration: KeyConfiguration) -> String {

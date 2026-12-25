@@ -23,7 +23,7 @@ struct XiaomiMiMoUsageProvider: UsageProvider {
         self.session = session
         self.officialBaseURL = officialBaseURL
         self.tokenPlanBaseURL = tokenPlanBaseURL
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .xiaomi })!
+        self.descriptor = ProviderRegistry.descriptor(for: .xiaomi)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {
@@ -546,10 +546,9 @@ struct XiaomiMiMoUsageProvider: UsageProvider {
             return nil
         }
         if let value = Double(rawValue) {
-            let seconds = value > 10_000_000_000 ? value / 1_000 : value
-            return Date(timeIntervalSince1970: seconds)
+            return ProviderDateParsing.epoch(value, millisecondsIfAbove: 10_000_000_000)
         }
-        if let date = ISO8601DateFormatter().date(from: rawValue) {
+        if let date = ProviderDateParsing.plainISO8601(rawValue) {
             return date
         }
         let formatter = DateFormatter()

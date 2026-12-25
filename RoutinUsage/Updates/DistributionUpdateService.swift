@@ -245,15 +245,7 @@ struct DistributionManifest: Equatable, Sendable {
     }
 
     static func parseISO8601(_ value: String) -> Date? {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: trimmed) {
-            return date
-        }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: trimmed)
+        ProviderDateParsing.iso8601(trimming: value)
     }
 
     /// 选择当前架构对应的安装包；缺失时返回 nil。
@@ -583,7 +575,7 @@ struct DistributionUpdateService: Sendable {
         allowedHost: String = DistributionUpdateService.allowedHost,
         currentVersion: String? = nil,
         architectureProvider: @escaping @Sendable () -> String = {
-            DistributionUpdateService.currentArchitecture
+            AppRuntimeInfo.architecture
         },
         logWriter: any AppLogWriting = NoopAppLogWriter(),
         timeoutInterval: TimeInterval = DistributionUpdateService.defaultTimeoutInterval,
@@ -595,23 +587,12 @@ struct DistributionUpdateService: Sendable {
         self.historyURL = historyURL ?? manifestURL.deletingLastPathComponent()
             .appendingPathComponent("history.json")
         self.allowedHost = allowedHost
-        self.currentVersion = currentVersion
-            ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0")
+        self.currentVersion = currentVersion ?? AppRuntimeInfo.bundleVersion(fallback: "0.0.0")
         self.architectureProvider = architectureProvider
         self.logWriter = logWriter
         self.timeoutInterval = max(1, timeoutInterval)
         self.maxManifestBytes = max(1, maxManifestBytes)
         self.maxHistoryBytes = max(1, maxHistoryBytes)
-    }
-
-    static var currentArchitecture: String {
-        #if arch(arm64)
-        return "arm64"
-        #elseif arch(x86_64)
-        return "x86_64"
-        #else
-        return "arm64"
-        #endif
     }
 
     func checkForUpdate() async throws -> AppUpdate? {

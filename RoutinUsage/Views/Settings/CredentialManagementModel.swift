@@ -216,7 +216,7 @@ final class CredentialManagementModel {
                 || filter.provider == providerID else {
                 return nil
             }
-            return ProviderRegistry.builtInDescriptors.first { $0.id == providerID }
+            return ProviderRegistry.descriptor(for: providerID)
         }
     }
 
@@ -292,10 +292,8 @@ final class CredentialManagementModel {
         expandedProviderIDs.formUnion(groups.map(\.provider.id))
     }
 
-    private func providerDescriptor(for state: KeyUsageState) -> ProviderDescriptor? {
-        ProviderRegistry.builtInDescriptors.first {
-            $0.id == state.configuration.providerID
-        }
+    private func providerDescriptor(for state: KeyUsageState) -> ProviderDescriptor {
+        ProviderRegistry.descriptor(for: state.configuration.providerID)
     }
 
     func addValidatedCredential(
@@ -429,8 +427,7 @@ final class CredentialManagementModel {
         guard !query.isEmpty else {
             return true
         }
-        let providerName = providerDescriptor(for: state)?.displayName
-            ?? state.configuration.providerID.rawValue
+        let providerName = providerDescriptor(for: state).displayName
         return state.configuration.displayName.localizedCaseInsensitiveContains(query)
             || providerName.localizedCaseInsensitiveContains(query)
     }
@@ -442,16 +439,11 @@ final class CredentialManagementModel {
             let providerStates = states.filter {
                 $0.configuration.providerID == providerID
             }
-            guard
-                !providerStates.isEmpty,
-                let descriptor = ProviderRegistry.builtInDescriptors.first(where: {
-                    $0.id == providerID
-                })
-            else {
+            guard !providerStates.isEmpty else {
                 return nil
             }
             return CredentialProviderGroup(
-                provider: descriptor,
+                provider: ProviderRegistry.descriptor(for: providerID),
                 states: providerStates,
                 attentionCount: providerStates.filter { attention(for: $0) != nil }.count
             )

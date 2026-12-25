@@ -6,7 +6,7 @@ struct RoutinUsageProvider: UsageProvider {
 
     init(client: any UsageFetching) {
         self.client = client
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .routin })!
+        self.descriptor = ProviderRegistry.descriptor(for: .routin)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {

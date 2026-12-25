@@ -223,8 +223,8 @@ final class ServerSyncViewSourceTests: XCTestCase {
         XCTAssertTrue(project.contains(description))
         XCTAssertEqual(
             project.components(separatedBy: description).count - 1,
-            2,
-            "project.yml 的全局设置与 target info 都应更新本地网络说明"
+            1,
+            "project.yml 的 target info 应保留本地网络说明（避免全局 INFOPLIST_KEY_* 重复声明）"
         )
         XCTAssertTrue(infoPlist.contains(description))
         // 服务器同步与 New API 自建实例允许用户自填明文 HTTP 地址，

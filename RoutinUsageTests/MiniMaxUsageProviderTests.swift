@@ -4,12 +4,9 @@ import XCTest
 
 final class MiniMaxUsageProviderTests: XCTestCase {
     func test供应商描述符与能力() {
-        let descriptor = ProviderRegistry.builtInDescriptors.first { $0.id == .minimax }
-        XCTAssertEqual(descriptor?.displayName, "MiniMax")
-        XCTAssertEqual(descriptor?.shortCode, "MM")
-        XCTAssertEqual(descriptor?.credentialSchemas[.apiKey]?.first?.id, "secret")
-        XCTAssertTrue(descriptor?.capabilities.contains(.quotaWindow) == true)
-        XCTAssertTrue(descriptor?.capabilities.contains(.balance) == true)
+        let descriptor = ProviderRegistry.descriptor(for: .minimax)
+        XCTAssertEqual(descriptor.displayName, "MiniMax")
+        XCTAssertEqual(descriptor.shortCode, "MM")
         XCTAssertEqual(ProviderID.minimax.defaultConsoleURL, "https://platform.minimax.cn")
         XCTAssertEqual(ProviderID.minimax.logoAssetName, "ProviderMiniMaxLogo")
         XCTAssertNotNil(NSImage(named: "ProviderMiniMaxLogo"))

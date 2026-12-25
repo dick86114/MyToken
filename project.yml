@@ -10,8 +10,6 @@ settings:
     MARKETING_VERSION: "6.6.1"
     CURRENT_PROJECT_VERSION: 1
     GENERATE_INFOPLIST_FILE: YES
-    INFOPLIST_KEY_LSUIElement: YES
-    INFOPLIST_KEY_NSLocalNetworkUsageDescription: "MyToken 需要访问本地网络，以便连接局域网中的 MyToken 服务端同步凭证，或向 Android 客户端一次性加密迁移凭证。"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 targets:
   RoutinUsage:
@@ -57,21 +55,11 @@ targets:
     platform: macOS
     sources:
       - path: RoutinUsageWidget
-      - path: RoutinUsage/WidgetShared/CurrencyFormatting.swift
-      - path: RoutinUsage/WidgetShared/WidgetSnapshotModels.swift
-      - path: RoutinUsage/WidgetShared/WidgetSharedAppGroup.swift
-      - path: RoutinUsage/WidgetShared/WidgetMetricRanker.swift
-      - path: RoutinUsage/WidgetShared/WidgetPresentationBuilder.swift
-      - path: RoutinUsage/WidgetShared/UsageHealthThresholds.swift
-      - path: RoutinUsage/WidgetShared/WidgetSnapshotStore.swift
-      - path: RoutinUsage/WidgetShared/WidgetPresentationState.swift
-      - path: RoutinUsage/WidgetShared/WidgetTimelineEntryFactory.swift
-      - path: RoutinUsage/WidgetShared/Intents/CredentialEntity.swift
-      - path: RoutinUsage/WidgetShared/Intents/PrimaryMetricEntity.swift
-      - path: RoutinUsage/WidgetShared/Intents/WidgetDisplayStyleIntentEnum.swift
-      - path: RoutinUsage/WidgetShared/Intents/OverviewSourceIntentEnum.swift
-      - path: RoutinUsage/WidgetShared/Intents/CredentialWidgetConfigurationIntent.swift
-      - path: RoutinUsage/WidgetShared/Intents/OverviewWidgetConfigurationIntent.swift
+      - path: RoutinUsage/WidgetShared
+        excludes:
+          - WidgetReloading.swift
+          - WidgetSnapshotAvailability.swift
+          - WidgetSnapshotSynchronizer.swift
     info:
       path: RoutinUsageWidget/Info.plist
       properties:
@@ -125,42 +113,12 @@ targets:
           set -euo pipefail
           resource_dir="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
           mkdir -p "$resource_dir"
-          cp "$PROJECT_DIR/RoutinUsage/App/RoutinUsageApp.swift" "$resource_dir/RoutinUsageApp.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/App/AppEnvironment.swift" "$resource_dir/AppEnvironment.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/SettingsWindowView.swift" "$resource_dir/SettingsWindowView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/MenuBarManagementView.swift" "$resource_dir/MenuBarManagementView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/GeneralSettingsView.swift" "$resource_dir/GeneralSettingsView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/ThemeSettingsView.swift" "$resource_dir/ThemeSettingsView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/ThemeLivePreview.swift" "$resource_dir/ThemeLivePreview.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Models/AppTheme.swift" "$resource_dir/AppTheme.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/PopoverTheme.swift" "$resource_dir/PopoverTheme.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/FocusRingGauge.swift" "$resource_dir/FocusRingGauge.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/SegmentProgressBar.swift" "$resource_dir/SegmentProgressBar.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/UsageMetricPresentation.swift" "$resource_dir/UsageMetricPresentation.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/HelpUpdateView.swift" "$resource_dir/HelpUpdateView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/CredentialManagementView.swift" "$resource_dir/CredentialManagementView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/TransferToAndroidView.swift" "$resource_dir/TransferToAndroidView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/ServerSyncView.swift" "$resource_dir/ServerSyncView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/CredentialManagementModel.swift" "$resource_dir/CredentialManagementModel.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/CredentialAlertSettingsModel.swift" "$resource_dir/CredentialAlertSettingsModel.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/CredentialAlertSettingsView.swift" "$resource_dir/CredentialAlertSettingsView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/Components/CredentialCompactRow.swift" "$resource_dir/CredentialCompactRow.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/Components/MenuBarIndicatorPreview.swift" "$resource_dir/MenuBarIndicatorPreview.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/Components/ReorderableCredentialCardList.swift" "$resource_dir/ReorderableCredentialCardList.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/Settings/Components/SettingsPageHeader.swift" "$resource_dir/SettingsPageHeader.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/UpdateNotesView.swift" "$resource_dir/UpdateNotesView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/UsageRowView.swift" "$resource_dir/UsageRowView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/UsageShareCardView.swift" "$resource_dir/UsageShareCardView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/UsageShareEditorView.swift" "$resource_dir/UsageShareEditorView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/NormalizedUsageMetricGrid.swift" "$resource_dir/NormalizedUsageMetricGrid.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Models/MenuBarStyle.swift" "$resource_dir/MenuBarStyle.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/App/StatusBarController.swift" "$resource_dir/StatusBarController.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Updates/GitHubUpdateService.swift" "$resource_dir/GitHubUpdateService.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/UsagePopoverView.swift" "$resource_dir/UsagePopoverView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/LiquidGlassSurface.swift" "$resource_dir/LiquidGlassSurface.swift.txt"
-          cp "$PROJECT_DIR/.github/workflows/ci.yml" "$resource_dir/ci.yml"
-          cp "$PROJECT_DIR/.github/workflows/release-macos.yml" "$resource_dir/release-macos.yml"
-          cp "$PROJECT_DIR/.github/workflows/release-android.yml" "$resource_dir/release-android.yml"
+          find "$PROJECT_DIR/RoutinUsage" -type f -name '*.swift' -print0 | while IFS= read -r -d '' source_file; do
+            cp "$source_file" "$resource_dir/$(basename "$source_file" .swift).swift.txt"
+          done
+          for workflow in ci.yml release-macos.yml release-android.yml; do
+            cp "$PROJECT_DIR/.github/workflows/$workflow" "$resource_dir/$workflow"
+          done
     settings:
       base:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/MyToken.app/Contents/MacOS/MyToken"

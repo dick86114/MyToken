@@ -387,9 +387,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let enabledIDs = Set(environment.store.visibleKeyIDs)
         let visibility = environment.settings.displayOrder.visible(enabledIDs: enabledIDs)
         let selectedIndicators = visibility.menuBarIDs.compactMap { id -> MenuBarIndicatorModel? in
-            guard let state = environment.store.state(for: id),
-                  let descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == state.configuration.providerID })
-            else { return nil }
+            guard let state = environment.store.state(for: id) else { return nil }
+            let descriptor = ProviderRegistry.descriptor(for: state.configuration.providerID)
             let preferences = environment.settings.usagePreferences(for: id)
             let capabilities = environment.providerRegistry?.metricCapabilities(for: state.configuration) ?? []
             let resolution = MenuBarMetricResolver.resolve(

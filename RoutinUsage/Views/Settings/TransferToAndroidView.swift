@@ -143,8 +143,7 @@ final class TransferToAndroidModel {
                 return nil
             }
             return TransferProviderSummary(
-                providerName: ProviderRegistry.builtInDescriptors.first { $0.id == providerID }?.displayName
-                    ?? providerID.rawValue,
+                providerName: ProviderRegistry.descriptor(for: providerID).displayName,
                 credentialCount: configurations.count
             )
         }

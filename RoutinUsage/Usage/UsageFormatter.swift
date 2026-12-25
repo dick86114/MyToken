@@ -77,16 +77,7 @@ enum UsageFormatter {
     /// 卡片内的百分比统一四舍五入到整数，避免小数位干扰扫读。
     static func displayPercentText(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "—" }
-        let formatter = NumberFormatter()
-        formatter.locale = stableLocale
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.roundingMode = .halfUp
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 0
-        let text = formatter.string(from: NSNumber(value: value))
-            ?? NSDecimalNumber(value: value).stringValue
-        return text + "%"
+        return Self.percentFormatter.string(from: value) + "%"
     }
 
     static func fullAmount(_ metric: UsageMetric) -> String {
@@ -112,15 +103,12 @@ enum UsageFormatter {
         guard let windowEnd else {
             return "--"
         }
-        var calendar = Calendar(identifier: .gregorian)
+        var calendar = Self.gregorianCalendar
         calendar.timeZone = timeZone
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = calendar.isDate(windowEnd, inSameDayAs: now)
-            ? "HH:mm"
-            : "MM-dd HH:mm"
-        return formatter.string(from: windowEnd)
+        let formatter = calendar.isDate(windowEnd, inSameDayAs: now)
+            ? Self.resetTimeSameDayFormatter
+            : Self.resetTimeOtherDayFormatter
+        return formatter.string(from: windowEnd, timeZone: timeZone)
     }
 
     /// 将窗口绝对结束时间换算为从当前时刻起的剩余时长。
@@ -186,11 +174,7 @@ enum UsageFormatter {
         guard let date else {
             return "—"
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.string(from: date)
+        return Self.subscriptionDateFormatter.string(from: date, timeZone: timeZone)
     }
 
     /// 仅在订阅结束时间进入未来七天时显示到期提示。
@@ -225,11 +209,7 @@ enum UsageFormatter {
         guard let date else {
             return "—"
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy年MM月dd日 HH:mm:ss"
-        return formatter.string(from: date)
+        return Self.fullDateTimeFormatter.string(from: date, timeZone: timeZone)
     }
 
     /// 将已按名称配对的分组倍率合并为单行文本。
@@ -302,11 +282,7 @@ enum UsageFormatter {
         _ date: Date,
         timeZone: TimeZone = .current
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm"
-        return formatter.string(from: date)
+        Self.lastSuccessDateFormatter.string(from: date, timeZone: timeZone)
     }
 
     /// 仅标注日期的紧凑本地化格式，例如更新历史中的发布日期。
@@ -314,11 +290,7 @@ enum UsageFormatter {
         _ date: Date,
         timeZone: TimeZone = .current
     ) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        Self.shortDateFormatter.string(from: date, timeZone: timeZone)
     }
 
     /// 凭证卡片失败标识的悬浮提示，说明失败原因与当前展示的数据来源。
@@ -398,6 +370,53 @@ enum UsageFormatter {
 
 private extension UsageFormatter {
     static let stableLocale = Locale(identifier: "en_US_POSIX")
+    static let zhCNLocale = Locale(identifier: "zh_CN")
+    static let gregorianCalendar = Calendar(identifier: .gregorian)
+    static let percentFormatter = LockedNumberFormatter(
+        locale: stableLocale,
+        usesGroupingSeparator: false,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0,
+        roundingMode: .halfUp
+    )
+    static let groupedNumberFormatter = LockedNumberFormatter(
+        locale: stableLocale,
+        usesGroupingSeparator: true,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+        roundingMode: .halfUp
+    )
+    static let plainNumberFormatter = LockedNumberFormatter(
+        locale: stableLocale,
+        usesGroupingSeparator: false,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+        roundingMode: .halfUp
+    )
+    static let resetTimeSameDayFormatter = LockedDateFormatter(
+        locale: zhCNLocale,
+        dateFormat: "HH:mm"
+    )
+    static let resetTimeOtherDayFormatter = LockedDateFormatter(
+        locale: zhCNLocale,
+        dateFormat: "MM-dd HH:mm"
+    )
+    static let subscriptionDateFormatter = LockedDateFormatter(
+        locale: zhCNLocale,
+        dateFormat: "yyyy-MM-dd HH:mm"
+    )
+    static let fullDateTimeFormatter = LockedDateFormatter(
+        locale: zhCNLocale,
+        dateFormat: "yyyy年MM月dd日 HH:mm:ss"
+    )
+    static let lastSuccessDateFormatter = LockedDateFormatter(
+        locale: zhCNLocale,
+        dateFormat: "yyyy-MM-dd HH:mm"
+    )
+    static let shortDateFormatter = LockedDateFormatter(
+        locale: zhCNLocale,
+        dateFormat: "yyyy-MM-dd"
+    )
 
     static func formatted(_ value: Decimal, unit: UsageUnit) -> String {
         switch unit {
@@ -442,15 +461,8 @@ private extension UsageFormatter {
     }
 
     static func numberText(_ value: Decimal, grouping: Bool) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = stableLocale
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = grouping
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 2
-        formatter.roundingMode = .halfUp
+        let formatter = grouping ? groupedNumberFormatter : plainNumberFormatter
         return formatter.string(from: NSDecimalNumber(decimal: value))
-            ?? NSDecimalNumber(decimal: value).stringValue
     }
 
 }

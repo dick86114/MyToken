@@ -30,6 +30,36 @@ final class CurrencyFormattingContractTests: XCTestCase {
         let currencyVectors: [Vector]
     }
 
+    func test共享数字格式化器并发调用保持输出一致() {
+        let decimal = Decimal(string: "1234.567")!
+        let lock = NSLock()
+        var failures = 0
+        DispatchQueue.concurrentPerform(iterations: 240) { index in
+            let actual: String
+            let expected: String
+            switch index % 4 {
+            case 0:
+                actual = CurrencyFormatting.currencyText(decimal, symbol: "¥")
+                expected = "¥1234.57"
+            case 1:
+                actual = CurrencyFormatting.currencyText(Decimal(string: "12.36"), currencyCode: "CNY")
+                expected = "¥12.36"
+            case 2:
+                actual = CurrencyFormatting.currencyText(Decimal(3800), currencyCode: "积分")
+                expected = "3.8k"
+            default:
+                actual = CurrencyFormatting.decimalText(Decimal(string: "9.96")!, scale: 1)
+                expected = "10"
+            }
+            if actual != expected {
+                lock.lock()
+                failures += 1
+                lock.unlock()
+            }
+        }
+        XCTAssertEqual(failures, 0)
+    }
+
     private func loadContract() throws -> Contract {
         let bundle = Bundle(for: Self.self)
         let url = try XCTUnwrap(

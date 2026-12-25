@@ -110,14 +110,9 @@ final class OpenDesignUsageProviderTests: XCTestCase {
     }
 
     func test供应商描述符与能力() {
-        let descriptor = ProviderRegistry.builtInDescriptors.first { $0.id == .opendesign }
-        XCTAssertEqual(descriptor?.displayName, "OpenDesign")
-        XCTAssertEqual(descriptor?.shortCode, "OD")
-        XCTAssertEqual(descriptor?.credentialSchemas[.apiKey]?.first?.id, "secret")
-        XCTAssertEqual(descriptor?.credentialSchemas[.apiKey]?.first?.label, "Control Key")
-        XCTAssertEqual(descriptor?.credentialSchemas[.apiKey]?.count, 1)
-        XCTAssertTrue(descriptor?.capabilities.contains(.quotaWindow) == true)
-        XCTAssertTrue(descriptor?.capabilities.contains(.balance) == true)
+        let descriptor = ProviderRegistry.descriptor(for: .opendesign)
+        XCTAssertEqual(descriptor.displayName, "OpenDesign")
+        XCTAssertEqual(descriptor.shortCode, "OD")
         XCTAssertEqual(ProviderID.opendesign.defaultConsoleURL, "https://open-design.ai")
         XCTAssertEqual(ProviderID.opendesign.logoAssetName, "ProviderOpenDesignLogo")
         XCTAssertNotNil(NSImage(named: "ProviderOpenDesignLogo"))

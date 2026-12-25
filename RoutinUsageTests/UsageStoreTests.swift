@@ -272,6 +272,21 @@ final class UsageStoreTests: XCTestCase {
         )
     }
 
+    func test无效凭证失败仍按认证失败处理并映射无效Key() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let key = try context.addKey(name: "Routin", secret: "plan-invalid-credential-0001")
+        let providerRegistry = ProviderRegistry(providers: [InvalidCredentialUsageProvider()])
+        let store = context.makeStore(providerRegistry: providerRegistry)
+
+        await store.refresh(keyID: key.id)
+
+        let state = try XCTUnwrap(store.state(for: key.id))
+        XCTAssertEqual(state.error, .invalidKey)
+        XCTAssertTrue(state.failureIsAuthentication)
+        XCTAssertEqual(state.failureMessage, "凭证字段不完整，请检查输入")
+    }
+
     func test重复刷新同一Key只创建一个请求() async throws {
         let context = try makeContext()
         defer { context.cleanUp() }
@@ -1214,6 +1229,18 @@ private struct UnauthorizedMessageUsageProvider: UsageProvider {
 
     func fetchUsage(_ credential: ProviderCredential, now: Date) async throws -> UsageSnapshot? {
         throw UsageProviderError.unauthorizedMessage(openDesignUnauthorizedTestMessage)
+    }
+}
+
+private struct InvalidCredentialUsageProvider: UsageProvider {
+    let descriptor = ProviderRegistry.descriptor(for: .routin)
+
+    func validate(_ credential: ProviderCredential, now: Date) async throws -> UsageSnapshot? {
+        try await fetchUsage(credential, now: now)
+    }
+
+    func fetchUsage(_ credential: ProviderCredential, now: Date) async throws -> UsageSnapshot? {
+        throw UsageProviderError.invalidCredential
     }
 }
 

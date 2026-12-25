@@ -216,35 +216,34 @@ private enum WidgetMetricFormatter {
     }
 
     private static func grouped(_ value: Decimal) -> String {
-        decimalString(value, minimumFractionDigits: 0, maximumFractionDigits: 2)
+        decimalString(value)
     }
 
     private static func plain(_ value: Decimal) -> String {
-        decimalString(value, minimumFractionDigits: 0, maximumFractionDigits: 2)
+        decimalString(value)
     }
 
-    private static func decimalString(
-        _ value: Decimal,
-        minimumFractionDigits: Int,
-        maximumFractionDigits: Int
-    ) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = true
-        formatter.groupingSeparator = ","
-        formatter.decimalSeparator = "."
-        formatter.minimumFractionDigits = minimumFractionDigits
-        formatter.maximumFractionDigits = maximumFractionDigits
-        return formatter.string(from: NSDecimalNumber(decimal: value)) ?? "\(value)"
+    private static func decimalString(_ value: Decimal) -> String {
+        decimalFormatter.string(from: NSDecimalNumber(decimal: value))
     }
 
     private static func shortTime(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "HH:mm"
-        return formatter.string(from: date)
+        shortTimeFormatter.string(from: date, timeZone: .current)
     }
+
+    private static let decimalFormatter = LockedNumberFormatter(
+        locale: Locale(identifier: "en_US_POSIX"),
+        usesGroupingSeparator: true,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+        roundingMode: .halfEven,
+        groupingSeparator: ",",
+        decimalSeparator: "."
+    )
+    private static let shortTimeFormatter = LockedDateFormatter(
+        locale: Locale(identifier: "zh_CN"),
+        dateFormat: "HH:mm"
+    )
 }
 
 private extension Comparable {

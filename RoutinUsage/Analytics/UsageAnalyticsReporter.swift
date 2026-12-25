@@ -30,16 +30,6 @@ struct UsageAnalyticsPayload: Codable, Equatable, Sendable {
 
 /// 当前设备可匿名提供的非个人属性。
 enum UsageAnalyticsDeviceInfo {
-    static func architecture() -> String {
-        #if arch(arm64)
-        return "arm64"
-        #elseif arch(x86_64)
-        return "x86_64"
-        #else
-        return "arm64"
-        #endif
-    }
-
     static func osVersion() -> String {
         let version = ProcessInfo.processInfo.operatingSystemVersion
         if version.patchVersion > 0 {
@@ -89,7 +79,7 @@ final class UsageAnalyticsReporter {
         appVersion: String = RoutinUsageApp.currentVersion,
         logWriter: any AppLogWriting = NoopAppLogWriter(),
         now: @escaping @Sendable () -> Date = { Date() },
-        architectureProvider: @escaping @Sendable () -> String = { UsageAnalyticsDeviceInfo.architecture() },
+        architectureProvider: @escaping @Sendable () -> String = { AppRuntimeInfo.architecture },
         osVersionProvider: @escaping @Sendable () -> String = { UsageAnalyticsDeviceInfo.osVersion() },
         localeProvider: @escaping @Sendable () -> String = { UsageAnalyticsDeviceInfo.locale() },
         installIDGenerator: @escaping @Sendable () -> UUID = { UUID() }

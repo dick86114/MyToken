@@ -171,7 +171,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
         maxDownloadBytes: Int64 = GitHubUpdateService.defaultMaxDownloadBytes
     ) {
         self.session = session
-        self.currentVersion = currentVersion ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0")
+        self.currentVersion = currentVersion ?? AppRuntimeInfo.bundleVersion(fallback: "0.0.0")
         self.logWriter = logWriter
         self.tokenProvider = tokenProvider
         self.maxDownloadBytes = max(1, maxDownloadBytes)
@@ -1137,14 +1137,7 @@ struct GitHubUpdateService: UpdateChecking, Sendable {
     }
 
     private static func parseISO8601(_ value: String?) -> Date? {
-        guard let value else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: value) {
-            return date
-        }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        ProviderDateParsing.iso8601(value)
     }
 }
 
@@ -1230,14 +1223,12 @@ private final class AtomReleaseParser: NSObject, XMLParserDelegate {
         case "entry":
             inEntry = false
             if let version, let releaseURL {
-                let formatter = ISO8601DateFormatter()
-                formatter.formatOptions = [.withInternetDateTime]
                 releases.append(
                     AtomRelease(
                         version: version,
                         releaseURL: releaseURL,
                         notes: notes,
-                        publishedAt: publishedText.flatMap(formatter.date(from:))
+                        publishedAt: ProviderDateParsing.plainISO8601(publishedText)
                     )
                 )
             }

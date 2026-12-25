@@ -46,10 +46,10 @@ enum UsageProviderError: LocalizedError, Equatable, Sendable {
         }
     }
 
-    /// 只有登录态问题才值得尝试静默续期或提示重新登录。
+    /// 认证或凭证失败才值得尝试静默续期或提示重新登录；保留 `.invalidCredential` 与旧口径一致。
     var isAuthenticationFailure: Bool {
         switch self {
-        case .unauthorized, .unauthorizedMessage:
+        case .invalidCredential, .unauthorized, .unauthorizedMessage:
             return true
         case let .providerMessage(message):
             let normalized = message.lowercased()
@@ -58,7 +58,7 @@ enum UsageProviderError: LocalizedError, Equatable, Sendable {
                 || normalized.contains("unauthorized")
                 || normalized.contains("invalid token")
                 || normalized.contains("认证失败")
-        case .invalidCredential, .rateLimited, .transport, .timeout, .invalidResponse, .providerUnavailable:
+        case .rateLimited, .transport, .timeout, .invalidResponse, .providerUnavailable:
             return false
         }
     }
@@ -80,133 +80,28 @@ struct ProviderRegistry: Sendable {
     }
 
     static let builtInDescriptors: [ProviderDescriptor] = [
-        ProviderDescriptor(
-            id: .routin,
-            displayName: "Routin",
-            shortCode: "ROU",
-            iconName: "circle.hexagongrid",
-            capabilities: [.quotaWindow, .tokenUsage, .resetTime, .planDetection],
-            credentialSchemas: [
-                .bearerAPIKey: [CredentialField(id: "secret", label: "plan Key", isSecret: true)]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .deepseek,
-            displayName: "DeepSeek",
-            shortCode: "DS",
-            iconName: "d.circle",
-            capabilities: [.balance],
-            credentialSchemas: [
-                .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .glm,
-            displayName: "GLM",
-            shortCode: "GLM",
-            iconName: "g.circle",
-            capabilities: [.quotaWindow, .tokenUsage, .modelBreakdown, .toolBreakdown, .resetTime],
-            credentialSchemas: [
-                .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .volcengine,
-            displayName: "火山方舟",
-            shortCode: "VOL",
-            iconName: "cloud",
-            capabilities: [.quotaWindow, .tokenUsage, .resetTime, .planDetection],
-            credentialSchemas: [
-                .accessKeyPair: [
-                    CredentialField(id: "accessKeyID", label: "AccessKey ID", isSecret: false),
-                    CredentialField(id: "secretAccessKey", label: "SecretAccessKey", isSecret: true),
-                    CredentialField(id: "region", label: "区域", isSecret: false, isRequired: false, placeholder: "cn-beijing")
-                ]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .newAPI,
-            displayName: "New API",
-            shortCode: "NEW",
-            iconName: "server.rack",
-            capabilities: [.balance, .tokenUsage],
-            credentialSchemas: [
-                .bearerAPIKey: [
-                    CredentialField(id: "baseURL", label: "New API 地址", isSecret: false),
-                    CredentialField(id: "userID", label: "用户 ID", isSecret: false),
-                    CredentialField(id: "secret", label: "用户访问令牌", isSecret: true)
-                ]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .commandCode,
-            displayName: "Command Code",
-            shortCode: "CMD",
-            iconName: "command",
-            capabilities: [.balance, .quotaWindow, .resetTime],
-            credentialSchemas: [
-                .bearerAPIKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .xiaomi,
-            displayName: "小米 MiMo",
-            shortCode: "MIMO",
-            iconName: "cpu",
-            capabilities: [.quotaWindow, .balance, .tokenUsage, .resetTime, .planDetection],
-            credentialSchemas: [
-                .bearerAPIKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .opencode,
-            displayName: "OpenCode",
-            shortCode: "OC",
-            iconName: "chevron.left.forwardslash.chevron.right",
-            capabilities: [.quotaWindow, .resetTime, .planDetection],
-            credentialSchemas: [
-                .bearerAPIKey: [CredentialField(id: "secret", label: "Console API Key", isSecret: true)]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .stepfun,
-            displayName: "阶跃星辰",
-            shortCode: "STEP",
-            iconName: "point.3.connected.trianglepath.dotted",
-            capabilities: [.balance, .quotaWindow, .resetTime, .planDetection],
-            credentialSchemas: [
-                .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .minimax,
-            displayName: "MiniMax",
-            shortCode: "MM",
-            iconName: "m.square",
-            capabilities: [.balance, .quotaWindow, .resetTime, .planDetection],
-            credentialSchemas: [
-                .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .opendesign,
-            displayName: "OpenDesign",
-            shortCode: "OD",
-            iconName: "square.stack.3d.up",
-            capabilities: [.balance, .quotaWindow, .resetTime, .planDetection],
-            credentialSchemas: [
-                .apiKey: [CredentialField(id: "secret", label: "Control Key", isSecret: true)]
-            ]
-        ),
-        ProviderDescriptor(
-            id: .grsai,
-            displayName: "Grsai",
-            shortCode: "GRS",
-            iconName: "sparkles",
-            capabilities: [.balance],
-            credentialSchemas: [
-                .apiKey: [CredentialField(id: "secret", label: "API Key", isSecret: true)]
-            ]
-        )
+        ProviderDescriptor(id: .routin, displayName: "Routin", shortCode: "ROU"),
+        ProviderDescriptor(id: .deepseek, displayName: "DeepSeek", shortCode: "DS"),
+        ProviderDescriptor(id: .glm, displayName: "GLM", shortCode: "GLM"),
+        ProviderDescriptor(id: .volcengine, displayName: "火山方舟", shortCode: "VOL"),
+        ProviderDescriptor(id: .newAPI, displayName: "New API", shortCode: "NEW"),
+        ProviderDescriptor(id: .commandCode, displayName: "Command Code", shortCode: "CMD"),
+        ProviderDescriptor(id: .xiaomi, displayName: "小米 MiMo", shortCode: "MIMO"),
+        ProviderDescriptor(id: .opencode, displayName: "OpenCode", shortCode: "OC"),
+        ProviderDescriptor(id: .stepfun, displayName: "阶跃星辰", shortCode: "STEP"),
+        ProviderDescriptor(id: .minimax, displayName: "MiniMax", shortCode: "MM"),
+        ProviderDescriptor(id: .opendesign, displayName: "OpenDesign", shortCode: "OD"),
+        ProviderDescriptor(id: .grsai, displayName: "Grsai", shortCode: "GRS")
     ]
+
+    private static let descriptorsByID: [ProviderID: ProviderDescriptor] = Dictionary(
+        uniqueKeysWithValues: builtInDescriptors.map { ($0.id, $0) }
+    )
+
+    static func descriptor(for id: ProviderID) -> ProviderDescriptor {
+        guard let descriptor = descriptorsByID[id] else {
+            preconditionFailure("ProviderRegistry 缺少 \(id.rawValue) 的内置描述")
+        }
+        return descriptor
+    }
 }

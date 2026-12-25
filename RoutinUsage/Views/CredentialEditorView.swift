@@ -1208,7 +1208,7 @@ struct CredentialEditorView: View {
     }
 
     private func displayName(for id: ProviderID) -> String {
-        ProviderRegistry.builtInDescriptors.first(where: { $0.id == id })?.displayName ?? id.rawValue
+        ProviderRegistry.descriptor(for: id).displayName
     }
 
     private func submit() async {
