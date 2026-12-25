@@ -119,8 +119,7 @@ for (const [input, expected] of Object.entries(contract.unknownCurrency?.example
 // --- Platform table parity --------------------------------------------------
 const targets = [
   ['macOS', 'RoutinUsage/WidgetShared/CurrencyFormatting.swift'],
-  ['Android feature-home', 'android/feature-home/src/main/kotlin/ai/routin/mytoken/feature/home/UsageMetricGrid.kt'],
-  ['Android widget', 'android/app/src/main/kotlin/ai/routin/mytoken/widget/WidgetPresentationBuilder.kt'],
+  ['Android', 'android/core/src/main/kotlin/ai/routin/mytoken/core/currency/CurrencyFormatting.kt'],
   ['Extension', 'extension/src/domain/health.ts'],
   ['Docker Web', 'docker/web/src/utils/format.ts'],
   ['Docker badge', 'docker/backend/internal/api/handlers_badge.go'],

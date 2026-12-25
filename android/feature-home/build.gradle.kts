@@ -55,10 +55,3 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.compose.ui:ui-test-manifest")
 }
-
-tasks.withType<Test>().configureEach {
-    systemProperty(
-        "currency.contracts.dir",
-        rootProject.file("../shared/currency-contracts").absolutePath,
-    )
-}
