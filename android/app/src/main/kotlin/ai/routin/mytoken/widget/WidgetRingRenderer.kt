@@ -7,6 +7,10 @@ import android.graphics.RectF
 
 object WidgetRingRenderer {
     private const val DEFAULT_SIZE_PX = 192
+
+    /** 缓存上限：32 条 × 256px×4B ≈ 8MB；淘汰只移出缓存，不 recycle 仍可能被 RemoteViews 引用的位图。 */
+    internal const val CACHE_CAPACITY = 32
+
     private data class RingKey(
         val percent: Int?,
         val color: Int,
@@ -14,7 +18,13 @@ object WidgetRingRenderer {
         val sizePx: Int,
     )
 
-    private val cache = mutableMapOf<RingKey, Bitmap>()
+    private val cache = object : LinkedHashMap<RingKey, Bitmap>(CACHE_CAPACITY, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RingKey, Bitmap>?): Boolean =
+            size > CACHE_CAPACITY
+    }
+
+    @Synchronized
+    internal fun cachedEntryCount(): Int = cache.size
 
     fun sweepAngle(percent: Int?): Float =
         ((percent ?: 0).coerceIn(0, 100) / 100f) * 360f

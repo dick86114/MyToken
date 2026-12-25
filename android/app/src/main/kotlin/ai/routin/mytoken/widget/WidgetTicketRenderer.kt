@@ -16,7 +16,17 @@ import androidx.compose.ui.graphics.toArgb
 object WidgetTicketRenderer {
     private const val STRIP_WIDTH_PX = 240
     private const val STRIP_HEIGHT_PX = 16
-    private val cache = mutableMapOf<String, Bitmap>()
+
+    /** 缓存上限：条带位图很小（240×16×4B），32 条封顶同 WidgetRingRenderer。 */
+    internal const val CACHE_CAPACITY = 32
+
+    private val cache = object : LinkedHashMap<String, Bitmap>(CACHE_CAPACITY, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean =
+            size > CACHE_CAPACITY
+    }
+
+    @Synchronized
+    internal fun cachedEntryCount(): Int = cache.size
 
     @Synchronized
     fun stripBitmap(
