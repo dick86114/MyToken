@@ -9,7 +9,7 @@ struct DeepSeekUsageProvider: UsageProvider {
 
     init(session: URLSession = .shared) {
         self.session = session
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .deepseek })!
+        self.descriptor = ProviderRegistry.descriptor(for: .deepseek)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {

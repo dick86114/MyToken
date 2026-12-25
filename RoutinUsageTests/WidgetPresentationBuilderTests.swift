@@ -238,6 +238,31 @@ final class WidgetPresentationBuilderTests: XCTestCase {
         )
     }
 
+    func testWidget构建并发调用输出一致() throws {
+        let credential = try fixtureCredential(id: "xiaomi-preserves-order-and-full-token-text")
+        let expected = WidgetPresentationBuilder.makeCredentialPresentation(
+            credential: credential,
+            style: .auto,
+            size: .expanded
+        )
+        let lock = NSLock()
+        var failures = 0
+        DispatchQueue.concurrentPerform(iterations: 120) { _ in
+            let actual = WidgetPresentationBuilder.makeCredentialPresentation(
+                credential: credential,
+                style: .auto,
+                size: .expanded
+            )
+            if actual != expected {
+                lock.lock()
+                failures += 1
+                lock.unlock()
+            }
+        }
+        XCTAssertEqual(failures, 0)
+        XCTAssertEqual(expected.credentials.first?.primary?.valueText, "3,323,413")
+    }
+
     private func primaryPresentation(
         for metrics: [WidgetSnapshotMetric]
     ) throws -> WidgetCredentialPresentation {

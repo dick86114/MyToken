@@ -563,7 +563,7 @@ final class UsageStore {
                     : .failure(
                         error,
                         message: nil,
-                        isAuthenticationFailure: isAuthenticationFailure(error)
+                        isAuthenticationFailure: error.isAuthenticationFailure
                     )
             )
         } catch let error as UsageProviderError {
@@ -577,7 +577,7 @@ final class UsageStore {
                     : .failure(
                         apiError(from: error),
                         message: failureMessage(from: error),
-                        isAuthenticationFailure: isAuthenticationFailure(error)
+                        isAuthenticationFailure: error.isAuthenticationFailure
                     )
             )
         } catch {
@@ -659,7 +659,7 @@ final class UsageStore {
                 try? cache.delete(for: outcome.keyID)
             }
         case let .failure(error, message, isAuthenticationFailure):
-            let displayError = Self.displayError(from: error)
+            let displayError = error.displayError
             if displayError == .invalidKey {
                 invalidKeyFingerprintsByKeyID[outcome.keyID] = outcome.credentialFingerprint
             }
@@ -755,21 +755,6 @@ final class UsageStore {
         }
     }
 
-    private static func displayError(from error: UsageAPIError) -> UsageDisplayError {
-        switch error {
-        case .invalidKey:
-            return .invalidKey
-        case .transport:
-            return .network
-        case .invalidResponse:
-            return .invalidResponse
-        case .server(statusCode: 401):
-            return .invalidKey
-        case let .server(statusCode):
-            return .server(statusCode: statusCode)
-        }
-    }
-
     nonisolated private static func apiError(from error: UsageProviderError) -> UsageAPIError {
         switch error {
         case .invalidCredential, .unauthorized, .unauthorizedMessage:
@@ -783,7 +768,7 @@ final class UsageStore {
         case .providerUnavailable:
             return .server(statusCode: 503)
         case .providerMessage:
-            return Self.isAuthenticationFailure(error) ? .invalidKey : .invalidResponse
+            return error.isAuthenticationFailure ? .invalidKey : .invalidResponse
         }
     }
 
@@ -798,31 +783,6 @@ final class UsageStore {
         }
     }
 
-    nonisolated private static func isAuthenticationFailure(_ error: UsageAPIError) -> Bool {
-        switch error {
-        case .invalidKey, .server(statusCode: 401), .server(statusCode: 403):
-            return true
-        case .transport, .invalidResponse, .server:
-            return false
-        }
-    }
-
-    nonisolated private static func isAuthenticationFailure(_ error: UsageProviderError) -> Bool {
-        switch error {
-        case .invalidCredential, .unauthorized, .unauthorizedMessage:
-            return true
-        case let .providerMessage(message):
-            let normalized = message.lowercased()
-            return normalized.contains("未登录")
-                || normalized.contains("unauthorized")
-                || normalized.contains("invalid token")
-                || normalized.contains("认证失败")
-                || normalized.contains("登录已失效")
-        case .rateLimited, .transport, .timeout, .invalidResponse, .providerUnavailable:
-            return false
-        }
-    }
-
     private static func storeError(from error: Error) -> UsageStoreError {
         switch error {
         case KeyRepositoryError.invalidName:
@@ -830,18 +790,7 @@ final class UsageStore {
         case KeyRepositoryError.invalidSecret:
             return .invalidSecret
         case let apiError as UsageAPIError:
-            switch apiError {
-            case .invalidKey:
-                return .invalidKey
-            case .transport:
-                return .network
-            case .invalidResponse:
-                return .invalidResponse
-            case .server(statusCode: 401):
-                return .invalidKey
-            case let .server(statusCode):
-                return .server(statusCode: statusCode)
-            }
+            return apiError.storeError
         default:
             return .persistence
         }

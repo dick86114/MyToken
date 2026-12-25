@@ -580,9 +580,7 @@ enum UsageRowAccessibility {
 
 enum UsageRowPresentation {
     static func providerName(for providerID: ProviderID) -> String {
-        ProviderRegistry.builtInDescriptors
-            .first(where: { $0.id == providerID })?
-            .displayName ?? providerID.rawValue
+        ProviderRegistry.descriptor(for: providerID).displayName
     }
 
     static func subscriptionDescription(providerID: ProviderID, planName: String) -> String {

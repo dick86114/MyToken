@@ -11,7 +11,7 @@ struct CommandCodeUsageProvider: UsageProvider {
     init(session: URLSession = .shared) {
         self.session = session
         self.metadataCache = CommandCodeMetadataCache()
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .commandCode })!
+        self.descriptor = ProviderRegistry.descriptor(for: .commandCode)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {
@@ -475,12 +475,7 @@ struct CommandCodeUsageProvider: UsageProvider {
     }
 
     private static func date(_ value: String?) -> Date? {
-        guard let value, !value.isEmpty else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: value) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        ProviderDateParsing.iso8601(value)
     }
 
     private static func date(fromMilliseconds value: Double?) -> Date? {

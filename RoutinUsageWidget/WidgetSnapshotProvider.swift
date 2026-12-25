@@ -75,20 +75,25 @@ struct CredentialWidgetIntentProvider: AppIntentTimelineProvider {
         for configuration: CredentialWidgetConfigurationIntent,
         in context: Context
     ) async -> CredentialWidgetEntry {
-        makeEntry(configuration: configuration)
+        makeEntry(
+            configuration: configuration,
+            bundle: try? WidgetSharedSnapshotLoader.load()
+        )
     }
 
     func timeline(
         for configuration: CredentialWidgetConfigurationIntent,
         in context: Context
     ) async -> Timeline<CredentialWidgetEntry> {
-        makeTimeline(entry: makeEntry(configuration: configuration))
+        let bundle = try? WidgetSharedSnapshotLoader.load()
+        let entry = makeEntry(configuration: configuration, bundle: bundle)
+        return makeCredentialTimeline(entry: entry, bundle: bundle)
     }
 
     private func makeEntry(
-        configuration: CredentialWidgetConfigurationIntent
+        configuration: CredentialWidgetConfigurationIntent,
+        bundle: WidgetSnapshotBundle?
     ) -> CredentialWidgetEntry {
-        let bundle = try? WidgetSharedSnapshotLoader.load()
         let credentials = bundle?.credentials ?? []
         let configuredID = configuration.credential.flatMap {
             UUID(uuidString: $0.id)
@@ -113,14 +118,11 @@ struct CredentialWidgetIntentProvider: AppIntentTimelineProvider {
         )
     }
 
-    private func makeTimeline(
-        entry: CredentialWidgetEntry
+    private func makeCredentialTimeline(
+        entry: CredentialWidgetEntry,
+        bundle: WidgetSnapshotBundle?
     ) -> Timeline<CredentialWidgetEntry> {
-        let timelineMoments = WidgetTimelineEntryFactory.makeEntries(
-            snapshot: try? WidgetSharedSnapshotLoader.load(),
-            now: entry.date
-        )
-        let entries = timelineMoments.map { moment in
+        makeWidgetTimeline(snapshot: bundle, now: entry.date) { moment in
             CredentialWidgetEntry(
                 date: moment.date,
                 credential: entry.credential,
@@ -130,11 +132,20 @@ struct CredentialWidgetIntentProvider: AppIntentTimelineProvider {
                 missingCredential: entry.missingCredential
             )
         }
-        return Timeline(
-            entries: entries,
-            policy: .after(Date().addingTimeInterval(30 * 60))
-        )
     }
+}
+
+/// 两个 Widget provider 共享的时线构造：同一份已加载快照同时生成 entry 与时间点，避免重复读取文件与解码。
+private func makeWidgetTimeline<Entry: TimelineEntry>(
+    snapshot: WidgetSnapshotBundle?,
+    now: Date,
+    makeEntry: (WidgetTimelineEntry) -> Entry
+) -> Timeline<Entry> {
+    let entries = WidgetTimelineEntryFactory.makeEntries(snapshot: snapshot, now: now).map(makeEntry)
+    return Timeline(
+        entries: entries,
+        policy: .after(Date().addingTimeInterval(WidgetTimelineEntryFactory.staleInterval))
+    )
 }
 
 struct OverviewWidgetIntentProvider: AppIntentTimelineProvider {
@@ -146,30 +157,27 @@ struct OverviewWidgetIntentProvider: AppIntentTimelineProvider {
         for configuration: OverviewWidgetConfigurationIntent,
         in context: Context
     ) async -> OverviewWidgetEntry {
-        makeEntry(configuration: configuration)
+        makeEntry(
+            configuration: configuration,
+            bundle: try? WidgetSharedSnapshotLoader.load()
+        )
     }
 
     func timeline(
         for configuration: OverviewWidgetConfigurationIntent,
         in context: Context
     ) async -> Timeline<OverviewWidgetEntry> {
-        let entry = makeEntry(configuration: configuration)
-        let moments = WidgetTimelineEntryFactory.makeEntries(
-            snapshot: try? WidgetSharedSnapshotLoader.load(),
-            now: entry.date
-        )
-        return Timeline(
-            entries: moments.map {
-                OverviewWidgetEntry(date: $0.date, credentials: entry.credentials, style: entry.style)
-            },
-            policy: .after(Date().addingTimeInterval(30 * 60))
-        )
+        let bundle = try? WidgetSharedSnapshotLoader.load()
+        let entry = makeEntry(configuration: configuration, bundle: bundle)
+        return makeWidgetTimeline(snapshot: bundle, now: entry.date) { moment in
+            OverviewWidgetEntry(date: moment.date, credentials: entry.credentials, style: entry.style)
+        }
     }
 
     private func makeEntry(
-        configuration: OverviewWidgetConfigurationIntent
+        configuration: OverviewWidgetConfigurationIntent,
+        bundle: WidgetSnapshotBundle?
     ) -> OverviewWidgetEntry {
-        let bundle = try? WidgetSharedSnapshotLoader.load()
         let allCredentials = bundle?.credentials.filter(\.isEnabled) ?? []
         let selectedIDs = Set(configuration.manualCredentialIDs)
         let credentials = configuration.source == .manual

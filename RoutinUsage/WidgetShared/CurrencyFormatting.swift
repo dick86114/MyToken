@@ -88,16 +88,7 @@ enum CurrencyFormatting {
     /// New API 旧展示符号等已知符号场景；保留两位小数，不加千分位。
     static func currencyText(_ value: Decimal?, symbol: String) -> String {
         guard let value else { return "—" }
-        let formatter = NumberFormatter()
-        formatter.locale = stableLocale
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.roundingMode = .halfUp
-        formatter.minimumFractionDigits = 2
-        formatter.maximumFractionDigits = 2
-        let text = formatter.string(from: NSDecimalNumber(decimal: value))
-            ?? NSDecimalNumber(decimal: value).stringValue
-        return symbol + text
+        return symbol + symbolFormatter.string(from: NSDecimalNumber(decimal: value))
     }
 
     /// 未知币种用于句子中需要保留单位时（如「余额 30.3M 积分」）；context 已含单位时不重复追加。
@@ -240,15 +231,23 @@ enum CurrencyFormatting {
     }
 
     static func decimalText(_ value: Decimal, scale: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.locale = stableLocale
-        formatter.numberStyle = .decimal
-        formatter.usesGroupingSeparator = false
-        formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = scale
-        formatter.roundingMode = .halfUp
+        let formatter: LockedNumberFormatter
+        switch scale {
+        case 1:
+            formatter = compactOneDecimalFormatter
+        case 2:
+            formatter = compactTwoDecimalFormatter
+        default:
+            let adHoc = LockedNumberFormatter(
+                locale: stableLocale,
+                usesGroupingSeparator: false,
+                minimumFractionDigits: 0,
+                maximumFractionDigits: scale,
+                roundingMode: .halfUp
+            )
+            return adHoc.string(from: NSDecimalNumber(decimal: value))
+        }
         return formatter.string(from: NSDecimalNumber(decimal: value))
-            ?? NSDecimalNumber(decimal: value).stringValue
     }
 
     /// 保留原始十进制精度并加千分位，避免精确值与紧凑值之间丢精度。
@@ -290,4 +289,25 @@ enum CurrencyFormatting {
     }
 
     private static let stableLocale = Locale(identifier: "en_US_POSIX")
+    private static let symbolFormatter = LockedNumberFormatter(
+        locale: stableLocale,
+        usesGroupingSeparator: false,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+        roundingMode: .halfUp
+    )
+    private static let compactOneDecimalFormatter = LockedNumberFormatter(
+        locale: stableLocale,
+        usesGroupingSeparator: false,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 1,
+        roundingMode: .halfUp
+    )
+    private static let compactTwoDecimalFormatter = LockedNumberFormatter(
+        locale: stableLocale,
+        usesGroupingSeparator: false,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+        roundingMode: .halfUp
+    )
 }

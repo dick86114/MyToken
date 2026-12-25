@@ -14,7 +14,7 @@ struct StepFunUsageProvider: UsageProvider {
 
     init(session: URLSession = .shared) {
         self.session = session
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .stepfun })!
+        self.descriptor = ProviderRegistry.descriptor(for: .stepfun)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {
@@ -363,28 +363,6 @@ struct StepFunUsageProvider: UsageProvider {
 }
 
 // MARK: - Decoding
-
-/// 同时接受 JSON 数字与字符串的 Decimal 解码，避免供应商偶发把金额序列化为字符串时整份响应失败。
-private struct FlexibleDecimal: Decodable {
-    let value: Decimal
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let number = try? container.decode(Decimal.self) {
-            value = number
-            return
-        }
-        if let string = try? container.decode(String.self),
-           let number = Decimal(string: string.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            value = number
-            return
-        }
-        throw DecodingError.dataCorruptedError(
-            in: container,
-            debugDescription: "无法解析为 Decimal"
-        )
-    }
-}
 
 private struct StepFunAccountResponse: Decodable {
     let type: String?

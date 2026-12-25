@@ -176,15 +176,6 @@ struct UsageMapper: Sendable {
     }
 
     private func date(from value: String?) -> Date? {
-        guard let value else {
-            return nil
-        }
-
-        let fractionalSecondsFormatter = ISO8601DateFormatter()
-        fractionalSecondsFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractionalSecondsFormatter.date(from: value) {
-            return date
-        }
-        return ISO8601DateFormatter().date(from: value)
+        ProviderDateParsing.iso8601(value)
     }
 }

@@ -361,7 +361,7 @@ final class AlertEvaluator: @unchecked Sendable {
     }
 
     private static func providerName(for id: ProviderID) -> String {
-        ProviderRegistry.builtInDescriptors.first { $0.id == id }?.displayName ?? id.rawValue
+        ProviderRegistry.descriptor(for: id).displayName
     }
 
 

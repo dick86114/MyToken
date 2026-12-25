@@ -1048,6 +1048,70 @@ final class UsageFormatterTests: XCTestCase {
         XCTAssertFalse(label.contains("5 小时剩余"))
         XCTAssertFalse(label.contains("周剩余"))
     }
+
+    func test共享格式化器并发调用输出一致并按传入时区格式化() {
+        let now = Date(timeIntervalSince1970: 1_786_320_000)
+        let windowEnd = now.addingTimeInterval(2 * 3600)
+        let cases: [(TimeZone, String, String, String)] = [
+            (
+                TimeZone(secondsFromGMT: 0)!,
+                "02:00",
+                "2026年08月10日 02:00:00",
+                "2026-08-10 02:00"
+            ),
+            (
+                TimeZone(secondsFromGMT: 8 * 3600)!,
+                "10:00",
+                "2026年08月10日 10:00:00",
+                "2026-08-10 10:00"
+            ),
+            (
+                TimeZone(secondsFromGMT: -5 * 3600)!,
+                "21:00",
+                "2026年08月09日 21:00:00",
+                "2026-08-09 21:00"
+            )
+        ]
+        let decimal = Decimal(string: "1234.567")!
+        let lock = NSLock()
+        var failures = 0
+
+        DispatchQueue.concurrentPerform(iterations: 360) { index in
+            let (zone, resetText, fullText, lastSuccessText) = cases[index % cases.count]
+            let reset = UsageFormatter.resetTime(windowEnd, now: now, timeZone: zone)
+            let full = UsageFormatter.fullDateTime(windowEnd, timeZone: zone)
+            let lastSuccess = UsageFormatter.lastSuccessDateText(windowEnd, timeZone: zone)
+            let short = UsageFormatter.shortDateText(windowEnd, timeZone: zone)
+            let subscription = UsageFormatter.subscriptionDateText(windowEnd, timeZone: zone)
+            let percent = UsageFormatter.displayPercentText(96.345)
+            let grouped = UsageFormatter.numberText(decimal, grouping: true)
+            let plain = UsageFormatter.numberText(decimal, grouping: false)
+            if reset != resetText
+                || full != fullText
+                || lastSuccess != lastSuccessText
+                || short != String(lastSuccessText.prefix(10))
+                || subscription != lastSuccessText
+                || percent != "96%"
+                || grouped != "1,234.57"
+                || plain != "1234.57" {
+                lock.lock()
+                failures += 1
+                lock.unlock()
+            }
+        }
+
+        XCTAssertEqual(failures, 0)
+        XCTAssertEqual(
+            UsageFormatter.resetTime(
+                now.addingTimeInterval(24 * 3600),
+                now: now,
+                timeZone: TimeZone(secondsFromGMT: 8 * 3600)!
+            ),
+            "08-11 08:00"
+        )
+        XCTAssertEqual(UsageFormatter.subscriptionDateText(nil), "—")
+        XCTAssertEqual(UsageFormatter.fullDateTime(nil), "—")
+    }
 }
 
 private extension UsageFormatterTests {

@@ -13,7 +13,7 @@ struct OpenCodeUsageProvider: UsageProvider {
     ) {
         self.session = session
         self.baseURL = baseURL
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .opencode })!
+        self.descriptor = ProviderRegistry.descriptor(for: .opencode)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {
@@ -193,11 +193,6 @@ struct OpenCodeUsageProvider: UsageProvider {
     }
 
     private static func date(from value: String?) -> Date? {
-        guard let value, !value.isEmpty else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: value) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        ProviderDateParsing.iso8601(value)
     }
 }

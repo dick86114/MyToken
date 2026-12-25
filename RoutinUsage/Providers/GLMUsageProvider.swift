@@ -15,7 +15,7 @@ struct GLMUsageProvider: UsageProvider {
     init(session: URLSession = .shared, baseURL: URL = URL(string: "https://api.z.ai")!) {
         self.session = session
         self.baseURL = baseURL
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .glm })!
+        self.descriptor = ProviderRegistry.descriptor(for: .glm)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {

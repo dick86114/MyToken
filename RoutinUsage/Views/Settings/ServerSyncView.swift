@@ -1439,8 +1439,6 @@ struct ServerSyncView: View {
     }
 
     private func providerDisplayName(_ providerID: ProviderID) -> String {
-        ProviderRegistry.builtInDescriptors
-            .first(where: { $0.id == providerID })?
-            .displayName ?? providerID.rawValue
+        ProviderRegistry.descriptor(for: providerID).displayName
     }
 }

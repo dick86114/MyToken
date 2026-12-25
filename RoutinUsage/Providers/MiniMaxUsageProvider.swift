@@ -21,7 +21,7 @@ struct MiniMaxUsageProvider: UsageProvider {
 
     init(session: URLSession = .shared) {
         self.session = session
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .minimax })!
+        self.descriptor = ProviderRegistry.descriptor(for: .minimax)
     }
 
     private static func resolvedUsageKind(_ configuration: KeyConfiguration) -> String {
@@ -387,28 +387,6 @@ struct MiniMaxUsageProvider: UsageProvider {
 
 // MARK: - Decoding
 
-/// 同时接受 JSON 数字与字符串的 Decimal 解码，避免金额或百分比偶发序列化为字符串时整份响应失败。
-private struct MiniMaxFlexibleDecimal: Decodable {
-    let value: Decimal
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let number = try? container.decode(Decimal.self) {
-            value = number
-            return
-        }
-        if let string = try? container.decode(String.self),
-           let number = Decimal(string: string.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            value = number
-            return
-        }
-        throw DecodingError.dataCorruptedError(
-            in: container,
-            debugDescription: "无法解析为 Decimal"
-        )
-    }
-}
-
 /// 套餐百分比可能是 `"8%"` 字符串，也可能是裸数字。
 private struct MiniMaxPercent: Decodable {
     let value: Decimal
@@ -490,11 +468,11 @@ private struct MiniMaxPlanRemain: Decodable {
 }
 
 private struct MiniMaxBalanceResponse: Decodable {
-    let availableAmount: MiniMaxFlexibleDecimal
-    let cashBalance: MiniMaxFlexibleDecimal?
-    let voucherBalance: MiniMaxFlexibleDecimal?
-    let overdraftLimit: MiniMaxFlexibleDecimal?
-    let owedAmount: MiniMaxFlexibleDecimal?
+    let availableAmount: FlexibleDecimal
+    let cashBalance: FlexibleDecimal?
+    let voucherBalance: FlexibleDecimal?
+    let overdraftLimit: FlexibleDecimal?
+    let owedAmount: FlexibleDecimal?
     let currency: String?
     let balanceAsOf: Double?
 

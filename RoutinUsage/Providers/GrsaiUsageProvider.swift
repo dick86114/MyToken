@@ -18,7 +18,7 @@ struct GrsaiUsageProvider: UsageProvider {
 
     init(session: URLSession = .shared) {
         self.session = session
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .grsai })!
+        self.descriptor = ProviderRegistry.descriptor(for: .grsai)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {
@@ -264,71 +264,16 @@ private struct GrsaiKeyCreditsRequest: Encodable {
 }
 
 private struct GrsaiEnvelope<Payload: Decodable>: Decodable {
-    let code: GrsaiFlexibleInt?
+    let code: FlexibleInt?
     let data: Payload?
     let msg: String?
 }
 
 private struct GrsaiCreditsPayload: Decodable {
-    let credits: GrsaiFlexibleDecimal?
+    let credits: GroupedFlexibleDecimal?
 }
 
 private struct GrsaiKeyCreditsPayload: Decodable {
-    let type: GrsaiFlexibleInt?
-    let credits: GrsaiFlexibleDecimal?
-}
-
-/// 同时接受 JSON 整数与字符串的整数解码（code / type 偶发以字符串序列化）。
-private struct GrsaiFlexibleInt: Decodable {
-    let value: Int
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let number = try? container.decode(Int.self) {
-            value = number
-            return
-        }
-        if let string = try? container.decode(String.self),
-           let number = Int(string.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            value = number
-            return
-        }
-        if let double = try? container.decode(Double.self),
-           double == double.rounded(),
-           double >= Double(Int.min),
-           double <= Double(Int.max) {
-            value = Int(double)
-            return
-        }
-        throw DecodingError.dataCorruptedError(
-            in: container,
-            debugDescription: "无法解析为整数"
-        )
-    }
-}
-
-/// 同时接受 JSON 数字与字符串的 Decimal 解码（credits 偶发以字符串序列化）。
-private struct GrsaiFlexibleDecimal: Decodable {
-    let value: Decimal
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let number = try? container.decode(Decimal.self) {
-            value = number
-            return
-        }
-        if let string = try? container.decode(String.self) {
-            let cleaned = string
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: ",", with: "")
-            if let number = Decimal(string: cleaned) {
-                value = number
-                return
-            }
-        }
-        throw DecodingError.dataCorruptedError(
-            in: container,
-            debugDescription: "无法解析为 Decimal"
-        )
-    }
+    let type: FlexibleInt?
+    let credits: GroupedFlexibleDecimal?
 }

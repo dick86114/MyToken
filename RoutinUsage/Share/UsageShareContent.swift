@@ -484,8 +484,7 @@ enum UsageShareContentBuilder {
     }
 
     private static func providerDisplayName(_ providerID: ProviderID) -> String {
-        ProviderRegistry.builtInDescriptors.first(where: { $0.id == providerID })?.displayName
-            ?? providerID.rawValue
+        ProviderRegistry.descriptor(for: providerID).displayName
     }
 
     private static func timestampText(_ date: Date, timeZone: TimeZone) -> String {

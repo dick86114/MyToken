@@ -15,7 +15,7 @@ final class WidgetSnapshotPublishGuardTests: XCTestCase {
 
         XCTAssertTrue(appEnvironment.contains("WidgetSharedAppGroup.containerURL()"))
         XCTAssertTrue(credentialEntity.contains("WidgetSharedAppGroup.containerURL()"))
-        XCTAssertTrue(project.contains("RoutinUsage/WidgetShared/WidgetSharedAppGroup.swift"))
+        XCTAssertTrue(project.contains("path: RoutinUsage/WidgetShared"))
         XCTAssertTrue(appEntitlements.contains(WidgetSharedAppGroup.identifier))
         XCTAssertTrue(widgetEntitlements.contains(WidgetSharedAppGroup.identifier))
     }
@@ -69,6 +69,24 @@ final class WidgetSnapshotPublishGuardTests: XCTestCase {
         let validated = WidgetSnapshotAvailability.validateDirectory(directory)
         XCTAssertEqual(validated, directory)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, 0)
+    }
+
+    func testWidgetProvider时间线每次只加载一次快照并共享构造() throws {
+        let source = try readSourceText(at: "RoutinUsageWidget/WidgetSnapshotProvider.swift")
+
+        XCTAssertTrue(source.contains("private func makeWidgetTimeline<Entry: TimelineEntry>("))
+        XCTAssertEqual(
+            source.components(separatedBy: "bundle: WidgetSnapshotBundle?").count - 1,
+            3
+        )
+        XCTAssertEqual(
+            source.components(separatedBy: "= try? WidgetSharedSnapshotLoader.load()").count - 1,
+            2
+        )
+        XCTAssertTrue(source.contains("makeCredentialTimeline(entry: entry, bundle: bundle)"))
+        XCTAssertTrue(source.contains("makeWidgetTimeline(snapshot: bundle, now: entry.date)"))
+        XCTAssertFalse(source.contains("makeEntry(configuration: configuration)"))
+        XCTAssertFalse(source.contains("private func makeTimeline("))
     }
 
     func test相同凭证明细不重复触发WidgetTimeline刷新() {

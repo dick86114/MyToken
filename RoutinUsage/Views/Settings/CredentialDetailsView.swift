@@ -599,7 +599,7 @@ struct CredentialDetailsView: View {
     }
 
     private var descriptor: ProviderDescriptor {
-        ProviderRegistry.builtInDescriptors.first { $0.id == state.configuration.providerID }!
+        ProviderRegistry.descriptor(for: state.configuration.providerID)
     }
 
     private var planName: String {

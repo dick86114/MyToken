@@ -14,7 +14,7 @@ struct VolcenginePlanUsageProvider: UsageProvider {
         self.session = session
         self.signer = signer
         self.endpoint = endpoint
-        self.descriptor = ProviderRegistry.builtInDescriptors.first(where: { $0.id == .volcengine })!
+        self.descriptor = ProviderRegistry.descriptor(for: .volcengine)
     }
 
     func metricCapabilities(for configuration: KeyConfiguration) -> [UsageMetricCapability] {
@@ -183,12 +183,7 @@ struct VolcenginePlanUsageProvider: UsageProvider {
     private static func personalPlanDate(_ value: String?) -> Date? {
         guard let value, !value.isEmpty else { return nil }
 
-        let fractionalFormatter = ISO8601DateFormatter()
-        fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractionalFormatter.date(from: value) { return date }
-
-        let formatter = ISO8601DateFormatter()
-        if let date = formatter.date(from: value) { return date }
+        if let date = ProviderDateParsing.iso8601(value) { return date }
 
         if let seconds = TimeInterval(value) {
             return Date(timeIntervalSince1970: value.count >= 13 ? seconds / 1_000 : seconds)

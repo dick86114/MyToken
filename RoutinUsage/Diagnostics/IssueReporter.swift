@@ -52,16 +52,6 @@ enum IssueReporter {
         NSWorkspace.shared.open(url)
     }
 
-    static func architecture() -> String {
-        #if arch(arm64)
-        return "arm64"
-        #elseif arch(x86_64)
-        return "x86_64"
-        #else
-        return "unknown"
-        #endif
-    }
-
     static func statusDescription(_ status: AppUpdateStatus) -> String {
         switch status {
         case .idle:
