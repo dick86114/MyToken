@@ -7,11 +7,14 @@ import android.content.Context
 import android.content.ClipData
 import android.content.Intent
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 驱动「关于」长按导出日志：打包、提示结果、并按需分享。 */
 class LogExportController(
@@ -24,6 +27,8 @@ class LogExportController(
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
     },
+    /** 日志落盘与打包都在 IO 线程执行，避免阻塞调用方（通常是主线程）。 */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val _state = MutableStateFlow<LogExportUiState>(LogExportUiState.Idle)
     val state: StateFlow<LogExportUiState> = _state.asStateFlow()
@@ -33,16 +38,24 @@ class LogExportController(
     fun export() {
         if (_state.value is LogExportUiState.Working) return
         _state.value = LogExportUiState.Working
-        AppLog.log(AppLogLevel.Info, "log_export_started", null)
         scope.launch {
-            runCatching { exporter.export() }.fold(
+            val outcome = withContext(ioDispatcher) {
+                AppLog.log(AppLogLevel.Info, "log_export_started", null)
+                runCatching { exporter.export() }
+                    .onSuccess { result ->
+                        AppLog.log(
+                            AppLogLevel.Info,
+                            "log_export_succeeded",
+                            "file=${result.fileName} entries=${result.includedEntries.size} location=${result.savedLocation}",
+                        )
+                    }
+                    .onFailure { error ->
+                        AppLog.logThrowable("log_export_failed", error)
+                    }
+            }
+            outcome.fold(
                 onSuccess = { result ->
                     lastResult = result
-                    AppLog.log(
-                        AppLogLevel.Info,
-                        "log_export_succeeded",
-                        "file=${result.fileName} entries=${result.includedEntries.size} location=${result.savedLocation}",
-                    )
                     _state.value = LogExportUiState.Done(
                         fileName = result.fileName,
                         savedLocation = result.savedLocation,
@@ -50,7 +63,6 @@ class LogExportController(
                     )
                 },
                 onFailure = { error ->
-                    AppLog.logThrowable("log_export_failed", error)
                     _state.value = LogExportUiState.Failed(error.message ?: "导出日志失败")
                 },
             )

@@ -14,6 +14,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+private val ResetClockFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
 /** Severity of an alert, mirroring the macOS `AlertLevel`. */
 enum class AlertLevel { Low, High }
 
@@ -134,7 +136,7 @@ data class MetricAlert(
                 }
         }
         if (source == MetricAlertSource.HealthState || windowEnd == null) return base
-        val formatter = DateTimeFormatter.ofPattern("HH:mm").withZone(timeZone)
+        val formatter = ResetClockFormatter.withZone(timeZone)
         return "$base，窗口将在 ${formatter.format(windowEnd)} 重置"
     }
 

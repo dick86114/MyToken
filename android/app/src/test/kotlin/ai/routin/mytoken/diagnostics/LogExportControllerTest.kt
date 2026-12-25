@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -41,6 +42,7 @@ class LogExportControllerTest {
             exporter = exporter(context, UnconfinedTestDispatcher(testScheduler)) { name, _ ->
                 "下载/MyToken/$name"
             },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
         )
 
         controller.export()
@@ -68,6 +70,7 @@ class LogExportControllerTest {
                 downloadsPublisher = { _, _ -> null },
                 ioDispatcher = UnconfinedTestDispatcher(testScheduler),
             ),
+            ioDispatcher = StandardTestDispatcher(testScheduler),
         )
 
         controller.export()
@@ -85,6 +88,7 @@ class LogExportControllerTest {
             scope = this,
             exporter = exporter(context, UnconfinedTestDispatcher(testScheduler)),
             shareLauncher = { intent -> shared += intent.type.orEmpty() },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
         )
 
         controller.export()

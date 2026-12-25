@@ -93,4 +93,21 @@ class AppLogStoreTest {
         assertTrue(text.contains("IllegalStateException"))
         assertTrue(text.contains("测试崩溃"))
     }
+
+    @Test
+    fun `异步异常日志最终写入已安装的存储`() {
+        val store = temporaryStore()
+        AppLog.install(store)
+
+        AppLog.logThrowableAsync("async_launcher_failure", IllegalStateException("异步写入"))
+
+        val deadline = System.currentTimeMillis() + 2_000
+        var text = store.recentText()
+        while (!text.contains("async_launcher_failure") && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+            text = store.recentText()
+        }
+        assertTrue(text.contains("async_launcher_failure"))
+        assertTrue(text.contains("IllegalStateException"))
+    }
 }

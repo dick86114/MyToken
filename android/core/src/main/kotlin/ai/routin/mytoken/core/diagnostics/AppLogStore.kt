@@ -5,6 +5,10 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 enum class AppLogLevel(val label: String) {
     Info("info"),
@@ -97,6 +101,9 @@ object AppLog {
     @Volatile
     private var store: AppLogStore? = null
 
+    /** 写日志是文件 IO；主线程路径使用异步入口，避免同步落盘阻塞 UI。 */
+    private val asyncLogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun init(context: Context) = install(AppLogStore(File(context.filesDir, "logs")))
 
     fun install(appLogStore: AppLogStore) {
@@ -109,6 +116,11 @@ object AppLog {
 
     fun logThrowable(event: String, throwable: Throwable) {
         store?.logThrowable(event, throwable)
+    }
+
+    /** 不阻塞调用方（如主线程异常路径）；写入顺序不保证。 */
+    fun logThrowableAsync(event: String, throwable: Throwable) {
+        asyncLogScope.launch { store?.logThrowable(event, throwable) }
     }
 
     fun recentText(maxCharacters: Int = AppLogStore.DEFAULT_MAX_CHARACTERS): String =

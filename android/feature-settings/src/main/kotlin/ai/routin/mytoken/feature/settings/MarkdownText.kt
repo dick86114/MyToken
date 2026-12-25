@@ -28,20 +28,24 @@ internal fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
     }
 }
 
+private val HeadingRegex = Regex("^#{1,6}\\s+")
+private val BulletRegex = Regex("^\\s*[-*+]\\s+")
+private val InlineTokenRegex = Regex("(\\*\\*|__)(.+?)\\1|(`)(.+?)\\3|(\\[(.+?)])\\((.+?)\\)")
+
 private fun markdownLine(line: String): AnnotatedString = buildAnnotatedString {
-    val heading = Regex("^#{1,6}\\s+").find(line)
+    val heading = HeadingRegex.find(line)
     if (heading != null) {
         withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
             append(line.removeRange(heading.range))
         }
         return@buildAnnotatedString
     }
-    val content = line.replaceFirst(Regex("^\\s*[-*+]\\s+"), "• ")
+    val content = line.replaceFirst(BulletRegex, "• ")
     appendInlineMarkdown(content)
 }
 
 private fun AnnotatedString.Builder.appendInlineMarkdown(value: String) {
-    val token = Regex("(\\*\\*|__)(.+?)\\1|(`)(.+?)\\3|(\\[(.+?)])\\((.+?)\\)")
+    val token = InlineTokenRegex
     var cursor = 0
     token.findAll(value).forEach { match ->
         append(value.substring(cursor, match.range.first))

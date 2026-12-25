@@ -14,6 +14,13 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private val CapturedAtFormatter = DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm")
+private val FileStampFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")
+private val ResetBadgeClockFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val CycleRemainingFormatter = DateTimeFormatter.ofPattern("MM.dd")
+private val SubscriptionDateFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+private val UnsafeFileNameCharsRegex = Regex("[/\\\\:?*\"<>|]")
+
 /** 与 macOS UsageShareTemplate 一一对应的四套分享模板。 */
 enum class UsageShareTemplate(val title: String, val previewTag: String) {
     TicketLight("浅色票根", "浅色票根模式"),
@@ -162,7 +169,7 @@ object UsageShareContentBuilder {
                 .filterNot { it.id.endsWith("-cost") }
                 .map { metric -> metricItem(metric, snapshot.metrics, showsAmountDetails, now, zone) },
             capturedAt = now,
-            capturedAtText = DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm")
+            capturedAtText = CapturedAtFormatter
                 .withZone(zone)
                 .format(now),
             providerId = providerId,
@@ -222,10 +229,10 @@ object UsageShareContentBuilder {
     }
 
     fun fileName(card: UsageShareRenderedCard, capturedAt: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
-        val safe = card.displayName.replace(Regex("[/\\\\:?*\"<>|]"), "-")
+        val safe = card.displayName.replace(UnsafeFileNameCharsRegex, "-")
             .trim()
             .ifEmpty { "账户" }
-        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm").withZone(zone).format(capturedAt)
+        val stamp = FileStampFormatter.withZone(zone).format(capturedAt)
         return "MyToken-$safe-$stamp.png"
     }
 
@@ -365,17 +372,17 @@ object UsageShareContentBuilder {
     private fun resetBadgeText(end: Instant, now: Instant, zone: ZoneId): String {
         val duration = formatRemainingDuration(end, now)
         if (duration == "已结束") return "已结束"
-        val clock = DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(end)
+        val clock = ResetBadgeClockFormatter.withZone(zone).format(end)
         return "$duration 后重置 ($clock)"
     }
 
     private fun cycleRemainingText(end: Instant, now: Instant, zone: ZoneId): String {
         if (!end.isAfter(now)) return "已过期"
         val days = maxOf(1, Duration.between(now, end).toDays().toInt())
-        val date = DateTimeFormatter.ofPattern("MM.dd").withZone(zone).format(end)
+        val date = CycleRemainingFormatter.withZone(zone).format(end)
         return "余 $days 天 ($date)"
     }
 
     private fun subscriptionDateText(instant: Instant, zone: ZoneId): String =
-        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(zone).format(instant)
+        SubscriptionDateFormatter.withZone(zone).format(instant)
 }
