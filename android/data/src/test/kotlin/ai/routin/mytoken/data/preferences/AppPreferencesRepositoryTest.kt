@@ -2,7 +2,9 @@ package ai.routin.mytoken.data.preferences
 
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
@@ -43,6 +45,35 @@ class AppPreferencesRepositoryTest {
 
             repository.setRetryOnFailure(false)
             assertFalse(repository.preferences.first().retryOnFailure)
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun legacyRefreshPreferencesAreClearedOnFirstRead() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File(context.cacheDir, "app-preferences-refresh-${System.nanoTime()}.preferences_pb")
+        val scope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        val autoRefreshKey = booleanPreferencesKey("autoRefreshEnabled")
+        val intervalKey = intPreferencesKey("refreshIntervalMinutes")
+        val wifiOnlyKey = booleanPreferencesKey("wifiOnly")
+        try {
+            dataStore.edit {
+                it[autoRefreshKey] = false
+                it[intervalKey] = 30
+                it[wifiOnlyKey] = true
+            }
+
+            val repository = AppPreferencesRepository(context, dataStore)
+            repository.preferences.first()
+
+            val prefs = dataStore.data.first()
+            assertFalse(prefs.contains(autoRefreshKey))
+            assertFalse(prefs.contains(intervalKey))
+            assertFalse(prefs.contains(wifiOnlyKey))
         } finally {
             scope.cancel()
             file.delete()

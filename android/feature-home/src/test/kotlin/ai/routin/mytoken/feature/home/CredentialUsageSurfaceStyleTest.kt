@@ -440,10 +440,7 @@ class CredentialUsageSurfaceStyleTest {
             val text = sourceText(name)
             assertFalse("$name 正常细条不再使用绿色", text.contains("UsageMetricTone.Normal -> colors.positiveFill"))
         }
-        assertTrue(
-            "紧凑卡细条正常态应使用主题 accent",
-            sourceText("UsageSegmentMeter.kt").contains("UsageMetricTone.Normal -> colors.actionFill"),
-        )
+        // UsageSegmentMeter 正常态使用行动色已由 `进度条改为十二格分段仪表` 断言。
         assertTrue(
             "详情页进度条改用分段仪表",
             sourceText("CredentialDetailHero.kt").contains("UsageSegmentMeter("),

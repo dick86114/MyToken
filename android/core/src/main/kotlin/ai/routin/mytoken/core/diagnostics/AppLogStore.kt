@@ -101,13 +101,18 @@ object AppLog {
     @Volatile
     private var store: AppLogStore? = null
 
-    /** 写日志是文件 IO；主线程路径使用异步入口，避免同步落盘阻塞 UI。 */
+    /** 写日志是文件 IO；主线程路径使用异步入口，避免同步落盘阻塞 UI。默认 scope 在 Dispatchers.IO 上执行。 */
     private val asyncLogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun init(context: Context) = install(AppLogStore(File(context.filesDir, "logs")))
 
     fun install(appLogStore: AppLogStore) {
         store = appLogStore
+    }
+
+    /** 仅测试使用：回到未安装存储的状态，验证未初始化路径。 */
+    internal fun resetForTest() {
+        store = null
     }
 
     fun log(level: AppLogLevel, event: String, details: String? = null) {
@@ -118,9 +123,17 @@ object AppLog {
         store?.logThrowable(event, throwable)
     }
 
-    /** 不阻塞调用方（如主线程异常路径）；写入顺序不保证。 */
-    fun logThrowableAsync(event: String, throwable: Throwable) {
-        asyncLogScope.launch { store?.logThrowable(event, throwable) }
+    /**
+     * 不阻塞调用方（如主线程异常路径）；写入顺序不保证。
+     * 未安装存储时直接返回不提交协程；[scope] 默认是进程级 Dispatchers.IO scope，测试可注入确定性 scope。
+     */
+    fun logThrowableAsync(
+        event: String,
+        throwable: Throwable,
+        scope: CoroutineScope = asyncLogScope,
+    ) {
+        val target = store ?: return
+        scope.launch { target.logThrowable(event, throwable) }
     }
 
     fun recentText(maxCharacters: Int = AppLogStore.DEFAULT_MAX_CHARACTERS): String =

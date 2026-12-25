@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.ClipData
 import android.content.Intent
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,21 +38,29 @@ class LogExportController(
 
     fun export() {
         if (_state.value is LogExportUiState.Working) return
+        val previousState = _state.value
         _state.value = LogExportUiState.Working
-        scope.launch {
-            val outcome = withContext(ioDispatcher) {
-                AppLog.log(AppLogLevel.Info, "log_export_started", null)
-                runCatching { exporter.export() }
-                    .onSuccess { result ->
-                        AppLog.log(
-                            AppLogLevel.Info,
-                            "log_export_succeeded",
-                            "file=${result.fileName} entries=${result.includedEntries.size} location=${result.savedLocation}",
-                        )
-                    }
-                    .onFailure { error ->
-                        AppLog.logThrowable("log_export_failed", error)
-                    }
+        val job = scope.launch {
+            val outcome = try {
+                withContext(ioDispatcher) {
+                    AppLog.log(AppLogLevel.Info, "log_export_started", null)
+                    runCatching { exporter.export() }
+                        .onSuccess { result ->
+                            AppLog.log(
+                                AppLogLevel.Info,
+                                "log_export_succeeded",
+                                "file=${result.fileName} entries=${result.includedEntries.size} location=${result.savedLocation}",
+                            )
+                        }
+                        .onFailure { error ->
+                            // 取消（如离开页面/作用域销毁）不是导出失败：继续传播，不记为失败日志。
+                            if (error is CancellationException) throw error
+                            AppLog.logThrowable("log_export_failed", error)
+                        }
+                }
+            } catch (cancelled: CancellationException) {
+                _state.value = previousState
+                throw cancelled
             }
             outcome.fold(
                 onSuccess = { result ->
@@ -66,6 +75,12 @@ class LogExportController(
                     _state.value = LogExportUiState.Failed(error.message ?: "导出日志失败")
                 },
             )
+        }
+        // 协程若在启动前/挂起期间被取消，try/catch 可能来不及执行；完成回调兜底恢复原状态。
+        job.invokeOnCompletion { cause ->
+            if (cause is CancellationException && _state.value is LogExportUiState.Working) {
+                _state.value = previousState
+            }
         }
     }
 

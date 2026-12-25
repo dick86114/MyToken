@@ -46,10 +46,18 @@ class AppPreferencesRepository(
      * 旧版本曾持久化的 CDN 镜像前缀（`updateMirrorBase`）已废弃：更新回退只走 GitHub
      * 官方直连。首次读取或收集偏好时移除该历史键，避免升级后仍残留或被误用。
      * 旧版 `releaseNotesCache`（v1）同理清理，确保升级后不会复用旧 GitHub 历史缓存。
+     * 已移除的后台周期刷新偏好（`autoRefreshEnabled`/`refreshIntervalMinutes`/`wifiOnly`）
+     * 也在这条升级清理路径中移除，避免升级后残留。
      */
     val preferences: Flow<AppPreferences> = dataStore.data
         .onEach { prefs ->
-            val legacyKeys = listOf(LEGACY_UPDATE_MIRROR_BASE, LEGACY_RELEASE_NOTES_CACHE)
+            val legacyKeys = listOf(
+                LEGACY_UPDATE_MIRROR_BASE,
+                LEGACY_RELEASE_NOTES_CACHE,
+                LEGACY_AUTO_REFRESH_ENABLED,
+                LEGACY_REFRESH_INTERVAL_MINUTES,
+                LEGACY_WIFI_ONLY,
+            )
             if (legacyKeys.any { prefs.contains(it) }) {
                 dataStore.edit { prefsToClean ->
                     legacyKeys.forEach { prefsToClean.remove(it) }
@@ -173,6 +181,10 @@ class AppPreferencesRepository(
         val LEGACY_UPDATE_MIRROR_BASE = stringPreferencesKey("updateMirrorBase")
         /** 旧版 GitHub 历史缓存键，升级后忽略并清理。 */
         val LEGACY_RELEASE_NOTES_CACHE = stringPreferencesKey("releaseNotesCache")
+        /** 已移除的后台周期刷新偏好键，仅用于升级清理。 */
+        val LEGACY_AUTO_REFRESH_ENABLED = booleanPreferencesKey("autoRefreshEnabled")
+        val LEGACY_REFRESH_INTERVAL_MINUTES = intPreferencesKey("refreshIntervalMinutes")
+        val LEGACY_WIFI_ONLY = booleanPreferencesKey("wifiOnly")
         val RELEASE_NOTES_CACHE_V2 = stringPreferencesKey("releaseNotesCacheV2")
     }
 }
