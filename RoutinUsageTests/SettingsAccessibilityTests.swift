@@ -79,12 +79,6 @@ final class SettingsAccessibilityTests: XCTestCase {
                 "\(path) 必须复用设置弹窗标题或关闭按钮"
             )
         }
-
-        let keyEditor = try TestSourceReader.read([
-            "RoutinUsage", "Views", "KeyEditorView.swift"
-        ])
-        XCTAssertTrue(keyEditor.contains("SettingsCloseButton("))
-        XCTAssertFalse(keyEditor.contains("Image(systemName: \"xmark\")"))
     }
 
     func test自定义控件支持键盘方向键焦点环并跟随系统强调色() throws {

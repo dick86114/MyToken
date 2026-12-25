@@ -339,10 +339,6 @@ final class ServerSyncClient: ServerSyncBackupFetching, @unchecked Sendable {
         return configuration
     }
 
-    static func normalizeAddress(_ raw: String) throws -> ServerSyncAddress {
-        try ServerSyncAddress.parse(raw)
-    }
-
     func fetchBackup(
         from rawAddress: String,
         username: String = "",
@@ -688,18 +684,6 @@ final class AppLocalServerSyncPasswordStore: ServerSyncPasswordStoring, @uncheck
     }
 
     private static let usernameSeparator = "\u{1F}"
-
-    func readPassword(for address: ServerSyncAddress) -> String? {
-        readPassword(for: address, username: "")
-    }
-
-    func savePassword(_ password: String, for address: ServerSyncAddress) throws {
-        try savePassword(password, for: address, username: "")
-    }
-
-    func removePassword(for address: ServerSyncAddress) {
-        removePassword(for: address, username: "")
-    }
 
     func readPassword(for address: ServerSyncAddress, username: String) -> String? {
         lock.withLock {

@@ -273,15 +273,11 @@ final class UsageFormatterTests: XCTestCase {
         XCTAssertEqual(UsageFormatter.exactTokenText(nil), "—")
     }
 
-    func test分组倍率分段返回全部来源分组() {
+    func test分组倍率返回首个来源分组() {
         let groups = [
             UsageGroupMultiplier(name: "Codex", multiplier: 1.5),
             UsageGroupMultiplier(name: "Codex Pro", multiplier: 2)
         ]
-
-        let segments = UsageFormatter.groupMultiplierSegments(groups)
-        XCTAssertEqual(segments.map(\.text), ["Codex ×1.5", "Codex Pro ×2"])
-        XCTAssertEqual(segments.map(\.isHighlighted), [false, false])
 
         XCTAssertEqual(
             UsageFormatter.currentGroupMultiplier(in: groups),

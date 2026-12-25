@@ -622,7 +622,6 @@ private struct ServerSyncModelTestContext {
             refreshScheduler: ServerSyncModelRefreshSchedulerStub(),
             loginItemManager: ServerSyncModelLoginItemManagerStub(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: notificationSender,
             applicationNotificationCenter: NotificationCenter(),
             gitHubTokenStore: AppLocalGitHubTokenStore(defaults: defaults),

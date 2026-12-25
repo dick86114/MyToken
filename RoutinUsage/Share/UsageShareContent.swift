@@ -517,9 +517,3 @@ enum UsageShareContentBuilder {
         return text.isEmpty ? fallback : text
     }
 }
-
-struct UsageSharePresentation: Identifiable, Equatable {
-    let state: KeyUsageState
-
-    var id: UUID { state.configuration.id }
-}

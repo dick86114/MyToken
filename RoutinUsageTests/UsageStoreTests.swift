@@ -497,40 +497,6 @@ final class UsageStoreTests: XCTestCase {
         await refresh.value
     }
 
-    func test新增Key落库发布后不等待通知授权完成() async throws {
-        let context = try makeContext()
-        defer { context.cleanUp() }
-        let secret = "plan-add-notification-0001"
-        let snapshot = makeSnapshot(planName: "高用量", percent: 96, fetchedAt: context.now)
-        let sender = BlockingAuthorizationNotificationSender()
-        let store = context.makeStore(
-            fetcher: ScriptedUsageFetcher(responses: [secret: .success(snapshot)]),
-            notificationSender: sender,
-            notificationsEnabled: true
-        )
-        var result: Result<Void, Error>?
-
-        let addition = Task { @MainActor in
-            do {
-                try await store.addValidatedKey(name: "新账号", secret: secret)
-                result = .success(())
-            } catch {
-                result = .failure(error)
-            }
-        }
-        await sender.waitUntilAuthorizationRequested()
-
-        let returnedBeforeAuthorization = await waitUntil { result != nil }
-        XCTAssertTrue(returnedBeforeAuthorization)
-        let saved = try XCTUnwrap(context.repository.list().first)
-        XCTAssertEqual(store.state(for: saved.id)?.snapshot, snapshot)
-        XCTAssertEqual(try context.cache.load(for: saved.id), snapshot)
-
-        await sender.resolveAuthorization(true)
-        await addition.value
-        _ = try result?.get()
-    }
-
     func test旧代际通知授权完成时不会发送已过时高用量提醒() async throws {
         let context = try makeContext()
         defer { context.cleanUp() }
@@ -719,62 +685,26 @@ final class UsageStoreTests: XCTestCase {
         XCTAssertEqual(store.state(for: key.id)?.snapshot, freshSnapshot)
     }
 
-    func test新增Key验证失败时不会保存配置或密钥() async throws {
+    func test验证快照覆盖后旧刷新结果不会回写新状态() async throws {
         let context = try makeContext()
         defer { context.cleanUp() }
-        let secret = "plan-rejected-0001"
-        let fetcher = ScriptedUsageFetcher(responses: [secret: .failure(.invalidKey)])
+        let secret = "plan-validation-race-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let staleSnapshot = makeSnapshot(planName: "旧刷新结果", percent: 96, fetchedAt: context.now)
+        let validatedSnapshot = makeSnapshot(planName: "验证后新数据", percent: 20, fetchedAt: context.now)
+        let fetcher = ScriptedUsageFetcher(responses: [secret: .suspended])
         let store = context.makeStore(fetcher: fetcher)
 
-        await XCTAssert抛出Store错误(.invalidKey) {
-            try await store.addValidatedKey(name: "新账号", secret: secret)
-        }
-
-        XCTAssertTrue(context.repository.list().isEmpty)
-        let requestCount = await fetcher.requestCount(for: secret)
-        XCTAssertEqual(requestCount, 1)
-        XCTAssertFalse(context.keychain.contains(secret: secret))
-    }
-
-    func test取消新增Key验证时保留CancellationError且不保存() async throws {
-        let context = try makeContext()
-        defer { context.cleanUp() }
-        let secret = "plan-validation-cancelled-0001"
-        let fetcher = CancellationAwareUsageFetcher()
-        let store = context.makeStore(fetcher: fetcher)
-
-        let validation = Task {
-            try await store.addValidatedKey(name: "新账号", secret: secret)
-        }
+        let oldRefresh = Task { await store.refresh(keyID: key.id) }
         await fetcher.waitUntilRequested(secret)
-        validation.cancel()
+        await store.applyValidatedSnapshot(validatedSnapshot, for: key.id, validatedAt: context.now)
+        await fetcher.resume(secret, with: .success(staleSnapshot))
+        await oldRefresh.value
 
-        do {
-            try await validation.value
-            XCTFail("预期抛出 CancellationError")
-        } catch {
-            XCTAssertTrue(error is CancellationError)
-        }
-        XCTAssertTrue(context.repository.list().isEmpty)
-        XCTAssertFalse(context.keychain.contains(secret: secret))
-    }
-
-    func test新增Key验证成功后才保存并发布状态() async throws {
-        let context = try makeContext()
-        defer { context.cleanUp() }
-        let secret = "plan-new-0001"
-        let snapshot = makeSnapshot(planName: "Pro", fetchedAt: context.now)
-        let fetcher = ScriptedUsageFetcher(responses: [secret: .success(snapshot)])
-        let store = context.makeStore(fetcher: fetcher)
-
-        try await store.addValidatedKey(name: " 新账号 ", secret: secret)
-
-        let saved = try XCTUnwrap(context.repository.list().first)
-        XCTAssertEqual(saved.name, "新账号")
-        XCTAssertEqual(store.state(for: saved.id)?.snapshot, snapshot)
-        XCTAssertEqual(try context.cache.load(for: saved.id), snapshot)
-        let requestCount = await fetcher.requestCount(for: secret)
-        XCTAssertEqual(requestCount, 1)
+        XCTAssertEqual(store.state(for: key.id)?.snapshot, validatedSnapshot)
+        XCTAssertEqual(store.state(for: key.id)?.lastSuccessAt, validatedSnapshot.fetchedAt)
+        XCTAssertEqual(try context.cache.load(for: key.id), validatedSnapshot)
+        XCTAssertFalse(store.isRefreshing)
     }
 
     func test刷新跨过显示阈值时切换为百分比() async throws {

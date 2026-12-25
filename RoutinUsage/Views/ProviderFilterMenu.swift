@@ -29,16 +29,6 @@ enum ProviderFilterMenuModel {
         }
         return options
     }
-
-    static func buttonTitle(
-        selectedProviderID: ProviderID?,
-        providerName: (ProviderID) -> String
-    ) -> String {
-        if let selectedProviderID {
-            return providerName(selectedProviderID)
-        }
-        return "全部"
-    }
 }
 
 struct ProviderFilterMenu: View {

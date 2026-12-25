@@ -87,7 +87,6 @@ final class AppEnvironment {
     let loginItemManager: any LoginItemManaging
     let providerRegistry: ProviderRegistry?
     let widgetSnapshotSynchronizer: WidgetSnapshotSynchronizer?
-    var showsOnboarding = false
     var pendingSettingsCredentialID: UUID?
     /// 全局快捷键注册失败时的提示（例如被其他应用占用）。
     var globalShortcutRegistrationError: String?
@@ -100,7 +99,6 @@ final class AppEnvironment {
 
     @ObservationIgnored private let refreshScheduler: any RefreshScheduling
     @ObservationIgnored private let keyRepository: KeyRepository
-    @ObservationIgnored private let apiClient: any UsageFetching
     @ObservationIgnored private let notificationSender: any NotificationSending
     @ObservationIgnored private let updateService: any UpdateChecking
     @ObservationIgnored private let updatePreferences: AppUpdatePreferences
@@ -135,7 +133,6 @@ final class AppEnvironment {
         refreshScheduler: any RefreshScheduling,
         loginItemManager: any LoginItemManaging,
         keyRepository: KeyRepository,
-        apiClient: any UsageFetching,
         notificationSender: any NotificationSending,
         applicationNotificationCenter: NotificationCenter = .default,
         updateService: any UpdateChecking = NoUpdateService(),
@@ -166,7 +163,6 @@ final class AppEnvironment {
         self.refreshScheduler = refreshScheduler
         self.loginItemManager = loginItemManager
         self.keyRepository = keyRepository
-        self.apiClient = apiClient
         self.notificationSender = notificationSender
         self.applicationNotificationCenter = applicationNotificationCenter
         self.updateService = updateService
@@ -308,7 +304,6 @@ final class AppEnvironment {
             refreshScheduler: RefreshScheduler(),
             loginItemManager: LoginItemManager(),
             keyRepository: keyRepository,
-            apiClient: apiClient,
             notificationSender: notificationSender,
             updateService: PreferredUpdateService(
                 github: gitHubUpdateService,
@@ -345,7 +340,6 @@ final class AppEnvironment {
             settings: settings,
             manager: loginItemManager
         )
-        showsOnboarding = store.orderedKeyIDs.isEmpty
         synchronizeStoreSettings()
         await EnergyDiagnosticsBuffer.shared.record(
             name: "app_started",
@@ -422,10 +416,6 @@ final class AppEnvironment {
             _ = try? await notificationSender.requestAuthorization()
         }
         await notificationTaskYield()
-    }
-
-    func dismissOnboarding() {
-        showsOnboarding = false
     }
 
     func checkForUpdates() async {
@@ -745,35 +735,6 @@ final class AppEnvironment {
         }
     }
 
-    func updateValidatedKey(
-        id: UUID,
-        name: String,
-        secret: String
-    ) async throws -> KeyEditorSaveResult {
-        let input = try KeyEditorValidation.validate(name: name, secret: secret)
-        let validationTime = Date()
-        let snapshot: UsageSnapshot?
-        do {
-            snapshot = try await apiClient.fetchUsage(apiKey: input.secret, now: validationTime)
-            try Task.checkCancellation()
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as UsageAPIError {
-            throw Self.storeError(from: error)
-        } catch {
-            throw UsageStoreError.invalidResponse
-        }
-
-        do {
-            let previousSecret = try keyRepository.read(id: id)
-            _ = try keyRepository.update(id: id, name: input.name, secret: input.secret)
-        } catch {
-            throw UsageStoreError.persistence
-        }
-        await store.applyValidatedSnapshot(snapshot, for: id, validatedAt: validationTime)
-        return snapshot == nil ? .savedWithoutSubscription : .saved
-    }
-
     func addValidatedCredential(_ input: ValidatedCredentialInput) async throws -> KeyEditorSaveResult {
         guard let provider = providerRegistry?.provider(for: input.providerID) else {
             throw UsageStoreError.invalidResponse
@@ -811,7 +772,6 @@ final class AppEnvironment {
             metadata: input.metadata
         )
         let snapshot = try await provider.validate(credential, now: validationTime)
-        let previousSecret = try keyRepository.read(id: id)
         _ = try keyRepository.update(
             id: id,
             name: input.name,
@@ -822,11 +782,6 @@ final class AppEnvironment {
         )
         await store.applyValidatedSnapshot(snapshot, for: id, validatedAt: validationTime)
         return snapshot == nil ? .savedWithoutSubscription : .saved
-    }
-
-    func moveKey(fromOffsets: IndexSet, toOffset: Int) {
-        keyRepository.move(fromOffsets: fromOffsets, toOffset: toOffset)
-        store.reloadConfigurations()
     }
 
     func setKeyEnabled(_ keyID: UUID, enabled: Bool) throws {
@@ -1365,21 +1320,6 @@ private extension AppEnvironment {
             Task { @MainActor [weak self] in
                 self?.stop()
             }
-        }
-    }
-
-    static func storeError(from error: UsageAPIError) -> UsageStoreError {
-        switch error {
-        case .invalidKey:
-            return .invalidKey
-        case .transport:
-            return .network
-        case .invalidResponse:
-            return .invalidResponse
-        case .server(statusCode: 401):
-            return .invalidKey
-        case let .server(statusCode):
-            return .server(statusCode: statusCode)
         }
     }
 

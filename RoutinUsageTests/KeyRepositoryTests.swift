@@ -121,7 +121,6 @@ final class KeyRepositoryTests: XCTestCase {
 
             let configuration = try XCTUnwrap(context.repository.list().first)
             XCTAssertEqual(configuration.keySuffix, "")
-            XCTAssertEqual(KeyDisplayMask.masked(suffix: configuration.keySuffix), "plan-••••")
 
             let persistedData = try XCTUnwrap(
                 context.defaults.data(forKey: "keyConfigurations")
@@ -213,20 +212,6 @@ final class KeyRepositoryTests: XCTestCase {
             XCTAssertEqual(error as? KeyRepositoryError, .configurationNotFound)
         }
         XCTAssertNil(try context.localStore.read(for: missingID))
-    }
-
-    func test移动配置后排序会持久化() throws {
-        let context = makeContext()
-        defer { context.cleanUp() }
-        let first = try context.repository.add(name: "一", secret: "plan-key-0001")
-        let second = try context.repository.add(name: "二", secret: "plan-key-0002")
-        let third = try context.repository.add(name: "三", secret: "plan-key-0003")
-
-        context.repository.move(fromOffsets: IndexSet(integer: 0), toOffset: 3)
-
-        let reloaded = KeyRepository(defaults: context.defaults, localStore: context.localStore).list()
-        XCTAssertEqual(reloaded.map(\.id), [second.id, third.id, first.id])
-        XCTAssertEqual(reloaded.map(\.sortOrder), [0, 1, 2])
     }
 
     func test删除配置同步清除本地Key并重排剩余配置() throws {

@@ -219,10 +219,6 @@ struct ThemeColor: Equatable, Sendable {
         Color(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
     }
 
-    func withAlpha(_ alpha: Double) -> ThemeColor {
-        ThemeColor(red: red, green: green, blue: blue, alpha: alpha)
-    }
-
     /// 将自身按比例叠在不透明底色上，得到可直接绘制的不透明颜色。
     func composited(over base: ThemeColor, opacity: Double = 1) -> ThemeColor {
         let blendedAlpha = min(max(alpha * opacity, 0), 1)

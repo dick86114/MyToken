@@ -123,32 +123,12 @@ enum CompactPopoverPalette {
         isDark(scheme) ? Color.white.opacity(0.92) : Color(red: 0.12, green: 0.15, blue: 0.20)
     }
 
-    static func tileFill(_ scheme: ColorScheme, tone: UsageMetricTone) -> Color {
-        let base = surface(.metric, scheme)
-        switch tone {
-        case .warning:
-            return warningColor.opacity(isDark(scheme) ? 0.12 : 0.08)
-        case .critical:
-            return criticalColor.opacity(isDark(scheme) ? 0.12 : 0.08)
-        case .normal:
-            return base
-        }
-    }
-
     static func subtitle(_ scheme: ColorScheme) -> Color {
         isDark(scheme) ? darkMutedText : Color(red: 0.42, green: 0.45, blue: 0.50)
     }
 
     static func amountGreen(_ scheme: ColorScheme) -> Color {
         positive(scheme)
-    }
-
-    static func badgeGreen(_ scheme: ColorScheme) -> Color {
-        positive(scheme)
-    }
-
-    static func actionStroke(_ scheme: ColorScheme) -> Color {
-        cardStroke(scheme)
     }
 }
 

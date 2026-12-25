@@ -46,27 +46,3 @@ enum WidgetPresentationStateResolver {
         }
     }
 }
-
-enum WidgetTextRole: String, CaseIterable, Sendable {
-    case providerName
-    case credentialName
-    case planName
-    case metricLabel
-    case metricValue
-    case statusText
-}
-
-enum WidgetTextLayoutPolicy {
-    static func lineLimit(for role: WidgetTextRole) -> Int {
-        1
-    }
-
-    static func usesTailTruncation(for role: WidgetTextRole) -> Bool {
-        switch role {
-        case .providerName, .credentialName, .planName, .metricLabel:
-            return true
-        case .metricValue, .statusText:
-            return false
-        }
-    }
-}

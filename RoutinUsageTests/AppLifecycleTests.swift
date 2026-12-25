@@ -184,7 +184,6 @@ final class AppLifecycleTests: XCTestCase {
             refreshScheduler: scheduler,
             loginItemManager: LifecycleLoginItemManager(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: sender,
             applicationNotificationCenter: NotificationCenter()
         )
@@ -198,61 +197,6 @@ final class AppLifecycleTests: XCTestCase {
         XCTAssertEqual(scheduler.startedMinutes, [])
         XCTAssertEqual(scheduler.stopCount, 1)
         XCTAssertEqual(environment.store.state(for: key.id)?.error, .noSubscription)
-    }
-
-    func test编辑Key验证成功与旧刷新重叠时最终发布新数据() async throws {
-        let suiteName = "AppLifecycleTests.edit-refresh-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let keychain = LifecycleKeychainFake()
-        let repository = KeyRepository(defaults: defaults, localStore: keychain)
-        let key = try repository.add(name: "旧名称", secret: "plan-old-0001")
-        let oldSnapshot = makeSnapshot(planName: "旧数据", percent: 96)
-        let newSnapshot = makeSnapshot(planName: "新数据", percent: 20)
-        let fetcher = ScriptedUsageFetcher(responses: [
-            "plan-old-0001": .suspended,
-            "plan-new-0002": .success(newSnapshot)
-        ])
-        let sender = LifecycleNotificationSender()
-        let store = UsageStore(
-            keyRepository: repository,
-            localStore: keychain,
-            apiClient: fetcher,
-            cache: LifecycleUsageCache(),
-            alertEvaluator: AlertEvaluator(defaults: defaults),
-            notificationSender: sender,
-            defaults: defaults,
-            now: { Date(timeIntervalSince1970: 10_000) }
-        )
-        let environment = AppEnvironment(
-            settings: AppSettings(defaults: defaults),
-            store: store,
-            refreshScheduler: LifecycleRefreshSchedulerSpy(),
-            loginItemManager: LifecycleLoginItemManager(),
-            keyRepository: repository,
-            apiClient: fetcher,
-            notificationSender: sender,
-            applicationNotificationCenter: NotificationCenter()
-        )
-        let oldRefresh = Task { @MainActor in await store.refresh(keyID: key.id) }
-        await fetcher.waitUntilRequested("plan-old-0001")
-
-        let edit = Task { @MainActor in
-            try await environment.updateValidatedKey(
-                id: key.id,
-                name: "新名称",
-                secret: "plan-new-0002"
-            )
-        }
-        _ = try await edit.value
-        await fetcher.resume("plan-old-0001", with: .success(oldSnapshot))
-        await oldRefresh.value
-
-        XCTAssertEqual(store.state(for: key.id)?.configuration.name, "新名称")
-        XCTAssertEqual(store.state(for: key.id)?.snapshot, newSnapshot)
-        let newRequestCount = await fetcher.requestCount(for: "plan-new-0002")
-        XCTAssertEqual(newRequestCount, 1)
     }
 
     func test唤醒事件去抖后补刷全部Key() async throws {
@@ -343,7 +287,6 @@ final class AppLifecycleTests: XCTestCase {
             refreshScheduler: scheduler,
             loginItemManager: LifecycleLoginItemManager(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: notificationSender,
             applicationNotificationCenter: NotificationCenter()
         )
@@ -386,7 +329,6 @@ final class AppLifecycleTests: XCTestCase {
             refreshScheduler: context.refreshScheduler,
             loginItemManager: loginItemManager,
             keyRepository: context.repository,
-            apiClient: context.fetcher,
             notificationSender: context.notificationSender,
             applicationNotificationCenter: context.applicationNotificationCenter
         )
@@ -425,29 +367,6 @@ final class AppLifecycleTests: XCTestCase {
         XCTAssertTrue(secondResult)
         let authorizationRequestCount = await sender.authorizationRequestCount
         XCTAssertEqual(authorizationRequestCount, 2)
-    }
-
-    func test没有Key时请求引导而已有Key时不请求() async throws {
-        let emptyContext = try makeContext()
-        defer { emptyContext.cleanUp() }
-        let emptyEnvironment = emptyContext.makeEnvironment()
-
-        await emptyEnvironment.start()
-
-        XCTAssertTrue(emptyEnvironment.showsOnboarding)
-
-        let configuredContext = try makeContext()
-        defer { configuredContext.cleanUp() }
-        _ = try configuredContext.repository.add(
-            name: "主账号",
-            secret: "plan-main-0001"
-        )
-        await configuredContext.fetcher.setResponse(.success(nil), for: "plan-main-0001")
-        let configuredEnvironment = configuredContext.makeEnvironment()
-
-        await configuredEnvironment.start()
-
-        XCTAssertFalse(configuredEnvironment.showsOnboarding)
     }
 
     func test应用终止会停止刷新调度() async throws {
@@ -919,27 +838,6 @@ final class AppLifecycleTests: XCTestCase {
         XCTAssertEqual(requestCount, 0)
     }
 
-    func test调整Key排序只同步顺序不额外刷新() async throws {
-        let context = try makeContext()
-        defer { context.cleanUp() }
-        _ = try context.repository.add(name: "一", secret: "plan-one-0001")
-        _ = try context.repository.add(name: "二", secret: "plan-two-0002")
-        await context.fetcher.setResponse(.success(makeSnapshot()), for: "plan-one-0001")
-        await context.fetcher.setResponse(.success(makeSnapshot()), for: "plan-two-0002")
-        let environment = context.makeEnvironment()
-        await environment.start()
-        let ids = environment.store.orderedKeyIDs
-
-        environment.moveKey(fromOffsets: IndexSet(integer: 0), toOffset: 2)
-        await 等待条件 { environment.store.orderedKeyIDs == [ids[1], ids[0]] }
-
-        let firstRequestCount = await context.fetcher.requestCount(for: "plan-one-0001")
-        let secondRequestCount = await context.fetcher.requestCount(for: "plan-two-0002")
-        XCTAssertEqual(environment.store.orderedKeyIDs, [ids[1], ids[0]])
-        XCTAssertEqual(firstRequestCount, 1)
-        XCTAssertEqual(secondRequestCount, 1)
-    }
-
 }
 
 private extension AppLifecycleTests {
@@ -1114,7 +1012,6 @@ private struct AppLifecycleTestContext {
             refreshScheduler: refreshScheduler,
             loginItemManager: LifecycleLoginItemManager(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: notificationSender,
             applicationNotificationCenter: applicationNotificationCenter,
             updateService: updateService,

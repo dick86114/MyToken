@@ -126,8 +126,7 @@ final class CredentialOrderingControllerTests: XCTestCase {
             refreshScheduler: RefreshScheduler(),
             loginItemManager: LoginItemManager(),
             keyRepository: repository,
-            apiClient: ScriptedUsageFetcher(responses: [:]),
-            notificationSender: NotificationSenderFake(),
+            notificationSender: NotificationSenderFake()
         )
         let controller = CredentialOrderingController(
             settings: settings,

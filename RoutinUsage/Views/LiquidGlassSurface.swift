@@ -110,21 +110,6 @@ private struct LiquidGlassWindowBackgroundModifier: ViewModifier {
     }
 }
 
-private struct LiquidGlassInteractiveControlModifier: ViewModifier {
-    let cornerRadius: CGFloat
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background(shape.fill(CompactPopoverPalette.surface(.control, colorScheme)))
-            .overlay {
-                shape.strokeBorder(CompactPopoverPalette.cardStroke(colorScheme), lineWidth: 1)
-            }
-    }
-}
-
 /// 以居中弹层承载编辑、提醒等临时操作，并支持点击焦外背景关闭。
 private struct LiquidGlassOverlay<OverlayContent: View>: View {
     let onDismiss: () -> Void
@@ -211,10 +196,6 @@ extension View {
 
     func liquidGlassWindowBackground() -> some View {
         modifier(LiquidGlassWindowBackgroundModifier())
-    }
-
-    func liquidGlassInteractiveControl(cornerRadius: CGFloat) -> some View {
-        modifier(LiquidGlassInteractiveControlModifier(cornerRadius: cornerRadius))
     }
 
     func liquidGlassOverlay<Item: Identifiable, OverlayContent: View>(

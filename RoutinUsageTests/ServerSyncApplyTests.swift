@@ -961,7 +961,6 @@ final class ServerSyncApplyTests: XCTestCase {
             refreshScheduler: ServerSyncRefreshSchedulerStub(),
             loginItemManager: ServerSyncLoginItemManagerStub(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: notificationSender,
             applicationNotificationCenter: NotificationCenter(),
             gitHubTokenStore: AppLocalGitHubTokenStore(defaults: defaults),

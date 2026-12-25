@@ -951,7 +951,6 @@ private final class AutoUpdateHarness {
             refreshScheduler: refreshScheduler,
             loginItemManager: AutoUpdateLoginItemManager(),
             keyRepository: repository,
-            apiClient: fetcher,
             notificationSender: notificationSender,
             applicationNotificationCenter: NotificationCenter(),
             updateService: service,

@@ -1,10 +1,6 @@
 import Foundation
 
 enum UsageFormatter {
-    struct GroupMultiplierSegment: Equatable, Sendable {
-        let text: String
-        let isHighlighted: Bool
-    }
     static func menuBarText(
         state: KeyUsageState?,
         dimension: DisplayDimension
@@ -171,22 +167,6 @@ enum UsageFormatter {
         }
     }
 
-    /// 通用指标没有显式维度，这里按供应商约定 ID 和中文标签识别周期。
-    static func normalizedDimension(for metric: NormalizedUsageMetric) -> UsageDimension? {
-        let identifier = metric.id
-            .lowercased()
-            .replacingOccurrences(of: "-", with: "")
-            .replacingOccurrences(of: "_", with: "")
-
-        if identifier == "fivehour" || metric.label.contains("5 小时") || metric.label.contains("5小时") {
-            return .fiveHour
-        }
-        if identifier == "weekly" || metric.label.contains("周") {
-            return .weekly
-        }
-        return nil
-    }
-
     static func shouldHighlightRemainingDuration(
         for metric: NormalizedUsageMetric,
         now: Date
@@ -264,30 +244,6 @@ enum UsageFormatter {
         in groups: [UsageGroupMultiplier]
     ) -> UsageGroupMultiplier? {
         return groups.first
-    }
-
-    static func groupMultiplierSegments(
-        _ groups: [UsageGroupMultiplier]
-    ) -> [GroupMultiplierSegment] {
-        groups.map { group in
-            GroupMultiplierSegment(
-                text: "\(group.name) ×\(numberText(group.multiplier))",
-                isHighlighted: false
-            )
-        }
-    }
-
-    /// 以完整日期时间显示窗口结束时刻，便于跨天查看。
-    static func windowEndDescription(
-        _ metric: UsageMetric,
-        timeZone: TimeZone = .current
-    ) -> String? {
-        guard let windowEnd = metric.windowEnd else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return formatter.string(from: windowEnd)
     }
 
     static func metric(
