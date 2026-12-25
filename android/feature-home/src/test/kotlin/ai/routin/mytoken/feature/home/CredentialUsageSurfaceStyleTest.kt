@@ -130,7 +130,7 @@ class CredentialUsageSurfaceStyleTest {
     fun `简洁卡片使用骨架与迷你窗口行`() {
         assertTrue(source.contains("UsageCardFrame"))
         assertTrue(source.contains("UsageCardIdentity"))
-        assertTrue(skeleton.contains("compact_window_row_"))
+        assertTrue(source.contains("compact_window_row_"))
         assertTrue(source.contains("RingWithWindows"))
     }
 
@@ -442,7 +442,7 @@ class CredentialUsageSurfaceStyleTest {
         }
         assertTrue(
             "紧凑卡细条正常态应使用主题 accent",
-            sourceText("UsageCardSkeleton.kt").contains("UsageMetricTone.Normal -> colors.actionFill"),
+            sourceText("UsageSegmentMeter.kt").contains("UsageMetricTone.Normal -> colors.actionFill"),
         )
         assertTrue(
             "详情页进度条改用分段仪表",

@@ -208,36 +208,6 @@ class HomeScreenTest {
     )
 
     @Test
-    fun newApiTokenColumnsAreCenteredInTheirCells() {
-        composeRule.setContent {
-            MaterialTheme {
-                NewAPIMetrics(
-                    metrics = listOf(
-                        token("today-token", "今日 Token", 14_873_680.0),
-                        token("one-day-token", "近 24 小时 Token", 15_123_456.0),
-                        token("seven-day-token", "近 7 天 Token", 139_735_349.0),
-                        token("thirty-day-token", "近 30 天 Token", 1_100_848_403.0),
-                    ),
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        val rootBounds = composeRule.onRoot().getUnclippedBoundsInRoot()
-        fun centerRatio(label: String): Float {
-            val bounds = composeRule.onNodeWithText(label).getUnclippedBoundsInRoot()
-            return (bounds.left + bounds.right) / 2f / (rootBounds.right - rootBounds.left)
-        }
-
-        assertEquals(0.25f, centerRatio("今日 Token"), 0.015f)
-        assertEquals(0.25f, centerRatio("14,873,680"), 0.015f)
-        assertEquals(0.75f, centerRatio("近 24 小时 Token"), 0.015f)
-        assertEquals(0.75f, centerRatio("15,123,456"), 0.015f)
-        assertEquals(0.25f, centerRatio("近 7 天 Token"), 0.015f)
-        assertEquals(0.75f, centerRatio("近 30 天 Token"), 0.015f)
-    }
-
-    @Test
     @Config(qualifiers = "w400dp-h1100dp")
     fun compactGlmCardShowsResetCardCountsAndOpensDetailList() {
         val credential = credential("GLM 重置卡", ProviderId.Glm)

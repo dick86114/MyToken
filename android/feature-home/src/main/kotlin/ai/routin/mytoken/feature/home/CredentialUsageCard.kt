@@ -552,11 +552,6 @@ internal fun compactPeriodLabel(metric: UsageMetric): String {
     }
 }
 
-private fun ringSubtitle(metric: UsageMetric): String {
-    val end = metric.windowEnd ?: return if ((progressPercent(metric) ?: 0.0) <= 0.0) "待命中" else "--"
-    return formatResetTime(end)
-}
-
 @Composable
 private fun RefreshFailureDialog(
     card: CredentialCardUi,

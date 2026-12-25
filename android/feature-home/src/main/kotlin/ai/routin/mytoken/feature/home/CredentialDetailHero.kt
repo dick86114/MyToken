@@ -868,9 +868,3 @@ private fun findBalanceMetric(
     return (listOf("$prefix-$currency", prefix) + aliases)
         .firstNotNullOfOrNull { id -> metrics.firstOrNull { it.id == id } }
 }
-
-internal fun formatDetailAmount(value: BigDecimal?, metric: UsageMetric): String = when (metric.unit) {
-    UsageMetricUnit.Currency -> formatCurrency(value, metric.currencyCode)
-    UsageMetricUnit.Request -> "${formatGrouped(value)} 次"
-    else -> formatGrouped(value)
-}
