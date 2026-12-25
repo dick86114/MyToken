@@ -2,6 +2,12 @@ package ai.routin.mytoken.core.diagnostics
 
 import java.io.File
 import java.nio.file.Files
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -92,5 +98,47 @@ class AppLogStoreTest {
         assertTrue(text.contains("uncaught_exception"))
         assertTrue(text.contains("IllegalStateException"))
         assertTrue(text.contains("测试崩溃"))
+    }
+
+    @Test
+    fun `异步异常日志最终写入已安装的存储`() = runTest {
+        val store = temporaryStore()
+        AppLog.install(store)
+        try {
+            AppLog.logThrowableAsync(
+                event = "async_launcher_failure",
+                throwable = IllegalStateException("异步写入"),
+                scope = this,
+            )
+            advanceUntilIdle()
+
+            val text = store.recentText()
+            assertTrue(text.contains("async_launcher_failure"))
+            assertTrue(text.contains("IllegalStateException"))
+            assertTrue(text.contains("异步写入"))
+        } finally {
+            AppLog.resetForTest()
+        }
+    }
+
+    @Test
+    fun `未安装存储时异步日志不提交协程`() {
+        AppLog.resetForTest()
+        var dispatches = 0
+        val countingDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                dispatches++
+                block.run()
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + countingDispatcher)
+
+        AppLog.logThrowableAsync(
+            event = "noop_event",
+            throwable = IllegalStateException("ignored"),
+            scope = scope,
+        )
+
+        assertEquals("未安装存储时不应提交协程", 0, dispatches)
     }
 }

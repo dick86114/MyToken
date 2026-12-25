@@ -1,10 +1,17 @@
 package ai.routin.mytoken.diagnostics
 
+import ai.routin.mytoken.core.diagnostics.AppLog
+import ai.routin.mytoken.core.diagnostics.AppLogStore
 import ai.routin.mytoken.feature.settings.LogExportUiState
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -32,6 +39,9 @@ class LogExportControllerTest {
         ioDispatcher = ioDispatcher,
     )
 
+    private fun installTempLog(context: Context): AppLogStore =
+        AppLogStore(File(context.cacheDir, "log-test-${System.nanoTime()}")).also { AppLog.install(it) }
+
     @Test
     fun `导出成功后状态带上文件名位置与大小`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -41,6 +51,7 @@ class LogExportControllerTest {
             exporter = exporter(context, UnconfinedTestDispatcher(testScheduler)) { name, _ ->
                 "下载/MyToken/$name"
             },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
         )
 
         controller.export()
@@ -68,6 +79,7 @@ class LogExportControllerTest {
                 downloadsPublisher = { _, _ -> null },
                 ioDispatcher = UnconfinedTestDispatcher(testScheduler),
             ),
+            ioDispatcher = StandardTestDispatcher(testScheduler),
         )
 
         controller.export()
@@ -85,6 +97,7 @@ class LogExportControllerTest {
             scope = this,
             exporter = exporter(context, UnconfinedTestDispatcher(testScheduler)),
             shareLauncher = { intent -> shared += intent.type.orEmpty() },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
         )
 
         controller.export()
@@ -94,6 +107,54 @@ class LogExportControllerTest {
 
         controller.dismiss()
         assertEquals(LogExportUiState.Idle, controller.state.value)
+    }
+
+    @Test
+    fun `导出中遇到取消异常时恢复原状态且不记录失败日志`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = installTempLog(context)
+        val controller = LogExportController(
+            context = context,
+            scope = this,
+            exporter = LogExporter(
+                context = context,
+                clock = { throw CancellationException("cancelled") },
+                logcatReader = { "" },
+                downloadsPublisher = { _, _ -> null },
+                ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+            ),
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        controller.export()
+        advanceUntilIdle()
+
+        assertEquals(LogExportUiState.Idle, controller.state.value)
+        val logText = store.recentText()
+        assertTrue("应记录开始日志", logText.contains("log_export_started"))
+        assertFalse("取消不应记为失败日志", logText.contains("log_export_failed"))
+    }
+
+    @Test
+    fun `作用域取消时进行中的导出状态恢复`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = installTempLog(context)
+        val job = SupervisorJob()
+        val controllerScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + job)
+        val controller = LogExportController(
+            context = context,
+            scope = controllerScope,
+            exporter = exporter(context, StandardTestDispatcher(testScheduler)),
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        controller.export()
+        assertEquals(LogExportUiState.Working, controller.state.value)
+        job.cancel()
+        advanceUntilIdle()
+
+        assertEquals(LogExportUiState.Idle, controller.state.value)
+        assertFalse(store.recentText().contains("log_export_failed"))
     }
 
     @Test

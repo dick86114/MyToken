@@ -20,8 +20,6 @@ data class NotificationSettings(
     companion object {
         val DEFAULT_LOW_THRESHOLD_PERCENT = UsageHealthThresholds.WARNING_USED_PERCENT
         val DEFAULT_HIGH_THRESHOLD_PERCENT = UsageHealthThresholds.CRITICAL_USED_PERCENT
-        const val MIN_THRESHOLD_PERCENT = 1
-        const val MAX_THRESHOLD_PERCENT = 99
     }
 }
 

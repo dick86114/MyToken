@@ -18,9 +18,6 @@ import kotlinx.coroutines.flow.onEach
 
 /** App settings, mirroring the preferences block of transfer-schema-v1.json (subset). */
 data class AppPreferences(
-    val autoRefreshEnabled: Boolean = true,
-    val refreshIntervalMinutes: Int = DEFAULT_REFRESH_INTERVAL_MINUTES,
-    val wifiOnly: Boolean = false,
     val openAppRefresh: Boolean = true,
     val retryOnFailure: Boolean = true,
     val notificationsEnabled: Boolean = true,
@@ -31,8 +28,6 @@ data class AppPreferences(
     val usageAnalyticsEnabled: Boolean = false,
 ) {
     companion object {
-        const val DEFAULT_REFRESH_INTERVAL_MINUTES = 15
-        val ALLOWED_REFRESH_INTERVAL_MINUTES = setOf(1, 5, 15, 30)
         val DEFAULT_ALERT_LOW_THRESHOLD_PERCENT = UsageHealthThresholds.WARNING_USED_PERCENT
         val DEFAULT_ALERT_HIGH_THRESHOLD_PERCENT = UsageHealthThresholds.CRITICAL_USED_PERCENT
     }
@@ -51,10 +46,18 @@ class AppPreferencesRepository(
      * 旧版本曾持久化的 CDN 镜像前缀（`updateMirrorBase`）已废弃：更新回退只走 GitHub
      * 官方直连。首次读取或收集偏好时移除该历史键，避免升级后仍残留或被误用。
      * 旧版 `releaseNotesCache`（v1）同理清理，确保升级后不会复用旧 GitHub 历史缓存。
+     * 已移除的后台周期刷新偏好（`autoRefreshEnabled`/`refreshIntervalMinutes`/`wifiOnly`）
+     * 也在这条升级清理路径中移除，避免升级后残留。
      */
     val preferences: Flow<AppPreferences> = dataStore.data
         .onEach { prefs ->
-            val legacyKeys = listOf(LEGACY_UPDATE_MIRROR_BASE, LEGACY_RELEASE_NOTES_CACHE)
+            val legacyKeys = listOf(
+                LEGACY_UPDATE_MIRROR_BASE,
+                LEGACY_RELEASE_NOTES_CACHE,
+                LEGACY_AUTO_REFRESH_ENABLED,
+                LEGACY_REFRESH_INTERVAL_MINUTES,
+                LEGACY_WIFI_ONLY,
+            )
             if (legacyKeys.any { prefs.contains(it) }) {
                 dataStore.edit { prefsToClean ->
                     legacyKeys.forEach { prefsToClean.remove(it) }
@@ -63,10 +66,6 @@ class AppPreferencesRepository(
         }
         .map { prefs ->
             AppPreferences(
-                autoRefreshEnabled = prefs[AUTO_REFRESH_ENABLED] ?: true,
-                refreshIntervalMinutes = prefs[REFRESH_INTERVAL_MINUTES]
-                    ?: AppPreferences.DEFAULT_REFRESH_INTERVAL_MINUTES,
-                wifiOnly = prefs[WIFI_ONLY] ?: false,
                 openAppRefresh = prefs[OPEN_APP_REFRESH] ?: true,
                 retryOnFailure = prefs[RETRY_ON_FAILURE] ?: true,
                 notificationsEnabled = prefs[NOTIFICATIONS_ENABLED] ?: true,
@@ -78,21 +77,6 @@ class AppPreferencesRepository(
                 usageAnalyticsEnabled = prefs[USAGE_ANALYTICS_ENABLED] ?: false,
             )
         }
-
-    suspend fun setAutoRefreshEnabled(enabled: Boolean) {
-        dataStore.edit { it[AUTO_REFRESH_ENABLED] = enabled }
-    }
-
-    suspend fun setRefreshIntervalMinutes(minutes: Int) {
-        require(minutes in AppPreferences.ALLOWED_REFRESH_INTERVAL_MINUTES) {
-            "refreshIntervalMinutes must be one of ${AppPreferences.ALLOWED_REFRESH_INTERVAL_MINUTES}"
-        }
-        dataStore.edit { it[REFRESH_INTERVAL_MINUTES] = minutes }
-    }
-
-    suspend fun setWifiOnly(enabled: Boolean) {
-        dataStore.edit { it[WIFI_ONLY] = enabled }
-    }
 
     suspend fun setOpenAppRefresh(enabled: Boolean) {
         dataStore.edit { it[OPEN_APP_REFRESH] = enabled }
@@ -182,9 +166,6 @@ class AppPreferencesRepository(
     }
 
     private companion object {
-        val AUTO_REFRESH_ENABLED = booleanPreferencesKey("autoRefreshEnabled")
-        val REFRESH_INTERVAL_MINUTES = intPreferencesKey("refreshIntervalMinutes")
-        val WIFI_ONLY = booleanPreferencesKey("wifiOnly")
         val OPEN_APP_REFRESH = booleanPreferencesKey("openAppRefresh")
         val RETRY_ON_FAILURE = booleanPreferencesKey("retryOnFailure")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notificationsEnabled")
@@ -200,6 +181,10 @@ class AppPreferencesRepository(
         val LEGACY_UPDATE_MIRROR_BASE = stringPreferencesKey("updateMirrorBase")
         /** 旧版 GitHub 历史缓存键，升级后忽略并清理。 */
         val LEGACY_RELEASE_NOTES_CACHE = stringPreferencesKey("releaseNotesCache")
+        /** 已移除的后台周期刷新偏好键，仅用于升级清理。 */
+        val LEGACY_AUTO_REFRESH_ENABLED = booleanPreferencesKey("autoRefreshEnabled")
+        val LEGACY_REFRESH_INTERVAL_MINUTES = intPreferencesKey("refreshIntervalMinutes")
+        val LEGACY_WIFI_ONLY = booleanPreferencesKey("wifiOnly")
         val RELEASE_NOTES_CACHE_V2 = stringPreferencesKey("releaseNotesCacheV2")
     }
 }

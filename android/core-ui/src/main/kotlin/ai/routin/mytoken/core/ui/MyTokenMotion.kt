@@ -19,7 +19,6 @@ object MyTokenMotion {
     /** 大小屏统一 3 次呼吸，脉冲之间不再插入停顿，节奏更连贯。 */
     const val locatePulseGapMillis = 0
     const val wideLocatePulseCount = 3
-    const val starMillis = 2400
 
     /** 大屏三栏：详情挤入 / 退出、中间重排、筛选与报告高度。 */
     const val detailOpenMillis = 260

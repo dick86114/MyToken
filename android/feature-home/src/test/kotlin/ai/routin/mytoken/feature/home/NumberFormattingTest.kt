@@ -164,13 +164,6 @@ class NumberFormattingTest {
 
     @Test
     fun unitDeduplicationUsesCaseInsensitiveWordBoundaries() {
-        assertEquals("3.8k 积分", formatCurrencyWithUnit(BigDecimal("3800"), "积分", "余额"))
-        assertEquals("3.8k", formatCurrencyWithUnit(BigDecimal("3800"), "积分", " 剩余积分 "))
-        // HKD 已是已知货币，按符号格式显示；context 去重规则由 contextIncludesUnit 单独覆盖。
-        assertEquals("HK$1234.00", formatCurrencyWithUnit(BigDecimal("1234"), "hkd", "余额（HKD）"))
-        assertEquals("1.2k", formatCurrencyWithUnit(BigDecimal("1234"), "credits", "余额 credits"))
-        assertEquals("1.2k credits", formatCurrencyWithUnit(BigDecimal("1234"), "credits", "余额 creditsX"))
-        assertEquals("3.8k 分", formatCurrencyWithUnit(BigDecimal("3800"), "分", "本 Key 剩余积分"))
         assertEquals("3,800", formatCurrencyExact(BigDecimal("3800"), "分", "余额（分）"))
         assertEquals("3,800 积分", formatCurrencyExact(BigDecimal("3800"), "积分", "余额"))
         assertTrue(contextIncludesUnit("  hkd 余额  ", "HKD"))

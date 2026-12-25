@@ -51,11 +51,14 @@ class MyTokenApplication : Application() {
         }
 
         NotificationChannels.ensureChannels(this)
-        AppLog.log(
-            AppLogLevel.Info,
-            "app_started",
-            "package=${packageName}",
-        )
+        // 写日志是文件 IO，放到 IO 线程避免阻塞启动主线程。
+        appScope.launch(Dispatchers.IO) {
+            AppLog.log(
+                AppLogLevel.Info,
+                "app_started",
+                "package=${packageName}",
+            )
+        }
         appScope.launch {
             runCatching { LegacyRefreshCleanup.cancel(this@MyTokenApplication) }
         }

@@ -10,9 +10,6 @@ interface CredentialDao {
     @Query("SELECT * FROM credentials ORDER BY sortOrder ASC, name ASC")
     fun observeAll(): Flow<List<CredentialEntity>>
 
-    @Query("SELECT * FROM credentials ORDER BY sortOrder ASC, name ASC")
-    suspend fun getAll(): List<CredentialEntity>
-
     @Upsert
     suspend fun upsert(credential: CredentialEntity)
 

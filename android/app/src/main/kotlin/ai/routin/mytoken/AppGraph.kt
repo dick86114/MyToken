@@ -92,6 +92,10 @@ class AppGraph(context: Context) {
         )
     }
 
+    private val preferencesRepository: AppPreferencesRepository by lazy {
+        AppPreferencesRepository(appContext)
+    }
+
     val displaySettingsStore: DataStoreDisplaySettingsStore by lazy {
         DataStoreDisplaySettingsStore(appContext)
     }
@@ -101,11 +105,11 @@ class AppGraph(context: Context) {
     }
 
     val refreshSettingsStore: AppPreferencesRefreshSettingsStore by lazy {
-        AppPreferencesRefreshSettingsStore(AppPreferencesRepository(appContext))
+        AppPreferencesRefreshSettingsStore(preferencesRepository)
     }
 
     val updateSettingsStore: AppPreferencesUpdateSettingsStore by lazy {
-        AppPreferencesUpdateSettingsStore(AppPreferencesRepository(appContext))
+        AppPreferencesUpdateSettingsStore(preferencesRepository)
     }
 
     val gitHubTokenStore: KeystoreGitHubTokenStore by lazy {
@@ -115,7 +119,7 @@ class AppGraph(context: Context) {
     }
 
     val notificationSettingsStore: AppPreferencesNotificationSettingsStore by lazy {
-        AppPreferencesNotificationSettingsStore(AppPreferencesRepository(appContext))
+        AppPreferencesNotificationSettingsStore(preferencesRepository)
     }
 
     val alertStateStore: DataStoreAlertStateStore by lazy {
@@ -175,7 +179,7 @@ class AppGraph(context: Context) {
             currentVersionName = versionName,
             currentVersionCode = versionCode,
             cacheStore = ai.routin.mytoken.feature.settings.AppPreferencesReleaseNotesCacheStore(
-                AppPreferencesRepository(appContext)
+                preferencesRepository
             ),
             gitHubTokenProvider = { gitHubTokenStore.readToken() },
         )
@@ -192,7 +196,7 @@ class AppGraph(context: Context) {
         }.getOrNull()
         UsageAnalyticsReporter(
             transport = HttpUrlConnectionUsageAnalyticsTransport(),
-            store = AppPreferencesUsageAnalyticsStore(AppPreferencesRepository(appContext)),
+            store = AppPreferencesUsageAnalyticsStore(preferencesRepository),
             deviceInfo = AndroidUsageAnalyticsDeviceInfo(),
             appVersion = packageInfo?.versionName ?: "0.1.0",
             versionCode = packageInfo?.longVersionCode ?: 0L,

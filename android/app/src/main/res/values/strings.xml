@@ -6,5 +6,4 @@
     <string name="widget_overview_label">MyToken 总览</string>
     <string name="widget_overview_description">多主题、可自由拉伸的总览组件：按供应商汇总多个凭证的用量与余额</string>
     <string name="widget_refresh">刷新用量</string>
-    <string name="widget_choose">选择凭证</string>
 </resources>

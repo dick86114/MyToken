@@ -76,9 +76,9 @@ class LauncherIconController internal constructor(
                     aliasStateEditor.setEnabled(component, enabled)
                 } catch (cause: IllegalArgumentException) {
                     // manifest 未注册该 alias 时不让应用崩溃；日志留下排查线索。
-                    AppLog.logThrowable("launcher_alias_missing", cause)
+                    AppLog.logThrowableAsync("launcher_alias_missing", cause)
                 } catch (cause: SecurityException) {
-                    AppLog.logThrowable("launcher_alias_denied", cause)
+                    AppLog.logThrowableAsync("launcher_alias_denied", cause)
                 }
             }
     }
