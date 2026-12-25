@@ -101,24 +101,23 @@ enum ProviderDateParsing {
     private static let plainStyle = Date.ISO8601FormatStyle()
     private static let plainOnlyFormatter = LockedISO8601DateFormatter(options: [.withInternetDateTime])
 
-    /// 先尝试带小数秒，再尝试普通 ISO-8601；不做空白裁剪。
+    /// 先尝试带小数秒，再尝试普通 ISO-8601；与旧 `ISO8601DateFormatter` 一致地忽略输入中的空白。
     static func iso8601(_ raw: String?) -> Date? {
-        guard let raw, !raw.isEmpty else { return nil }
-        if let date = try? fractionalStyle.parse(truncatedFractionalInput(raw)) {
+        guard let raw, !raw.isEmpty, let input = strippingWhitespaceIfNeeded(raw) else { return nil }
+        if let date = try? fractionalStyle.parse(truncatedFractionalInput(input)) {
             // 输入已截断到毫秒；再按毫秒归一化，消除 FormatStyle 与 ISO8601DateFormatter 之间的浮点尾差。
             let milliseconds = (date.timeIntervalSince1970 * 1_000).rounded()
             return Date(timeIntervalSince1970: milliseconds / 1_000)
         }
-        if let date = try? plainStyle.parse(raw) {
+        if let date = try? plainStyle.parse(input) {
             return date
         }
         return nil
     }
 
-    /// 先去除首尾空白，再按 `iso8601(_:)` 解析。
+    /// 兼容旧调用入口；空白容错已由 `iso8601(_:)` 统一处理。
     static func iso8601(trimming raw: String?) -> Date? {
-        guard let raw else { return nil }
-        return iso8601(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        iso8601(raw)
     }
 
     /// 仅接受不带小数秒的 ISO-8601，与 `ISO8601DateFormatter()` 默认口径一致。
@@ -130,6 +129,13 @@ enum ProviderDateParsing {
     /// 按阈值把数值时间戳区分为毫秒或秒。
     static func epoch(_ value: Double, millisecondsIfAbove threshold: Double) -> Date {
         Date(timeIntervalSince1970: value > threshold ? value / 1_000 : value)
+    }
+
+    /// 无空白时不做任何分配；含空白时按旧 `ISO8601DateFormatter` 的容错口径统一剔除。
+    private static func strippingWhitespaceIfNeeded(_ raw: String) -> String? {
+        guard raw.contains(where: { $0.isWhitespace }) else { return raw }
+        let compacted = raw.filter { !$0.isWhitespace }
+        return compacted.isEmpty ? nil : compacted
     }
 
     /// `ISO8601DateFormatter` 只保留到毫秒；超过 3 位的小数秒先截断再解析，保持口径一致。

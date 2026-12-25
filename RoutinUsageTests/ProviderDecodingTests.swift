@@ -71,14 +71,27 @@ final class ProviderDecodingTests: XCTestCase {
         let trimmed = ProviderDateParsing.iso8601(trimming: "  2026-09-22T17:00:00Z \n")
         XCTAssertEqual(trimmed, Date(timeIntervalSince1970: 1_790_096_400))
 
+        let leadingWhitespace = ProviderDateParsing.iso8601(" 2026-09-22T17:00:00Z")
+        XCTAssertEqual(leadingWhitespace, Date(timeIntervalSince1970: 1_790_096_400))
+
+        let offsetWithWhitespace = ProviderDateParsing.iso8601("\t2026-09-22T17:00:00.123456 +08:00\n")
+        XCTAssertEqual(offsetWithWhitespace?.timeIntervalSince1970 ?? -1, 1_790_067_600.123, accuracy: 1e-6)
+
+        let spaceBeforeZulu = ProviderDateParsing.iso8601("2026-09-22T17:00:00 Z")
+        XCTAssertEqual(spaceBeforeZulu, Date(timeIntervalSince1970: 1_790_096_400))
+
         XCTAssertNil(ProviderDateParsing.iso8601(""))
-        XCTAssertNil(ProviderDateParsing.iso8601(" 2026-09-22T17:00:00Z"))
+        XCTAssertNil(ProviderDateParsing.iso8601("   "))
         XCTAssertNil(ProviderDateParsing.iso8601("2026-09-22 17:00:00"))
     }
 
     func testPlainISO8601保持不接受小数秒的严格口径() {
         XCTAssertEqual(
             ProviderDateParsing.plainISO8601("2026-09-22T17:00:00Z"),
+            Date(timeIntervalSince1970: 1_790_096_400)
+        )
+        XCTAssertEqual(
+            ProviderDateParsing.plainISO8601(" 2026-09-22T17:00:00Z\n"),
             Date(timeIntervalSince1970: 1_790_096_400)
         )
         XCTAssertNil(ProviderDateParsing.plainISO8601("2026-09-22T17:00:00.000Z"))

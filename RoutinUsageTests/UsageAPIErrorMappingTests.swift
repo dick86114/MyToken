@@ -18,4 +18,27 @@ final class UsageAPIErrorMappingTests: XCTestCase {
             XCTAssertEqual(item.0.isAuthenticationFailure, item.3)
         }
     }
+
+    func testUsageProviderError认证失败判定与旧口径一致() {
+        let cases: [(UsageProviderError, Bool)] = [
+            (.invalidCredential, true),
+            (.unauthorized, true),
+            (.unauthorizedMessage("请更新凭证"), true),
+            (.providerMessage("小米 MiMo：未登录"), true),
+            (.providerMessage("登录已失效"), true),
+            (.providerMessage("Unauthorized"), true),
+            (.providerMessage("invalid token"), true),
+            (.providerMessage("认证失败"), true),
+            (.providerMessage("普通错误"), false),
+            (.rateLimited, false),
+            (.transport, false),
+            (.timeout, false),
+            (.invalidResponse, false),
+            (.providerUnavailable, false)
+        ]
+
+        for (error, expected) in cases {
+            XCTAssertEqual(error.isAuthenticationFailure, expected, "\(error)")
+        }
+    }
 }

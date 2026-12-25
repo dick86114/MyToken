@@ -76,6 +76,73 @@ final class UsageStoreWidgetSyncTests: XCTestCase {
         XCTAssertGreaterThan(recorder.count, afterDisable)
         XCTAssertEqual(recorder.lastOrderedIDs, [])
     }
+
+    func test_invalid_credential_failure_publishes_authentication_widget_failure() async throws {
+        let suiteName = "UsageStoreWidgetSyncTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("usage-store-widget-sync-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let localStore = LocalKeyStore(defaults: defaults)
+        let repository = KeyRepository(defaults: defaults, localStore: localStore)
+        let secret = "plan-widget-invalid-credential-0001"
+        let configuration = try repository.add(
+            name: "测试凭证",
+            secret: secret,
+            providerID: .routin,
+            credentialKind: .bearerAPIKey,
+            metadata: [:]
+        )
+        let snapshotStore = WidgetSnapshotStore(directory: directory)
+        let synchronizer = WidgetSnapshotSynchronizer(
+            store: snapshotStore,
+            reloader: NoopWidgetReloader()
+        )
+        let store = UsageStore(
+            keyRepository: repository,
+            localStore: localStore,
+            apiClient: ScriptedUsageFetcher(responses: [:]),
+            cache: InMemoryUsageCache(),
+            alertEvaluator: AlertEvaluator(defaults: defaults),
+            notificationSender: NotificationSenderFake(authorized: false),
+            defaults: defaults,
+            notificationsEnabled: false,
+            providerRegistry: ProviderRegistry(providers: [InvalidCredentialWidgetProvider()]),
+            widgetPublisher: { states, orderedIDs in
+                synchronizer.publish(states: states, orderedKeyIDs: orderedIDs)
+            }
+        )
+
+        await store.refreshAll()
+
+        let state = try XCTUnwrap(store.state(for: configuration.id))
+        XCTAssertEqual(state.error, .invalidKey)
+        XCTAssertTrue(state.failureIsAuthentication)
+
+        let bundle = try XCTUnwrap(try snapshotStore.load())
+        let credential = try XCTUnwrap(bundle.credentials.first(where: { $0.id == configuration.id }))
+        XCTAssertEqual(credential.failure, .authentication)
+    }
+}
+
+private struct InvalidCredentialWidgetProvider: UsageProvider {
+    let descriptor = ProviderRegistry.descriptor(for: .routin)
+
+    func validate(_ credential: ProviderCredential, now: Date) async throws -> UsageSnapshot? {
+        try await fetchUsage(credential, now: now)
+    }
+
+    func fetchUsage(_ credential: ProviderCredential, now: Date) async throws -> UsageSnapshot? {
+        throw UsageProviderError.invalidCredential
+    }
+}
+
+private struct NoopWidgetReloader: WidgetReloading {
+    func reloadAllTimelines() {}
 }
 
 @MainActor

@@ -46,10 +46,10 @@ enum UsageProviderError: LocalizedError, Equatable, Sendable {
         }
     }
 
-    /// 只有登录态问题才值得尝试静默续期或提示重新登录。
+    /// 认证或凭证失败才值得尝试静默续期或提示重新登录；保留 `.invalidCredential` 与旧口径一致。
     var isAuthenticationFailure: Bool {
         switch self {
-        case .unauthorized, .unauthorizedMessage:
+        case .invalidCredential, .unauthorized, .unauthorizedMessage:
             return true
         case let .providerMessage(message):
             let normalized = message.lowercased()
@@ -58,7 +58,7 @@ enum UsageProviderError: LocalizedError, Equatable, Sendable {
                 || normalized.contains("unauthorized")
                 || normalized.contains("invalid token")
                 || normalized.contains("认证失败")
-        case .invalidCredential, .rateLimited, .transport, .timeout, .invalidResponse, .providerUnavailable:
+        case .rateLimited, .transport, .timeout, .invalidResponse, .providerUnavailable:
             return false
         }
     }
