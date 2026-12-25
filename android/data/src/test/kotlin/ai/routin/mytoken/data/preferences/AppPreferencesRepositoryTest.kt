@@ -37,7 +37,7 @@ class AppPreferencesRepositoryTest {
             val repository = AppPreferencesRepository(context, dataStore)
             val preferences = repository.preferences.first()
 
-            assertTrue(preferences.autoRefreshEnabled)
+            assertTrue(preferences.openAppRefresh)
             assertNull(dataStore.data.first()[legacyKey])
             assertFalse(dataStore.data.first().contains(legacyKey))
 

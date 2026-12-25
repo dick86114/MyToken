@@ -18,9 +18,6 @@ import kotlinx.coroutines.flow.onEach
 
 /** App settings, mirroring the preferences block of transfer-schema-v1.json (subset). */
 data class AppPreferences(
-    val autoRefreshEnabled: Boolean = true,
-    val refreshIntervalMinutes: Int = DEFAULT_REFRESH_INTERVAL_MINUTES,
-    val wifiOnly: Boolean = false,
     val openAppRefresh: Boolean = true,
     val retryOnFailure: Boolean = true,
     val notificationsEnabled: Boolean = true,
@@ -31,8 +28,6 @@ data class AppPreferences(
     val usageAnalyticsEnabled: Boolean = false,
 ) {
     companion object {
-        const val DEFAULT_REFRESH_INTERVAL_MINUTES = 15
-        val ALLOWED_REFRESH_INTERVAL_MINUTES = setOf(1, 5, 15, 30)
         val DEFAULT_ALERT_LOW_THRESHOLD_PERCENT = UsageHealthThresholds.WARNING_USED_PERCENT
         val DEFAULT_ALERT_HIGH_THRESHOLD_PERCENT = UsageHealthThresholds.CRITICAL_USED_PERCENT
     }
@@ -63,10 +58,6 @@ class AppPreferencesRepository(
         }
         .map { prefs ->
             AppPreferences(
-                autoRefreshEnabled = prefs[AUTO_REFRESH_ENABLED] ?: true,
-                refreshIntervalMinutes = prefs[REFRESH_INTERVAL_MINUTES]
-                    ?: AppPreferences.DEFAULT_REFRESH_INTERVAL_MINUTES,
-                wifiOnly = prefs[WIFI_ONLY] ?: false,
                 openAppRefresh = prefs[OPEN_APP_REFRESH] ?: true,
                 retryOnFailure = prefs[RETRY_ON_FAILURE] ?: true,
                 notificationsEnabled = prefs[NOTIFICATIONS_ENABLED] ?: true,
@@ -78,21 +69,6 @@ class AppPreferencesRepository(
                 usageAnalyticsEnabled = prefs[USAGE_ANALYTICS_ENABLED] ?: false,
             )
         }
-
-    suspend fun setAutoRefreshEnabled(enabled: Boolean) {
-        dataStore.edit { it[AUTO_REFRESH_ENABLED] = enabled }
-    }
-
-    suspend fun setRefreshIntervalMinutes(minutes: Int) {
-        require(minutes in AppPreferences.ALLOWED_REFRESH_INTERVAL_MINUTES) {
-            "refreshIntervalMinutes must be one of ${AppPreferences.ALLOWED_REFRESH_INTERVAL_MINUTES}"
-        }
-        dataStore.edit { it[REFRESH_INTERVAL_MINUTES] = minutes }
-    }
-
-    suspend fun setWifiOnly(enabled: Boolean) {
-        dataStore.edit { it[WIFI_ONLY] = enabled }
-    }
 
     suspend fun setOpenAppRefresh(enabled: Boolean) {
         dataStore.edit { it[OPEN_APP_REFRESH] = enabled }
@@ -182,9 +158,6 @@ class AppPreferencesRepository(
     }
 
     private companion object {
-        val AUTO_REFRESH_ENABLED = booleanPreferencesKey("autoRefreshEnabled")
-        val REFRESH_INTERVAL_MINUTES = intPreferencesKey("refreshIntervalMinutes")
-        val WIFI_ONLY = booleanPreferencesKey("wifiOnly")
         val OPEN_APP_REFRESH = booleanPreferencesKey("openAppRefresh")
         val RETRY_ON_FAILURE = booleanPreferencesKey("retryOnFailure")
         val NOTIFICATIONS_ENABLED = booleanPreferencesKey("notificationsEnabled")
