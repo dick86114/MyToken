@@ -943,7 +943,7 @@ final class ProjectBootstrapTests: XCTestCase {
         let headerStart = try XCTUnwrap(skeleton.range(of: "internal fun UsageCardIdentity("))
         let headerEnd = try XCTUnwrap(
             skeleton.range(
-                of: "internal fun UsageCardWindowRow(",
+                of: "internal fun UsageCardFooter(",
                 range: headerStart.upperBound..<skeleton.endIndex
             )
         )
