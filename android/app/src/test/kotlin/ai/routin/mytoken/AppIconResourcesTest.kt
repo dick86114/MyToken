@@ -4,6 +4,7 @@ import ai.routin.mytoken.feature.settings.AppIconVariant
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,8 +56,6 @@ class AppIconResourcesTest {
         listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi").forEach { density ->
             adaptiveIcons.keys.forEach { prefix ->
                 listOf(
-                    "$prefix.png",
-                    "${prefix}_round.png",
                     "${prefix}_foreground.png",
                     "${prefix}_background.png",
                     "${prefix}_monochrome.png",
@@ -66,6 +65,21 @@ class AppIconResourcesTest {
             }
         }
         res("drawable-nodpi/playstore_icon_512.png")
+    }
+
+    @Test
+    fun `传统整图标PNG已移除仅保留自适应层`() {
+        listOf("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi").forEach { density ->
+            adaptiveIcons.keys.forEach { prefix ->
+                listOf("$prefix.png", "${prefix}_round.png").forEach { name ->
+                    val legacy = resRoot.resolve("mipmap-$density/$name")
+                    assertFalse(
+                        "minSdk 29 走 adaptive XML，不应保留传统图标：$legacy",
+                        legacy.exists(),
+                    )
+                }
+            }
+        }
     }
 
     @Test
