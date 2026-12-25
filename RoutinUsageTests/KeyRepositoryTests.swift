@@ -121,7 +121,6 @@ final class KeyRepositoryTests: XCTestCase {
 
             let configuration = try XCTUnwrap(context.repository.list().first)
             XCTAssertEqual(configuration.keySuffix, "")
-            XCTAssertEqual(KeyDisplayMask.masked(suffix: configuration.keySuffix), "plan-••••")
 
             let persistedData = try XCTUnwrap(
                 context.defaults.data(forKey: "keyConfigurations")

@@ -73,12 +73,4 @@ final class WidgetPresentationStateTests: XCTestCase {
         )
     }
 
-    func test_long_names_and_values_remain_single_line() {
-        for role in WidgetTextRole.allCases {
-            XCTAssertEqual(WidgetTextLayoutPolicy.lineLimit(for: role), 1)
-        }
-        XCTAssertTrue(WidgetTextLayoutPolicy.usesTailTruncation(for: .credentialName))
-        XCTAssertTrue(WidgetTextLayoutPolicy.usesTailTruncation(for: .metricLabel))
-        XCTAssertFalse(WidgetTextLayoutPolicy.usesTailTruncation(for: .metricValue))
-    }
 }

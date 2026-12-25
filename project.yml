@@ -149,8 +149,6 @@ targets:
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/Components/ReorderableCredentialCardList.swift" "$resource_dir/ReorderableCredentialCardList.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/Settings/Components/SettingsPageHeader.swift" "$resource_dir/SettingsPageHeader.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/UpdateNotesView.swift" "$resource_dir/UpdateNotesView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/KeyEditorView.swift" "$resource_dir/KeyEditorView.swift.txt"
-          cp "$PROJECT_DIR/RoutinUsage/Views/OnboardingView.swift" "$resource_dir/OnboardingView.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/UsageRowView.swift" "$resource_dir/UsageRowView.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/UsageShareCardView.swift" "$resource_dir/UsageShareCardView.swift.txt"
           cp "$PROJECT_DIR/RoutinUsage/Views/UsageShareEditorView.swift" "$resource_dir/UsageShareEditorView.swift.txt"

@@ -1265,13 +1265,6 @@ private extension UsageRowView {
             .offset(x: 5, y: -5)
     }
 
-    func subscriptionDescriptionText(for snapshot: UsageSnapshot) -> String {
-        UsageRowPresentation.subscriptionDescription(
-            providerID: state.configuration.providerID,
-            planName: snapshot.planName
-        )
-    }
-
     func validMetric(_ metric: UsageMetric?) -> UsageMetric? {
         guard let metric,
               UsageFormatter.percentText(metric) != nil else {

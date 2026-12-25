@@ -1,5 +1,20 @@
 import SwiftUI
 
+enum CredentialVisibility {
+    static func canToggle(secret: String) -> Bool {
+        !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func iconName(isVisible: Bool) -> String {
+        isVisible ? "eye" : "eye.slash"
+    }
+}
+
+enum KeyEditorSaveResult: Equatable, Sendable {
+    case saved
+    case savedWithoutSubscription
+}
+
 struct ValidatedCredentialInput: Sendable, Equatable {
     let providerID: ProviderID
     let credentialKind: CredentialKind

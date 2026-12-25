@@ -497,24 +497,17 @@ final class ProjectBootstrapTests: XCTestCase {
         XCTAssertTrue(source.contains("window.minSize = WindowFramePersistence.minimumSize"))
     }
 
-    func test引导页统一使用五小时产品文案且设置页不再硬编码维度() throws {
+    func test设置页不再硬编码五小时产品文案() throws {
         let settings = try sourceText(at: "RoutinUsage/Views/Settings/GeneralSettingsView.swift")
-        let onboarding = try sourceText(at: "RoutinUsage/Views/OnboardingView.swift")
 
         XCTAssertFalse(settings.contains("五小时"))
-        XCTAssertFalse(onboarding.contains("五小时"))
-        XCTAssertTrue(onboarding.contains("5 小时"))
     }
 
-    func test设置窗口使用窗口代理且编辑器保留查看状态() throws {
+    func test设置窗口使用窗口代理() throws {
         let settings = try sourceText(at: "RoutinUsage/Views/Settings/SettingsWindowView.swift")
-        let keyEditor = try sourceText(at: "RoutinUsage/Views/KeyEditorView.swift")
 
         XCTAssertTrue(settings.contains("WindowFramePersistence"))
         XCTAssertFalse(settings.contains("@State private var revealedKeyIDs"))
-        XCTAssertTrue(keyEditor.contains("@State private var isSecretVisible"))
-        XCTAssertTrue(keyEditor.contains("TextField(\"plan-…\""))
-        XCTAssertTrue(keyEditor.contains("CredentialVisibility.iconName(isVisible: isSecretVisible)"))
     }
 
     func test设置页查看状态不从UserDefaults读取() throws {
@@ -523,15 +516,6 @@ final class ProjectBootstrapTests: XCTestCase {
 
         XCTAssertFalse(settings.contains("UserDefaults"))
         XCTAssertFalse(credentials.contains("UserDefaults"))
-    }
-
-    func test首次引导使用MyToken品牌图并聚焦添加首个Key() throws {
-        let onboarding = try sourceText(at: "RoutinUsage/Views/OnboardingView.swift")
-
-        XCTAssertTrue(onboarding.contains("PopoverColorBrandLogo"))
-        XCTAssertTrue(onboarding.contains("欢迎使用 MyToken"))
-        XCTAssertFalse(onboarding.contains("chart.bar.xaxis"))
-        XCTAssertTrue(onboarding.contains("添加第一个 Key"))
     }
 
     func test菜单栏视图真实接入每凭证指标解析() throws {
@@ -606,7 +590,6 @@ final class ProjectBootstrapTests: XCTestCase {
     func test弹窗筛选器使用单行供应商菜单并保留固定底栏() throws {
         let popover = try sourceText(at: "RoutinUsage/Views/UsagePopoverView.swift")
         let row = try sourceText(at: "RoutinUsage/Views/UsageRowView.swift")
-        let onboarding = try sourceText(at: "RoutinUsage/Views/OnboardingView.swift")
 
         XCTAssertTrue(popover.contains("ScrollView(.vertical, showsIndicators: false)"))
         XCTAssertTrue(popover.contains("ThinVerticalScrollIndicator"))
@@ -627,9 +610,6 @@ final class ProjectBootstrapTests: XCTestCase {
         XCTAssertFalse(popover.contains(".liquidGlassProgressSurface()"))
         XCTAssertFalse(row.contains(".liquidGlassSurface(cornerRadius:"))
         XCTAssertFalse(row.contains(".liquidGlassProgressSurface()"))
-        XCTAssertTrue(onboarding.contains(".liquidGlassSurface()"))
-        XCTAssertTrue(onboarding.contains(".liquidGlassButton(prominent: true)"))
-        XCTAssertTrue(onboarding.contains(".liquidGlassWindowBackground()"))
     }
 
     func test菜单栏真实图标保留辅助功能描述() throws {
@@ -672,10 +652,8 @@ final class ProjectBootstrapTests: XCTestCase {
 
     func test本地Key相关文案不再声称使用系统钥匙串() throws {
         let settings = try sourceText(at: "RoutinUsage/Views/Settings/CredentialManagementView.swift")
-        let onboarding = try sourceText(at: "RoutinUsage/Views/OnboardingView.swift")
 
         XCTAssertFalse(settings.contains("将同时删除系统钥匙串中的 Key"))
-        XCTAssertFalse(onboarding.contains("Key 仅保存在这台 Mac 的系统钥匙串中"))
     }
 
     func test工程规格锁定为Xcode15兼容格式() throws {
@@ -1087,10 +1065,6 @@ final class ProjectBootstrapTests: XCTestCase {
             resource = ("HelpUpdateView.swift", "txt")
         case "RoutinUsage/Views/UpdateNotesView.swift":
             resource = ("UpdateNotesView.swift", "txt")
-        case "RoutinUsage/Views/KeyEditorView.swift":
-            resource = ("KeyEditorView.swift", "txt")
-        case "RoutinUsage/Views/OnboardingView.swift":
-            resource = ("OnboardingView.swift", "txt")
         case "RoutinUsage/Views/UsageRowView.swift":
             resource = ("UsageRowView.swift", "txt")
         case "RoutinUsage/Views/NormalizedUsageMetricGrid.swift":

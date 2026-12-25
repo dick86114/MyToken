@@ -95,22 +95,12 @@ final class UsagePopoverLayoutTests: XCTestCase {
         XCTAssertTrue(popover.contains("LazyVGrid(columns: [GridItem(.flexible())], spacing: 7)"))
         XCTAssertTrue(popover.contains("fullCardViews"))
         XCTAssertFalse(popover.contains("showsTopDivider: index > 0"))
-        XCTAssertFalse(popover.contains("WaterfallLayout(columns: 2, spacing: 8)"))
         XCTAssertTrue(popover.contains(".id(settings.usageCardDensity)"))
         XCTAssertTrue(segmented.contains("response: 0.32"))
         XCTAssertTrue(segmented.contains("dampingFraction: 0.86"))
         XCTAssertTrue(segmented.contains("return \"rectangle.stack\""))
         XCTAssertTrue(segmented.contains("return \"list.bullet.rectangle\""))
         XCTAssertTrue(segmented.contains("DragGesture(minimumDistance: 6)"))
-    }
-
-    func test瀑布流布局按最短列放置卡片() {
-        let layout = WaterfallLayout(columns: 2, spacing: 8)
-
-        XCTAssertEqual(layout.columnWidth(forTotalWidth: 416), 204)
-        XCTAssertEqual(layout.shortestColumnIndex(in: [120, 80]), 1)
-        XCTAssertEqual(layout.shortestColumnIndex(in: [80, 120]), 0)
-        XCTAssertEqual(layout.shortestColumnIndex(in: [60, 60]), 0)
     }
 
     func test供应商筛选使用统一实色控件() throws {

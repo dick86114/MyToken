@@ -605,17 +605,6 @@ final class UsageSharePanelController: NSObject, NSWindowDelegate {
         window.backgroundColor = .clear
     }
 
-    private func resetLayout(for content: UsageShareContent) {
-        let defaults = UserDefaults.standard
-        defaults.removeObject(forKey: UsageShareWindowFrame.widthKey)
-        defaults.removeObject(forKey: UsageShareWindowFrame.heightKey)
-        defaults.removeObject(forKey: UsageShareWindowFrame.xKey)
-        defaults.removeObject(forKey: UsageShareWindowFrame.yKey)
-        let frame = preferredFrame(for: content)
-        window?.setFrame(frame, display: true, animate: true)
-        UsageShareWindowFrame.save(frame)
-    }
-
     private func preferredFrame(for content: UsageShareContent) -> NSRect {
         if let saved = UsageShareWindowFrame.load() {
             return UsageShareWindowFrame.clamp(saved, to: NSScreen.main)

@@ -247,10 +247,6 @@ actor TransferServer: TransferServing {
         pendingConnections.count
     }
 
-    func hasHandshakeTimeoutForTesting(connection: NWConnection) -> Bool {
-        handshakeTimeoutTasks[ObjectIdentifier(connection)] != nil
-    }
-
     private func scheduleTimeout() {
         timeoutTask?.cancel()
         let nanoseconds = UInt64(timeout * 1_000_000_000)

@@ -255,8 +255,4 @@ enum ProviderTheme {
     static func background(for providerID: ProviderID) -> Color {
         accentColor(for: providerID).opacity(0.10)
     }
-
-    static func borderColor(for providerID: ProviderID) -> Color {
-        accentColor(for: providerID).opacity(0.18)
-    }
 }
