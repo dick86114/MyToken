@@ -18,6 +18,7 @@ import ai.routin.mytoken.core.ui.MyTokenThemeTokens
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.core.ui.MyTokenVisualPolicy
 import ai.routin.mytoken.core.ui.ProviderLogoPlate
+import ai.routin.mytoken.core.ui.ProviderLogos
 import ai.routin.mytoken.domain.model.Credential
 import ai.routin.mytoken.domain.model.CredentialKind
 import ai.routin.mytoken.domain.model.ProviderId
@@ -615,27 +616,12 @@ private fun ProviderLogoAvatar(
     providerName: String,
 ) {
     ProviderLogoPlate(
-        painter = painterResource(providerLogoRes(providerId)),
+        painter = painterResource(ProviderLogos.logoRes(providerId)),
         contentDescription = providerName,
         size = 36.dp,
         shape = RoundedCornerShape(10.dp),
         contentPadding = 4.dp,
     )
-}
-
-internal fun providerLogoRes(providerId: ProviderId): Int = when (providerId) {
-    ProviderId.Routin -> R.drawable.share_provider_routin_logo
-    ProviderId.DeepSeek -> R.drawable.share_provider_deepseek_logo
-    ProviderId.Glm -> R.drawable.share_provider_glm_logo
-    ProviderId.Volcengine -> R.drawable.share_provider_volcengine_logo
-    ProviderId.NewAPI -> R.drawable.share_provider_newapi_logo
-    ProviderId.CommandCode -> R.drawable.share_provider_commandcode_logo
-    ProviderId.Xiaomi -> R.drawable.share_provider_xiaomi_logo
-    ProviderId.OpenCode -> R.drawable.share_provider_opencode_logo
-    ProviderId.StepFun -> R.drawable.share_provider_stepfun_logo
-    ProviderId.MiniMax -> R.drawable.share_provider_minimax_logo
-    ProviderId.OpenDesign -> R.drawable.share_provider_opendesign_logo
-    ProviderId.Grsai -> R.drawable.share_provider_grsai_logo
 }
 
 @Composable

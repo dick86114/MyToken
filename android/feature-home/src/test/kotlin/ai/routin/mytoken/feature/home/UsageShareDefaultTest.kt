@@ -1,5 +1,6 @@
 package ai.routin.mytoken.feature.home
 
+import ai.routin.mytoken.core.ui.R as CoreUiR
 import ai.routin.mytoken.domain.model.ProviderId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -24,7 +25,7 @@ class UsageShareDefaultTest {
             websiteUrl = "https://opencode.ai/",
         )
 
-        assertEquals(R.drawable.share_provider_opencode_logo, branding?.logoRes)
+        assertEquals(CoreUiR.drawable.share_provider_opencode_logo, branding?.logoRes)
         assertEquals("https://opencode.ai", branding?.websiteDisplay)
         assertNull(ProviderShareBranding.make(ProviderId.OpenCode, null))
     }
