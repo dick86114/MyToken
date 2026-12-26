@@ -46,6 +46,7 @@ class AppGraph(
     context: Context,
     private val preferencesRepository: AppPreferencesRepository =
         AppPreferencesRepository(context.applicationContext),
+    private val usageAnalyticsPromptStoreOverride: UsageAnalyticsPromptStore? = null,
 ) {
 
     private val appContext = context.applicationContext
@@ -104,7 +105,8 @@ class AppGraph(
 
     /** 匿名使用统计引导弹窗状态与决定记录；复用设置 DataStore。 */
     val usageAnalyticsPromptStore: UsageAnalyticsPromptStore by lazy {
-        AppPreferencesUsageAnalyticsPromptStore(preferencesRepository)
+        usageAnalyticsPromptStoreOverride
+            ?: AppPreferencesUsageAnalyticsPromptStore(preferencesRepository)
     }
 
     val launcherIconController: LauncherIconController by lazy {

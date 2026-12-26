@@ -78,6 +78,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -217,9 +220,17 @@ fun MyTokenApp(
             },
         )
     }
-    val usageAnalyticsPromptViewModel = remember {
-        UsageAnalyticsPromptViewModel(graph.usageAnalyticsPromptStore)
-    }
+    // 用真正的 ViewModel 跨配置变化（旋转/折叠/分屏）保留弹窗与引导状态；
+    // 重建后不会再次 claim，也不会重复写决定。
+    val usageAnalyticsPromptViewModel: UsageAnalyticsPromptViewModel = viewModel(
+        factory = remember(graph) {
+            viewModelFactory {
+                initializer {
+                    UsageAnalyticsPromptViewModel(graph.usageAnalyticsPromptStore)
+                }
+            }
+        },
+    )
     var usageAnalyticsGuideRequested by remember { mutableStateOf(false) }
 
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
@@ -413,8 +424,9 @@ fun MyTokenApp(
                         onDismissLogExport = logExportController::dismiss,
                         onClose = { drawerSide = null },
                         usageAnalyticsGuideRequested = usageAnalyticsGuideRequested,
-                        onUsageAnalyticsGuideConsumed = {
+                        onUsageAnalyticsGuideFinished = {
                             usageAnalyticsGuideRequested = false
+                            usageAnalyticsPromptViewModel.onGuideFinished()
                         },
                     )
                 },

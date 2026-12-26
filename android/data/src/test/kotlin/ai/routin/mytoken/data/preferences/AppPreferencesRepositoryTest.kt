@@ -8,6 +8,9 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -175,6 +178,54 @@ class AppPreferencesRepositoryTest {
             assertFalse(disabled.usageAnalyticsEnabled)
             assertTrue(disabled.usageAnalyticsPromptShown)
             assertFalse(repository.claimUsageAnalyticsPrompt())
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun legacyDeclinedWithoutShownIsNeverShownAndNormalizesShownFlag() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File(context.cacheDir, "usage-prompt-declined-legacy-${System.nanoTime()}.preferences_pb")
+        val scope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        val declinedKey = booleanPreferencesKey("usageAnalyticsPromptDeclined")
+        try {
+            dataStore.edit { it[declinedKey] = true }
+            val repository = AppPreferencesRepository(context, dataStore)
+            assertFalse(repository.preferences.first().usageAnalyticsPromptShown)
+            assertTrue(repository.preferences.first().usageAnalyticsPromptDeclined)
+
+            assertFalse(repository.claimUsageAnalyticsPrompt())
+            val normalized = repository.preferences.first()
+            assertTrue(normalized.usageAnalyticsPromptShown)
+            assertTrue(normalized.usageAnalyticsPromptDeclined)
+            assertFalse(normalized.usageAnalyticsEnabled)
+            assertFalse(AppPreferencesRepository(context, dataStore).claimUsageAnalyticsPrompt())
+        } finally {
+            scope.cancel()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun concurrentClaimsOnlyOneSucceeds() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File(context.cacheDir, "usage-prompt-concurrent-${System.nanoTime()}.preferences_pb")
+        val scope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        try {
+            val repository = AppPreferencesRepository(context, dataStore)
+            val results = List(8) {
+                async(Dispatchers.Default) {
+                    repository.claimUsageAnalyticsPrompt()
+                }
+            }.awaitAll()
+
+            assertEquals(1, results.count { it })
+            assertTrue(repository.preferences.first().usageAnalyticsPromptShown)
+            assertFalse(repository.preferences.first().usageAnalyticsEnabled)
         } finally {
             scope.cancel()
             file.delete()

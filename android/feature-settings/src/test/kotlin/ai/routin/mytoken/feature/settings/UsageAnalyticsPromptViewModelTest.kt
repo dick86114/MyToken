@@ -29,8 +29,8 @@ private class FakeUsageAnalyticsPromptStore(
     override suspend fun claimPrompt(): Boolean {
         claimCalls += 1
         val snapshot = stateFlow.value
-        if (snapshot.analyticsEnabled || snapshot.promptShown) {
-            if (snapshot.analyticsEnabled && !snapshot.promptShown) {
+        if (snapshot.analyticsEnabled || snapshot.promptShown || snapshot.promptDeclined) {
+            if (!snapshot.promptShown) {
                 stateFlow.update { it.copy(promptShown = true) }
             }
             return false
@@ -115,6 +115,58 @@ class UsageAnalyticsPromptViewModelTest {
         assertEquals(1, store.claimCalls)
         assertEquals(0, store.acceptCalls)
         assertEquals(0, store.declineCalls)
+    }
+
+    @Test
+    fun declinedWithoutShownNeverShowsPrompt() = runTest(dispatcher) {
+        val store = FakeUsageAnalyticsPromptStore(
+            UsageAnalyticsPromptState(promptDeclined = true)
+        )
+        val vm = viewModel(store)
+        vm.onHostReady()
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.visible)
+        assertEquals(1, store.claimCalls)
+        assertTrue(store.stateFlow.value.promptShown)
+        assertTrue(store.stateFlow.value.promptDeclined)
+        assertFalse(store.stateFlow.value.analyticsEnabled)
+    }
+
+    @Test
+    fun guideFinishedClearsRequestWithoutReacceptingOrPersisting() = runTest(dispatcher) {
+        val store = FakeUsageAnalyticsPromptStore()
+        val vm = viewModel(store)
+        vm.onHostReady()
+        advanceUntilIdle()
+        vm.accept()
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.guideRequestId)
+        assertEquals(1, store.acceptCalls)
+
+        vm.onGuideFinished()
+        assertEquals(0, vm.state.value.guideRequestId)
+        advanceUntilIdle()
+
+        assertEquals(1, store.acceptCalls)
+        assertEquals(0, store.declineCalls)
+        assertEquals(1, store.claimCalls)
+        assertTrue(store.stateFlow.value.promptShown)
+        assertFalse(store.stateFlow.value.promptDeclined)
+
+        // 重复结束、再次主界面就绪、或新 ViewModel 读取存储都不会重放指引或弹窗。
+        vm.onGuideFinished()
+        vm.onHostReady()
+        advanceUntilIdle()
+        assertEquals(0, vm.state.value.guideRequestId)
+        assertEquals(1, store.claimCalls)
+        assertEquals(1, store.acceptCalls)
+
+        val restarted = viewModel(store)
+        restarted.onHostReady()
+        advanceUntilIdle()
+        assertFalse(restarted.state.value.visible)
+        assertEquals(0, restarted.state.value.guideRequestId)
     }
 
     @Test

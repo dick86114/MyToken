@@ -192,9 +192,9 @@ fun SettingsScreen(
     layoutMode: MyTokenLayoutMode = MyTokenLayoutMode.Compact,
     drawerMode: Boolean = false,
     onClose: (() -> Unit)? = null,
-    /** 匿名使用统计引导：为 true 时自动打开「更新设置」弹窗并高亮开关位置。 */
+    /** 匿名使用统计引导：为 true 时自动打开「更新设置」弹窗并高亮开关位置，直到用户结束指引。 */
     usageAnalyticsGuideRequested: Boolean = false,
-    onUsageAnalyticsGuideConsumed: () -> Unit = {},
+    onUsageAnalyticsGuideFinished: () -> Unit = {},
 ) {
     var themeSettingsOpen by rememberSaveable { mutableStateOf(false) }
     val motionEnabled = rememberMyTokenMotionEnabled()
@@ -205,11 +205,19 @@ fun SettingsScreen(
     var usageAnalyticsGuideActive by remember { mutableStateOf(false) }
 
     LaunchedEffect(usageAnalyticsGuideRequested) {
-        if (!usageAnalyticsGuideRequested) return@LaunchedEffect
+        if (!usageAnalyticsGuideRequested) {
+            usageAnalyticsGuideActive = false
+            return@LaunchedEffect
+        }
         themeSettingsOpen = false
         showUpdateSettings = true
         usageAnalyticsGuideActive = true
-        onUsageAnalyticsGuideConsumed()
+    }
+
+    fun finishUsageAnalyticsGuide() {
+        val wasActive = usageAnalyticsGuideActive
+        usageAnalyticsGuideActive = false
+        if (wasActive) onUsageAnalyticsGuideFinished()
     }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var updateDialogDownloadStarted by remember { mutableStateOf(false) }
@@ -644,18 +652,18 @@ fun SettingsScreen(
             usageAnalyticsGuide = usageAnalyticsGuideActive,
             onUsageAnalyticsEnabledChange = { enabled ->
                 onUsageAnalyticsEnabledChange(enabled)
-                // 用户已找到并拨动开关，撤掉指引高亮，避免残留。
-                usageAnalyticsGuideActive = false
+                // 用户已找到并拨动开关，撤掉指引高亮并结束本次引导，避免残留或重建后重放。
+                finishUsageAnalyticsGuide()
             },
             onSave = { token ->
                 if (!token.isNullOrBlank()) onGitHubTokenSave(token)
                 showUpdateSettings = false
-                usageAnalyticsGuideActive = false
+                finishUsageAnalyticsGuide()
             },
             onRemoveToken = onGitHubTokenRemove,
             onDismiss = {
                 showUpdateSettings = false
-                usageAnalyticsGuideActive = false
+                finishUsageAnalyticsGuide()
             },
         )
     }

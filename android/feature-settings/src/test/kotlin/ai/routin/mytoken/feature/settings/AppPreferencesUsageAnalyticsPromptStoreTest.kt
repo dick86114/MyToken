@@ -3,6 +3,7 @@ package ai.routin.mytoken.feature.settings
 import ai.routin.mytoken.data.preferences.AppPreferencesRepository
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlinx.coroutines.cancel
@@ -88,6 +89,30 @@ class AppPreferencesUsageAnalyticsPromptStoreTest {
             scope.cancel()
             acceptedFile.delete()
             declinedFile.delete()
+        }
+    }
+
+    @Test
+    fun declinedWithoutShownIsNeverClaimedAndNormalizesShownFlag() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File(context.cacheDir, "usage-prompt-declined-${System.nanoTime()}.preferences_pb")
+        val scope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val dataStore = PreferenceDataStoreFactory.create(scope = scope, produceFile = { file })
+        val declinedKey = androidx.datastore.preferences.core.booleanPreferencesKey("usageAnalyticsPromptDeclined")
+        try {
+            dataStore.edit { it[declinedKey] = true }
+            val store = AppPreferencesUsageAnalyticsPromptStore(
+                AppPreferencesRepository(context, dataStore)
+            )
+            assertFalse(store.claimPrompt())
+            val state = store.state.first()
+            assertFalse(state.analyticsEnabled)
+            assertTrue(state.promptShown)
+            assertTrue(state.promptDeclined)
+            assertFalse(store.claimPrompt())
+        } finally {
+            scope.cancel()
+            file.delete()
         }
     }
 

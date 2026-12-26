@@ -137,9 +137,10 @@ class AppPreferencesRepository(
         dataStore.edit { prefs ->
             val enabled = prefs[USAGE_ANALYTICS_ENABLED] ?: false
             val shown = prefs[USAGE_ANALYTICS_PROMPT_SHOWN] ?: false
+            val declined = prefs[USAGE_ANALYTICS_PROMPT_DECLINED] ?: false
             if (shown) return@edit
-            shouldShow = UsageAnalyticsPromptPolicy.shouldShow(enabled, shown)
-            // 未开启展示，或已开启直接视为无需引导；两种情况都落盘为已处理。
+            shouldShow = UsageAnalyticsPromptPolicy.shouldShow(enabled, shown, declined)
+            // 未开启展示，或已开启/已拒绝直接视为无需引导；两种情况都落盘为已处理。
             prefs[USAGE_ANALYTICS_PROMPT_SHOWN] = true
         }
         return shouldShow
