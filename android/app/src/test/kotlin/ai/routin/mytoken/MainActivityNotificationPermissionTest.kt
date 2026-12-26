@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -28,8 +29,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w400dp-h1100dp")
 class MainActivityNotificationPermissionTest {
 
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val ruleChain: RuleChain = RuleChain
+        .outerRule(MarkUsageAnalyticsPromptHandledRule())
+        .around(composeRule)
 
     private fun toggleNotifications(activity: MainActivity, enabled: Boolean) {
         val manager = activity.getSystemService(NotificationManager::class.java)

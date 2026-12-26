@@ -23,9 +23,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** 应用级依赖图；自动刷新已移除，仅清理旧版本遗留的周期任务。 */
-class MyTokenApplication : Application() {
+open class MyTokenApplication : Application() {
 
-    val graph: AppGraph by lazy { AppGraph(this) }
+    val graph: AppGraph by lazy { createGraph() }
+
+    /** 默认依赖真实本地存储；单元测试可覆写为独立 DataStore 的应用子类。 */
+    protected open fun createGraph(): AppGraph = AppGraph(this)
 
     /** 应用级作用域：配置组件后的重绘等收尾工作不绑定到 Activity 生命周期。 */
     internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

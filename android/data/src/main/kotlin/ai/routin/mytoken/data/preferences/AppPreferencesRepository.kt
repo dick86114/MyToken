@@ -26,6 +26,10 @@ data class AppPreferences(
     val credentialFailureAlertsEnabled: Boolean = true,
     /** 匿名使用统计默认关闭；只有用户主动开启后才上报。 */
     val usageAnalyticsEnabled: Boolean = false,
+    /** 匿名使用统计引导弹窗是否已弹出/已处理；写入后不再弹。 */
+    val usageAnalyticsPromptShown: Boolean = false,
+    /** 用户在引导弹窗选择了「暂不开启」或关闭了弹窗。 */
+    val usageAnalyticsPromptDeclined: Boolean = false,
 ) {
     companion object {
         val DEFAULT_ALERT_LOW_THRESHOLD_PERCENT = UsageHealthThresholds.WARNING_USED_PERCENT
@@ -75,6 +79,8 @@ class AppPreferencesRepository(
                     ?: AppPreferences.DEFAULT_ALERT_HIGH_THRESHOLD_PERCENT,
                 credentialFailureAlertsEnabled = prefs[CREDENTIAL_FAILURE_ALERTS_ENABLED] ?: true,
                 usageAnalyticsEnabled = prefs[USAGE_ANALYTICS_ENABLED] ?: false,
+                usageAnalyticsPromptShown = prefs[USAGE_ANALYTICS_PROMPT_SHOWN] ?: false,
+                usageAnalyticsPromptDeclined = prefs[USAGE_ANALYTICS_PROMPT_DECLINED] ?: false,
             )
         }
 
@@ -119,6 +125,40 @@ class AppPreferencesRepository(
             lastReportedVersion = prefs[USAGE_ANALYTICS_LAST_REPORTED_VERSION]
                 ?.takeIf(String::isNotBlank),
         )
+    }
+
+    /**
+     * 原子领取匿名使用统计引导弹窗的展示资格：仅当开关未开启且从未处理过时返回 true，
+     * 并在同一次 edit 中先写入 `usageAnalyticsPromptShown=true`，保证旋转/重建/进程重启
+     * 都不会重复弹窗。已开启统计的旧安装直接记为已处理（永不打扰），不改变开关状态。
+     */
+    suspend fun claimUsageAnalyticsPrompt(): Boolean {
+        var shouldShow = false
+        dataStore.edit { prefs ->
+            val enabled = prefs[USAGE_ANALYTICS_ENABLED] ?: false
+            val shown = prefs[USAGE_ANALYTICS_PROMPT_SHOWN] ?: false
+            if (shown) return@edit
+            shouldShow = UsageAnalyticsPromptPolicy.shouldShow(enabled, shown)
+            // 未开启展示，或已开启直接视为无需引导；两种情况都落盘为已处理。
+            prefs[USAGE_ANALYTICS_PROMPT_SHOWN] = true
+        }
+        return shouldShow
+    }
+
+    /** 用户选择「愿意，去开启」：仅记录决定，不自动开启统计开关。 */
+    suspend fun markUsageAnalyticsPromptAccepted() {
+        dataStore.edit {
+            it[USAGE_ANALYTICS_PROMPT_SHOWN] = true
+            it[USAGE_ANALYTICS_PROMPT_DECLINED] = false
+        }
+    }
+
+    /** 用户选择「暂不开启」或关闭弹窗：记录已弹且拒绝，不改变统计开关。 */
+    suspend fun markUsageAnalyticsPromptDeclined() {
+        dataStore.edit {
+            it[USAGE_ANALYTICS_PROMPT_SHOWN] = true
+            it[USAGE_ANALYTICS_PROMPT_DECLINED] = true
+        }
     }
 
     /**
@@ -173,6 +213,8 @@ class AppPreferencesRepository(
         val ALERT_HIGH_THRESHOLD_PERCENT = intPreferencesKey("alertHighThresholdPercent")
         val CREDENTIAL_FAILURE_ALERTS_ENABLED = booleanPreferencesKey("credentialFailureAlertsEnabled")
         val USAGE_ANALYTICS_ENABLED = booleanPreferencesKey("usageAnalyticsEnabled")
+        val USAGE_ANALYTICS_PROMPT_SHOWN = booleanPreferencesKey("usageAnalyticsPromptShown")
+        val USAGE_ANALYTICS_PROMPT_DECLINED = booleanPreferencesKey("usageAnalyticsPromptDeclined")
         val USAGE_ANALYTICS_INSTALL_ID = stringPreferencesKey("usageAnalyticsInstallId")
         val USAGE_ANALYTICS_LAST_ATTEMPT_AT = longPreferencesKey("usageAnalyticsLastAttemptAt")
         val USAGE_ANALYTICS_LAST_REPORTED_VERSION =

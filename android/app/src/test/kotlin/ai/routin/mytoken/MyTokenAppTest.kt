@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -22,8 +23,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], qualifiers = "w400dp-h1100dp")
 class MyTokenAppTest {
 
+    private val composeRule = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val ruleChain: RuleChain = RuleChain
+        .outerRule(MarkUsageAnalyticsPromptHandledRule())
+        .around(composeRule)
 
     @Test
     fun cornerEntriesOpenCredentialAndSettingsDrawers() {
