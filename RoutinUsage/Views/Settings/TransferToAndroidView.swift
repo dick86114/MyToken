@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import CoreImage.CIFilterBuiltins
 import SwiftUI
@@ -300,7 +301,10 @@ final class TransferToAndroidModel {
 }
 
 struct TransferToAndroidView: View {
+    private static let successAccessibilityLabel = "迁移成功。配置已加密发送，请在 Android 上完成导入。"
+
     @State private var model: TransferToAndroidModel
+    @FocusState private var isCompletionFocused: Bool
     var onClose: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -337,7 +341,14 @@ struct TransferToAndroidView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
                     if model.hasCredentials {
-                        if let payload = model.payload, let encoded = try? payload.encodedString() {
+                        if isSent {
+                            successCard
+                                .transition(
+                                    reduceMotion
+                                        ? .identity
+                                        : .scale(scale: 0.94, anchor: .center).combined(with: .opacity)
+                                )
+                        } else if let payload = model.payload, let encoded = try? payload.encodedString() {
                             qrSection(payload: encoded)
                         }
 
@@ -353,11 +364,18 @@ struct TransferToAndroidView: View {
                 }
                 .padding(.horizontal, SettingsDesign.modalPadding)
                 .padding(.vertical, 18)
+                .animation(
+                    reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.78),
+                    value: isSent
+                )
             }
 
             if model.hasCredentials {
                 VStack(alignment: .leading, spacing: 10) {
-                    statusSection
+                    if !isSent {
+                        statusSection
+                            .transition(reduceMotion ? .identity : .opacity)
+                    }
 
                     HStack(spacing: 10) {
                         if canRetry {
@@ -373,6 +391,7 @@ struct TransferToAndroidView: View {
                         if isSent {
                             Button("完成", action: onClose)
                                 .liquidGlassButton()
+                                .focused($isCompletionFocused)
                                 .accessibilityLabel("完成迁移")
                         } else {
                             Button(role: .destructive) {
@@ -395,15 +414,91 @@ struct TransferToAndroidView: View {
                         .fill(SettingsDesign.dividerColor(colorScheme))
                         .frame(height: 0.8)
                 }
+                .animation(
+                    reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82),
+                    value: isSent
+                )
             }
         }
         .frame(width: 440)
         .frame(minHeight: 620, idealHeight: 680, maxHeight: 820)
         .task { await model.start() }
         .onExitCommand(perform: onClose)
+        .onChange(of: isSent, initial: true) { wasSent, sent in
+            if sent, !wasSent {
+                announceTransferSuccessIfNeeded()
+            }
+            isCompletionFocused = sent
+        }
         .onDisappear {
             Task { await model.stop() }
         }
+    }
+
+    /// Moving focus to "完成" when `.sent` arrives would otherwise skip the
+    /// success headline and the remaining Android import step for VoiceOver
+    /// users. Post one announcement on the real non-sent → sent transition and
+    /// only while VoiceOver is running, so sighted users hear nothing.
+    private func announceTransferSuccessIfNeeded() {
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        AccessibilityNotification.Announcement(Self.successAccessibilityLabel).post()
+    }
+
+    /// Celebratory confirmation shown once the encrypted package has reached
+    /// Android. The card replaces the QR/status affordance for `.sent`, while
+    /// the footer keeps the explicit "完成" action so the user can dismiss.
+    private var successCard: some View {
+        let accent = SettingsNoticeTone.success.color(colorScheme)
+        let shape = RoundedRectangle(cornerRadius: SettingsDesign.cardCornerRadius, style: .continuous)
+
+        return VStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(accent.opacity(colorScheme == .dark ? 0.18 : 0.12))
+                    .frame(width: 56, height: 56)
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 28, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .accessibilityHidden(true)
+            }
+
+            VStack(spacing: 5) {
+                Text("迁移成功")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.primary)
+
+                Text("配置已加密发送，请在 Android 上完成导入。")
+                    .font(SettingsTypography.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 22)
+        .frame(maxWidth: .infinity)
+        .background {
+            shape
+                .fill(accent.opacity(colorScheme == .dark ? 0.11 : 0.065))
+                .overlay {
+                    LinearGradient(
+                        colors: [accent.opacity(colorScheme == .dark ? 0.10 : 0.05), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .clipShape(shape)
+                }
+        }
+        .overlay {
+            shape.strokeBorder(
+                accent.opacity(colorScheme == .dark ? 0.26 : 0.18),
+                lineWidth: 0.8
+            )
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Self.successAccessibilityLabel)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilitySortPriority(1)
     }
 
     private var credentialSummary: some View {
