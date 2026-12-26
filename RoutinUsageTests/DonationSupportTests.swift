@@ -1,6 +1,22 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import RoutinUsage
+
+private struct DonationPixelBox {
+    let minX: Int
+    let minY: Int
+    let maxX: Int
+    let maxY: Int
+}
+
+private struct DonationSteamPixelMetrics {
+    let steamCorePixels: Int
+    let steamAlphaSum: Double
+    let steamCentroidY: Double
+    let coreBoundingBox: DonationPixelBox?
+    let steamAlphaSignature: [UInt8]
+}
 
 final class DonationSupportTests: XCTestCase {
     func test咖啡金色配色与浅色白底深色黑底主题() {
@@ -72,6 +88,383 @@ final class DonationSupportTests: XCTestCase {
         XCTAssertTrue(popover.contains("DonationCoffeeButton(action: openDonationPopup)"))
         XCTAssertTrue(popover.contains("private func openDonationPopup()"))
         XCTAssertTrue(popover.contains("private func closeDonationPopup()"))
+    }
+
+    func test热气周期与相位错开及包络透明度() {
+        XCTAssertGreaterThanOrEqual(DonationAppearance.steamPeriod, 2.4)
+        XCTAssertLessThanOrEqual(DonationAppearance.steamPeriod, 3.2)
+        XCTAssertEqual(DonationSteam.phaseOffsets, [0, 1.0 / 3.0, 2.0 / 3.0])
+
+        let first = DonationSteam.steamWisps(at: 0)
+        XCTAssertEqual(first.count, 3)
+        for (wisp, expected) in zip(first, DonationSteam.phaseOffsets) {
+            XCTAssertEqual(wisp.phase, expected, accuracy: 1e-9)
+        }
+
+        let shifted = DonationSteam.steamWisps(at: DonationAppearance.steamPeriod / 3)
+        for (index, wisp) in shifted.enumerated() {
+            XCTAssertEqual(
+                wisp.phase,
+                DonationSteam.phaseOffsets[(index + 1) % 3],
+                accuracy: 1e-9
+            )
+        }
+
+        let repeated = DonationSteam.steamWisps(at: DonationAppearance.steamPeriod)
+        for (lhs, rhs) in zip(first, repeated) {
+            XCTAssertEqual(lhs.phase, rhs.phase, accuracy: 1e-9)
+        }
+
+        XCTAssertEqual(DonationSteam.wispStyle(phase: 0).opacity, 0, accuracy: 1e-9)
+        XCTAssertEqual(DonationSteam.wispStyle(phase: 1).opacity, 0, accuracy: 1e-9)
+        let peak = DonationSteam.wispStyle(phase: 0.5).opacity
+        XCTAssertGreaterThan(peak, 0.6)
+        XCTAssertGreaterThanOrEqual(peak, 0.8)
+        XCTAssertLessThanOrEqual(peak, 0.9)
+
+        var previous = 0.0
+        for step in 1...20 {
+            let opacity = DonationSteam.wispStyle(phase: Double(step) / 40).opacity
+            XCTAssertGreaterThan(opacity, previous)
+            previous = opacity
+        }
+        var falling = peak
+        for step in 21...39 {
+            let opacity = DonationSteam.wispStyle(phase: Double(step) / 40).opacity
+            XCTAssertLessThan(opacity, falling)
+            falling = opacity
+        }
+    }
+
+    func test热气上升位移单调横向摆动有界且不越界() {
+        let start = DonationSteam.wispStyle(phase: 0)
+        let end = DonationSteam.wispStyle(phase: 1)
+        XCTAssertEqual(start.rise, 0, accuracy: 1e-9)
+        XCTAssertGreaterThanOrEqual(end.rise, 4)
+        XCTAssertLessThanOrEqual(end.rise, 6)
+        XCTAssertGreaterThanOrEqual(DonationSteam.swayCycles, 1)
+        XCTAssertLessThanOrEqual(DonationSteam.swayCycles, 1.5)
+        XCTAssertGreaterThan(end.span, 0)
+        XCTAssertLessThan(end.span, start.span)
+        XCTAssertLessThan(end.waveAmplitude, start.waveAmplitude)
+
+        var previousRise: CGFloat = -1
+        var previousSpan = CGFloat.greatestFiniteMagnitude
+        var previousWave = CGFloat.greatestFiniteMagnitude
+        for step in 0...50 {
+            let style = DonationSteam.wispStyle(phase: Double(step) / 50)
+            XCTAssertGreaterThanOrEqual(style.rise, previousRise)
+            previousRise = style.rise
+            XCTAssertLessThanOrEqual(style.span, previousSpan)
+            previousSpan = style.span
+            XCTAssertLessThanOrEqual(style.waveAmplitude, previousWave)
+            previousWave = style.waveAmplitude
+            XCTAssertLessThanOrEqual(abs(style.sway), 1)
+            XCTAssertGreaterThanOrEqual(style.opacity, 0)
+            XCTAssertLessThanOrEqual(style.opacity, 0.9)
+        }
+
+        let safeMinimum: CGFloat = 2
+        let safeMaximum: CGFloat = 26
+        for step in 0...40 {
+            let time = Double(step) / 40 * DonationAppearance.steamPeriod
+            let wisps = DonationSteam.steamWisps(at: time) + DonationSteam.staticWisps
+            for wisp in wisps {
+                XCTAssertGreaterThanOrEqual(wisp.points.count, 4)
+                XCTAssertGreaterThan(wisp.start.y, wisp.end.y)
+                for point in wisp.points {
+                    XCTAssertGreaterThanOrEqual(point.x, safeMinimum)
+                    XCTAssertLessThanOrEqual(point.x, safeMaximum)
+                    XCTAssertGreaterThanOrEqual(point.y, safeMinimum)
+                    XCTAssertLessThanOrEqual(point.y, safeMaximum)
+                    XCTAssertLessThanOrEqual(abs(point.x - wisp.baseX), 1.0 + 1e-6)
+                }
+            }
+        }
+
+        let first = DonationSteam.wisp(phase: 0, baseX: 14)
+        let last = DonationSteam.wisp(phase: 1, baseX: 14)
+        XCTAssertEqual(first.start.y, DonationSteam.mouthY, accuracy: 1e-6)
+        XCTAssertEqual(first.start.y - last.start.y, DonationSteam.riseDistance, accuracy: 1e-6)
+
+        let middle = DonationSteam.wisp(phase: 0.5, baseX: 14)
+        let middleStyle = DonationSteam.wispStyle(phase: 0.5)
+        let waveDeviation = middle.points
+            .map { abs($0.x - middle.baseX - middleStyle.sway) }
+            .max() ?? 0
+        XCTAssertGreaterThan(waveDeviation, 0.1)
+        XCTAssertLessThanOrEqual(waveDeviation, 1.0 + 1e-6)
+    }
+
+    func test减少动态效果绘制两缕固定相位静态热气() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "DonationSupportView.swift"
+        ])
+        let wisps = DonationSteam.staticWisps
+        XCTAssertEqual(wisps.count, 2)
+        XCTAssertEqual(wisps[0].phase, 0.35, accuracy: 1e-9)
+        XCTAssertEqual(wisps[1].phase, 0.65, accuracy: 1e-9)
+        for wisp in wisps {
+            XCTAssertGreaterThanOrEqual(wisp.opacity, 0.55)
+            XCTAssertLessThanOrEqual(wisp.opacity, 0.75)
+        }
+        XCTAssertEqual(wisps[0].opacity, wisps[1].opacity, accuracy: 1e-9)
+        XCTAssertNotEqual(wisps[0].baseX, wisps[1].baseX)
+        let dynamicGeometry = DonationSteam.wisp(phase: 0.35, baseX: wisps[0].baseX)
+        XCTAssertEqual(wisps[0].points, dynamicGeometry.points)
+
+        XCTAssertTrue(source.contains("TimelineView("))
+        XCTAssertTrue(source.contains("minimumInterval: 1.0 / 30.0"))
+        XCTAssertTrue(source.contains("paused: reduceMotion"))
+        XCTAssertTrue(source.contains("reduceMotion ? 1 : breathProgress(at: timeline.date)"))
+        XCTAssertTrue(source.contains("DonationSteam.staticWisps"))
+        XCTAssertTrue(source.contains("DonationSteam.steamWisps("))
+        XCTAssertTrue(source.contains("DonationCoffeeArtwork("))
+        XCTAssertTrue(source.contains(".accessibilityHidden(true)"))
+        XCTAssertTrue(source.contains(".help(\"请作者喝杯咖啡\")"))
+        XCTAssertTrue(source.contains(".accessibilityLabel(\"赞赏支持\")"))
+        XCTAssertTrue(source.contains(".accessibilityHint(\"打开微信赞赏二维码\")"))
+        XCTAssertTrue(source.contains(".frame(width: 28, height: 28)"))
+        XCTAssertTrue(source.contains("accessibilityReduceMotion"))
+        XCTAssertFalse(source.contains("Timer"))
+        XCTAssertFalse(source.contains("Combine"))
+        XCTAssertFalse(source.contains("onReceive"))
+    }
+
+    @MainActor
+    func test热气图标渲染截图与程序化像素检查() throws {
+        struct FrameSpec {
+            let name: String
+            let time: Double?
+            let reduceMotion: Bool
+        }
+        let specs = [
+            FrameSpec(
+                name: "phase-015",
+                time: 0.15 * DonationAppearance.steamPeriod,
+                reduceMotion: false
+            ),
+            FrameSpec(
+                name: "phase-040",
+                time: 0.40 * DonationAppearance.steamPeriod,
+                reduceMotion: false
+            ),
+            FrameSpec(
+                name: "phase-065",
+                time: 0.65 * DonationAppearance.steamPeriod,
+                reduceMotion: false
+            ),
+            FrameSpec(name: "reduce-motion", time: nil, reduceMotion: true)
+        ]
+        let reportDirectory = ProcessInfo.processInfo
+            .environment["MYTOKEN_DONATION_RENDER_DIR"]
+        if let reportDirectory {
+            try FileManager.default.createDirectory(
+                atPath: reportDirectory,
+                withIntermediateDirectories: true
+            )
+        }
+
+        let palette = DonationAppearance.palette(dark: false)
+        var signatures: [String: [UInt8]] = [:]
+        var reportLines: [String] = []
+
+        for spec in specs {
+            for scale in [CGFloat(1), CGFloat(2)] {
+                let image = try renderCoffeeIcon(
+                    time: spec.time ?? 0,
+                    reduceMotion: spec.reduceMotion,
+                    palette: palette,
+                    scale: scale
+                )
+                let rep = NSBitmapImageRep(cgImage: image)
+                let expectedSide = Int(DonationAppearance.canvasSize * scale)
+                XCTAssertEqual(rep.pixelsWide, expectedSide, "\(spec.name)@\(scale)x 宽度")
+                XCTAssertEqual(rep.pixelsHigh, expectedSide, "\(spec.name)@\(scale)x 高度")
+                XCTAssertEqual(image.width, expectedSide)
+                XCTAssertEqual(image.height, expectedSide)
+
+                let metrics = measureSteamPixels(in: rep, scale: scale)
+                let label = "\(spec.name)@\(Int(scale))x"
+                XCTAssertGreaterThan(metrics.steamCorePixels, 0, "\(label) 应有可见热气像素")
+                let box = try XCTUnwrap(metrics.coreBoundingBox, "\(label) 应有核心像素包围盒")
+                XCTAssertGreaterThanOrEqual(
+                    CGFloat(box.minX) / scale,
+                    2 - 0.01,
+                    "\(label) 左侧应留 2pt 内边距"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    CGFloat(box.minY) / scale,
+                    2 - 0.01,
+                    "\(label) 顶部应留 2pt 内边距"
+                )
+                XCTAssertLessThanOrEqual(
+                    CGFloat(box.maxX + 1) / scale,
+                    26 + 0.01,
+                    "\(label) 右侧应留 2pt 内边距"
+                )
+                XCTAssertLessThanOrEqual(
+                    CGFloat(box.maxY + 1) / scale,
+                    26 + 0.01,
+                    "\(label) 底部应留 2pt 内边距"
+                )
+                XCTAssertTrue(
+                    hasGoldenSteamPixel(in: rep, scale: scale),
+                    "\(label) 热气核心像素应使用金色 token"
+                )
+
+                signatures[label] = metrics.steamAlphaSignature
+                let bboxText = String(
+                    format: "[%.2f,%.2f]-[%.2f,%.2f]",
+                    Double(box.minX) / Double(scale),
+                    Double(box.minY) / Double(scale),
+                    Double(box.maxX + 1) / Double(scale),
+                    Double(box.maxY + 1) / Double(scale)
+                )
+                let line = "\(label).png size=\(rep.pixelsWide)x\(rep.pixelsHigh)"
+                    + " steamCorePixels=\(metrics.steamCorePixels)"
+                    + " steamAlphaSum=\(String(format: "%.2f", metrics.steamAlphaSum))"
+                    + " steamCentroidY=\(String(format: "%.2f", metrics.steamCentroidY))"
+                    + " coreBBoxPt=\(bboxText)"
+                reportLines.append(line)
+
+                if let reportDirectory {
+                    let png = try XCTUnwrap(
+                        rep.representation(using: .png, properties: [:])
+                    )
+                    let fileURL = URL(fileURLWithPath: reportDirectory)
+                        .appendingPathComponent("\(label).png")
+                    try png.write(to: fileURL)
+                }
+            }
+        }
+
+        for scale in [1, 2] {
+            let phase015 = try XCTUnwrap(signatures["phase-015@\(scale)x"])
+            let phase040 = try XCTUnwrap(signatures["phase-040@\(scale)x"])
+            let phase065 = try XCTUnwrap(signatures["phase-065@\(scale)x"])
+            let staticFrame = try XCTUnwrap(signatures["reduce-motion@\(scale)x"])
+            XCTAssertNotEqual(phase015, phase040, "\(scale)x 不同相位像素分布应不同")
+            XCTAssertNotEqual(phase015, phase065, "\(scale)x 不同相位像素分布应不同")
+            XCTAssertNotEqual(phase040, phase065, "\(scale)x 不同相位像素分布应不同")
+            XCTAssertNotEqual(staticFrame, phase015, "\(scale)x 静态帧应与动态相位不同")
+            XCTAssertNotEqual(staticFrame, phase040)
+            XCTAssertNotEqual(staticFrame, phase065)
+        }
+
+        if let reportDirectory {
+            let reportText = reportLines.joined(separator: "\n") + "\n"
+            try reportText.write(
+                to: URL(fileURLWithPath: reportDirectory)
+                    .appendingPathComponent("metrics.txt"),
+                atomically: true,
+                encoding: .utf8
+            )
+        }
+        for line in reportLines {
+            print("STEAM_RENDER_METRIC \(line)")
+        }
+    }
+
+    @MainActor
+    private func renderCoffeeIcon(
+        time: Double,
+        reduceMotion: Bool,
+        palette: DonationAppearance.Palette,
+        scale: CGFloat
+    ) throws -> CGImage {
+        let wisps = reduceMotion
+            ? DonationSteam.staticWisps
+            : DonationSteam.steamWisps(at: time)
+        let content = DonationCoffeeArtwork(
+            palette: palette,
+            isHovered: false,
+            progress: 1,
+            reduceMotion: reduceMotion,
+            wisps: wisps
+        )
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = scale
+        renderer.proposedSize = ProposedViewSize(
+            width: DonationAppearance.canvasSize,
+            height: DonationAppearance.canvasSize
+        )
+        return try XCTUnwrap(renderer.cgImage)
+    }
+
+    private func measureSteamPixels(
+        in rep: NSBitmapImageRep,
+        scale: CGFloat
+    ) -> DonationSteamPixelMetrics {
+        let width = rep.pixelsWide
+        let height = rep.pixelsHigh
+        let steamRowLimit = Int((DonationSteam.mouthY * scale).rounded())
+        let coreThreshold = 0.5
+        var steamCorePixels = 0
+        var steamAlphaSum = 0.0
+        var weightedY = 0.0
+        var alphaWeight = 0.0
+        var signature: [UInt8] = []
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+
+        for y in 0..<height {
+            for x in 0..<width {
+                let alpha = Double(
+                    rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)?.alphaComponent ?? 0
+                )
+                if y < steamRowLimit {
+                    let clamped = min(max(alpha, 0), 1)
+                    signature.append(UInt8((clamped * 255).rounded()))
+                    if alpha >= 0.1 {
+                        steamAlphaSum += alpha
+                        weightedY += alpha * Double(y)
+                        alphaWeight += alpha
+                    }
+                    if alpha > coreThreshold {
+                        steamCorePixels += 1
+                    }
+                }
+                if alpha > coreThreshold {
+                    minX = min(minX, x)
+                    minY = min(minY, y)
+                    maxX = max(maxX, x)
+                    maxY = max(maxY, y)
+                }
+            }
+        }
+
+        let box = maxX >= 0
+            ? DonationPixelBox(minX: minX, minY: minY, maxX: maxX, maxY: maxY)
+            : nil
+        return DonationSteamPixelMetrics(
+            steamCorePixels: steamCorePixels,
+            steamAlphaSum: steamAlphaSum,
+            steamCentroidY: alphaWeight > 0 ? weightedY / alphaWeight : 0,
+            coreBoundingBox: box,
+            steamAlphaSignature: signature
+        )
+    }
+
+    private func hasGoldenSteamPixel(
+        in rep: NSBitmapImageRep,
+        scale: CGFloat
+    ) -> Bool {
+        let steamRowLimit = Int((DonationSteam.mouthY * scale).rounded())
+        for y in 0..<steamRowLimit {
+            for x in 0..<rep.pixelsWide {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      color.alphaComponent > 0.5
+                else { continue }
+                if color.redComponent > color.greenComponent,
+                   color.greenComponent > color.blueComponent {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     func test咖啡图标位于模式切换左侧且模式切换与设置按钮顺序不变() throws {
