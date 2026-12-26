@@ -519,21 +519,28 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 // Browser-extension origins (chrome-extension://, moz-extension://,
 // safari-web-extension://) are only exempt when explicitly listed in
 // extensionOrigins (MYTOKEN_EXTENSION_ORIGINS); any other extension origin is
-// rejected like a cross-origin caller. Non-browser clients (CLI, API tokens,
-// MCP) that send neither header are unaffected.
+// rejected regardless of Sec-Fetch-Site (including same-origin/none). Non-browser
+// clients (CLI, API tokens, MCP) that send neither header are unaffected.
 func sameOriginWriteGuard(extensionOrigins map[string]struct{}) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 				origin := strings.TrimSpace(r.Header.Get("Origin"))
-				if origin != "" {
-					if normalized, err := config.NormalizeExtensionOrigin(origin); err == nil {
+				if origin != "" && config.HasExtensionOriginScheme(origin) {
+					// Extension origins are governed solely by the explicit
+					// whitelist: neither Sec-Fetch-Site same-origin/none nor a
+					// syntactically invalid extension origin may fall through to
+					// the same-origin/dev-proxy heuristic.
+					normalized, err := config.NormalizeExtensionOrigin(origin)
+					if err == nil {
 						if _, allowed := extensionOrigins[normalized]; allowed {
 							next.ServeHTTP(w, r)
 							return
 						}
 					}
+					writeAPIError(w, http.StatusForbidden, "forbidden", "extension origin rejected")
+					return
 				}
 				site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
 				if site != "" && site != "same-origin" && site != "none" {

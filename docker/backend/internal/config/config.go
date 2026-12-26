@@ -273,6 +273,35 @@ func ParseExtensionOrigins(raw string) ([]string, error) {
 	return origins, nil
 }
 
+func isExtensionScheme(scheme string) bool {
+	switch strings.ToLower(scheme) {
+	case "chrome-extension", "moz-extension", "safari-web-extension":
+		return true
+	default:
+		return false
+	}
+}
+
+// HasExtensionOriginScheme reports whether raw uses one of the browser
+// extension schemes (chrome-extension, moz-extension, safari-web-extension),
+// even if the rest of the value is not a valid origin. The same-origin write
+// guard uses this to reject every extension origin that is not explicitly
+// whitelisted instead of letting malformed/unknown ones fall through to the
+// Sec-Fetch-Site same-origin heuristic.
+func HasExtensionOriginScheme(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if parsed, err := url.Parse(trimmed); err == nil && isExtensionScheme(parsed.Scheme) {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	return strings.HasPrefix(lower, "chrome-extension:") ||
+		strings.HasPrefix(lower, "moz-extension:") ||
+		strings.HasPrefix(lower, "safari-web-extension:")
+}
+
 // NormalizeExtensionOrigin validates a complete extension origin
 // (chrome-extension://, moz-extension:// or safari-web-extension://) and
 // returns its canonical lowercase scheme://host form.
@@ -286,9 +315,7 @@ func NormalizeExtensionOrigin(raw string) (string, error) {
 		return "", errors.New("origin is invalid")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
-	switch scheme {
-	case "chrome-extension", "moz-extension", "safari-web-extension":
-	default:
+	if !isExtensionScheme(scheme) {
 		return "", errors.New("origin must use chrome-extension, moz-extension or safari-web-extension")
 	}
 	if parsed.User != nil || parsed.Opaque != "" || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {

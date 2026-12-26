@@ -65,19 +65,26 @@ func TestSameOriginWriteGuardRejectsCrossSiteMutations(t *testing.T) {
 		t.Fatalf("dev proxy login status = %d, body = %s", devProxy.Code, devProxy.Body.String())
 	}
 	// Arbitrary extension Origins are rejected by default, just like any other
-	// cross-origin caller, until configured in MYTOKEN_EXTENSION_ORIGINS.
-	extension := do(http.MethodPost, "/api/auth/login", loginBody, map[string]string{
-		"Origin":         "chrome-extension://abcdefghijklmnopabcdefghijklmnop",
-		"Sec-Fetch-Site": "cross-site",
-	})
-	if extension.Code != http.StatusForbidden {
-		t.Fatalf("default extension login status = %d, want 403; body = %s", extension.Code, extension.Body.String())
-	}
-	extensionFirefox := do(http.MethodPost, "/api/auth/login", loginBody, map[string]string{
-		"Origin": "moz-extension://12345678-1234-1234-1234-123456789abc",
-	})
-	if extensionFirefox.Code != http.StatusForbidden {
-		t.Fatalf("default firefox extension login status = %d, want 403; body = %s", extensionFirefox.Code, extensionFirefox.Body.String())
+	// cross-origin caller, until configured in MYTOKEN_EXTENSION_ORIGINS. This
+	// holds for every Sec-Fetch-Site value, including values that would allow a
+	// same-origin/dev-proxy request.
+	for _, origin := range []string{
+		"chrome-extension://evil",
+		"moz-extension://x",
+		"safari-web-extension://x",
+		"CHROME-EXTENSION://EVIL",
+		"chrome-extension://evil/path",
+	} {
+		for _, site := range []string{"", "none", "same-origin", "cross-site"} {
+			headers := map[string]string{"Origin": origin}
+			if site != "" {
+				headers["Sec-Fetch-Site"] = site
+			}
+			recorder := do(http.MethodPost, "/api/auth/login", loginBody, headers)
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("default extension origin %q with Sec-Fetch-Site %q = %d, want 403; body = %s", origin, site, recorder.Code, recorder.Body.String())
+			}
+		}
 	}
 	// GET reads are not blocked even when a cross-site Origin header is present.
 	crossGet := httptest.NewRequest(http.MethodGet, "/api/auth/session", nil)
@@ -92,8 +99,9 @@ func TestSameOriginWriteGuardRejectsCrossSiteMutations(t *testing.T) {
 func TestSameOriginWriteGuardAllowsWhitelistedExtensionOriginsAndHeaderlessBearer(t *testing.T) {
 	const allowedChrome = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
 	const allowedFirefox = "moz-extension://12345678-1234-1234-1234-123456789abc"
+	const allowedSafari = "safari-web-extension://12345678-1234-1234-1234-123456789abc"
 	env := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
-		deps.ExtensionOrigins = []string{allowedChrome, allowedFirefox}
+		deps.ExtensionOrigins = []string{allowedChrome, allowedFirefox, allowedSafari}
 	})
 	cookie := env.setupAdmin()
 	send := func(method, path string, body []byte, headers map[string]string) *httptest.ResponseRecorder {
@@ -109,9 +117,15 @@ func TestSameOriginWriteGuardAllowsWhitelistedExtensionOriginsAndHeaderlessBeare
 	loginBody := []byte(`{"username":"admin","password":"` + testPassword + `"}`)
 
 	for label, headers := range map[string]map[string]string{
-		"configured chrome":    {"Origin": allowedChrome, "Sec-Fetch-Site": "cross-site"},
-		"configured firefox":   {"Origin": allowedFirefox},
-		"configured uppercase": {"Origin": strings.ToUpper(allowedChrome), "Sec-Fetch-Site": "cross-site"},
+		"configured chrome cross-site":     {"Origin": allowedChrome, "Sec-Fetch-Site": "cross-site"},
+		"configured chrome none":           {"Origin": allowedChrome, "Sec-Fetch-Site": "none"},
+		"configured chrome same-origin":    {"Origin": allowedChrome, "Sec-Fetch-Site": "same-origin"},
+		"configured chrome no fetch-site":  {"Origin": allowedChrome},
+		"configured firefox same-origin":   {"Origin": allowedFirefox, "Sec-Fetch-Site": "same-origin"},
+		"configured safari same-origin":    {"Origin": allowedSafari, "Sec-Fetch-Site": "same-origin"},
+		"configured uppercase":             {"Origin": strings.ToUpper(allowedChrome), "Sec-Fetch-Site": "cross-site"},
+		"configured uppercase same-origin": {"Origin": strings.ToUpper(allowedChrome), "Sec-Fetch-Site": "same-origin"},
+		"configured trailing slash":        {"Origin": allowedChrome + "/", "Sec-Fetch-Site": "same-origin"},
 	} {
 		recorder := send(http.MethodPost, "/api/auth/login", loginBody, headers)
 		if recorder.Code != http.StatusOK {
@@ -119,17 +133,22 @@ func TestSameOriginWriteGuardAllowsWhitelistedExtensionOriginsAndHeaderlessBeare
 		}
 	}
 	for _, origin := range []string{
+		"chrome-extension://evil",
+		"moz-extension://x",
+		"safari-web-extension://x",
+		"CHROME-EXTENSION://EVIL",
 		"chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		"moz-extension://87654321-4321-4321-4321-cba987654321",
 		"safari-web-extension://ABCDEF00-0000-0000-0000-000000000000",
 	} {
-		for label, headers := range map[string]map[string]string{
-			"with cross-site": {"Origin": origin, "Sec-Fetch-Site": "cross-site"},
-			"origin only":     {"Origin": origin},
-		} {
+		for _, site := range []string{"", "none", "same-origin", "cross-site"} {
+			headers := map[string]string{"Origin": origin}
+			if site != "" {
+				headers["Sec-Fetch-Site"] = site
+			}
 			recorder := send(http.MethodPost, "/api/auth/login", loginBody, headers)
 			if recorder.Code != http.StatusForbidden {
-				t.Fatalf("%s origin %s %s status = %d, want 403; body = %s", label, origin, label, recorder.Code, recorder.Body.String())
+				t.Fatalf("unlisted extension origin %q with Sec-Fetch-Site %q = %d, want 403; body = %s", origin, site, recorder.Code, recorder.Body.String())
 			}
 		}
 	}

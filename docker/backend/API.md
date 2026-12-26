@@ -51,9 +51,11 @@ workspace data.
    the browser also asserts `Sec-Fetch-Site: same-origin`/`none` (local Vite
    dev proxy rewriting `Host`) or the origin is a complete browser-extension
    origin listed in `MYTOKEN_EXTENSION_ORIGINS` (`chrome-extension://<id>`,
-   `moz-extension://<uuid>`, `safari-web-extension://<id>`, comma-separated;
-   default empty rejects every extension origin like any other cross-origin
-   caller). The MyToken extension's Docker sync `POST /api/v1/refresh` sends
+   `moz-extension://<uuid>`, `safari-web-extension://<id>`, comma-separated).
+   Any extension-scheme origin not in that whitelist is rejected with
+   `403 forbidden` regardless of `Sec-Fetch-Site` (`none`, `same-origin`,
+   `cross-site` or absent); the default whitelist is empty. The MyToken
+   extension's Docker sync `POST /api/v1/refresh` sends
    its `chrome-extension://<id>` Origin; add that origin to
    `MYTOKEN_EXTENSION_ORIGINS` when using extension refresh (the repository
    does not pin an extension ID). Requests with neither header (CLI, API
@@ -228,7 +230,9 @@ working; usernames must match `[A-Za-z0-9._-]{3,32}` (`400 invalid_username`),
 passwords are 8–72 bytes (`400 invalid_password`). Creates the first instance
 administrator plus a personal workspace named `<username> 的空间` with role
 `owner`, issues a session cookie for that workspace, and returns the session
-response above.
+response above. If the request carries a previous browser session cookie with a
+valid `jti`, that old identifier is revoked before the new cookie is issued
+(other devices keep their sessions).
 
 ### `POST /api/auth/login`
 
@@ -249,23 +253,30 @@ Body `{"username?":"...","password":"..."}`. Returns the session response and
 - `409 setup_required` before first-run setup.
 - A successful login lands in the account's first workspace; use
   `POST /api/auth/workspace` to switch.
+- Before issuing the fresh cookie, a previous browser session cookie with a
+  valid `jti` is revoked; other devices' sessions are unaffected.
 
 ### `POST /api/auth/workspace`
 
 Requires a valid session cookie. Body `{"workspaceId":"..."}`. Checks that the
 signed-in user is a member of the target workspace; non-members and unknown
 workspaces both return `404 not_found` (no existence leak). Re-issues the
-session cookie bound to that workspace and returns the session response.
+session cookie bound to that workspace and returns the session response; the
+previous browser cookie's `jti` is revoked before the new cookie is issued
+(other device sessions remain valid).
 
 ### `POST /api/auth/logout`
 
 Revokes **only the session identified by the current cookie** (`jti` recorded
-in `revoked_sessions` until its original expiry), clears the cookie and
-returns `{"ok":true}`. Other devices/browsers logged into the same account stay
-signed in; use `POST /api/v1/auth/password` or disable the account to
-invalidate every session. Logout is idempotent and safe with missing, tampered
-or already-expired cookies. Expired revocation rows are pruned
-opportunistically (and on each logout).
+in `revoked_sessions` until its original expiry). On success it returns `200`
+with `{"ok":true}` and clears the cookie. If persistence of the revocation
+fails (database error or timeout), it returns `500 internal_error` and does
+**not** clear the session cookie, so the browser can retry the logout. Other
+devices/browsers logged into the same account stay signed in; use
+`POST /api/v1/auth/password` or disable the account to invalidate every
+session. Logout is idempotent and safe with missing, tampered or
+already-expired cookies (those still return `200` and clear the cookie).
+Expired revocation rows are pruned opportunistically (and on each logout).
 
 ### `POST /api/v1/auth/password` (session cookie required)
 
@@ -1482,9 +1493,12 @@ The same values are embedded in `GET /api/v1/summary` as `settings`.
 
 Partial update; omitted fields keep their stored value. Values are validated
 against the locked enums (`theme`: 7 IDs, `appearance`: `system|light|dark`,
-`density`: `full|compact`; `minimal` is accepted for backup/settings
-compatibility and normalized to `compact` on write, read and `/embed` query;
-`backgroundMaterial`:
+`density`: `full|compact`. For compatibility a `PUT` body may carry `minimal`,
+which is normalized to `compact` in both the stored value and the response;
+`GET /api/v1/settings`, the embedded summary settings and `/embed` defaults/query
+also normalize any legacy or imported `minimal` value to `compact`. Backup
+import accepts `minimal` without error and preserves the original value in the
+settings payload; runtime reads normalize it. `backgroundMaterial`:
 `solid|cottonPaper|brushedAluminum|liquidGlass|crumpledPaper`). Persisted to
 `workspace_settings` for the current workspace under `ui.theme`,
 `ui.appearance`, `ui.density` and `ui.backgroundMaterial` — the same keys the

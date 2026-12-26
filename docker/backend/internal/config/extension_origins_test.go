@@ -84,3 +84,30 @@ func TestLoadExtensionOriginsEnv(t *testing.T) {
 		t.Fatal("invalid MYTOKEN_EXTENSION_ORIGINS was accepted")
 	}
 }
+
+func TestHasExtensionOriginScheme(t *testing.T) {
+	for _, origin := range []string{
+		"chrome-extension://abc",
+		"CHROME-EXTENSION://EVIL",
+		"moz-extension://x",
+		"safari-web-extension://x",
+		"chrome-extension:opaque",
+		"chrome-extension://evil/path",
+	} {
+		if !HasExtensionOriginScheme(origin) {
+			t.Errorf("HasExtensionOriginScheme(%q) = false, want true", origin)
+		}
+	}
+	for _, origin := range []string{
+		"",
+		"https://example.com",
+		"http://localhost:5173",
+		"null",
+		"not-an-origin",
+		"chrome-extensionx://abc",
+	} {
+		if HasExtensionOriginScheme(origin) {
+			t.Errorf("HasExtensionOriginScheme(%q) = true, want false", origin)
+		}
+	}
+}
