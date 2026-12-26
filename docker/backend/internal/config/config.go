@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,7 +60,11 @@ type Config struct {
 	// TrustedProxies lists reverse proxies whose X-Forwarded-For hops are
 	// trusted. Empty keeps the direct peer address as the client IP.
 	TrustedProxies []netip.Prefix
-	UpdateImage    string
+	// ExtensionOrigins whitelists complete browser-extension origins allowed to
+	// pass the same-origin write guard (e.g. chrome-extension://<id>). Empty
+	// rejects every extension origin like any other cross-origin caller.
+	ExtensionOrigins []string
+	UpdateImage      string
 	// LLM is the read-only AI insights provider configuration. The zero value
 	// (empty provider) means the feature is disabled.
 	LLM llm.Config
@@ -153,6 +158,10 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	extensionOrigins, err := ParseExtensionOrigins(getenv("MYTOKEN_EXTENSION_ORIGINS"))
+	if err != nil {
+		return nil, fmt.Errorf("MYTOKEN_EXTENSION_ORIGINS: %w", err)
+	}
 
 	llmTimeoutSec, err := intEnv(getenv, "MYTOKEN_LLM_TIMEOUT_SECONDS", 0)
 	if err != nil {
@@ -207,6 +216,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		EmbedFrameAncestors:   embedFrameAncestors,
 		CookieSecure:          cookieSecure,
 		TrustedProxies:        trustedProxies,
+		ExtensionOrigins:      extensionOrigins,
 		UpdateImage:           updateImage,
 		LLM:                   llmConfig,
 	}, nil
@@ -227,6 +237,96 @@ func NormalizeCookieSecure(raw string) (string, error) {
 }
 
 const maxTrustedProxyPrefixes = 64
+
+const maxExtensionOrigins = 64
+
+// ParseExtensionOrigins parses MYTOKEN_EXTENSION_ORIGINS: a comma-separated
+// list of complete browser-extension origins (scheme://host) allowed to pass
+// the same-origin write guard. An empty value disables all extension-origin
+// exemptions. Invalid entries fail startup instead of silently widening CORS.
+func ParseExtensionOrigins(raw string) ([]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	parts := strings.Split(trimmed, ",")
+	if len(parts) > maxExtensionOrigins {
+		return nil, fmt.Errorf("MYTOKEN_EXTENSION_ORIGINS must contain at most %d origins", maxExtensionOrigins)
+	}
+	seen := make(map[string]struct{}, len(parts))
+	origins := make([]string, 0, len(parts))
+	for _, part := range parts {
+		value := strings.TrimSpace(part)
+		if value == "" {
+			continue
+		}
+		normalized, err := NormalizeExtensionOrigin(value)
+		if err != nil {
+			return nil, fmt.Errorf("MYTOKEN_EXTENSION_ORIGINS entry %q: %w", value, err)
+		}
+		if _, exists := seen[normalized]; exists {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		origins = append(origins, normalized)
+	}
+	return origins, nil
+}
+
+func isExtensionScheme(scheme string) bool {
+	switch strings.ToLower(scheme) {
+	case "chrome-extension", "moz-extension", "safari-web-extension":
+		return true
+	default:
+		return false
+	}
+}
+
+// HasExtensionOriginScheme reports whether raw uses one of the browser
+// extension schemes (chrome-extension, moz-extension, safari-web-extension),
+// even if the rest of the value is not a valid origin. The same-origin write
+// guard uses this to reject every extension origin that is not explicitly
+// whitelisted instead of letting malformed/unknown ones fall through to the
+// Sec-Fetch-Site same-origin heuristic.
+func HasExtensionOriginScheme(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	if parsed, err := url.Parse(trimmed); err == nil && isExtensionScheme(parsed.Scheme) {
+		return true
+	}
+	lower := strings.ToLower(trimmed)
+	return strings.HasPrefix(lower, "chrome-extension:") ||
+		strings.HasPrefix(lower, "moz-extension:") ||
+		strings.HasPrefix(lower, "safari-web-extension:")
+}
+
+// NormalizeExtensionOrigin validates a complete extension origin
+// (chrome-extension://, moz-extension:// or safari-web-extension://) and
+// returns its canonical lowercase scheme://host form.
+func NormalizeExtensionOrigin(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New("origin is empty")
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", errors.New("origin is invalid")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if !isExtensionScheme(scheme) {
+		return "", errors.New("origin must use chrome-extension, moz-extension or safari-web-extension")
+	}
+	if parsed.User != nil || parsed.Opaque != "" || parsed.Host == "" || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
+		return "", errors.New("origin must be scheme://host with no path, query, fragment or userinfo")
+	}
+	host := strings.ToLower(parsed.Host)
+	if host == "" || strings.ContainsAny(host, ":/?#@[]\\ \t") {
+		return "", errors.New("origin host is invalid")
+	}
+	return scheme + "://" + host, nil
+}
 
 // ParseTrustedProxies parses MYTOKEN_TRUSTED_PROXIES: a comma-separated list
 // of CIDR prefixes for reverse proxies whose X-Forwarded-For entries may be

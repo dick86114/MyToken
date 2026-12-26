@@ -29,8 +29,11 @@ const (
 	// lanPullWindow-second window before any DNS lookup or dial happens.
 	lanMaxPullsPerWindow = 10
 	lanPullWindowSeconds = 60
+	// lanMaxConcurrentPullsPerWorkspace bounds simultaneous outbound handshakes
+	// for a single workspace so one tenant cannot occupy every process slot.
+	lanMaxConcurrentPullsPerWorkspace = 1
 	// lanMaxConcurrentPulls bounds simultaneous outbound handshakes per process.
-	lanMaxConcurrentPulls = 2
+	lanMaxConcurrentPulls = 4
 )
 
 // LANReceiver is the Docker-side receiver for mytoken-transfer://v1. The
@@ -49,6 +52,7 @@ type LANReceiver struct {
 
 	pullMu      sync.Mutex
 	pullWindows map[string]lanPullWindowState
+	pullActive  map[string]int
 	pullSlots   chan struct{}
 }
 
@@ -75,6 +79,7 @@ func NewLANReceiver(store *storage.Store, cipher *mtcrypto.Cipher) *LANReceiver 
 		now:         time.Now,
 		pending:     make(map[string]map[string]*lanPendingPull),
 		pullWindows: make(map[string]lanPullWindowState),
+		pullActive:  make(map[string]int),
 		pullSlots:   make(chan struct{}, lanMaxConcurrentPulls),
 	}
 }
@@ -100,15 +105,18 @@ func (r *LANReceiver) SetClock(now func() time.Time) {
 	}
 }
 
-// admitPull enforces the per-workspace fixed-window pull budget and the
-// process-wide handshake concurrency semaphore. The returned release function
-// must be called when the pull finishes.
+// admitPull enforces the per-workspace fixed-window pull budget, the
+// per-workspace concurrency slot, and the process-wide handshake semaphore.
+// The returned release function must be called when the pull finishes.
 func (r *LANReceiver) admitPull(workspaceID string) (func(), *LANError) {
 	now := r.now()
 	windowStart := now.Unix() / lanPullWindowSeconds * lanPullWindowSeconds
 	r.pullMu.Lock()
 	if r.pullWindows == nil {
 		r.pullWindows = make(map[string]lanPullWindowState)
+	}
+	if r.pullActive == nil {
+		r.pullActive = make(map[string]int)
 	}
 	entry := r.pullWindows[workspaceID]
 	if entry.windowStart != windowStart {
@@ -127,12 +135,28 @@ func (r *LANReceiver) admitPull(workspaceID string) (func(), *LANError) {
 			}
 		}
 	}
-	r.pullMu.Unlock()
-
+	if r.pullActive[workspaceID] >= lanMaxConcurrentPullsPerWorkspace {
+		r.pullMu.Unlock()
+		return nil, lanErrorf(LANErrorRateLimited, "a transfer pull is already in progress for this workspace; try again later")
+	}
 	select {
 	case r.pullSlots <- struct{}{}:
-		return func() { <-r.pullSlots }, nil
+		r.pullActive[workspaceID]++
+		r.pullMu.Unlock()
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				r.pullMu.Lock()
+				<-r.pullSlots
+				r.pullActive[workspaceID]--
+				if r.pullActive[workspaceID] <= 0 {
+					delete(r.pullActive, workspaceID)
+				}
+				r.pullMu.Unlock()
+			})
+		}, nil
 	default:
+		r.pullMu.Unlock()
 		return nil, lanErrorf(LANErrorRateLimited, "too many concurrent transfer pulls; try again later")
 	}
 }

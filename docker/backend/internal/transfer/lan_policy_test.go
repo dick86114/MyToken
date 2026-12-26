@@ -151,19 +151,81 @@ func TestLANPullRateLimitIsPerWorkspaceAndWindowResets(t *testing.T) {
 	}
 }
 
-func TestLANPullConcurrencyLimit(t *testing.T) {
+func TestLANPullConcurrencyIsPerWorkspaceAndProcessWide(t *testing.T) {
 	receiver, _, _ := newLANTestEnv(t)
 	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	receiver.SetClock(func() time.Time { return base })
-	for index := 0; index < lanMaxConcurrentPulls; index++ {
-		receiver.pullSlots <- struct{}{}
+
+	if lanMaxConcurrentPullsPerWorkspace != 1 {
+		t.Fatalf("lanMaxConcurrentPullsPerWorkspace = %d, want 1", lanMaxConcurrentPullsPerWorkspace)
 	}
-	_, err := receiver.Pull(context.Background(), "ws-concurrency", expiredLANTestURI(base))
-	if LANErrorCode(err) != LANErrorRateLimited {
-		t.Fatalf("concurrency-limited Pull error = %v, want rate_limited", err)
+	if lanMaxConcurrentPulls != 4 {
+		t.Fatalf("lanMaxConcurrentPulls = %d, want 4", lanMaxConcurrentPulls)
 	}
+
+	releaseA, err := receiver.admitPull("ws-a")
+	if err != nil {
+		t.Fatalf("first ws-a admission = %v", err)
+	}
+	if _, err := receiver.admitPull("ws-a"); LANErrorCode(err) != LANErrorRateLimited {
+		t.Fatalf("second concurrent ws-a admission error = %v, want rate_limited", err)
+	}
+	// Workspace A holding a slot must not starve workspace B.
+	releaseB, err := receiver.admitPull("ws-b")
+	if err != nil {
+		t.Fatalf("ws-b admission while ws-a busy = %v", err)
+	}
+	releaseC, err := receiver.admitPull("ws-c")
+	if err != nil {
+		t.Fatalf("ws-c admission = %v", err)
+	}
+	releaseD, err := receiver.admitPull("ws-d")
+	if err != nil {
+		t.Fatalf("ws-d admission = %v", err)
+	}
+	// Four workspaces now hold the process-wide slots.
+	if _, err := receiver.admitPull("ws-e"); LANErrorCode(err) != LANErrorRateLimited {
+		t.Fatalf("process-wide cap error = %v, want rate_limited", err)
+	}
+	// Releasing one slot restores capacity for another workspace.
+	releaseC()
+	releaseE, err := receiver.admitPull("ws-e")
+	if err != nil {
+		t.Fatalf("ws-e admission after release = %v", err)
+	}
+	releaseE()
+	// Releasing workspace A allows it to pull again.
+	releaseA()
+	releaseAgain, err := receiver.admitPull("ws-a")
+	if err != nil {
+		t.Fatalf("ws-a admission after release = %v", err)
+	}
+	releaseAgain()
+	releaseB()
+	releaseD()
+
+	receiver.pullMu.Lock()
+	activeBuckets := len(receiver.pullActive)
+	receiver.pullMu.Unlock()
+	if activeBuckets != 0 || len(receiver.pullSlots) != 0 {
+		t.Fatalf("after releasing all pulls: active buckets = %d, global slots = %d, want 0", activeBuckets, len(receiver.pullSlots))
+	}
+
+	// The concurrent admission failure above must not leak a global slot: a
+	// full set of distinct workspaces (including ws-a) can still be admitted.
+	releases := make([]func(), 0, lanMaxConcurrentPulls)
 	for index := 0; index < lanMaxConcurrentPulls; index++ {
-		<-receiver.pullSlots
+		release, admitErr := receiver.admitPull("ws-loop-" + string(rune('a'+index)))
+		if admitErr != nil {
+			t.Fatalf("admission %d = %v", index, admitErr)
+		}
+		releases = append(releases, release)
+	}
+	if _, err := receiver.admitPull("ws-overflow"); LANErrorCode(err) != LANErrorRateLimited {
+		t.Fatalf("overflow admission error = %v, want rate_limited", err)
+	}
+	for _, release := range releases {
+		release()
 	}
 }
 

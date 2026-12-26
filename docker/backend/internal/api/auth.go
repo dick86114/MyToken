@@ -38,9 +38,13 @@ const (
 	// exhaust CPU.
 	maxConcurrentBcrypt     = 4
 	revocationPruneInterval = int64(3600) // seconds between opportunistic cleanups
+	// sessionRevocationTimeout bounds a logout revocation write independently of
+	// the request context so client disconnects cannot skip it.
+	sessionRevocationTimeout = 5 * time.Second
 	// maxLoginFailureEntries is the hard cap for the in-memory login failure
-	// table (keyed by username+IP). Eviction is LRU on last failure, so random
-	// usernames can never grow the map without bound.
+	// table (keyed by username+IP). Eviction is LRU among inactive entries
+	// (unlocked or with an expired lock), so random usernames can never grow the
+	// map without bound and active lockouts cannot be displaced by key flooding.
 	maxLoginFailureEntries = 4096
 	// loginFailurePruneInterval throttles the periodic sweep for stale entries.
 	loginFailurePruneInterval = time.Minute
@@ -456,25 +460,37 @@ func (a *Auth) removeLoginFailureLocked(key string, entry *loginFailure) {
 	delete(a.loginFailures, key)
 }
 
-// evictOldestLoginFailureLocked drops the least recently failed entry. The
-// map is already at maxLoginFailureEntries when this is called.
-func (a *Auth) evictOldestLoginFailureLocked() {
+// evictOldestInactiveLoginFailureLocked drops the least recently failed entry
+// that is not actively locked, scanning from the oldest LRU position. Active
+// lockouts are skipped so high-cardinality key flooding cannot displace a real
+// account's lock before it expires. It returns false when every entry is
+// actively locked; callers must then refuse to record the new key. The map is
+// already at maxLoginFailureEntries when this is called.
+func (a *Auth) evictOldestInactiveLoginFailureLocked(now time.Time) bool {
 	if a.loginFailureOrder != nil {
-		if back := a.loginFailureOrder.Back(); back != nil {
-			key, _ := back.Value.(string)
-			a.loginFailureOrder.Remove(back)
-			if entry := a.loginFailures[key]; entry != nil {
+		for element := a.loginFailureOrder.Back(); element != nil; element = element.Prev() {
+			key, _ := element.Value.(string)
+			entry := a.loginFailures[key]
+			if entry != nil && now.Before(entry.lockedUntil) {
+				continue
+			}
+			a.loginFailureOrder.Remove(element)
+			if entry != nil {
 				entry.element = nil
 			}
 			delete(a.loginFailures, key)
-			return
+			return true
 		}
 	}
-	// Defensive fallback if the order list is empty: evict any entry.
-	for key := range a.loginFailures {
-		delete(a.loginFailures, key)
-		return
+	// Defensive fallback if the order list is empty: evict any inactive entry.
+	for key, entry := range a.loginFailures {
+		if entry != nil && now.Before(entry.lockedUntil) {
+			continue
+		}
+		a.removeLoginFailureLocked(key, entry)
+		return true
 	}
+	return false
 }
 
 func (a *Auth) checkLoginLock(key string, now time.Time) error {
@@ -499,8 +515,10 @@ func (a *Auth) recordLoginFailure(key string, now time.Time) {
 	a.maybePruneLoginFailuresLocked(now)
 	entry := a.loginFailures[key]
 	if entry == nil {
-		if len(a.loginFailures) >= maxLoginFailureEntries {
-			a.evictOldestLoginFailureLocked()
+		if len(a.loginFailures) >= maxLoginFailureEntries && !a.evictOldestInactiveLoginFailureLocked(now) {
+			// Every slot holds an active lockout: refuse the new key rather than
+			// evicting a lock that is still enforcing a real user's cooldown.
+			return
 		}
 		entry = &loginFailure{}
 		a.loginFailures[key] = entry
@@ -721,6 +739,10 @@ func (a *Auth) RevokeSession(ctx context.Context, value string) error {
 	if payload.SessionID == "" {
 		return nil
 	}
+	// Logout revocation must complete even if the browser disconnected before
+	// the response, so detach from request cancellation and bound the write.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionRevocationTimeout)
+	defer cancel()
 	now := a.now()
 	if err := a.store.RevokeSession(ctx, sessionRevocationHash(payload.SessionID), payload.Expires); err != nil {
 		return err

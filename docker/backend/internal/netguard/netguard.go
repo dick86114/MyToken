@@ -27,6 +27,7 @@ var (
 		netip.MustParsePrefix("0.0.0.0/8"),          // "This" network / unspecified
 		netip.MustParsePrefix("169.254.0.0/16"),     // IPv4 link-local & AWS/GCP/Azure metadata
 		netip.MustParsePrefix("100.100.100.200/32"), // Alibaba Cloud metadata
+		netip.MustParsePrefix("192.0.0.0/24"),       // IETF protocol assignments / Oracle Cloud metadata (192.0.0.192)
 		netip.MustParsePrefix("fd00:ec2::254/128"),  // AWS EC2 IPv6 metadata
 		netip.MustParsePrefix("fe80::/10"),          // IPv6 link-local
 		netip.MustParsePrefix("224.0.0.0/4"),        // IPv4 multicast
@@ -42,7 +43,6 @@ var (
 		netip.MustParsePrefix("172.16.0.0/12"),   // RFC 1918
 		netip.MustParsePrefix("192.168.0.0/16"),  // RFC 1918
 		netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT / RFC 6598
-		netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
 		netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1
 		netip.MustParsePrefix("198.18.0.0/15"),   // Benchmarking
 		netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2

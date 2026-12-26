@@ -185,6 +185,7 @@ func run() error {
 		LANAllowLoopback:     cfg.LANAllowLoopback,
 		CookieSecure:         cfg.CookieSecure,
 		TrustedProxies:       cfg.TrustedProxies,
+		ExtensionOrigins:     cfg.ExtensionOrigins,
 		EmbedPolicy: &api.EmbedPolicy{
 			Enabled:          cfg.EmbedEnabled,
 			RequireToken:     cfg.EmbedRequireToken,

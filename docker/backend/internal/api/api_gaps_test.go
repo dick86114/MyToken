@@ -95,6 +95,48 @@ func TestSettingsReadWriteValidationAndPersistence(t *testing.T) {
 	}
 }
 
+func TestSettingsDensityMinimalNormalizesToCompact(t *testing.T) {
+	env := newTestEnv(t)
+	cookie := env.setupAdmin()
+	ctx := context.Background()
+
+	updated := decodeResponse[SummarySettings](t, env.do(http.MethodPut, "/api/v1/settings",
+		[]byte(`{"density":"minimal"}`), cookie))
+	if updated.Density != "compact" {
+		t.Fatalf("PUT minimal density response = %q, want compact", updated.Density)
+	}
+	var stored string
+	if exists, err := env.store.GetWorkspaceJSON(ctx, env.ws(), transfer.SettingUIDensity, &stored); err != nil || !exists || stored != "compact" {
+		t.Fatalf("stored density after minimal PUT = %q exists=%v err=%v, want compact", stored, exists, err)
+	}
+	if got := decodeResponse[SummarySettings](t, env.do(http.MethodGet, "/api/v1/settings", nil, cookie)).Density; got != "compact" {
+		t.Fatalf("GET settings density = %q, want compact", got)
+	}
+	if got := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, cookie)).Settings.Density; got != "compact" {
+		t.Fatalf("summary density = %q, want compact", got)
+	}
+
+	// Legacy rows already storing "minimal" also read back as compact.
+	if err := env.store.SetWorkspaceJSON(ctx, env.ws(), transfer.SettingUIDensity, "minimal"); err != nil {
+		t.Fatalf("seed legacy minimal density: %v", err)
+	}
+	if got := decodeResponse[SummarySettings](t, env.do(http.MethodGet, "/api/v1/settings", nil, cookie)).Density; got != "compact" {
+		t.Fatalf("GET legacy minimal density = %q, want compact", got)
+	}
+	if got := decodeResponse[SummaryResponse](t, env.do(http.MethodGet, "/api/v1/summary", nil, cookie)).Settings.Density; got != "compact" {
+		t.Fatalf("summary legacy minimal density = %q, want compact", got)
+	}
+
+	// compact and full are unchanged.
+	for _, density := range []string{"compact", "full"} {
+		resp := decodeResponse[SummarySettings](t, env.do(http.MethodPut, "/api/v1/settings",
+			[]byte(`{"density":"`+density+`"}`), cookie))
+		if resp.Density != density {
+			t.Fatalf("PUT %s density response = %q, want %s", density, resp.Density, density)
+		}
+	}
+}
+
 func TestSummaryExtendedAccountFieldsAndKPIs(t *testing.T) {
 	env := newTestEnv(t)
 	cookie := env.setupAdmin()

@@ -31,6 +31,10 @@ services:
       # 容器看到的对端通常是 Docker 网桥网关地址（如 172.17.0.0/16 或 compose 网段），
       # 请用 `docker network inspect` 查证后填写精确网段；不配置则保持按对端地址（默认忽略 XFF）。
       MYTOKEN_TRUSTED_PROXIES: "${MYTOKEN_TRUSTED_PROXIES:-}"
+      # Comma-separated complete browser-extension origins allowed past the
+      # same-origin write guard (e.g. chrome-extension://<extension-id>).
+      # Empty rejects every extension origin like any other cross-origin caller.
+      MYTOKEN_EXTENSION_ORIGINS: "${MYTOKEN_EXTENSION_ORIGINS:-}"
       # 公开 /embed 与 /badge 安全策略默认关闭（不影响自带高熵令牌的 /share/{token}）
       MYTOKEN_EMBED_ENABLED: "${MYTOKEN_EMBED_ENABLED:-false}"
       MYTOKEN_EMBED_REQUIRE_TOKEN: "${MYTOKEN_EMBED_REQUIRE_TOKEN:-false}"
@@ -38,10 +42,12 @@ services:
       MYTOKEN_EMBED_FRAME_ANCESTORS: "${MYTOKEN_EMBED_FRAME_ANCESTORS:-'self'}"
       MYTOKEN_REFRESH_COOLDOWN_SEC: "30"
       MYTOKEN_SYNC_WORKERS: "4"
-      # 云主机保持 false：拒绝 Adapter 访问 RFC1918 / Docker 内网与元数据地址。
+      # 云主机保持 false：拒绝 Adapter/告警访问 RFC1918 / Docker 内网；LLM 路径
+      # 不受该变量影响（恒定放行本机/私网，恒拦截元数据含 192.0.0.0/24 与链路本地）。
       MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "false"
       # 迁移拉取默认只允许 RFC 1918 局域网地址，拒绝回环（127.0.0.1/::1/localhost）。
-      # 仅本机开发/测试排障时才设为 true。
+      # 仅本机开发/测试排障时才设为 true。每 workspace 10 次/60s、并发每 workspace 1 +
+      # 进程级 4；该接口仅面向可信 workspace 成员。
       MYTOKEN_LAN_ALLOW_LOOPBACK: "${MYTOKEN_LAN_ALLOW_LOOPBACK:-false}"
       # Docker Hub repository used by the header update reminder.
       MYTOKEN_UPDATE_IMAGE: "${MYTOKEN_UPDATE_IMAGE:-dick86114/mytoken}"

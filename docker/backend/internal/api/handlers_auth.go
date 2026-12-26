@@ -13,6 +13,21 @@ import (
 	"github.com/mytoken/server/internal/storage"
 )
 
+// revokeIncomingSession revokes the jti of an existing browser session cookie
+// before a fresh cookie is issued (login, setup, workspace switch), so stale
+// cookies from the same browser cannot be reused after the transition. Other
+// devices are unaffected. Revocation failures are logged and never block the
+// transition.
+func (s *Server) revokeIncomingSession(r *http.Request) {
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil || cookie.Value == "" {
+		return
+	}
+	if revokeErr := s.auth.RevokeSession(r.Context(), cookie.Value); revokeErr != nil && !errors.Is(revokeErr, ErrInvalidSession) {
+		slogError("revoke previous session failed", revokeErr)
+	}
+}
+
 func (s *Server) isSecureCookie(r *http.Request) bool {
 	switch s.cookieSecure {
 	case "true":
@@ -189,6 +204,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not initialize instance")
 		return
 	}
+	s.revokeIncomingSession(r)
 	if err := setSessionCookie(w, s.auth, s.isSecureCookie(r), user.ID, workspace.ID, user.SessionVersion); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
 		return
@@ -252,6 +268,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusInternalServerError, "login_failed", "login failed")
 		return
 	}
+	s.revokeIncomingSession(r)
 	if err := setSessionCookie(w, s.auth, s.isSecureCookie(r), session.User.ID, session.Workspace.ID, session.SessionVer); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
 		return
@@ -310,6 +327,7 @@ func (s *Server) handleSwitchWorkspace(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "workspace not found")
 		return
 	}
+	s.revokeIncomingSession(r)
 	if err := setSessionCookie(w, s.auth, s.isSecureCookie(r), session.User.ID, workspace.ID, session.SessionVer); err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "session_error", "could not create session")
 		return
@@ -401,6 +419,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(sessionCookieName); err == nil && cookie.Value != "" {
 		if revokeErr := s.auth.RevokeSession(r.Context(), cookie.Value); revokeErr != nil && !errors.Is(revokeErr, ErrInvalidSession) {
 			slogError("revoke session failed", revokeErr)
+			writeAPIError(w, http.StatusInternalServerError, "internal_error", "could not revoke session")
+			return
 		}
 	}
 	clearSessionCookie(w, s.isSecureCookie(r))

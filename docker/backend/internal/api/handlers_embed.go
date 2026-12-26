@@ -263,7 +263,7 @@ func (s *Server) embedOptions(r *http.Request, policy EmbedPolicy, workspaceID s
 	options := EmbedOptions{
 		Theme:   settings.Theme,
 		Mode:    appearanceToEmbedMode(settings.Appearance),
-		Density: settings.Density,
+		Density: normalizeDensity(settings.Density),
 		Cols:    2,
 		IDs:     []string{},
 	}
@@ -274,7 +274,7 @@ func (s *Server) embedOptions(r *http.Request, policy EmbedPolicy, workspaceID s
 		options.Mode = mode
 	}
 	if density := strings.TrimSpace(query.Get("density")); containsString(transfer.ValidDensities, density) {
-		options.Density = density
+		options.Density = normalizeDensity(density)
 	}
 	if cols, err := strconv.Atoi(strings.TrimSpace(query.Get("cols"))); err == nil && cols >= 1 && cols <= 3 {
 		options.Cols = cols

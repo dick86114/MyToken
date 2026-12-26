@@ -86,6 +86,15 @@ pnpm e2e           # Playwright 端到端测试（真实加载 dist/ 扩展）
   `invalid_response` 拒绝而不是当作脱敏备份接受。
 - **Docker / 服务器同步**：请求使用 `credentials: 'omit'` 或 `redirect: 'error'`，每次请求前校验 origin 权限，
   响应有超时与大小上限，错误文案不回显密码、用户名、密钥或响应体。
+- **Docker 模式的扩展 Origin 白名单**：MyToken Docker 后端的同源写守卫默认拒绝任意浏览器扩展 Origin
+  （与跨站请求同等 `403 forbidden`，且不受 `Sec-Fetch-Site` 取值影响），仓库 `manifest.json` 未固定扩展
+  ID，无法在服务端预置默认 Origin。使用扩展 Docker 模式时，请在服务端设置
+  `MYTOKEN_EXTENSION_ORIGINS=chrome-extension://<扩展 ID>`（多个完整 Origin 用英文逗号分隔；也支持
+  `moz-extension://<UUID>`、`safari-web-extension://<ID>`）。扩展 ID 可在浏览器扩展管理页查看
+  （Chrome 为 `chrome://extensions`）；以「加载已解压的扩展程序」方式安装时 ID 由解压路径派生，移动目录后
+  ID 会变化，需要同步更新白名单。未配置白名单时，只读的 `GET /api/v1/summary` 不受影响（扩展仍可连接并显示
+  Docker 看板），但扩展的刷新写请求 `POST /api/v1/refresh` 会收到 `403 forbidden`，需按「扩展管理页显示的
+  ID」在服务端配置 `chrome-extension://<ID>` 后重试。
 
 ## 刷新、冷却与告警
 

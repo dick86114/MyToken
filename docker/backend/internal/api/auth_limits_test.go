@@ -132,3 +132,121 @@ func TestLoginFailureTablePeriodicPruneRemovesStaleEntries(t *testing.T) {
 		t.Fatalf("stale failures after prune = %d (LRU list %d), want 0", remaining, orderLen)
 	}
 }
+
+func fillLockedLoginFailures(env *testEnv, prefix string, count int, now time.Time) []string {
+	keys := make([]string, 0, count)
+	for index := 0; index < count; index++ {
+		key := loginLockKey(fmt.Sprintf("%s%05d", prefix, index), "192.0.2.1")
+		for attempt := 0; attempt < maxLoginFailures; attempt++ {
+			env.auth.recordLoginFailure(key, now)
+		}
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+func TestLoginFailureEvictionNeverEvictsActiveLockedEntries(t *testing.T) {
+	env := newTestEnv(t)
+	base := env.now
+	lockedKeys := fillLockedLoginFailures(env, "locked", maxLoginFailureEntries, base)
+
+	env.auth.recordLoginFailure(loginLockKey("brand-new", "192.0.2.1"), base.Add(time.Second))
+
+	env.auth.lockMu.Lock()
+	size := len(env.auth.loginFailures)
+	orderLen := env.auth.loginFailureOrder.Len()
+	_, newExists := env.auth.loginFailures[loginLockKey("brand-new", "192.0.2.1")]
+	survivors := 0
+	for _, key := range lockedKeys {
+		if _, ok := env.auth.loginFailures[key]; ok {
+			survivors++
+		}
+	}
+	env.auth.lockMu.Unlock()
+
+	if size != maxLoginFailureEntries || orderLen != maxLoginFailureEntries {
+		t.Fatalf("loginFailures size = %d (order %d), want %d", size, orderLen, maxLoginFailureEntries)
+	}
+	if survivors != len(lockedKeys) {
+		t.Fatalf("active locked survivors = %d, want %d", survivors, len(lockedKeys))
+	}
+	if newExists {
+		t.Fatal("new key must not be recorded (or evict an active lock) when every entry is actively locked")
+	}
+}
+
+func TestLoginFailureEvictionPrefersInactiveOverActiveLocks(t *testing.T) {
+	env := newTestEnv(t)
+	base := env.now
+	const lockedCount = 10
+	lockedKeys := fillLockedLoginFailures(env, "locked", lockedCount, base)
+	unlockedKeys := make([]string, 0, maxLoginFailureEntries-lockedCount)
+	for index := 0; index < maxLoginFailureEntries-lockedCount; index++ {
+		key := loginLockKey(fmt.Sprintf("unlocked%05d", index), "192.0.2.1")
+		env.auth.recordLoginFailure(key, base)
+		unlockedKeys = append(unlockedKeys, key)
+	}
+
+	newKey := loginLockKey("brand-new", "192.0.2.1")
+	env.auth.recordLoginFailure(newKey, base.Add(time.Second))
+
+	env.auth.lockMu.Lock()
+	_, newExists := env.auth.loginFailures[newKey]
+	lockedSurvivors := 0
+	for _, key := range lockedKeys {
+		if _, ok := env.auth.loginFailures[key]; ok {
+			lockedSurvivors++
+		}
+	}
+	_, oldestUnlockedExists := env.auth.loginFailures[unlockedKeys[0]]
+	_, secondUnlockedExists := env.auth.loginFailures[unlockedKeys[1]]
+	size := len(env.auth.loginFailures)
+	env.auth.lockMu.Unlock()
+
+	if !newExists || size != maxLoginFailureEntries {
+		t.Fatalf("new key exists=%v size=%d, want true and %d", newExists, size, maxLoginFailureEntries)
+	}
+	if lockedSurvivors != lockedCount {
+		t.Fatalf("active locked survivors = %d, want %d", lockedSurvivors, lockedCount)
+	}
+	if oldestUnlockedExists {
+		t.Fatal("oldest inactive entry was not evicted before active locked entries")
+	}
+	if !secondUnlockedExists {
+		t.Fatal("only the oldest inactive entry should be evicted")
+	}
+}
+
+func TestLoginFailureExpiredLocksAreEvictableAndStaleEntriesPruned(t *testing.T) {
+	env := newTestEnv(t)
+	base := env.now
+	fillLockedLoginFailures(env, "locked", maxLoginFailureEntries, base)
+
+	expiredNow := base.Add(loginLockoutDuration + time.Second)
+	// Suppress the periodic sweep for this call so the assertion covers the
+	// eviction path itself: expired locks are eligible for eviction.
+	env.auth.lockMu.Lock()
+	env.auth.lastLoginPrune = expiredNow
+	env.auth.lockMu.Unlock()
+
+	newKey := loginLockKey("after-expiry", "192.0.2.1")
+	env.auth.recordLoginFailure(newKey, expiredNow)
+	env.auth.lockMu.Lock()
+	_, newExists := env.auth.loginFailures[newKey]
+	_, oldestExists := env.auth.loginFailures[loginLockKey("locked00000", "192.0.2.1")]
+	size := len(env.auth.loginFailures)
+	env.auth.lockMu.Unlock()
+	if !newExists || oldestExists || size != maxLoginFailureEntries {
+		t.Fatalf("after expiry: new=%v oldest=%v size=%d", newExists, oldestExists, size)
+	}
+
+	// Once the prune interval passes again, stale expired entries are swept.
+	later := expiredNow.Add(loginLockoutDuration + loginFailurePruneInterval + time.Second)
+	env.auth.checkLoginLock(loginLockKey("sweep-trigger", "192.0.2.1"), later)
+	env.auth.lockMu.Lock()
+	remaining := len(env.auth.loginFailures)
+	env.auth.lockMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("stale login failures after sweep = %d, want 0", remaining)
+	}
+}

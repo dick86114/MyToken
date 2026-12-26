@@ -1,10 +1,10 @@
 # MyToken Docker 版
 
 MyToken 生态的 7×24 自托管服务端：单容器同时提供内嵌 Web 看板、REST API、SSE
-实时推送与本地 SQLite 缓存。当前后端已包含 8 家供应商 Adapter 与真实采集调度器：
+实时推送与本地 SQLite 缓存。当前后端已包含 12 家供应商 Adapter 与真实采集调度器：
 所有上游请求只由调度器或凭证连接测试发起，Web/API/SSE 读取路径只访问本地缓存。
 
-- 后端：Go 1.23、chi v5、`modernc.org/sqlite`（纯 Go，`CGO_ENABLED=0`）
+- 后端：Go 1.23（`go.mod` 与 CI 测试工具链；Docker 镜像构建使用 `golang:1.27-alpine` 以包含安全修复）、chi v5、`modernc.org/sqlite`（纯 Go，`CGO_ENABLED=0`）
 - 前端：`docker/web`（React + Vite）构建产物内嵌进 Go 二进制（`embed.FS`）
 - 运行镜像：`gcr.io/distroless/static-debian12:nonroot`，UID `65532`
 - API 契约与 DTO：[backend/API.md](backend/API.md)
@@ -23,7 +23,7 @@ docker/
 ├── .env.example            # 本地开发环境变量模板
 ├── .dockerignore
 ├── backend/
-│   ├── go.mod              # module github.com/mytoken/server (Go 1.23)
+│   ├── go.mod              # module github.com/mytoken/server (Go 1.23; 镜像构建用 golang:1.27-alpine)
 │   ├── cmd/mytoken-server/ # 入口、优雅退出、-healthcheck 子命令
 │   ├── web_embed.go        # //go:embed all:dist（dist/index.html 为占位页）
 │   ├── internal/           # config crypto storage model providers scheduler transfer api web
@@ -97,14 +97,15 @@ sudo chown -R 65532:65532 data
 | `MYTOKEN_FORCE_RESET_PASSWORD` | `false` | 设为 `true` 时启动允许用非空 `MYTOKEN_ADMIN_PASSWORD` 覆盖库中 `admin` 账号的密码哈希（并递增 `session_version` 使旧会话失效）。同样先校验 8–72 字节密码策略，不合格时拒绝启动且不覆盖原密码 |
 | `MYTOKEN_COOKIE_SECURE` | `auto` | 会话 Cookie `Secure` 策略：`auto`（识别直接 TLS 或反代 `X-Forwarded-Proto: https`）、`true`、`false` |
 | `MYTOKEN_TRUSTED_PROXIES` | 空 | 可信反向代理 CIDR 列表（英文逗号分隔，如 `127.0.0.1/32` 或 Docker 网桥网段）。仅当直连对端命中这些网段时才解析 `X-Forwarded-For` 可信链取真实客户端 IP（用于登录锁定与匿名限流）；默认空表示忽略 XFF、按直连对端地址 |
+| `MYTOKEN_EXTENSION_ORIGINS` | 空 | 允许通过同源写守卫的浏览器扩展完整 Origin 白名单（英文逗号分隔，如 `chrome-extension://<扩展ID>`、`moz-extension://<UUID>`、`safari-web-extension://<ID>`；非法条目拒绝启动）。默认空表示不再放行任意扩展 Origin，与跨站请求同等拒绝（403）。仓库未固定 MyToken 扩展 ID；使用扩展 Docker 模式的 `POST /api/v1/refresh` 时需在扩展管理页查看扩展 ID 并填入 `chrome-extension://<ID>`（只读 `GET /api/v1/summary` 不受影响） |
 | `MYTOKEN_EMBED_ENABLED` | `false` | 是否启用公开 `/embed`、`/api/v1/embed/summary` 与 `/badge/*.svg`；关闭时统一返回 `404`（不影响 `/share/{token}`） |
 | `MYTOKEN_EMBED_REQUIRE_TOKEN` | `false` | 开启后嵌入与徽章接口要求具备 `embed` Scope 的 Token 并按白名单过滤 |
 | `MYTOKEN_EMBED_FORCE_HIDE_BALANCE` | `true` | 开启后服务端强制忽略 `?hideBalance=false`，剥离所有余额与金额文本 |
 | `MYTOKEN_EMBED_FRAME_ANCESTORS` | `'self'` | 嵌入页 `Content-Security-Policy: frame-ancestors` 策略（严格校验禁止注入，最长 512 字节、最多 16 个来源，与 Web 设置常量一致；可在 Web 设置持久化覆盖） |
 | `MYTOKEN_REFRESH_COOLDOWN_SEC` | `30` | 手动刷新全局/单账户冷却秒数，`0` 表示关闭 |
 | `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
-| `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（开发与生产 Compose 默认均为 `false`；本地访问同机/局域网 New API 时显式设为 `true`；无论真假恒定拦截云元数据与链路本地地址）。AI 趋势分析的 LLM 路径恒定放行本机回环、`host.docker.internal` 与 RFC1918 私网（自建 Ollama/局域网模型），同时恒定拦截云元数据/链路本地，不受此变量影响 |
-| `MYTOKEN_LAN_ALLOW_LOOPBACK` | `false` | 迁移拉取（`mytoken-transfer://v1`）是否允许回环目标（`127.0.0.0/8`、`::1`、`localhost`）。默认拒绝回环、只允许 RFC 1918 局域网地址；仅本机开发或测试需要回环目标时设为 `true` |
+| `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（开发与生产 Compose 默认均为 `false`；本地访问同机/局域网 New API 时显式设为 `true`；无论真假恒定拦截云元数据（含 `192.0.0.0/24`）与链路本地地址）。AI 趋势分析的 LLM 路径恒定放行本机回环、`host.docker.internal` 与 RFC1918 私网（自建 Ollama/局域网模型），同时恒定拦截云元数据/链路本地，不受此变量影响 |
+| `MYTOKEN_LAN_ALLOW_LOOPBACK` | `false` | 迁移拉取（`mytoken-transfer://v1`）是否允许回环目标（`127.0.0.0/8`、`::1`、`localhost`）。默认拒绝回环、只允许 RFC 1918 局域网地址；仅本机开发或测试需要回环目标时设为 `true`。每个 workspace 10 次/60 秒、并发每 workspace 1 个、进程级并发 4 个，超限返回 `429 rate_limited`；该接口仅面向可信 workspace 成员 |
 | `MYTOKEN_BIND_ADDRESS` | `127.0.0.1` | 仅 `docker-compose.yml`（开发模板）使用的端口绑定地址。默认只绑定回环；需要局域网/NAS 访问时设为 `0.0.0.0` 或指定网卡 IP。生产模板固定绑定 `127.0.0.1` |
 | `MYTOKEN_UPDATE_IMAGE` | `dick86114/mytoken` | Docker Hub 仓库（`namespace/repo`），用于左上角版本提醒；查询缓存 ≥1 小时、超时 3 秒，失败静默 |
 | `MYTOKEN_LLM_PROVIDER` | 空 | 可选兜底：AI 趋势分析供应商。推荐在网页「系统设置 → AI 分析」配置；仅当网页未保存配置时生效。可选 `deepseek` / `glm` / `xiaomi` / `volcengine` / `newapi` / `openai` / `anthropic` / `gemini` / `moonshot` / `qwen` / `ollama` / `custom` |
@@ -523,8 +524,9 @@ docker compose -f docker-compose.prod.yml up -d
   （`POST /api/v1/auth/password`），bcrypt（登录/改密校验共享并发信号量）、按用户名+IP
   5 次失败锁 5 分钟、登录按 IP 30 次/分钟限速、HMAC Cookie
   （HttpOnly + SameSite=Lax，含 `sub/ws/sv/iat/exp/jti`，改密/禁用/重置后旧会话失效、
-  当前会话自动续签），登出仅撤销当前会话（`revoked_sessions` 表持久化并清理过期项，
-  其他设备会话继续有效）；
+  当前会话自动续签；同一浏览器重复登录/切换 workspace 会撤销旧 jti），登出仅撤销当前
+  会话（`revoked_sessions` 表持久化并清理过期项，撤销写不随请求取消而丢失，数据库失败
+  返回 500 且不清 Cookie 以便重试；其他设备会话继续有效）；
 - `ConfigurationBackupV1` 导入预检（added/updated/conflicts）、merge/overwrite、
   7 套主题与密度/阈值/排序/单账户偏好映射、完整与脱敏导出；
 - 只读缓存 API：`/healthz`、`/api/v1/summary`、`/accounts`、`/accounts/:id`、
@@ -541,15 +543,17 @@ docker compose -f docker-compose.prod.yml up -d
   回退 `/api/tags`），15 秒超时、60 秒内存缓存，不落库。只发送聚合数据，不写
   配置、不切换账号；
 - 设置 API：`GET/PUT /api/v1/settings`（管理员会话），持久化 `ui.theme` /
-  `ui.appearance` / `ui.density`，与备份导入导出共用同一组键；AI 配置保存在
+  `ui.appearance` / `ui.density`，与备份导入导出共用同一组键（Web 只有
+  `compact`/`full`；备份兼容的 `minimal` 在写入/读取/embed 参数中归一为
+  `compact`）；AI 配置保存在
   `system_settings` 的 `llm.config` 与 `llm.api_key`（加密密钥）中；
-- 8 家供应商 Adapter（routin、deepseek、glm、volcengine、newAPI、
-  commandCode、xiaomi、opencode），含火山方舟 HMAC-SHA256 签名、15s 超时
+- 12 家供应商 Adapter（routin、deepseek、glm、volcengine、newAPI、
+  commandCode、xiaomi、opencode、stepfun、minimax、opendesign、grsai），含火山方舟 HMAC-SHA256 签名、15s 超时
   （CommandCode `/subscriptions` 30s）与 401/403、429、5xx 统一错误映射；
 - 凭证 CRUD 与 `POST /credentials/:id/test`；连接测试走真实 Adapter，成功写入
   快照并广播 SSE，失败信息经脱敏返回；
 - Web 凭证管理页（`#/credentials`）：新增、编辑、上移/下移排序、启用/停用、
-  删除与连接测试，覆盖 8 家供应商及其专属 metadata 校验，桌面侧栏与手机
+  删除与连接测试，覆盖 12 家供应商及其专属 metadata 校验，桌面侧栏与手机
   「更多」菜单均可进入；
 - 真实采集调度器：全局 `1..8` Worker（默认 4）、单凭证 singleflight、定时采集
   ±10% jitter、按凭证 `refreshIntervalSec` 覆盖、429 尊重 `Retry-After` 或
@@ -583,10 +587,21 @@ docker compose -f docker-compose.prod.yml up -d
   `hideBalance=true` 并仅通过 CSP `frame-ancestors` 约束嵌入来源。
 - 登录失败锁定与 `HttpOnly; SameSite=Lax` + `MYTOKEN_COOKIE_SECURE=auto` Cookie
   降低爆破/CSRF 与明文窃听面；公网部署请在前方放置 Nginx/Caddy/Cloudflare
-  Tunnel 并启用 HTTPS（转发 `X-Forwarded-Proto: https`）。
+  Tunnel 并启用 HTTPS（转发 `X-Forwarded-Proto: https`）。登录失败表达到上限时只淘汰
+  未锁定或锁定已过期的条目，全部生效锁定时拒绝新键，避免高基数键位挤掉真实账号锁定。
+- 写请求同源守卫对浏览器扩展 Origin 默认拒绝（与跨站请求一致），仅放行
+  `MYTOKEN_EXTENSION_ORIGINS` 中配置的完整扩展 Origin；无 `Origin`/`Sec-Fetch-Site`
+  的 CLI、Bearer Token 与 MCP 请求不受影响。使用 MyToken 扩展 Docker 模式刷新
+  （`POST /api/v1/refresh`）时需把扩展管理页显示的 `chrome-extension://<ID>` 加入白名单。
+- `mytoken-transfer://v1` LAN 拉取仅面向可信 workspace 成员：默认只允许 RFC 1918
+  IPv4，回环需显式 `MYTOKEN_LAN_ALLOW_LOOPBACK=true`，link-local/metadata（含
+  `192.0.0.0/24`）、CGNAT 与公网地址恒定拒绝。该接口按设计允许成员连接任意 RFC1918
+  地址/端口，仍存在受速率与超时归一化约束的内网端口探测面：每 workspace 10 次/60 秒、
+  每 workspace 并发 1、进程级并发 4，超限 `429 rate_limited`；不要向不可信用户开放
+  member 及以上角色。
 - 统一 SSRF 防护（`netguard`）在 Adapter、告警 Webhook、SMTP、AI 趋势分析 LLM
-  以及模型列表请求拨号前解析全部 A/AAAA IP 并直接连接校验后 IP，恒定阻断云元数据与
-  链路本地地址（无论 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` 真假，并额外拒绝
+  以及模型列表请求拨号前解析全部 A/AAAA IP 并直接连接校验后 IP，恒定阻断云元数据
+  （含 `192.0.0.0/24`）与链路本地地址（无论 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` 真假，并额外拒绝
   `metadata.google.internal` / `metadata.goog` / `instance-data` 等 metadata 主机名
   与 IPv4 映射 IPv6 形式）；当 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM=false` 时 Adapter /
   告警额外阻断 RFC1918 / ULA / CGNAT / 回环，并禁用 Webhook HTTP 重定向。LLM 路径恒
