@@ -48,20 +48,30 @@ enum SettingsTypography {
 /// 设置页统一的滚动容器，保证四个页面的首屏留白和底部呼吸感一致。
 struct SettingsPageScroll<Content: View>: View {
     private let content: Content
+    private let onScrollProxy: ((ScrollViewProxy) -> Void)?
 
-    init(@ViewBuilder content: () -> Content) {
+    init(
+        onScrollProxy: ((ScrollViewProxy) -> Void)? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.onScrollProxy = onScrollProxy
         self.content = content()
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: SettingsDesign.sectionSpacing) {
-                content
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: SettingsDesign.sectionSpacing) {
+                    content
+                }
+                .padding(.horizontal, SettingsDesign.pageHorizontalPadding)
+                .padding(.top, SettingsDesign.pageTopPadding)
+                .padding(.bottom, SettingsDesign.pageBottomPadding)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, SettingsDesign.pageHorizontalPadding)
-            .padding(.top, SettingsDesign.pageTopPadding)
-            .padding(.bottom, SettingsDesign.pageBottomPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear {
+                onScrollProxy?(proxy)
+            }
         }
     }
 }

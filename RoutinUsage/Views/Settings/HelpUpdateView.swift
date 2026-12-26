@@ -1,9 +1,11 @@
+import Foundation
 import SwiftUI
 
 struct HelpUpdateView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var environment: AppEnvironment
+    let analyticsHighlightToken: UUID?
     @State private var showingReleaseHistory = false
     @State private var showsAdvancedSettings = false
     @State private var githubTokenInput = ""
@@ -11,9 +13,18 @@ struct HelpUpdateView: View {
     @State private var githubTokenMessage: String?
     @State private var githubTokenMessageTone: SettingsNoticeTone = .info
     @State private var isStarHovered = false
+    @State private var scrollProxy: ScrollViewProxy?
+    @State private var isAnalyticsHighlighted = false
+
+    private static let analyticsRowAnchor = "helpUpdate.analyticsToggle"
+
+    init(environment: AppEnvironment, analyticsHighlightToken: UUID? = nil) {
+        self.environment = environment
+        self.analyticsHighlightToken = analyticsHighlightToken
+    }
 
     var body: some View {
-        SettingsPageScroll {
+        SettingsPageScroll(onScrollProxy: { scrollProxy = $0 }) {
             SettingsPageHeader(
                 title: "帮助与更新",
                 subtitle: "版本维护、更新通道与问题反馈"
@@ -23,6 +34,9 @@ struct HelpUpdateView: View {
             updateSection
             advancedSection
             feedbackSection
+        }
+        .task(id: analyticsHighlightToken) {
+            await handleAnalyticsHighlight(token: analyticsHighlightToken)
         }
         .task {
             await environment.loadReleaseHistoryIfNeeded()
@@ -286,6 +300,86 @@ struct HelpUpdateView: View {
         )
     }
 
+    /// 「匿名使用统计」开关行：从引导弹窗跳转过来时自动滚动并短暂高亮，帮助用户立即找到开关。
+    private var analyticsUsageRow: some View {
+        SettingsRow(
+            systemImage: "chart.bar.xaxis",
+            title: "匿名使用统计",
+            detail: "开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、用量或任何个人数据。"
+        ) {
+            Toggle("匿名使用统计", isOn: usageAnalyticsBinding)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .accessibilityLabel("匿名使用统计")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 2)
+        .background {
+            if isAnalyticsHighlighted {
+                AnalyticsRowHighlight()
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if isAnalyticsHighlighted {
+                analyticsHighlightCallout
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isAnalyticsHighlighted)
+        .id(Self.analyticsRowAnchor)
+    }
+
+    private var analyticsHighlightCallout: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 9, weight: .bold))
+            Text("在这里开启")
+                .font(.system(size: 10.5, weight: .semibold))
+        }
+        .foregroundStyle(Color.accentColor)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background {
+            Capsule(style: .continuous)
+                .fill(CompactPopoverPalette.surface(.card, colorScheme))
+        }
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1)
+        }
+        .offset(x: -8, y: 8)
+        .accessibilityHidden(true)
+    }
+
+    @MainActor
+    private func handleAnalyticsHighlight(token: UUID?) async {
+        guard token != nil else {
+            if isAnalyticsHighlighted {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    isAnalyticsHighlighted = false
+                }
+            }
+            return
+        }
+
+        isAnalyticsHighlighted = true
+        // 等待设置页完成首次布局并拿到 ScrollViewProxy 后再滚动到开关行。
+        try? await Task.sleep(for: .milliseconds(160))
+        guard !Task.isCancelled else { return }
+        if reduceMotion {
+            scrollProxy?.scrollTo(Self.analyticsRowAnchor, anchor: .center)
+        } else {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                scrollProxy?.scrollTo(Self.analyticsRowAnchor, anchor: .center)
+            }
+        }
+
+        try? await Task.sleep(for: .seconds(3.4))
+        guard !Task.isCancelled else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+            isAnalyticsHighlighted = false
+        }
+    }
+
     private var updateSection: some View {
         SettingsGroup(
             title: "应用更新",
@@ -306,16 +400,7 @@ struct HelpUpdateView: View {
                 SettingsRowDivider()
                     .padding(.vertical, 2)
 
-                SettingsRow(
-                    systemImage: "chart.bar.xaxis",
-                    title: "匿名使用统计",
-                    detail: "开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、用量或任何个人数据。"
-                ) {
-                    Toggle("匿名使用统计", isOn: usageAnalyticsBinding)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .accessibilityLabel("匿名使用统计")
-                }
+                analyticsUsageRow
 
                 SettingsRowDivider()
                     .padding(.vertical, 2)
@@ -571,6 +656,38 @@ private struct CurrentReleaseNotesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(item.category.title)，\(item.text)")
+    }
+}
+
+/// 匿名统计引导跳转后的行高亮：慢速呼吸描边，减少动态效果时保持静态高亮。
+private struct AnalyticsRowHighlight: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(
+            .animation(
+                minimumInterval: 1.0 / 24.0,
+                paused: reduceMotion
+            )
+        ) { timeline in
+            let phase = timeline.date.timeIntervalSinceReferenceDate
+                .truncatingRemainder(dividingBy: 1.7) / 1.7
+            let pulse = reduceMotion ? 1.0 : (1 - cos(phase * 2 * .pi)) / 2
+            let shape = RoundedRectangle(
+                cornerRadius: SettingsDesign.controlCornerRadius,
+                style: .continuous
+            )
+
+            shape
+                .fill(Color.accentColor.opacity(0.06 + 0.10 * pulse))
+                .overlay {
+                    shape.strokeBorder(
+                        Color.accentColor.opacity(0.55 + 0.45 * pulse),
+                        lineWidth: 1.4 + 0.8 * pulse
+                    )
+                }
+        }
+        .accessibilityHidden(true)
     }
 }
 

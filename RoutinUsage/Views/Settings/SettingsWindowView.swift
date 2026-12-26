@@ -34,6 +34,8 @@ struct SettingsWindowView: View {
     @Bindable var environment: AppEnvironment
     @State private var ordering: CredentialOrderingController
     @State private var selectedSection: SettingsSection = .credentials
+    @State private var analyticsHighlightToken: UUID?
+    @State private var analyticsHighlightClearTask: Task<Void, Never>?
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -73,6 +75,32 @@ struct SettingsWindowView: View {
         .background(WindowFramePersistence())
         .background(SettingsWindowDockIconAnchor())
         .frame(minWidth: 1120, idealWidth: 1180, minHeight: 640, idealHeight: 720)
+        .onAppear {
+            applyPendingAnalyticsHighlight()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .myTokenRevealAnalyticsSetting)) { _ in
+            applyPendingAnalyticsHighlight()
+        }
+        .onDisappear {
+            analyticsHighlightClearTask?.cancel()
+            analyticsHighlightClearTask = nil
+        }
+    }
+
+    /// 接住匿名统计引导弹窗的跳转：切到帮助页并把一次性高亮 token 交给开关所在行。
+    private func applyPendingAnalyticsHighlight() {
+        guard let token = environment.pendingAnalyticsSettingHighlightToken else { return }
+        selectedSection = .help
+        analyticsHighlightToken = token
+        environment.consumeAnalyticsSettingHighlight(token)
+        analyticsHighlightClearTask?.cancel()
+        analyticsHighlightClearTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            if analyticsHighlightToken == token {
+                analyticsHighlightToken = nil
+            }
+        }
     }
 
     @ViewBuilder
@@ -91,7 +119,10 @@ struct SettingsWindowView: View {
         case .general:
             GeneralSettingsView(environment: environment)
         case .help:
-            HelpUpdateView(environment: environment)
+            HelpUpdateView(
+                environment: environment,
+                analyticsHighlightToken: analyticsHighlightToken
+            )
         }
     }
 }

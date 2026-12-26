@@ -21,11 +21,16 @@ struct UsagePopoverView: View {
     /// 弹窗首页拖拽落位：传入要移动的凭证与 `popoverCredentialIDs` 中的目标索引。
     let moveCredential: @MainActor (UUID, Int) -> Void
     let openSettings: @MainActor () -> Void
+    let openAnalyticsSettings: @MainActor () -> Void
     let showVersionDetails: ShowVersionDetails
+    let analyticsPromptController: UsageAnalyticsPromptController?
+    let usageAnalyticsEnabled: Bool
 
     @State private var providerFilter: ProviderID?
     @State private var selectedUpdate: AppUpdate?
     @State private var showRefreshSuccess = false
+    @State private var showsAnalyticsPrompt = false
+    @State private var showsDonation = false
     @State private var isUpdateChipHovered = false
     @State private var isReadyBannerButtonHovered = false
     @State private var isBrandLogoHovered = false
@@ -42,7 +47,10 @@ struct UsagePopoverView: View {
         retryCredential: @escaping @MainActor (UUID) async -> Void = { _ in },
         moveCredential: @escaping @MainActor (UUID, Int) -> Void = { _, _ in },
         openSettings: @escaping @MainActor () -> Void = {},
-        showVersionDetails: @escaping ShowVersionDetails = {}
+        openAnalyticsSettings: @escaping @MainActor () -> Void = {},
+        showVersionDetails: @escaping ShowVersionDetails = {},
+        analyticsPromptController: UsageAnalyticsPromptController? = nil,
+        usageAnalyticsEnabled: Bool = false
     ) {
         self.store = store
         self.settings = settings
@@ -54,7 +62,10 @@ struct UsagePopoverView: View {
         self.retryCredential = retryCredential
         self.moveCredential = moveCredential
         self.openSettings = openSettings
+        self.openAnalyticsSettings = openAnalyticsSettings
         self.showVersionDetails = showVersionDetails
+        self.analyticsPromptController = analyticsPromptController
+        self.usageAnalyticsEnabled = usageAnalyticsEnabled
     }
 
     var body: some View {
@@ -108,7 +119,17 @@ struct UsagePopoverView: View {
         .onChange(of: settings.usageCardDensity) { _, _ in
             dragCoordinator.cancelDrag()
         }
+        .onAppear {
+            presentAnalyticsPromptIfNeeded()
+        }
+        .onChange(of: updateStatus.readyToInstallUpdate) { _, readyUpdate in
+            // 首次打开时若正在等待重启更新则先让路，更新提示结束后再补弹一次。
+            if readyUpdate == nil {
+                presentAnalyticsPromptIfNeeded()
+            }
+        }
         .frame(width: 440)
+        .frame(minHeight: overlayMinHeight, alignment: .top)
         .environment(\.menuBarColorRules, settings.menuBarColorRules)
         .environment(\.appThemeFamily, settings.appTheme)
         .environment(\.appRingStyle, settings.ringStyle)
@@ -123,10 +144,85 @@ struct UsagePopoverView: View {
         .overlay {
             updateReleaseOverlay
         }
+        .overlay {
+            analyticsPromptOverlay
+        }
+        .overlay {
+            donationOverlay
+        }
         .animation(
             reduceMotion ? nil : .easeOut(duration: 0.18),
             value: updateStatus.readyToInstallUpdate
         )
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.18),
+            value: showsAnalyticsPrompt
+        )
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.18),
+            value: showsDonation
+        )
+    }
+
+    private var overlayMinHeight: CGFloat? {
+        if showsDonation {
+            return 520
+        }
+        if showsAnalyticsPrompt {
+            return 330
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private var analyticsPromptOverlay: some View {
+        if showsAnalyticsPrompt {
+            UsageAnalyticsPromptPopup(
+                onAccept: acceptAnalyticsPrompt,
+                onDecline: declineAnalyticsPrompt
+            )
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var donationOverlay: some View {
+        if showsDonation {
+            DonationPopup(onClose: closeDonationPopup)
+                .transition(.opacity)
+        }
+    }
+
+    private func presentAnalyticsPromptIfNeeded() {
+        guard !showsAnalyticsPrompt,
+              !showsDonation,
+              selectedUpdate == nil,
+              updateStatus.readyToInstallUpdate == nil,
+              let controller = analyticsPromptController,
+              controller.shouldPresent(isAnalyticsEnabled: usageAnalyticsEnabled) else {
+            return
+        }
+        controller.markPresented()
+        showsAnalyticsPrompt = true
+    }
+
+    private func acceptAnalyticsPrompt() {
+        analyticsPromptController?.recordDecision(.accepted)
+        showsAnalyticsPrompt = false
+        openAnalyticsSettings()
+    }
+
+    private func declineAnalyticsPrompt() {
+        analyticsPromptController?.recordDecision(.declined)
+        showsAnalyticsPrompt = false
+    }
+
+    private func closeDonationPopup() {
+        showsDonation = false
+    }
+
+    private func openDonationPopup() {
+        showsDonation = true
     }
 
     /// 已下载待重启提示条：固定在弹窗最顶部，不遮挡工具条与列表。
@@ -305,6 +401,8 @@ private extension UsagePopoverView {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
+                    DonationCoffeeButton(action: openDonationPopup)
+
                     UsageCardDensitySegmentedControl(
                         selection: $settings.usageCardDensity
                     )
