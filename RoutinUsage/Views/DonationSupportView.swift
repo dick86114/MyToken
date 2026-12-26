@@ -26,6 +26,9 @@ enum DonationAppearance {
     /// 咖啡图标慢呼吸周期（秒），落在 2.4–3.2 秒的舒缓区间。
     static let breathingPeriod: Double = 2.8
     static let breathingMinimumOpacity: Double = 0.55
+    /// 热气的循环周期（秒），落在 2.4–3.2 秒的舒缓区间。
+    static let steamPeriod: Double = 2.6
+    static let canvasSize: CGFloat = 28
 
     static func palette(dark: Bool) -> Palette {
         if dark {
@@ -150,6 +153,170 @@ struct DonationCoffeeButton: View {
     }
 }
 
+/// 单缕热气的风格参数，由相位纯函数计算，动态与静态热气共用。
+struct SteamWispStyle: Equatable, Sendable {
+    let opacity: Double
+    let rise: CGFloat
+    let sway: CGFloat
+    let waveAmplitude: CGFloat
+    let span: CGFloat
+}
+
+/// 单缕热气的几何折线与透明度；坐标基于 28×28 画布左上角原点。
+struct SteamWisp: Equatable, Sendable {
+    let phase: Double
+    let baseX: CGFloat
+    let points: [CGPoint]
+    let opacity: Double
+
+    var start: CGPoint { points.first ?? .zero }
+    var end: CGPoint { points.last ?? .zero }
+}
+
+/// 动态与静态热气共用的纯函数几何。
+enum DonationSteam {
+    static let phaseOffsets: [Double] = [0, 1.0 / 3.0, 2.0 / 3.0]
+    static let staticPhases: [Double] = [0.35, 0.65]
+    static let staticOpacity: Double = 0.65
+    static let dynamicBaseOffsets: [CGFloat] = [-3.0, 0, 3.0]
+    static let staticBaseOffsets: [CGFloat] = [-2.8, 2.8]
+    static let lineWidth: CGFloat = 1.3
+    static let maximumOpacity: Double = 0.86
+    static let riseDistance: CGFloat = 4.1
+    static let swayAmplitude: CGFloat = 0.44
+    static let swayCycles: Double = 1.5
+    static let waveAmplitude: CGFloat = 0.54
+    static let waveTaper: CGFloat = 0.35
+    static let waveCycles: Double = 1.0
+    static let baseSpan: CGFloat = 3.4
+    static let spanShrink: CGFloat = 0.35
+    static let mouthY: CGFloat = 9.0
+    static let sampleSegments: Int = 10
+
+    static func wispStyle(phase: Double) -> SteamWispStyle {
+        let t = min(max(phase, 0), 1)
+        let eased = 1 - (1 - t) * (1 - t)
+        let opacity = (t == 0 || t == 1) ? 0 : maximumOpacity * sin(Double.pi * t)
+        let sway = swayAmplitude * CGFloat(sin(2 * Double.pi * swayCycles * t))
+        let wave = waveAmplitude * CGFloat(1 - waveTaper * t)
+        let span = baseSpan * CGFloat(1 - spanShrink * t)
+        return SteamWispStyle(
+            opacity: opacity,
+            rise: riseDistance * CGFloat(eased),
+            sway: sway,
+            waveAmplitude: wave,
+            span: span
+        )
+    }
+
+    static func wisp(phase: Double, baseX: CGFloat, opacityOverride: Double? = nil) -> SteamWisp {
+        let style = wispStyle(phase: phase)
+        let points = (0...sampleSegments).map { index in
+            let v = CGFloat(index) / CGFloat(sampleSegments)
+            let wave = style.waveAmplitude * CGFloat(sin(2 * Double.pi * waveCycles * Double(v)))
+            return CGPoint(
+                x: baseX + style.sway + wave,
+                y: mouthY - style.rise - style.span * v
+            )
+        }
+        return SteamWisp(
+            phase: phase,
+            baseX: baseX,
+            points: points,
+            opacity: opacityOverride ?? style.opacity
+        )
+    }
+
+    /// 动态热气：3 缕相位错开 0、1/3、2/3 周期，随 `time` 秒循环。
+    static func steamWisps(at time: Double) -> [SteamWisp] {
+        let remainder = time.truncatingRemainder(dividingBy: DonationAppearance.steamPeriod)
+        let basePhase = remainder / DonationAppearance.steamPeriod
+        let midX = DonationAppearance.canvasSize / 2
+        return phaseOffsets.enumerated().map { index, offset in
+            let phase = (basePhase + offset).truncatingRemainder(dividingBy: 1)
+            return wisp(phase: phase < 0 ? phase + 1 : phase, baseX: midX + dynamicBaseOffsets[index])
+        }
+    }
+
+    /// 减少动态效果时的 2 缕静态热气，复用同一几何纯函数。
+    static var staticWisps: [SteamWisp] {
+        let midX = DonationAppearance.canvasSize / 2
+        return staticPhases.enumerated().map { index, phase in
+            wisp(
+                phase: phase,
+                baseX: midX + staticBaseOffsets[index],
+                opacityOverride: staticOpacity
+            )
+        }
+    }
+}
+
+/// 纯渲染层：杯碟与指定热气缕；动态帧与 reduceMotion 静态帧共用。
+struct DonationCoffeeArtwork: View {
+    let palette: DonationAppearance.Palette
+    let isHovered: Bool
+    let progress: Double
+    let reduceMotion: Bool
+    let wisps: [SteamWisp]
+
+    var body: some View {
+        let minimum = DonationAppearance.breathingMinimumOpacity
+        let opacity = reduceMotion ? 1 : minimum + (1 - minimum) * progress
+
+        ZStack {
+            Image(systemName: DonationAppearance.iconSymbol)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(palette.icon.color)
+                .opacity(opacity)
+                .scaleEffect(reduceMotion ? 1 : 0.98 + 0.06 * progress)
+                .offset(y: 2)
+            DonationSteamLayer(wisps: wisps, color: palette.icon.color)
+        }
+        .frame(
+            width: DonationAppearance.canvasSize,
+            height: DonationAppearance.canvasSize
+        )
+        .shadow(
+            color: palette.iconGlow.color.opacity(isHovered ? 0.65 : 0.32),
+            radius: isHovered ? 4 : 2
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+private struct DonationSteamLayer: View {
+    let wisps: [SteamWisp]
+    let color: Color
+
+    var body: some View {
+        Canvas { context, _ in
+            for wisp in wisps where wisp.opacity > 0.001 {
+                guard let first = wisp.points.first else { continue }
+                var path = Path()
+                path.move(to: first)
+                for point in wisp.points.dropFirst() {
+                    path.addLine(to: point)
+                }
+                context.stroke(
+                    path,
+                    with: .color(color.opacity(wisp.opacity)),
+                    style: StrokeStyle(
+                        lineWidth: DonationSteam.lineWidth,
+                        lineCap: .round,
+                        lineJoin: .round
+                    )
+                )
+            }
+        }
+        .frame(
+            width: DonationAppearance.canvasSize,
+            height: DonationAppearance.canvasSize
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 private struct DonationCoffeeIcon: View {
     let palette: DonationAppearance.Palette
     let isHovered: Bool
@@ -164,18 +331,19 @@ private struct DonationCoffeeIcon: View {
             )
         ) { timeline in
             let progress = reduceMotion ? 1 : breathProgress(at: timeline.date)
-            let minimum = DonationAppearance.breathingMinimumOpacity
-            let opacity = reduceMotion ? 1 : minimum + (1 - minimum) * progress
-
-            Image(systemName: DonationAppearance.iconSymbol)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(palette.icon.color)
-                .shadow(
-                    color: palette.iconGlow.color.opacity(isHovered ? 0.65 : 0.32),
-                    radius: isHovered ? 4 : 2
+            let wisps = reduceMotion
+                ? DonationSteam.staticWisps
+                : DonationSteam.steamWisps(
+                    at: timeline.date.timeIntervalSinceReferenceDate
                 )
-                .opacity(opacity)
-                .scaleEffect(reduceMotion ? 1 : 0.98 + 0.06 * progress)
+
+            DonationCoffeeArtwork(
+                palette: palette,
+                isHovered: isHovered,
+                progress: progress,
+                reduceMotion: reduceMotion,
+                wisps: wisps
+            )
         }
         .scaleEffect(isHovered && !reduceMotion ? 1.12 : 1)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isHovered)
