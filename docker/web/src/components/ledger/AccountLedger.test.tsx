@@ -77,6 +77,12 @@ function rowFor(name: string, kind: 'active' | 'disabled' = 'active'): HTMLEleme
   return row as HTMLElement
 }
 
+function rowMain(row: HTMLElement): HTMLElement {
+  const main = row.querySelector<HTMLElement>(':scope > .ledger-row-main')
+  expect(main, 'row main body').not.toBeNull()
+  return main as HTMLElement
+}
+
 function rowsByName(kind: 'active' | 'disabled' = 'active'): string[] {
   return rowElements(kind).map((row) => row.querySelector('.ledger-name')?.textContent ?? '')
 }
@@ -346,6 +352,15 @@ describe('AccountLedger state overrides, status filter and disabled fold', () =>
     ).toBe('false')
   })
 
+  it('uses disabled-specific empty copy when no disabled credentials match', () => {
+    renderLedger()
+    act(() => statusChip('已停用').click())
+    expect(rowElements()).toHaveLength(0)
+    const empty = container.querySelector('.ledger-empty')
+    expect(empty?.textContent).toContain('当前筛选下暂无已停用凭证')
+    expect(empty?.textContent).not.toContain('暂无启用凭证')
+  })
+
   it('folds disabled credentials at the bottom and expands simplified rows without alert participation', () => {
     renderLedger({ accounts: stateAccounts(), now: NOW })
 
@@ -364,7 +379,9 @@ describe('AccountLedger state overrides, status filter and disabled fold', () =>
     expect(disabledRow.querySelector('.status-pill')?.getAttribute('data-tone')).toBe('grey')
     expect(disabledRow.textContent).toContain('已停用 · 保留配置，不参与采集与告警')
     expect(disabledRow.textContent).not.toContain('54%')
-    expect(disabledRow.getAttribute('aria-label')).toBe('MiMo Token Plan，已停用')
+    expect(disabledRow.getAttribute('role')).toBeNull()
+    expect(rowMain(disabledRow).getAttribute('aria-label')).toBe('MiMo Token Plan，已停用')
+    expect(disabledRow.querySelectorAll('button')).toHaveLength(0)
 
     const grsaiDisabled = rowFor('Grsai 主力', 'disabled')
     expect(grsaiDisabled.textContent).not.toContain('3,800 积分')
@@ -472,25 +489,30 @@ describe('AccountLedger row selection, keyboard and title tooltips', () => {
     const onSelect = vi.fn()
     renderLedger({ onSelect, selectedId: 'A1B2C3D4-1111-4000-8000-000000000001' })
     const glm = rowFor('GLM Coding 主号')
-    expect(glm.getAttribute('role')).toBe('button')
-    expect(glm.getAttribute('tabindex')).toBe('0')
-    expect(glm.getAttribute('aria-pressed')).toBe('true')
+    const glmBody = rowMain(glm)
+    expect(glm.getAttribute('role')).toBeNull()
+    expect(glm.hasAttribute('tabindex')).toBe(false)
+    expect(glmBody.getAttribute('role')).toBe('button')
+    expect(glmBody.getAttribute('tabindex')).toBe('0')
+    expect(glmBody.getAttribute('aria-pressed')).toBe('true')
     expect(glm.className).toContain('is-selected')
-    const summary = glm.getAttribute('aria-label') ?? ''
+    const summary = glmBody.getAttribute('aria-label') ?? ''
     expect(summary).toContain('GLM Coding 主号')
     expect(summary).toContain('正常')
     expect(summary).toContain('32%')
     expect(summary).toContain('61%')
+    expect(summary).toContain('最近同步')
 
     const deepseek = rowFor('DeepSeek 生产号')
-    expect(deepseek.getAttribute('aria-pressed')).toBe('false')
-    act(() => deepseek.click())
+    const deepseekBody = rowMain(deepseek)
+    expect(deepseekBody.getAttribute('aria-pressed')).toBe('false')
+    act(() => deepseekBody.click())
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect.mock.calls[0][0].id).toBe('A1B2C3D4-2222-4000-8000-000000000002')
 
     for (const key of ['Enter', ' ']) {
       act(() => {
-        deepseek.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+        deepseekBody.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
       })
     }
     expect(onSelect).toHaveBeenCalledTimes(3)
@@ -514,10 +536,11 @@ describe('AccountLedger row selection, keyboard and title tooltips', () => {
       onKeyboardReorder,
     })
     const glm = rowFor('GLM Coding 主号')
+    const glmBody = rowMain(glm)
     expect(glm.getAttribute('draggable')).toBe('true')
-    expect(glm.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown')
+    expect(glmBody.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown')
     act(() => {
-      glm.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }))
+      glmBody.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }))
     })
     expect(onKeyboardReorder).toHaveBeenCalledWith(
       'A1B2C3D4-1111-4000-8000-000000000001',
@@ -528,9 +551,9 @@ describe('AccountLedger row selection, keyboard and title tooltips', () => {
     act(() => setSelect(select, 'usage'))
     const firstRow = rowElements()[0]
     expect(firstRow.hasAttribute('draggable')).toBe(false)
-    expect(firstRow.getAttribute('aria-keyshortcuts')).toBeNull()
+    expect(rowMain(firstRow).getAttribute('aria-keyshortcuts')).toBeNull()
     act(() => {
-      firstRow.dispatchEvent(
+      rowMain(firstRow).dispatchEvent(
         new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }),
       )
     })
@@ -608,11 +631,16 @@ describe('AccountLedger MVP reorder controls, compact hints and sync metadata', 
     expect(firstUp.tabIndex).toBe(0)
     expect(firstUp.hasAttribute('tabindex')).toBe(false)
     expect(firstUp.getAttribute('aria-label')).toBe('上移 GLM Coding 主号')
-    expect(firstUp.disabled).toBe(true)
+    expect(firstUp.getAttribute('aria-disabled')).toBe('true')
+    expect(firstUp.disabled).toBe(false)
     expect(firstUp.getAttribute('title')).toBe('已在最前')
-    expect(firstDown.disabled).toBe(false)
+    expect(firstDown.getAttribute('aria-disabled')).toBe('false')
     expect(firstDown.getAttribute('aria-label')).toBe('下移 GLM Coding 主号')
     expect(firstDown.getAttribute('title')).toBe('下移 GLM Coding 主号')
+
+    // aria-disabled boundary controls keep focus but guard activation.
+    act(() => firstUp.click())
+    expect(onKeyboardReorder).not.toHaveBeenCalled()
 
     act(() => firstDown.click())
     expect(onKeyboardReorder).toHaveBeenCalledWith(
@@ -621,7 +649,7 @@ describe('AccountLedger MVP reorder controls, compact hints and sync metadata', 
     )
     expect(onSelect).not.toHaveBeenCalled()
 
-    // Activating a child move button must not select the row through bubbling.
+    // Sibling move-button keys must not select the row body.
     act(() => {
       firstDown.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
@@ -632,9 +660,10 @@ describe('AccountLedger MVP reorder controls, compact hints and sync metadata', 
     const lastRow = rows[rows.length - 1]
     const lastUp = lastRow.querySelector<HTMLButtonElement>('[data-move="up"]')!
     const lastDown = lastRow.querySelector<HTMLButtonElement>('[data-move="down"]')!
-    expect(lastDown.disabled).toBe(true)
+    expect(lastDown.getAttribute('aria-disabled')).toBe('true')
+    expect(lastDown.disabled).toBe(false)
     expect(lastDown.getAttribute('title')).toBe('已在最后')
-    expect(lastUp.disabled).toBe(false)
+    expect(lastUp.getAttribute('aria-disabled')).toBe('false')
     act(() => lastUp.click())
     expect(onKeyboardReorder).toHaveBeenLastCalledWith(
       lastRow.getAttribute('data-account-id'),
@@ -643,11 +672,11 @@ describe('AccountLedger MVP reorder controls, compact hints and sync metadata', 
 
     const middle = rows[1]
     expect(
-      middle.querySelector<HTMLButtonElement>('[data-move="up"]')?.disabled,
-    ).toBe(false)
+      middle.querySelector<HTMLButtonElement>('[data-move="up"]')?.getAttribute('aria-disabled'),
+    ).toBe('false')
     expect(
-      middle.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled,
-    ).toBe(false)
+      middle.querySelector<HTMLButtonElement>('[data-move="down"]')?.getAttribute('aria-disabled'),
+    ).toBe('false')
   })
 
   it('keeps reorder buttons available without pointer drag and disables them under filters/sorts', () => {
@@ -655,32 +684,41 @@ describe('AccountLedger MVP reorder controls, compact hints and sync metadata', 
     renderLedger({ reorderEnabled: true, onKeyboardReorder })
     const first = rowElements()[0]
     expect(first.hasAttribute('draggable')).toBe(false)
-    expect(first.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled).toBe(
-      false,
+    expect(
+      first.querySelector<HTMLButtonElement>('[data-move="down"]')?.getAttribute(
+        'aria-disabled',
+      ),
+    ).toBe('false')
+    expect(rowMain(first).getAttribute('aria-keyshortcuts')).toBe(
+      'Alt+ArrowUp Alt+ArrowDown',
     )
-    expect(first.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown')
 
     const select = container.querySelector('select[aria-label="排序"]') as HTMLSelectElement
     act(() => setSelect(select, 'usage'))
     const sortedFirst = rowElements()[0]
     expect(sortedFirst.hasAttribute('draggable')).toBe(false)
-    expect(sortedFirst.getAttribute('aria-keyshortcuts')).toBeNull()
+    expect(rowMain(sortedFirst).getAttribute('aria-keyshortcuts')).toBeNull()
     const disabledDown =
       sortedFirst.querySelector<HTMLButtonElement>('[data-move="down"]')!
-    expect(disabledDown.disabled).toBe(true)
+    expect(disabledDown.getAttribute('aria-disabled')).toBe('true')
+    expect(disabledDown.disabled).toBe(false)
     expect(disabledDown.getAttribute('title')).toBe('默认排序且无筛选时可调整顺序')
     expect(disabledDown.getAttribute('aria-label')).toBe(`下移 ${rowsByName()[0]}`)
 
     act(() => setSelect(select, 'default'))
-    expect(rowElements()[0].querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled).toBe(
-      false,
-    )
+    expect(
+      rowElements()[0]
+        .querySelector<HTMLButtonElement>('[data-move="down"]')
+        ?.getAttribute('aria-disabled'),
+    ).toBe('false')
 
     act(() => statusChip('需关注').click())
     for (const row of rowElements()) {
-      expect(row.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled).toBe(
-        true,
-      )
+      expect(
+        row
+          .querySelector<HTMLButtonElement>('[data-move="down"]')
+          ?.getAttribute('aria-disabled'),
+      ).toBe('true')
     }
 
     act(() => statusChip('全部').click())
@@ -690,8 +728,10 @@ describe('AccountLedger MVP reorder controls, compact hints and sync metadata', 
     act(() => setInput(input, 'glm'))
     expect(rowElements()).toHaveLength(1)
     expect(
-      rowElements()[0].querySelector<HTMLButtonElement>('[data-move="up"]')?.disabled,
-    ).toBe(true)
+      rowElements()[0]
+        .querySelector<HTMLButtonElement>('[data-move="up"]')
+        ?.getAttribute('aria-disabled'),
+    ).toBe('true')
   })
 
   it('downgrades drag without disabling buttons when drag is not bound', () => {
@@ -703,9 +743,11 @@ describe('AccountLedger MVP reorder controls, compact hints and sync metadata', 
     })
     const row = rowElements()[0]
     expect(row.hasAttribute('draggable')).toBe(false)
-    expect(row.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled).toBe(
-      false,
-    )
+    expect(
+      row.querySelector<HTMLButtonElement>('[data-move="down"]')?.getAttribute(
+        'aria-disabled',
+      ),
+    ).toBe('false')
     expect(row.className).not.toContain('is-draggable')
   })
 
@@ -756,6 +798,73 @@ describe('AccountLedger MVP reorder controls, compact hints and sync metadata', 
     expect(sync?.textContent).toBe('12/25 00:00')
     expect(sync?.getAttribute('title')).toBe('2026-12-25 00:00:00 · 1d')
     expect(sync?.getAttribute('aria-label')).toBe('最近同步 2026-12-25 00:00:00')
+  })
+})
+
+describe('AccountLedger nested interaction and optional reorder availability', () => {
+  it('keeps row selection and move controls as non-nested interactive siblings', () => {
+    renderLedger({ reorderEnabled: true, onKeyboardReorder: vi.fn() })
+    expect(
+      container.querySelectorAll(
+        '[role="button"] button, button [role="button"], [role="button"] [role="button"], button button',
+      ),
+    ).toHaveLength(0)
+
+    for (const row of rowElements()) {
+      expect(row.getAttribute('role')).toBeNull()
+      expect(row.hasAttribute('tabindex')).toBe(false)
+      const main = rowMain(row)
+      expect(main.getAttribute('role')).toBe('button')
+      expect(
+        main.querySelectorAll(
+          'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+      ).toHaveLength(0)
+      const actions = row.querySelector<HTMLElement>(':scope > .ledger-actions')
+      expect(actions).not.toBeNull()
+      expect(actions?.contains(main)).toBe(false)
+      const buttons = Array.from(actions?.querySelectorAll<HTMLButtonElement>('button') ?? [])
+      expect(buttons).toHaveLength(2)
+      for (const button of buttons) {
+        expect(button.tabIndex).toBe(0)
+        expect(button.hasAttribute('disabled')).toBe(false)
+      }
+    }
+  })
+
+  it('marks move buttons unavailable when no reorder handler is supplied', () => {
+    renderLedger({ reorderEnabled: true })
+    const row = rowElements()[0]
+    const buttons = Array.from(row.querySelectorAll<HTMLButtonElement>('.ledger-move-btn'))
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) {
+      expect(button.getAttribute('aria-disabled')).toBe('true')
+      expect(button.disabled).toBe(false)
+      expect(button.getAttribute('title')).toBe('当前列表未启用顺序调整')
+    }
+    expect(rowMain(row).getAttribute('aria-keyshortcuts')).toBeNull()
+  })
+
+  it('includes failure/stale reason and sync summary in the row aria-label', () => {
+    renderLedger({
+      accounts: baseAccounts.map((account) =>
+        account.providerId === 'opencode'
+          ? {
+              ...account,
+              healthStatus: 'auth_failed',
+              autoPaused: true,
+              pauseReason: '401 认证失效',
+              lastError: '401 认证失败，已自动熔断并暂停采集',
+            }
+          : account,
+      ),
+      now: NOW,
+    })
+    const label = rowMain(rowFor('OpenCode Go Plus')).getAttribute('aria-label') ?? ''
+    expect(label).toContain('OpenCode Go Plus')
+    expect(label).toContain('认证失效')
+    expect(label).toContain('401 认证失败，已自动熔断并暂停采集')
+    expect(label).toContain('最近同步')
   })
 })
 

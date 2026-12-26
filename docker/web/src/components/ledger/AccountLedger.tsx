@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -296,6 +297,10 @@ function ActiveLedgerRow({
 }: ActiveLedgerRowProps) {
   const draggedRef = useRef(false)
   const suppressClickUntilRef = useRef(0)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const upRef = useRef<HTMLButtonElement>(null)
+  const downRef = useRef<HTMLButtonElement>(null)
+  const pendingFocusRef = useRef<'up' | 'down' | null>(null)
   const status = effectiveHealthStatus(account)
   const stale = isStaleAccount(account)
   const authError = authFailureReason(account)
@@ -303,14 +308,19 @@ function ActiveLedgerRow({
   const usage = useMemo(() => ledgerUsage(account), [account])
   const otherItems = useMemo(() => ledgerOtherItems(account, usage), [account, usage])
   const usageSummary = ledgerUsageSummary(usage)
-  const rowAriaLabel = `${account.name}，${statusPillLabel(status)}${
-    usageSummary ? `，${usageSummary}` : ''
-  }`
   const syncLabel = formatSyncTime(account.fetchedAt, now)
   const syncFull = formatFullDateTime(account.fetchedAt)
   const syncRelative = formatRelativeTime(account.fetchedAt, now)
   const syncTitle = syncFull ? `${syncFull} · ${syncRelative}` : '未同步'
   const syncAria = syncFull ? `最近同步 ${syncFull}` : '未同步'
+  const syncSummary = syncFull ? `最近同步 ${syncRelative}` : '未同步'
+  const rowAriaLabel = `${account.name}，${statusPillLabel(status)}${
+    usageSummary ? `，${usageSummary}` : ''
+  }${authError ? `，${authError}` : staleText ? `，${staleText}` : ''}，${syncSummary}`
+
+  const reorderActionEnabled = reorderAllowed && Boolean(onKeyboardReorder)
+  const moveUpDisabled = !reorderActionEnabled || !canMoveUp
+  const moveDownDisabled = !reorderActionEnabled || !canMoveDown
 
   const dragging = dragEnabled && drag?.draggedId === account.id
   const dropTarget =
@@ -320,6 +330,34 @@ function ActiveLedgerRow({
     drag.draggedId !== account.id &&
     drag.overId === account.id
   const dropPosition = dropTarget ? drag?.overPosition ?? null : null
+
+  // Boundary moves turn the just-activated control into aria-disabled. Keep
+  // keyboard focus on the counterpart action (or the row body) instead of
+  // letting it fall back to document.body.
+  useEffect(() => {
+    const pending = pendingFocusRef.current
+    if (!pending) return
+    const active = document.activeElement
+    const activeDirection =
+      active === upRef.current ? 'up' : active === downRef.current ? 'down' : null
+    if (!activeDirection) {
+      pendingFocusRef.current = null
+      return
+    }
+    const activeDisabled =
+      activeDirection === 'up' ? moveUpDisabled : moveDownDisabled
+    if (!activeDisabled) {
+      pendingFocusRef.current = null
+      return
+    }
+    const fallback = activeDirection === 'up' ? downRef.current : upRef.current
+    if (fallback && fallback.getAttribute('aria-disabled') !== 'true') {
+      fallback.focus()
+    } else {
+      bodyRef.current?.focus()
+    }
+    pendingFocusRef.current = null
+  }, [moveUpDisabled, moveDownDisabled])
 
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (
@@ -334,7 +372,6 @@ function ActiveLedgerRow({
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    // Child controls (move buttons) handle their own Enter/Space activation.
     if (event.target !== event.currentTarget) return
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
@@ -342,14 +379,27 @@ function ActiveLedgerRow({
       return
     }
     if (
-      reorderAllowed &&
+      reorderActionEnabled &&
       event.altKey &&
       (event.key === 'ArrowUp' || event.key === 'ArrowDown')
     ) {
       event.preventDefault()
+      pendingFocusRef.current = event.key === 'ArrowUp' ? 'up' : 'down'
       onKeyboardReorder?.(account.id, event.key === 'ArrowUp' ? 'up' : 'down')
     }
   }
+
+  const handleMove =
+    (direction: 'up' | 'down', disabled: boolean) =>
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      event.stopPropagation()
+      if (disabled) {
+        event.preventDefault()
+        return
+      }
+      pendingFocusRef.current = direction
+      onKeyboardReorder?.(account.id, direction)
+    }
 
   const handleDragStart = (event: ReactDragEvent<HTMLDivElement>) => {
     draggedRef.current = true
@@ -368,13 +418,17 @@ function ActiveLedgerRow({
   }
 
   const unavailableReorderTitle = '默认排序且无筛选时可调整顺序'
-  const moveUpTitle = !reorderAllowed
-    ? unavailableReorderTitle
+  const blockedTitle =
+    reorderAllowed && !onKeyboardReorder
+      ? '当前列表未启用顺序调整'
+      : unavailableReorderTitle
+  const moveUpTitle = !reorderActionEnabled
+    ? blockedTitle
     : canMoveUp
       ? `上移 ${account.name}`
       : '已在最前'
-  const moveDownTitle = !reorderAllowed
-    ? unavailableReorderTitle
+  const moveDownTitle = !reorderActionEnabled
+    ? blockedTitle
     : canMoveDown
       ? `下移 ${account.name}`
       : '已在最后'
@@ -393,16 +447,9 @@ function ActiveLedgerRow({
 
   return (
     <div
-      role="button"
-      tabIndex={0}
       data-account-id={account.id}
       data-ledger-row="active"
       data-usage-kind={usage.mode}
-      aria-pressed={selected}
-      aria-label={rowAriaLabel}
-      aria-keyshortcuts={reorderAllowed ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-      onClick={handleClick}
-      onKeyDown={handleKeyDown}
       draggable={dragEnabled ? true : undefined}
       data-dragging={dragging ? 'true' : undefined}
       data-drop-target={dropTarget ? 'true' : undefined}
@@ -420,63 +467,71 @@ function ActiveLedgerRow({
         : {})}
       className={rowClass}
     >
-      <LedgerIdentity account={account} />
-      <div className="ledger-status">
-        <StatusPill status={status} />
-      </div>
-      <div className="ledger-usage">
-        {authError ? (
-          <div className="ledger-reason ledger-reason-error" title={authError}>
-            <Icon name="warning" size={12} className="shrink-0" />
-            <span>{authError}</span>
-          </div>
-        ) : null}
-        {!authError && staleText ? (
-          <div className="ledger-reason ledger-reason-warn" title={staleText}>
-            <Icon name="clock" size={12} className="shrink-0" />
-            <span>{staleText}</span>
-          </div>
-        ) : null}
-        <LedgerUsageBody usage={usage} />
-      </div>
-      <LedgerOtherCell items={otherItems} />
-      <div className={`ledger-sync${stale ? ' is-stale' : ''}`}>
-        <span
-          className="ledger-sync-time font-mono tabular-nums"
-          title={syncTitle}
-          aria-label={syncAria}
-          data-testid="ledger-sync-time"
-        >
-          {syncLabel}
-        </span>
-        {stale ? <span className="ledger-sync-flag">陈旧</span> : null}
+      <div
+        ref={bodyRef}
+        role="button"
+        tabIndex={0}
+        aria-pressed={selected}
+        aria-label={rowAriaLabel}
+        aria-keyshortcuts={reorderActionEnabled ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
+        className="ledger-row-main"
+      >
+        <LedgerIdentity account={account} />
+        <div className="ledger-status">
+          <StatusPill status={status} />
+        </div>
+        <div className="ledger-usage">
+          {authError ? (
+            <div className="ledger-reason ledger-reason-error" title={authError}>
+              <Icon name="warning" size={12} className="shrink-0" />
+              <span>{authError}</span>
+            </div>
+          ) : null}
+          {!authError && staleText ? (
+            <div className="ledger-reason ledger-reason-warn" title={staleText}>
+              <Icon name="clock" size={12} className="shrink-0" />
+              <span>{staleText}</span>
+            </div>
+          ) : null}
+          <LedgerUsageBody usage={usage} />
+        </div>
+        <LedgerOtherCell items={otherItems} />
+        <div className={`ledger-sync${stale ? ' is-stale' : ''}`}>
+          <span
+            className="ledger-sync-time font-mono tabular-nums"
+            title={syncTitle}
+            aria-label={syncAria}
+            data-testid="ledger-sync-time"
+          >
+            {syncLabel}
+          </span>
+          {stale ? <span className="ledger-sync-flag">陈旧</span> : null}
+        </div>
       </div>
       <div className="ledger-actions">
         <button
+          ref={upRef}
           type="button"
           className="ledger-move-btn"
           data-move="up"
           aria-label={`上移 ${account.name}`}
+          aria-disabled={moveUpDisabled ? 'true' : 'false'}
           title={moveUpTitle}
-          disabled={!reorderAllowed || !canMoveUp}
-          onClick={(event) => {
-            event.stopPropagation()
-            onKeyboardReorder?.(account.id, 'up')
-          }}
+          onClick={handleMove('up', moveUpDisabled)}
         >
           <Icon name="up" size={12} />
         </button>
         <button
+          ref={downRef}
           type="button"
           className="ledger-move-btn"
           data-move="down"
           aria-label={`下移 ${account.name}`}
+          aria-disabled={moveDownDisabled ? 'true' : 'false'}
           title={moveDownTitle}
-          disabled={!reorderAllowed || !canMoveDown}
-          onClick={(event) => {
-            event.stopPropagation()
-            onKeyboardReorder?.(account.id, 'down')
-          }}
+          onClick={handleMove('down', moveDownDisabled)}
         >
           <Icon name="down" size={12} />
         </button>
@@ -495,6 +550,7 @@ function DisabledLedgerRow({
   onSelect: (account: AccountSummary) => void
 }) {
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       onSelect(account)
@@ -502,33 +558,37 @@ function DisabledLedgerRow({
   }
   return (
     <div
-      role="button"
-      tabIndex={0}
       data-account-id={account.id}
       data-ledger-row="disabled"
-      aria-pressed={selected}
-      aria-label={`${account.name}，已停用`}
-      onClick={() => onSelect(account)}
-      onKeyDown={handleKeyDown}
       className={`ledger-row is-disabled${selected ? ' is-selected' : ''}`}
     >
-      <LedgerIdentity account={account} />
-      <div className="ledger-status">
-        <StatusPill status="disabled" />
-      </div>
-      <div className="ledger-usage">
-        <span
-          className="ledger-dis-note"
-          title="已停用 · 保留配置，不参与采集与告警；可在「凭证管理」重新启用。"
-        >
-          已停用 · 保留配置，不参与采集与告警；可在「凭证管理」重新启用。
-        </span>
-      </div>
-      <div className="ledger-other">
-        <span className="ledger-mini-dash">—</span>
-      </div>
-      <div className="ledger-sync">
-        <span className="ledger-mini-dash">—</span>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-pressed={selected}
+        aria-label={`${account.name}，已停用`}
+        onClick={() => onSelect(account)}
+        onKeyDown={handleKeyDown}
+        className="ledger-row-main"
+      >
+        <LedgerIdentity account={account} />
+        <div className="ledger-status">
+          <StatusPill status="disabled" />
+        </div>
+        <div className="ledger-usage">
+          <span
+            className="ledger-dis-note"
+            title="已停用 · 保留配置，不参与采集与告警；可在「凭证管理」重新启用。"
+          >
+            已停用 · 保留配置，不参与采集与告警；可在「凭证管理」重新启用。
+          </span>
+        </div>
+        <div className="ledger-other">
+          <span className="ledger-mini-dash">—</span>
+        </div>
+        <div className="ledger-sync">
+          <span className="ledger-mini-dash">—</span>
+        </div>
       </div>
       <div className="ledger-actions ledger-actions-static">
         <Icon name="chevronRight" size={16} />
@@ -619,6 +679,10 @@ export function AccountLedger({
 
   const hideEmptyState =
     statusFilter === 'disabled' && disabledAccounts.length > 0
+  const emptyStateTitle =
+    statusFilter === 'disabled'
+      ? '当前筛选下暂无已停用凭证'
+      : '当前筛选下暂无启用凭证'
 
   return (
     <div className="space-y-3">
@@ -713,7 +777,7 @@ export function AccountLedger({
 
         {activeAccounts.length === 0 && !hideEmptyState ? (
           <div className="ledger-empty" role="status">
-            <b>当前筛选下暂无启用凭证</b>
+            <b>{emptyStateTitle}</b>
             <div>换个关键词或清除筛选后再试。</div>
             <button type="button" className="ledger-clear" onClick={clearFilters}>
               清除筛选
@@ -766,38 +830,40 @@ export function LedgerSkeleton() {
       <div className="ledger-rows" aria-hidden="true">
         {Array.from({ length: 6 }, (_, index) => (
           <div key={index} className="ledger-row ledger-skeleton-row">
-            <div className="ledger-ident">
-              <div
-                className="ledger-skel h-[34px] w-[34px] shrink-0 animate-pulse"
-                style={{ borderRadius: 10 }}
-              />
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="ledger-skel h-3 w-3/4 animate-pulse" />
-                <div className="ledger-skel h-2.5 w-1/2 animate-pulse" />
+            <div className="ledger-row-main">
+              <div className="ledger-ident">
+                <div
+                  className="ledger-skel h-[34px] w-[34px] shrink-0 animate-pulse"
+                  style={{ borderRadius: 10 }}
+                />
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="ledger-skel h-3 w-3/4 animate-pulse" />
+                  <div className="ledger-skel h-2.5 w-1/2 animate-pulse" />
+                </div>
               </div>
-            </div>
-            <div className="ledger-status">
-              <div
-                className="ledger-skel h-5 w-16 animate-pulse"
-                style={{ borderRadius: 999 }}
-              />
-            </div>
-            <div className="ledger-usage space-y-2">
-              <div
-                className="ledger-meters"
-                style={{ '--n': 2 } as CSSProperties}
-              >
-                <div className="ledger-skel h-2 w-full animate-pulse" />
-                <div className="ledger-skel h-2 w-full animate-pulse" />
+              <div className="ledger-status">
+                <div
+                  className="ledger-skel h-5 w-16 animate-pulse"
+                  style={{ borderRadius: 999 }}
+                />
               </div>
-              <div className="ledger-skel h-2 w-1/3 animate-pulse" />
-            </div>
-            <div className="ledger-other space-y-1.5">
-              <div className="ledger-skel h-2.5 w-4/5 animate-pulse" />
-              <div className="ledger-skel h-2.5 w-2/3 animate-pulse" />
-            </div>
-            <div className="ledger-sync">
-              <div className="ledger-skel ml-auto h-2.5 w-10 animate-pulse" />
+              <div className="ledger-usage space-y-2">
+                <div
+                  className="ledger-meters"
+                  style={{ '--n': 2 } as CSSProperties}
+                >
+                  <div className="ledger-skel h-2 w-full animate-pulse" />
+                  <div className="ledger-skel h-2 w-full animate-pulse" />
+                </div>
+                <div className="ledger-skel h-2 w-1/3 animate-pulse" />
+              </div>
+              <div className="ledger-other space-y-1.5">
+                <div className="ledger-skel h-2.5 w-4/5 animate-pulse" />
+                <div className="ledger-skel h-2.5 w-2/3 animate-pulse" />
+              </div>
+              <div className="ledger-sync">
+                <div className="ledger-skel ml-auto h-2.5 w-10 animate-pulse" />
+              </div>
             </div>
             <div className="ledger-actions" />
           </div>

@@ -63,6 +63,12 @@ function rowByAccountId(id: string): HTMLElement {
   return row as HTMLElement
 }
 
+function rowMainByAccountId(id: string): HTMLElement {
+  const main = rowByAccountId(id).querySelector<HTMLElement>(':scope > .ledger-row-main')
+  expect(main).not.toBeNull()
+  return main as HTMLElement
+}
+
 function rowOrder(): (string | null)[] {
   return Array.from(container.querySelectorAll('[data-ledger-row="active"]')).map((row) =>
     row.getAttribute('data-account-id'),
@@ -237,7 +243,7 @@ describe('DashboardPage overview UX polish', () => {
     expect(container.querySelector('aside[aria-label="详情侧边栏入口"]')).not.toBeNull()
     expect(container.querySelectorAll('[data-ledger-row="active"]')).toHaveLength(2)
 
-    const deepseekRow = rowByAccountId('cred-2')
+    const deepseekRow = rowMainByAccountId('cred-2')
     expect(deepseekRow.getAttribute('aria-pressed')).toBe('false')
     expect(deepseekRow.getAttribute('role')).toBe('button')
     await act(async () => {
@@ -245,8 +251,8 @@ describe('DashboardPage overview UX polish', () => {
     })
 
     expect(container.querySelector('aside[aria-label="账户详情检查器"]')).not.toBeNull()
-    expect(rowByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
-    expect(rowByAccountId('cred-1').getAttribute('aria-pressed')).toBe('false')
+    expect(rowMainByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
+    expect(rowMainByAccountId('cred-1').getAttribute('aria-pressed')).toBe('false')
     expect(window.localStorage.getItem('mytoken.inspectorOpen')).toBe('1')
   })
 
@@ -401,12 +407,12 @@ describe('DashboardPage overview UX polish', () => {
     await renderDashboard()
 
     expect(container.querySelector('[role="dialog"]')).toBeNull()
-    const row = rowByAccountId('cred-2')
+    const row = rowMainByAccountId('cred-2')
     await act(async () => {
       row.click()
     })
     expect(container.querySelector('[role="dialog"]')).not.toBeNull()
-    expect(rowByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
+    expect(rowMainByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('opens and collapses InspectorDrawer from the right edge rail in 4:3', async () => {
@@ -539,17 +545,20 @@ describe('DashboardPage ledger drag reorder (#165)', () => {
     expect(filteredRow.hasAttribute('draggable')).toBe(false)
     expect(filteredRow.className).not.toContain('is-draggable')
     expect(
-      filteredRow.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled,
-    ).toBe(true)
+      filteredRow
+        .querySelector<HTMLButtonElement>('[data-move="down"]')
+        ?.getAttribute('aria-disabled'),
+    ).toBe('true')
 
     await act(async () => {
       providerChip('全部').click()
     })
     expect(rowByAccountId('cred-1').getAttribute('draggable')).toBe('true')
     expect(
-      rowByAccountId('cred-1').querySelector<HTMLButtonElement>('[data-move="down"]')
-        ?.disabled,
-    ).toBe(false)
+      rowByAccountId('cred-1')
+        .querySelector<HTMLButtonElement>('[data-move="down"]')
+        ?.getAttribute('aria-disabled'),
+    ).toBe('false')
 
     const select = container.querySelector('select[aria-label="排序"]') as HTMLSelectElement
     await act(async () => {
@@ -558,9 +567,10 @@ describe('DashboardPage ledger drag reorder (#165)', () => {
     })
     expect(rowByAccountId('cred-1').hasAttribute('draggable')).toBe(false)
     expect(
-      rowByAccountId('cred-1').querySelector<HTMLButtonElement>('[data-move="down"]')
-        ?.disabled,
-    ).toBe(true)
+      rowByAccountId('cred-1')
+        .querySelector<HTMLButtonElement>('[data-move="down"]')
+        ?.getAttribute('aria-disabled'),
+    ).toBe('true')
 
     await act(async () => {
       select.value = 'default'
@@ -585,7 +595,7 @@ describe('DashboardPage ledger drag reorder (#165)', () => {
     const reorderSpy = vi.spyOn(api, 'reorderCredentials').mockResolvedValue([])
     await renderDashboard()
 
-    const target = rowByAccountId('cred-2')
+    const target = rowMainByAccountId('cred-2')
     await act(async () => {
       target.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }),
@@ -614,6 +624,7 @@ describe('DashboardPage ledger drag reorder (#165)', () => {
     const down = row.querySelector<HTMLButtonElement>('[data-move="down"]')!
     expect(down).not.toBeNull()
     expect(down.tagName).toBe('BUTTON')
+    expect(down.getAttribute('aria-disabled')).toBe('false')
     expect(down.disabled).toBe(false)
     expect(down.getAttribute('aria-label')).toBe('下移 GLM 主号')
     await act(async () => {
@@ -626,15 +637,57 @@ describe('DashboardPage ledger drag reorder (#165)', () => {
     expect(rowOrder()).toEqual(['cred-2', 'cred-1'])
   })
 
+  it('keeps focus on the still-enabled counterpart when a row reaches a boundary', async () => {
+    stubPointerFine(false)
+    const reorderSpy = vi.spyOn(api, 'reorderCredentials').mockResolvedValue([])
+    await renderDashboard()
+
+    const up = rowByAccountId('cred-2').querySelector<HTMLButtonElement>('[data-move="up"]')!
+    up.focus()
+    expect(document.activeElement).toBe(up)
+    await act(async () => {
+      up.click()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(reorderSpy).toHaveBeenLastCalledWith(['cred-2', 'cred-1'])
+    expect(rowOrder()).toEqual(['cred-2', 'cred-1'])
+
+    const movedDown = rowByAccountId('cred-2').querySelector<HTMLButtonElement>(
+      '[data-move="down"]',
+    )!
+    expect(movedDown.getAttribute('aria-disabled')).toBe('false')
+    expect(document.activeElement).toBe(movedDown)
+    expect(document.activeElement).not.toBe(document.body)
+    expect(container.querySelector('.ledger-panel')?.contains(document.activeElement)).toBe(
+      true,
+    )
+
+    await act(async () => {
+      movedDown.click()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(reorderSpy).toHaveBeenLastCalledWith(['cred-1', 'cred-2'])
+    expect(rowOrder()).toEqual(['cred-1', 'cred-2'])
+    const movedUp = rowByAccountId('cred-2').querySelector<HTMLButtonElement>(
+      '[data-move="up"]',
+    )!
+    expect(movedUp.getAttribute('aria-disabled')).toBe('false')
+    expect(document.activeElement).toBe(movedUp)
+  })
+
   it('keeps row click selection working when drag is enabled', async () => {
     stubPointerFine(true)
     await renderDashboard()
 
-    const target = rowByAccountId('cred-2')
+    const target = rowMainByAccountId('cred-2')
     await act(async () => {
       target.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
     })
-    expect(rowByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
-    expect(rowByAccountId('cred-1').getAttribute('aria-pressed')).toBe('false')
+    expect(rowMainByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
+    expect(rowMainByAccountId('cred-1').getAttribute('aria-pressed')).toBe('false')
   })
 })

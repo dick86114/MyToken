@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_THEME_ID, paletteFor, type ThemePalette } from '../../theme/palettes'
+import { THEME_IDS, THEMES, type ThemePalette } from '../../theme/palettes'
 
 const css = readFileSync(resolve(process.cwd(), 'src/index.css'), 'utf8')
 const rootBlock = /^:root\s*\{([\s\S]*?)\}/m.exec(css)?.[1] ?? ''
@@ -141,22 +141,24 @@ interface ModeContext {
 }
 
 function modeContexts(): ModeContext[] {
-  return (['light', 'dark'] as const).map((mode) => {
-    const palette = paletteFor(DEFAULT_THEME_ID, mode)
-    const cssTokens = tokenMap(mode === 'light' ? rootBlock : darkBlock)
-    return {
-      label: mode,
-      cssTokens,
-      ctx: {
-        tokens: {
-          ...tokenMap(rootBlock),
-          ...cssTokens,
-          ...paletteTokens(palette),
+  return THEME_IDS.flatMap((themeId) =>
+    (['light', 'dark'] as const).map((mode) => {
+      const palette = THEMES[themeId][mode]
+      const cssTokens = tokenMap(mode === 'light' ? rootBlock : darkBlock)
+      return {
+        label: `${themeId} ${mode}`,
+        cssTokens,
+        ctx: {
+          tokens: {
+            ...tokenMap(rootBlock),
+            ...cssTokens,
+            ...paletteTokens(palette),
+          },
         },
-      },
-      palette,
-    }
-  })
+        palette,
+      }
+    }),
+  )
 }
 
 function surfaces(mode: ModeContext): Record<string, RGB> {
@@ -165,6 +167,7 @@ function surfaces(mode: ModeContext): Record<string, RGB> {
   const cardRgb = card.slice(0, 3) as RGB
   const selected = composite(resolveColor('var(--mt-row-selected)', ctx), cardRgb)
   return {
+    bg: resolveColor('var(--mt-bg)', ctx).slice(0, 3) as RGB,
     card: cardRgb,
     tile: resolveColor('var(--mt-tile)', ctx).slice(0, 3) as RGB,
     head: resolveColor('var(--mt-ledger-head)', ctx).slice(0, 3) as RGB,
@@ -306,30 +309,63 @@ describe('ledger meter, responsive and accessibility CSS contracts', () => {
     expect(css).not.toContain('@media (min-width: 720px) and (max-width: 1023px)')
     expect(css).not.toContain('@media (max-width: 719px)')
 
-    const fiveCol = '@container center (min-width: 920px) and (max-width: 1139.98px)'
-    const twoLine = '@container center (min-width: 720px) and (max-width: 919.98px)'
-    const single = '@container center (max-width: 719.98px)'
+    const fiveCol = '@container center (width >= 916px) and (width < 1140px)'
+    const twoLine = '@container center (width >= 720px) and (width < 916px)'
+    const single = '@container center (width < 720px)'
     expect(css.split(fiveCol).length - 1).toBe(1)
     expect(css.split(twoLine).length - 1).toBe(1)
     expect(css.split(single).length - 1).toBe(1)
     expect(css).toContain(fiveCol)
     expect(css).toContain(twoLine)
     expect(css).toContain(single)
+    // Range syntax keeps the tiers contiguous at fractional container widths.
+    expect(ledgerCss).not.toContain('.98px')
+    expect(ledgerCss).not.toMatch(/@container center[^{]*max-width/)
+    // Narrow 5-column panes (1024 default = 916px) give meter tracks a little
+    // extra room so 3-meter labels stay intact.
+    expect(ledgerCss).toMatch(
+      /@container center \(width >= 916px\) and \(width < 960px\)\s*\{\s*\.ledger-meters\s*\{[^}]*gap:\s*14px;/,
+    )
+    expect(ledgerCss).toMatch(
+      /@container center \(width >= 1140px\) and \(width < 1160px\)\s*\{\s*\.ledger-meters\s*\{[^}]*gap:\s*14px;\s*\}\s*\.usage-meter-top\s*\{[^}]*gap:\s*6px;/,
+    )
+    expect(ruleBlock('.ledger-num-line')).toMatch(/gap:\s*4px;/)
+    expect(ruleBlock('.ledger-num-line b')).toMatch(/max-width:\s*74%;/)
+    expect(ruleBlock('.ledger-reason > span')).toMatch(/white-space:\s*normal/)
 
-    // Base full-width tier keeps all six columns including the actions cell.
-    expect(css).toMatch(
+    // Base full-width tier: header keeps six columns, while each row is a plain
+    // container whose selectable body and action column are siblings.
+    expect(ruleBlock('.ledger-head')).toMatch(
       /grid-template-columns:\s*236px 102px minmax\(0, 1fr\) 214px 66px 32px;/,
     )
-    expect(css).toMatch(
+    expect(ruleBlock('.ledger-head')).toMatch(
       /grid-template-areas:\s*'ident status usage other sync actions';/,
     )
-    expect(ruleBlock('.ledger-head,\n.ledger-row')).toBeTruthy()
+    expect(ruleBlock('.ledger-row-main')).toMatch(
+      /grid-template-columns:\s*236px 102px minmax\(0, 1fr\) 214px 66px;/,
+    )
+    expect(ruleBlock('.ledger-row-main')).toMatch(
+      /grid-template-areas:\s*'ident status usage other sync';/,
+    )
+    expect(ruleBlock('.ledger-row-main')).toMatch(/padding-right:\s*50px;/)
+    expect(ruleBlock('.ledger-row-main:focus-visible')).toMatch(
+      /outline:\s*2px solid var\(--mt-accent\)/,
+    )
+    expect(css).not.toContain('.ledger-row:focus-visible')
+    expect(ruleBlock('.ledger-actions')).toMatch(/position:\s*absolute;/)
+    expect(ruleBlock('.ledger-actions')).toMatch(/right:\s*18px;/)
     expect(ledgerCss).toContain("grid-template-areas: 'ident status usage sync actions';")
-    expect(ledgerCss).toContain("'ident status sync actions'")
-    expect(ledgerCss).toContain("'ident actions'")
+    expect(ledgerCss).toContain("grid-template-areas: 'ident status usage sync';")
+    expect(ledgerCss).toContain("'ident status sync'")
+    expect(ledgerCss).toContain("'usage usage other'")
+    expect(ledgerCss).toContain("'ident ident'")
     expect(ledgerCss).toContain('.ledger-move-btn')
     expect(ruleBlock('.ledger-move-btn')).toMatch(/width:\s*24px;/)
     expect(ruleBlock('.ledger-move-btn')).toMatch(/height:\s*24px;/)
+    expect(
+      ruleBlock(".ledger-move-btn[aria-disabled='true']"),
+    ).toMatch(/opacity:\s*0\.38;/)
+    expect(css).toContain(".ledger-move-btn:hover:not([aria-disabled='true'])")
   })
 
   it('wraps cross-day sync labels rather than clipping them inside the sync column', () => {
