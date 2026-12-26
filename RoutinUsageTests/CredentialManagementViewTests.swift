@@ -712,9 +712,10 @@ final class CredentialManagementViewTests: XCTestCase {
         let presentEnd = try XCTUnwrap(source.range(of: "func start()"))
         let presentBody = source[presentStart.lowerBound..<presentEnd.lowerBound]
         XCTAssertTrue(presentBody.contains("func presentSettings()"))
+        XCTAssertTrue(presentBody.contains("func presentAnalyticsSetting()"))
         XCTAssertEqual(
             presentBody.components(separatedBy: "openSettingsWindow()").count - 1,
-            2
+            3
         )
     }
 

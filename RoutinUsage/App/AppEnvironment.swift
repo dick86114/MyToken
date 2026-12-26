@@ -88,6 +88,8 @@ final class AppEnvironment {
     let providerRegistry: ProviderRegistry?
     let widgetSnapshotSynchronizer: WidgetSnapshotSynchronizer?
     var pendingSettingsCredentialID: UUID?
+    /// 设置窗口一次性路由：非 nil 时切换到「帮助与更新」并高亮「匿名使用统计」开关。
+    private(set) var pendingAnalyticsSettingHighlightToken: UUID?
     /// 全局快捷键注册失败时的提示（例如被其他应用占用）。
     var globalShortcutRegistrationError: String?
     private(set) var updateStatus: AppUpdateStatus = .idle
@@ -110,6 +112,7 @@ final class AppEnvironment {
     @ObservationIgnored private let updateCheckScheduler: any UpdateCheckScheduling
     @ObservationIgnored private let notificationTaskYield: @Sendable () async -> Void
     @ObservationIgnored let usageAnalyticsReporter: UsageAnalyticsReporter
+    @ObservationIgnored let usageAnalyticsPromptController: UsageAnalyticsPromptController
     @ObservationIgnored let gitHubTokenStore: any GitHubTokenStoring
     @ObservationIgnored let serverSyncPasswordStore: any ServerSyncPasswordStoring
     @ObservationIgnored let serverSyncAddressStore: any ServerSyncAddressStoring
@@ -154,7 +157,8 @@ final class AppEnvironment {
         updatePreferences: AppUpdatePreferences? = nil,
         stagingStore: UpdateStagingStore? = nil,
         updateInstaller: (any UpdateInstalling)? = nil,
-        usageAnalyticsReporter: UsageAnalyticsReporter? = nil
+        usageAnalyticsReporter: UsageAnalyticsReporter? = nil,
+        usageAnalyticsPromptController: UsageAnalyticsPromptController? = nil
     ) {
         self.settings = settings
         self.updateSourcePreferences = updateSourcePreferences ?? UpdateSourcePreferences()
@@ -177,6 +181,8 @@ final class AppEnvironment {
         self.updateCheckScheduler = updateCheckScheduler ?? UpdateCheckScheduler()
         self.notificationTaskYield = notificationTaskYield
         self.usageAnalyticsReporter = usageAnalyticsReporter ?? UsageAnalyticsReporter(logWriter: logWriter)
+        self.usageAnalyticsPromptController = usageAnalyticsPromptController
+            ?? UsageAnalyticsPromptController()
         self.gitHubTokenStore = gitHubTokenStore
         self.serverSyncPasswordStore = serverSyncPasswordStore
         self.serverSyncAddressStore = serverSyncAddressStore
@@ -298,6 +304,7 @@ final class AppEnvironment {
             appVersion: RoutinUsageApp.currentVersion,
             logWriter: logWriter
         )
+        let usageAnalyticsPromptController = UsageAnalyticsPromptController(defaults: defaults)
         return AppEnvironment(
             settings: settings,
             store: store,
@@ -326,7 +333,8 @@ final class AppEnvironment {
             serverSyncAddressStore: serverSyncAddressStore,
             updateSourcePreferences: updateSourcePreferences,
             updatePreferences: AppUpdatePreferences(defaults: defaults),
-            usageAnalyticsReporter: usageAnalyticsReporter
+            usageAnalyticsReporter: usageAnalyticsReporter,
+            usageAnalyticsPromptController: usageAnalyticsPromptController
         )
     }
 
@@ -933,6 +941,20 @@ final class AppEnvironment {
     func consumePendingSettingsCredentialID(_ keyID: UUID) {
         guard pendingSettingsCredentialID == keyID else { return }
         pendingSettingsCredentialID = nil
+    }
+
+    /// 请求设置窗口切到「帮助与更新」并高亮「匿名使用统计」开关。
+    @discardableResult
+    func requestAnalyticsSettingHighlight() -> UUID {
+        let token = UUID()
+        pendingAnalyticsSettingHighlightToken = token
+        return token
+    }
+
+    /// 设置窗口接住路由后消费一次性 token，避免之后再次进入帮助页重复高亮。
+    func consumeAnalyticsSettingHighlight(_ token: UUID) {
+        guard pendingAnalyticsSettingHighlightToken == token else { return }
+        pendingAnalyticsSettingHighlightToken = nil
     }
 
     static func credentialDeepLink(from url: URL) -> (credentialID: UUID, refreshes: Bool)? {

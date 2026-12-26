@@ -30,10 +30,32 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     }
 }
 
+/// 设置页一次性高亮 token 状态：只有匹配当前 token 的过期回调会清除；关闭窗口或离开帮助页时整体清空。
+struct AnalyticsHighlightState: Equatable {
+    private(set) var token: UUID?
+
+    var isActive: Bool { token != nil }
+
+    mutating func activate(token: UUID) {
+        self.token = token
+    }
+
+    mutating func expire(_ token: UUID) {
+        guard self.token == token else { return }
+        self.token = nil
+    }
+
+    mutating func clear() {
+        token = nil
+    }
+}
+
 struct SettingsWindowView: View {
     @Bindable var environment: AppEnvironment
     @State private var ordering: CredentialOrderingController
     @State private var selectedSection: SettingsSection = .credentials
+    @State private var analyticsHighlight = AnalyticsHighlightState()
+    @State private var analyticsHighlightClearTask: Task<Void, Never>?
 
     init(environment: AppEnvironment) {
         self.environment = environment
@@ -73,6 +95,44 @@ struct SettingsWindowView: View {
         .background(WindowFramePersistence())
         .background(SettingsWindowDockIconAnchor())
         .frame(minWidth: 1120, idealWidth: 1180, minHeight: 640, idealHeight: 720)
+        .onAppear {
+            applyPendingAnalyticsHighlight()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .myTokenRevealAnalyticsSetting)) { _ in
+            applyPendingAnalyticsHighlight()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .myTokenSettingsWindowWillClose)) { _ in
+            // 设置窗口被缓存复用，关闭时主动清掉一次性高亮，重开不再重复滚动/高亮。
+            clearAnalyticsHighlight()
+        }
+        .onChange(of: selectedSection) { _, section in
+            if section != .help {
+                clearAnalyticsHighlight()
+            }
+        }
+        .onDisappear {
+            clearAnalyticsHighlight()
+        }
+    }
+
+    /// 接住匿名统计引导弹窗的跳转：切到帮助页并把一次性高亮 token 交给开关所在行。
+    private func applyPendingAnalyticsHighlight() {
+        guard let token = environment.pendingAnalyticsSettingHighlightToken else { return }
+        selectedSection = .help
+        analyticsHighlight.activate(token: token)
+        environment.consumeAnalyticsSettingHighlight(token)
+        analyticsHighlightClearTask?.cancel()
+        analyticsHighlightClearTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            analyticsHighlight.expire(token)
+        }
+    }
+
+    private func clearAnalyticsHighlight() {
+        analyticsHighlightClearTask?.cancel()
+        analyticsHighlightClearTask = nil
+        analyticsHighlight.clear()
     }
 
     @ViewBuilder
@@ -91,7 +151,10 @@ struct SettingsWindowView: View {
         case .general:
             GeneralSettingsView(environment: environment)
         case .help:
-            HelpUpdateView(environment: environment)
+            HelpUpdateView(
+                environment: environment,
+                analyticsHighlightToken: analyticsHighlight.token
+            )
         }
     }
 }

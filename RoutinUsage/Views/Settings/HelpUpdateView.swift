@@ -1,9 +1,11 @@
+import Foundation
 import SwiftUI
 
 struct HelpUpdateView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var environment: AppEnvironment
+    let analyticsHighlightToken: UUID?
     @State private var showingReleaseHistory = false
     @State private var showsAdvancedSettings = false
     @State private var githubTokenInput = ""
@@ -11,9 +13,20 @@ struct HelpUpdateView: View {
     @State private var githubTokenMessage: String?
     @State private var githubTokenMessageTone: SettingsNoticeTone = .info
     @State private var isStarHovered = false
+    @State private var scrollProxy: ScrollViewProxy?
+    @State private var isAnalyticsHighlighted = false
+    @State private var analyticsScrollRetryCount = 0
+    @State private var rescrollTask: Task<Void, Never>?
+
+    private static let analyticsRowAnchor = "helpUpdate.analyticsToggle"
+
+    init(environment: AppEnvironment, analyticsHighlightToken: UUID? = nil) {
+        self.environment = environment
+        self.analyticsHighlightToken = analyticsHighlightToken
+    }
 
     var body: some View {
-        SettingsPageScroll {
+        SettingsPageScroll(onScrollProxy: { scrollProxy = $0 }) {
             SettingsPageHeader(
                 title: "帮助与更新",
                 subtitle: "版本维护、更新通道与问题反馈"
@@ -24,6 +37,9 @@ struct HelpUpdateView: View {
             advancedSection
             feedbackSection
         }
+        .task(id: analyticsHighlightToken) {
+            await handleAnalyticsHighlight(token: analyticsHighlightToken)
+        }
         .task {
             await environment.loadReleaseHistoryIfNeeded()
             githubTokenMask = environment.gitHubTokenStore.tokenMask()
@@ -32,6 +48,13 @@ struct HelpUpdateView: View {
             ReleaseHistorySheet(state: environment.releaseHistoryState) {
                 await environment.loadReleaseHistoryIfNeeded(force: true)
             }
+        }
+        .onChange(of: environment.releaseHistoryState) { _, state in
+            scheduleAnalyticsRescrollIfNeeded(state: state)
+        }
+        .onDisappear {
+            rescrollTask?.cancel()
+            rescrollTask = nil
         }
     }
 
@@ -286,6 +309,138 @@ struct HelpUpdateView: View {
         )
     }
 
+    /// 「匿名使用统计」开关行：从引导弹窗跳转过来时自动滚动并短暂高亮，帮助用户立即找到开关。
+    private var analyticsUsageRow: some View {
+        SettingsRow(
+            systemImage: "chart.bar.xaxis",
+            title: "匿名使用统计",
+            detail: "开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、用量或任何个人数据。"
+        ) {
+            Toggle("匿名使用统计", isOn: usageAnalyticsBinding)
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .accessibilityLabel("匿名使用统计")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 2)
+        .background {
+            if isAnalyticsHighlighted {
+                AnalyticsRowHighlight()
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if isAnalyticsHighlighted {
+                analyticsHighlightCallout
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isAnalyticsHighlighted)
+        .id(Self.analyticsRowAnchor)
+    }
+
+    private var analyticsHighlightCallout: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 9, weight: .bold))
+            Text("在这里开启")
+                .font(.system(size: 10.5, weight: .semibold))
+        }
+        .foregroundStyle(Color.accentColor)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background {
+            Capsule(style: .continuous)
+                .fill(CompactPopoverPalette.surface(.card, colorScheme))
+        }
+        .overlay {
+            Capsule(style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1)
+        }
+        .offset(x: -8, y: 8)
+        .accessibilityHidden(true)
+    }
+
+    @MainActor
+    private func handleAnalyticsHighlight(token: UUID?) async {
+        guard token != nil else {
+            analyticsScrollRetryCount = 0
+            rescrollTask?.cancel()
+            rescrollTask = nil
+            if isAnalyticsHighlighted {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    isAnalyticsHighlighted = false
+                }
+            }
+            return
+        }
+
+        isAnalyticsHighlighted = true
+        analyticsScrollRetryCount = 0
+
+        // 先等更新日志离开 loading/idle，避免异步展开的日志把「匿名使用统计」行下推。
+        // 轮询有上限，网络较慢或失败时也会在有限等待后滚动一次。
+        var readinessPolls = 0
+        while !AnalyticsHighlightScrollPolicy.isReleaseHistoryReady(environment.releaseHistoryState),
+              readinessPolls < AnalyticsHighlightScrollPolicy.maxReadinessPolls {
+            try? await Task.sleep(for: .milliseconds(
+                AnalyticsHighlightScrollPolicy.readinessPollIntervalMilliseconds
+            ))
+            guard !Task.isCancelled else { return }
+            readinessPolls += 1
+        }
+
+        // 等待设置页完成首次布局并拿到 ScrollViewProxy 后再滚动到开关行。
+        var proxyPolls = 0
+        while scrollProxy == nil,
+              proxyPolls < AnalyticsHighlightScrollPolicy.maxProxyPolls {
+            try? await Task.sleep(for: .milliseconds(
+                AnalyticsHighlightScrollPolicy.proxyPollIntervalMilliseconds
+            ))
+            guard !Task.isCancelled else { return }
+            proxyPolls += 1
+        }
+        guard !Task.isCancelled else { return }
+        scrollToAnalyticsRow(animated: true)
+
+        try? await Task.sleep(for: .milliseconds(
+            AnalyticsHighlightScrollPolicy.highlightDurationMilliseconds
+        ))
+        guard !Task.isCancelled else { return }
+        rescrollTask?.cancel()
+        rescrollTask = nil
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+            isAnalyticsHighlighted = false
+        }
+    }
+
+    private func scheduleAnalyticsRescrollIfNeeded(state: AppReleaseHistoryState) {
+        guard AnalyticsHighlightScrollPolicy.shouldRescroll(
+            isHighlighted: isAnalyticsHighlighted,
+            releaseHistoryState: state,
+            retryCount: analyticsScrollRetryCount
+        ) else {
+            return
+        }
+        analyticsScrollRetryCount += 1
+        rescrollTask?.cancel()
+        rescrollTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(
+                AnalyticsHighlightScrollPolicy.rescrollDebounceMilliseconds
+            ))
+            guard !Task.isCancelled, isAnalyticsHighlighted else { return }
+            scrollToAnalyticsRow(animated: true)
+        }
+    }
+
+    private func scrollToAnalyticsRow(animated: Bool) {
+        if animated, !reduceMotion {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                scrollProxy?.scrollTo(Self.analyticsRowAnchor, anchor: .center)
+            }
+        } else {
+            scrollProxy?.scrollTo(Self.analyticsRowAnchor, anchor: .center)
+        }
+    }
+
     private var updateSection: some View {
         SettingsGroup(
             title: "应用更新",
@@ -306,16 +461,7 @@ struct HelpUpdateView: View {
                 SettingsRowDivider()
                     .padding(.vertical, 2)
 
-                SettingsRow(
-                    systemImage: "chart.bar.xaxis",
-                    title: "匿名使用统计",
-                    detail: "开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、用量或任何个人数据。"
-                ) {
-                    Toggle("匿名使用统计", isOn: usageAnalyticsBinding)
-                        .toggleStyle(.switch)
-                        .labelsHidden()
-                        .accessibilityLabel("匿名使用统计")
-                }
+                analyticsUsageRow
 
                 SettingsRowDivider()
                     .padding(.vertical, 2)
@@ -571,6 +717,68 @@ private struct CurrentReleaseNotesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(item.category.title)，\(item.text)")
+    }
+}
+
+/// 匿名统计高亮滚动策略：等待更新日志就绪、限制轮询与重试次数，避免异步内容撑开时滚偏。
+enum AnalyticsHighlightScrollPolicy {
+    static let readinessPollIntervalMilliseconds = 120
+    static let maxReadinessPolls = 10
+    static let proxyPollIntervalMilliseconds = 40
+    static let maxProxyPolls = 10
+    static let rescrollDebounceMilliseconds = 100
+    static let maxRescrolls = 3
+    static let highlightDurationMilliseconds = 3_400
+
+    static func isReleaseHistoryReady(_ state: AppReleaseHistoryState) -> Bool {
+        switch state {
+        case .idle, .loading:
+            return false
+        case .failed, .loaded:
+            return true
+        }
+    }
+
+    static func shouldRescroll(
+        isHighlighted: Bool,
+        releaseHistoryState: AppReleaseHistoryState,
+        retryCount: Int
+    ) -> Bool {
+        isHighlighted
+            && retryCount < maxRescrolls
+            && isReleaseHistoryReady(releaseHistoryState)
+    }
+}
+
+/// 匿名统计引导跳转后的行高亮：慢速呼吸描边，减少动态效果时保持静态高亮。
+private struct AnalyticsRowHighlight: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(
+            .animation(
+                minimumInterval: 1.0 / 24.0,
+                paused: reduceMotion
+            )
+        ) { timeline in
+            let phase = timeline.date.timeIntervalSinceReferenceDate
+                .truncatingRemainder(dividingBy: 1.7) / 1.7
+            let pulse = reduceMotion ? 1.0 : (1 - cos(phase * 2 * .pi)) / 2
+            let shape = RoundedRectangle(
+                cornerRadius: SettingsDesign.controlCornerRadius,
+                style: .continuous
+            )
+
+            shape
+                .fill(Color.accentColor.opacity(0.06 + 0.10 * pulse))
+                .overlay {
+                    shape.strokeBorder(
+                        Color.accentColor.opacity(0.55 + 0.45 * pulse),
+                        lineWidth: 1.4 + 0.8 * pulse
+                    )
+                }
+        }
+        .accessibilityHidden(true)
     }
 }
 

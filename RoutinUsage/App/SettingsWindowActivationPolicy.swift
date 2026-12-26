@@ -53,6 +53,10 @@ enum SettingsWindowActivationPolicy {
                     guard trackedWindows.allObjects.contains(window) else {
                         return
                     }
+                    NotificationCenter.default.post(
+                        name: .myTokenSettingsWindowWillClose,
+                        object: window
+                    )
                     unregister(window)
                 }
             }
@@ -69,4 +73,8 @@ enum SettingsWindowActivationPolicy {
             activate()
         }
     }
+}
+
+extension Notification.Name {
+    static let myTokenSettingsWindowWillClose = Notification.Name("myTokenSettingsWindowWillClose")
 }

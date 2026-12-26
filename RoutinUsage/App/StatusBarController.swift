@@ -108,6 +108,19 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         openSettingsWindow()
     }
 
+    /// 从匿名统计引导弹窗跳转到设置页，并把「匿名使用统计」开关滚动高亮出来。
+    func presentAnalyticsSetting() {
+        environment.requestAnalyticsSettingHighlight()
+        openSettingsWindow()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            NotificationCenter.default.post(
+                name: .myTokenRevealAnalyticsSetting,
+                object: self
+            )
+        }
+    }
+
     func start() {
         guard statusItem == nil else { return }
         environment.appearanceDidChange(to: environment.settings.appearance)
@@ -214,6 +227,9 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 environment: environment,
                 openSettings: { [weak self] in
                     self?.openSettingsWindow()
+                },
+                openAnalyticsSettings: { [weak self] in
+                    self?.presentAnalyticsSetting()
                 },
                 showVersionDetails: { [weak self] in
                     guard let self else { return }
@@ -679,12 +695,14 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 extension Notification.Name {
     static let myTokenPresentCredential = Notification.Name("myTokenPresentCredential")
     static let myTokenSettingsWindowWillShow = Notification.Name("myTokenSettingsWindowWillShow")
+    static let myTokenRevealAnalyticsSetting = Notification.Name("myTokenRevealAnalyticsSetting")
 }
 
 @MainActor
 private struct StatusPopoverContent: View {
     @Bindable var environment: AppEnvironment
     let openSettings: @MainActor () -> Void
+    let openAnalyticsSettings: @MainActor () -> Void
     let showVersionDetails: @MainActor () -> Void
 
     var body: some View {
@@ -701,7 +719,10 @@ private struct StatusPopoverContent: View {
                 environment.movePopoverCredential(id: id, toIndex: targetIndex)
             },
             openSettings: openSettings,
-            showVersionDetails: showVersionDetails
+            openAnalyticsSettings: openAnalyticsSettings,
+            showVersionDetails: showVersionDetails,
+            analyticsPromptController: environment.usageAnalyticsPromptController,
+            usageAnalyticsEnabled: environment.usageAnalyticsReporter.isEnabled
         )
     }
 }

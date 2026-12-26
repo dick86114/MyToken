@@ -8,6 +8,10 @@ enum UsageAnalyticsPreference {
     static let installIDKey = "usageAnalyticsInstallId"
     static let lastAttemptAtKey = "usageAnalyticsLastAttemptAt"
     static let lastReportedVersionKey = "usageAnalyticsLastReportedVersion"
+    /// 匿名使用统计引导弹窗是否已经展示过（无论用户是否同意，展示后都不再重复弹窗）。
+    static let promptShownKey = "usageAnalyticsPromptShown"
+    /// 用户对引导弹窗的选择：accepted 表示愿意去开启，declined 表示暂不开启或关闭弹窗。
+    static let promptDecisionKey = "usageAnalyticsPromptDecision"
 
     static let endpointURL = URL(string: "https://download.ali.idickies.cc/api/v1/telemetry")!
     static let requestTimeout: TimeInterval = 8
