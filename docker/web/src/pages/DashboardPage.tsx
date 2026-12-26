@@ -2,11 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { api } from '../api/client'
 import type { AccountSummary, SummaryBalance } from '../api/types'
 import { PROVIDER_ORDER } from '../api/providers'
-import { AccountCard, type AccountCardDragProps } from '../components/AccountCard'
 import { Icon } from '../components/Icons'
 import { InspectorDrawer } from '../components/InspectorDrawer'
 import { InspectorPanel } from '../components/InspectorPanel'
-import { MasonryGrid } from '../components/MasonryGrid'
+import {
+  AccountLedger,
+  LedgerSkeleton,
+  type LedgerDragConfig,
+} from '../components/ledger/AccountLedger'
 import { SpringBottomSheet } from '../components/SpringBottomSheet'
 import { TopBar } from '../components/TopBar'
 import { useSummary } from '../data/SummaryProvider'
@@ -30,7 +33,6 @@ import {
   syncSuccessTone,
 } from '../utils/format'
 import { isAlerting } from '../utils/health'
-import { estimateAccountCardHeight } from '../utils/masonry'
 import { formatClockTime, toMillis, type Timestamp } from '../utils/time'
 
 const CURRENCY_ORDER = ['CNY', 'USD']
@@ -75,6 +77,10 @@ function latestFetchedAt(accounts: AccountSummary[]): Timestamp {
   return latest
 }
 
+function isActiveAccount(account: AccountSummary): boolean {
+  return account.enabled !== false && account.healthStatus !== 'disabled'
+}
+
 function KpiTile({
   label,
   value,
@@ -115,31 +121,14 @@ function KpiTile({
   )
 }
 
-function SkeletonCards() {
-  const { palette } = useTheme()
-  return (
-    <div className="card-grid can-three">
-      {Array.from({ length: 6 }, (_, index) => (
-        <div
-          key={index}
-          className="h-40 animate-pulse rounded-2xl border border-line"
-          style={{ background: palette.card }}
-          aria-hidden="true"
-        />
-      ))}
-    </div>
-  )
-}
-
 export function DashboardPage() {
-  const { palette, mode, density, inspectorOpen, toggleInspector } = useTheme()
+  const { palette, inspectorOpen, setInspectorOpen, toggleInspector } = useTheme()
   const { summary, loading, error, reload } = useSummary()
   const profile = useViewportProfile()
   const isWide16x9 = profile === '16:9'
   const [providerFilter, setProviderFilter] = useState('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [showDisabled, setShowDisabled] = useState(false)
   const pointerFine = useMediaQuery('(pointer:fine)')
   const [localOrder, setLocalOrder] = useState<string[] | null>(null)
   const [dragState, setDragState] = useState<CardDragState>(EMPTY_CARD_DRAG)
@@ -163,8 +152,8 @@ export function DashboardPage() {
     }
   }, [accounts, localOrder])
 
-  const dragReorderEnabled =
-    pointerFine && providerFilter === 'all' && accounts.length > 1
+  const reorderEnabled = providerFilter === 'all' && accounts.length > 1
+  const dragReorderEnabled = pointerFine && reorderEnabled
 
   const providerIds = useMemo(() => {
     const order = new Map<string, number>(PROVIDER_ORDER.map((id, index) => [id, index]))
@@ -184,9 +173,7 @@ export function DashboardPage() {
   useEffect(() => {
     if (accounts.length === 0) return
     if (!selectedId || !accounts.some((account) => account.id === selectedId)) {
-      const firstActive = accounts.find(
-        (account) => account.enabled !== false && account.healthStatus !== 'disabled',
-      )
+      const firstActive = accounts.find(isActiveAccount)
       setSelectedId((firstActive ?? accounts[0]).id)
     }
   }, [accounts, selectedId])
@@ -200,12 +187,7 @@ export function DashboardPage() {
       ? orderedAccounts
       : orderedAccounts.filter((account) => account.providerId === providerFilter)
 
-  const activeAccounts = filteredAccounts.filter(
-    (account) => account.enabled !== false && account.healthStatus !== 'disabled',
-  )
-  const disabledAccounts = filteredAccounts.filter(
-    (account) => account.enabled === false || account.healthStatus === 'disabled',
-  )
+  const activeAccounts = filteredAccounts.filter(isActiveAccount)
 
   const selectedAccount =
     accounts.find((account) => account.id === selectedId) ?? activeAccounts[0] ?? accounts[0] ?? null
@@ -213,14 +195,11 @@ export function DashboardPage() {
   const total = summary?.kpis.totalAccounts ?? accounts.length
   const enabled =
     summary?.kpis.enabledAccounts ??
-    accounts.filter((account) => account.enabled !== false && account.healthStatus !== 'disabled').length
+    accounts.filter(isActiveAccount).length
   const alertCount =
     summary?.kpis.alertCount ??
     accounts.filter(
-      (account) =>
-        account.enabled !== false &&
-        account.healthStatus !== 'disabled' &&
-        isAlerting(account.healthStatus),
+      (account) => isActiveAccount(account) && isAlerting(account.healthStatus),
     ).length
   const balances =
     summary?.kpis.balances && summary.kpis.balances.length > 0
@@ -256,7 +235,8 @@ export function DashboardPage() {
 
   const handleSelect = (account: AccountSummary) => {
     setSelectedId(account.id)
-    if (!isWide16x9) setDrawerOpen(true)
+    if (isWide16x9) setInspectorOpen(true)
+    else setDrawerOpen(true)
   }
 
   const applyDragState = useCallback((next: CardDragState) => {
@@ -271,7 +251,7 @@ export function DashboardPage() {
   }, [dragReorderEnabled, applyDragState])
 
   const handleCardDragStart = useCallback(
-    (accountId: string, event: DragEvent<HTMLButtonElement>) => {
+    (accountId: string, event: DragEvent<HTMLElement>) => {
       const transfer = event.dataTransfer
       if (transfer) {
         try {
@@ -288,7 +268,7 @@ export function DashboardPage() {
   )
 
   const handleCardDragOver = useCallback(
-    (accountId: string, event: DragEvent<HTMLButtonElement>) => {
+    (accountId: string, event: DragEvent<HTMLElement>) => {
       const current = dragStateRef.current
       if (!current.draggedId) return
       if (current.draggedId === accountId) {
@@ -318,7 +298,7 @@ export function DashboardPage() {
   )
 
   const handleCardDragLeave = useCallback(
-    (accountId: string, event: DragEvent<HTMLButtonElement>) => {
+    (accountId: string, event: DragEvent<HTMLElement>) => {
       const current = dragStateRef.current
       if (current.overId !== accountId) return
       const related = event.relatedTarget as Node | null
@@ -357,8 +337,22 @@ export function DashboardPage() {
     [orderedAccounts, reload],
   )
 
+  const handleKeyboardReorder = useCallback(
+    (accountId: string, direction: 'up' | 'down') => {
+      const activeIds = orderedAccounts
+        .filter(isActiveAccount)
+        .map((account) => account.id)
+      const index = activeIds.indexOf(accountId)
+      if (index < 0) return
+      const targetId = activeIds[index + (direction === 'up' ? -1 : 1)]
+      if (!targetId) return
+      void commitCardReorder(accountId, targetId, direction === 'up' ? 'before' : 'after')
+    },
+    [orderedAccounts, commitCardReorder],
+  )
+
   const handleCardDrop = useCallback(
-    (accountId: string, event: DragEvent<HTMLButtonElement>) => {
+    (accountId: string, event: DragEvent<HTMLElement>) => {
       const current = dragStateRef.current
       if (!current.draggedId) return
       event.preventDefault()
@@ -381,24 +375,16 @@ export function DashboardPage() {
     applyDragState(EMPTY_CARD_DRAG)
   }, [applyDragState])
 
-  const dragPropsFor = (account: AccountSummary): AccountCardDragProps | undefined => {
-    if (!dragReorderEnabled) return undefined
-    const dragging = dragState.draggedId === account.id
-    const dropTarget =
-      dragState.draggedId !== null &&
-      dragState.draggedId !== account.id &&
-      dragState.overId === account.id
-    return {
-      draggable: true,
-      dragging,
-      dropTarget,
-      dropPosition: dropTarget ? dragState.overPosition : null,
-      onDragStart: (event) => handleCardDragStart(account.id, event),
-      onDragOver: (event) => handleCardDragOver(account.id, event),
-      onDragLeave: (event) => handleCardDragLeave(account.id, event),
-      onDrop: (event) => handleCardDrop(account.id, event),
-      onDragEnd: handleCardDragEnd,
-    }
+  const ledgerDrag: LedgerDragConfig = {
+    enabled: dragReorderEnabled,
+    draggedId: dragState.draggedId,
+    overId: dragState.overId,
+    overPosition: dragState.overPosition,
+    onDragStart: handleCardDragStart,
+    onDragOver: handleCardDragOver,
+    onDragLeave: handleCardDragLeave,
+    onDrop: handleCardDrop,
+    onDragEnd: handleCardDragEnd,
   }
 
   const showRightRail = (isWide16x9 && !inspectorOpen) || profile === '4:3' || profile === '1:1'
@@ -406,13 +392,7 @@ export function DashboardPage() {
   return (
     <div className="flex h-full min-h-0">
       <div className="center-pane min-w-0 flex-1 overflow-y-auto">
-        <TopBar
-          title="总览"
-          providerIds={providerIds}
-          providerFilter={providerFilter}
-          onProviderFilter={setProviderFilter}
-          profile={profile}
-        />
+        <TopBar title="总览" profile={profile} />
 
         <div className={`center-inner space-y-4 ${profile === '9:16' ? 'px-3.5 pb-5 pt-3' : 'px-6 pb-7 pt-4'}`}>
           <div className="grid grid-cols-2 gap-2.5 min-[760px]:grid-cols-4 min-[760px]:gap-3">
@@ -491,94 +471,61 @@ export function DashboardPage() {
               </button>
             </div>
           ) : loading && !summary ? (
-            <SkeletonCards />
-          ) : filteredAccounts.length === 0 ? (
-            <div
-              className="surface-card rounded-2xl border border-line p-8 text-center text-xs"
-              style={{ background: palette.card, color: palette.sub }}
-            >
-              暂无凭证
-            </div>
+            <LedgerSkeleton />
           ) : (
             <div className="space-y-4">
+              {error ? (
+                <div
+                  role="status"
+                  className="surface-card flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line px-3 py-2 text-xs"
+                  style={{
+                    background: 'var(--mt-warn-soft)',
+                    borderColor: 'rgba(201, 131, 27, 0.28)',
+                    color: 'var(--mt-warn-text)',
+                  }}
+                >
+                  <span className="min-w-0 break-words">
+                    刷新失败，正在显示上次缓存数据：{error}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void reload()}
+                    className="shrink-0 rounded-lg border border-line px-2.5 py-1 text-xs font-semibold"
+                    style={{ background: palette.card, color: palette.ink }}
+                  >
+                    重试
+                  </button>
+                </div>
+              ) : null}
               {reorderNotice ? (
                 <div
                   role="alert"
                   className="surface-card rounded-2xl border border-line px-3 py-2 text-xs"
-                  style={{ background: palette.card, color: 'var(--mt-crit)' }}
+                  style={{ background: palette.card, color: 'var(--mt-crit-text)' }}
                 >
                   {reorderNotice}
                 </div>
               ) : null}
-              {activeAccounts.length > 0 ? (
-                <MasonryGrid
-                  items={activeAccounts}
-                  getKey={(account) => account.id}
-                  estimateHeight={(account) => estimateAccountCardHeight(account, density)}
-                  profile={profile}
-                  inspectorOpen={inspectorOpen}
-                  renderItem={(account) => (
-                    <AccountCard
-                      account={account}
-                      palette={palette}
-                      mode={mode}
-                      density={density}
-                      selected={isWide16x9 && inspectorOpen && selectedAccount?.id === account.id}
-                      onSelect={handleSelect}
-                      drag={dragPropsFor(account)}
-                    />
-                  )}
-                />
-              ) : (
+              {accounts.length === 0 ? (
                 <div
-                  className="surface-card rounded-2xl border border-line p-6 text-center text-xs"
+                  className="surface-card rounded-2xl border border-line p-8 text-center text-xs"
                   style={{ background: palette.card, color: palette.sub }}
                 >
-                  当前筛选下暂无启用凭证
+                  暂无凭证
                 </div>
+              ) : (
+                <AccountLedger
+                  accounts={orderedAccounts}
+                  providerIds={providerIds}
+                  providerFilter={providerFilter}
+                  onProviderFilter={setProviderFilter}
+                  selectedId={selectedId}
+                  onSelect={handleSelect}
+                  reorderEnabled={reorderEnabled}
+                  drag={ledgerDrag}
+                  onKeyboardReorder={handleKeyboardReorder}
+                />
               )}
-
-              {disabledAccounts.length > 0 ? (
-                <section className="space-y-2.5">
-                  <button
-                    type="button"
-                    aria-expanded={showDisabled}
-                    onClick={() => setShowDisabled((value) => !value)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-line px-3 py-1.5 text-xs font-medium transition-colors hover:bg-tile"
-                    style={{ background: palette.card, color: palette.sub }}
-                  >
-                    <Icon
-                      name={showDisabled ? 'chevronDown' : 'chevronRight'}
-                      size={14}
-                    />
-                    <span>已停用凭证</span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      ({disabledAccounts.length})
-                    </span>
-                  </button>
-
-                  {showDisabled ? (
-                    <MasonryGrid
-                      items={disabledAccounts}
-                      getKey={(account) => account.id}
-                      estimateHeight={(account) => estimateAccountCardHeight(account, density)}
-                      profile={profile}
-                      inspectorOpen={inspectorOpen}
-                      renderItem={(account) => (
-                        <AccountCard
-                          account={account}
-                          palette={palette}
-                          mode={mode}
-                          density={density}
-                          selected={isWide16x9 && inspectorOpen && selectedAccount?.id === account.id}
-                          onSelect={handleSelect}
-                          drag={dragPropsFor(account)}
-                        />
-                      )}
-                    />
-                  ) : null}
-                </section>
-              ) : null}
             </div>
           )}
         </div>
@@ -602,7 +549,7 @@ export function DashboardPage() {
           <button
             type="button"
             onClick={() => {
-              if (isWide16x9) toggleInspector()
+              if (isWide16x9) setInspectorOpen(true)
               else setDrawerOpen(true)
             }}
             data-testid="inspector-expand-toggle"

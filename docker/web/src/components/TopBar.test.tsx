@@ -39,52 +39,34 @@ function renderTopBar(profile: ViewportProfile) {
   act(() => {
     root.render(
       <ThemeProvider>
-        <TopBar
-          title="总览"
-          providerIds={['glm', 'deepseek']}
-          providerFilter="all"
-          onProviderFilter={vi.fn()}
-          profile={profile}
-        />
+        <TopBar title="总览" profile={profile} />
       </ThemeProvider>,
     )
   })
 }
 
-function densityButtons(): HTMLButtonElement[] {
-  const group = container.querySelector('[role="group"][aria-label="卡片密度"]')
-  expect(group).not.toBeNull()
-  return Array.from(group?.querySelectorAll('button') ?? [])
-}
-
-describe('TopBar density segmented order (#165)', () => {
-  it('orders both desktop and tablet/mobile segmented controls as [简洁, 完整]', () => {
+describe('TopBar overview controls (direction A ledger)', () => {
+  it('removes the density segmented control and provider filter from desktop, tablet and mobile headers', () => {
     for (const profile of ['16:9', '4:3', '9:16'] as const) {
       renderTopBar(profile)
-      expect(densityButtons().map((button) => button.textContent)).toEqual(['简洁', '完整'])
+      expect(container.querySelector('[aria-label="卡片密度"]')).toBeNull()
+      expect(container.querySelector('[role="group"][aria-label="卡片密度"]')).toBeNull()
+      expect(container.querySelector('select[aria-label="供应商筛选"]')).toBeNull()
+      expect(container.textContent).not.toContain('简洁')
+      expect(container.textContent).not.toContain('完整')
+      expect(container.textContent).not.toContain('全部供应商')
+      const headerButtons = Array.from(container.querySelectorAll('header button')).map(
+        (button) => button.textContent?.trim() ?? '',
+      )
+      expect(headerButtons.some((label) => label.includes('刷新'))).toBe(true)
     }
   })
 
-  it('keeps compact/full density values and persistence unchanged', () => {
+  it('keeps the persisted density preference intact for /embed and /share compatibility', () => {
+    window.localStorage.setItem('mytoken.density', 'compact')
     renderTopBar('16:9')
-    expect(window.localStorage.getItem('mytoken.density')).toBe('full')
-    const [compactButton, fullButton] = densityButtons()
-    // Default density is full, so 完整 is active even though it renders second.
-    expect(compactButton.getAttribute('aria-pressed')).toBe('false')
-    expect(fullButton.getAttribute('aria-pressed')).toBe('true')
-
-    act(() => {
-      compactButton.click()
-    })
-    expect(densityButtons()[0].getAttribute('aria-pressed')).toBe('true')
-    expect(densityButtons()[1].getAttribute('aria-pressed')).toBe('false')
     expect(window.localStorage.getItem('mytoken.density')).toBe('compact')
-
-    act(() => {
-      densityButtons()[1].click()
-    })
-    expect(densityButtons()[1].getAttribute('aria-pressed')).toBe('true')
-    expect(window.localStorage.getItem('mytoken.density')).toBe('full')
+    expect(container.querySelector('[aria-label="卡片密度"]')).toBeNull()
   })
 })
 
@@ -108,13 +90,7 @@ describe('TopBar session controls', () => {
       root.render(
         <ThemeProvider>
           <AuthProvider>
-            <TopBar
-              title="总览"
-              providerIds={['glm']}
-              providerFilter="all"
-              onProviderFilter={vi.fn()}
-              profile="16:9"
-            />
+            <TopBar title="总览" profile="16:9" />
           </AuthProvider>
         </ThemeProvider>,
       )

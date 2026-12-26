@@ -40,6 +40,7 @@ export type IconName =
   | 'loader'
   | 'compass'
   | 'logout'
+  | 'search'
 
 function renderPath(name: IconName, active = false): ReactNode {
   const activeFill = active ? 'currentColor' : 'none'
@@ -377,6 +378,13 @@ function renderPath(name: IconName, active = false): ReactNode {
         <>
           <path d="M8.5 3.5H4.8A1.3 1.3 0 0 0 3.5 4.8v10.4a1.3 1.3 0 0 0 1.3 1.3h3.7" />
           <path d="M12.5 6.2 16.3 10l-3.8 3.8M16.3 10H7.5" />
+        </>
+      )
+    case 'search':
+      return (
+        <>
+          <circle cx="8.8" cy="8.8" r="5.2" />
+          <path d="m12.7 12.7 4 4" />
         </>
       )
   }

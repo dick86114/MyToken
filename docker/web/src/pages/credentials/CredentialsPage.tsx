@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
+import { PROVIDER_ORDER } from '../../api/providers'
 import type { AccountSummary, Credential, CredentialInput } from '../../api/types'
 import { useSummary } from '../../data/SummaryProvider'
 import { useTheme } from '../../theme/ThemeProvider'
@@ -205,7 +206,7 @@ export function CredentialsPage() {
               凭证管理
             </h2>
             <p className="mt-0.5 text-xs" style={{ color: palette.sub }}>
-              管理 8 家供应商密钥、采样周期、原子排序与连接探测
+              管理 {PROVIDER_ORDER.length} 家供应商密钥、采样周期、原子排序与连接探测
             </p>
           </div>
           {!loading && credentials.length > 0 ? (

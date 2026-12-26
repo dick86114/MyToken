@@ -103,7 +103,9 @@ function initialBackgroundMaterial(overrides: UrlOverrides): BackgroundMaterial 
 }
 
 function initialInspectorOpen(): boolean {
-  return readStorage(STORAGE_KEYS.inspector) !== '0'
+  // The wide-screen Inspector now defaults to collapsed; only an explicit
+  // stored '1' keeps a previously expanded inspector open.
+  return readStorage(STORAGE_KEYS.inspector) === '1'
 }
 
 function hasStoredPreferences(): boolean {

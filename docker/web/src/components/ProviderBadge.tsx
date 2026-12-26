@@ -41,6 +41,10 @@ const BADGE_TONES: Record<string, { light: BadgeTone; dark: BadgeTone }> = {
     light: { bg: 'rgba(37,99,235,0.11)', border: 'rgba(37,99,235,0.22)', fg: '#2563EB' },
     dark: { bg: 'rgba(37,99,235,0.19)', border: 'rgba(37,99,235,0.34)', fg: '#60A5FA' },
   },
+  stepfun: {
+    light: { bg: 'rgba(15,61,184,0.11)', border: 'rgba(15,61,184,0.22)', fg: '#0F3DB8' },
+    dark: { bg: 'rgba(15,61,184,0.22)', border: 'rgba(15,61,184,0.38)', fg: '#60A5FA' },
+  },
   minimax: {
     light: { bg: 'rgba(226,22,126,0.11)', border: 'rgba(226,22,126,0.22)', fg: '#E2167E' },
     dark: { bg: 'rgba(226,22,126,0.19)', border: 'rgba(226,22,126,0.34)', fg: '#EF5FA8' },
