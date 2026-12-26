@@ -1,29 +1,17 @@
 import { useOptionalAuth } from '../auth/AuthProvider'
-import { providerLabel } from '../api/providers'
 import { useSummary } from '../data/SummaryProvider'
 import type { ViewportProfile } from '../hooks/useViewportProfile'
 import { useTheme } from '../theme/ThemeProvider'
 import { Icon } from './Icons'
-import { ProviderBadge } from './ProviderBadge'
-import { Segmented } from './Segmented'
 import { SessionMenu } from './SessionMenu'
 
 export interface TopBarProps {
   title: string
-  providerIds: string[]
-  providerFilter: string
-  onProviderFilter: (providerId: string) => void
   profile?: ViewportProfile
 }
 
-export function TopBar({
-  title,
-  providerIds,
-  providerFilter,
-  onProviderFilter,
-  profile = '16:9',
-}: TopBarProps) {
-  const { palette, density, setDensity } = useTheme()
+export function TopBar({ title, profile = '16:9' }: TopBarProps) {
+  const { palette } = useTheme()
   const auth = useOptionalAuth()
   const { refresh, refreshing, cooldownSeconds, refreshNotice } = useSummary()
   const cooling = cooldownSeconds !== null && cooldownSeconds > 0
@@ -33,29 +21,7 @@ export function TopBar({
   if (isMobile) {
     return (
       <header className="sticky-topbar space-y-2 border-b border-line px-3.5 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <select
-            aria-label="供应商筛选"
-            className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-card px-2 text-xs font-medium text-ink"
-            value={providerFilter}
-            onChange={(event) => onProviderFilter(event.target.value)}
-          >
-            <option value="all">全部供应商</option>
-            {providerIds.map((id) => (
-              <option key={id} value={id}>
-                {providerLabel(id)}
-              </option>
-            ))}
-          </select>
-          <Segmented
-            ariaLabel="卡片密度"
-            value={density}
-            onChange={setDensity}
-            options={[
-              { value: 'compact', label: '简洁' },
-              { value: 'full', label: '完整' },
-            ]}
-          />
+        <div className="flex items-center justify-end gap-2">
           <button
             type="button"
             onClick={() => void refresh()}
@@ -77,7 +43,7 @@ export function TopBar({
             onLogout={auth?.logout}
           />
           {refreshNotice ? (
-            <span className="text-xs" style={{ color: 'var(--mt-crit)' }}>
+            <span className="text-xs" style={{ color: 'var(--mt-crit-text)' }}>
               {refreshNotice}
             </span>
           ) : null}
@@ -88,7 +54,7 @@ export function TopBar({
 
   return (
     <header className="sticky-topbar border-b border-line px-6 py-3.5">
-      <div className="center-inner space-y-2.5">
+      <div className="center-inner">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <h1 className="type-title" style={{ color: palette.ink }}>
             {title}
@@ -101,15 +67,6 @@ export function TopBar({
               onSwitchWorkspace={auth?.switchWorkspace}
               onLogout={auth?.logout}
             />
-            <Segmented
-              ariaLabel="卡片密度"
-              value={density}
-              onChange={setDensity}
-              options={[
-                { value: 'compact', label: '简洁' },
-                { value: 'full', label: '完整' },
-              ]}
-            />
             <button
               type="button"
               onClick={() => void refresh()}
@@ -120,40 +77,12 @@ export function TopBar({
               <Icon name="refresh" size={14} className={refreshing ? 'animate-spin' : undefined} />
               <span>{refreshing ? '刷新中' : cooling ? `${cooldownSeconds}s` : '刷新'}</span>
             </button>
+            {refreshNotice ? (
+              <span className="text-xs" style={{ color: 'var(--mt-crit-text)' }}>
+                {refreshNotice}
+              </span>
+            ) : null}
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {['all', ...providerIds].map((id) => {
-              const active = providerFilter === id
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => onProviderFilter(id)}
-                  aria-pressed={active}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-full border text-xs font-medium transition-colors ${
-                    id === 'all' ? 'px-3' : 'pl-1.5 pr-3'
-                  }`}
-                  style={{
-                    background: active ? palette.accent : palette.card,
-                    color: active ? palette.accentFg : palette.sub,
-                    borderColor: active ? palette.accent : palette.border,
-                    fontWeight: active ? 600 : 500,
-                  }}
-                >
-                  {id === 'all' ? null : <ProviderBadge providerId={id} size={20} />}
-                  <span>{id === 'all' ? '全部' : providerLabel(id)}</span>
-                </button>
-              )
-            })}
-          </div>
-          {refreshNotice ? (
-            <span className="text-xs" style={{ color: 'var(--mt-crit)' }}>
-              {refreshNotice}
-            </span>
-          ) : null}
         </div>
       </div>
     </header>

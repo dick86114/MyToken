@@ -46,6 +46,19 @@ describe('ProviderBadge & real SVG provider logos', () => {
     expect(seen.size).toBe(12)
   })
 
+  it('gives stepfun its own brand badge tone instead of the grey fallback', () => {
+    expect(PROVIDERS.stepfun.color).toBe('#0F3DB8')
+    expect(providerBadgeTone('stepfun', 'light')).toEqual({
+      bg: 'rgba(15,61,184,0.11)',
+      border: 'rgba(15,61,184,0.22)',
+      fg: '#0F3DB8',
+    })
+    expect(providerBadgeTone('stepfun', 'dark').fg).toBe('#60A5FA')
+    expect(providerBadgeTone('stepfun', 'light').fg).not.toBe(
+      providerBadgeTone('unknown-provider', 'light').fg,
+    )
+  })
+
   it('embeds the official OpenDesign PNG byte-identical to the archived source', () => {
     // 官方 PNG 留档于 docs/brand/opendesign.png，内嵌 data URI 必须与之逐字节一致。
     // 源为位图，选 base64 内嵌而非描摹 SVG：描摹会引入像素偏差、无法逐字节对账。

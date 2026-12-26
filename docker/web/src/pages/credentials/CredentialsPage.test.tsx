@@ -78,6 +78,21 @@ const seedCredentials: Credential[] = [
   },
 ]
 
+describe('CredentialsPage subtitle provider count', () => {
+  it('derives the provider count from the provider catalogue instead of the old hardcoded 8', async () => {
+    vi.spyOn(api, 'listCredentials').mockResolvedValue(seedCredentials)
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <CredentialsPage />
+        </ThemeProvider>,
+      )
+    })
+    expect(container.textContent).toContain('12 家供应商密钥')
+    expect(container.textContent).not.toContain('8 家供应商')
+  })
+})
+
 describe('CredentialsPage atomic reorder and edit switching', () => {
   it('calls single atomic reorderCredentials and rolls back cleanly on failure', async () => {
     vi.spyOn(api, 'listCredentials').mockResolvedValue(seedCredentials)

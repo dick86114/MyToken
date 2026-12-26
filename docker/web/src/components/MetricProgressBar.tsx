@@ -12,6 +12,8 @@ export interface MetricProgressBarViewProps {
   palette: ThemePalette
   tone?: GaugeTone
   ariaLabel?: string
+  /** Optional track colour override (ledger uses the shared --mt-track token). */
+  trackColor?: string
 }
 
 /**
@@ -23,17 +25,18 @@ export function MetricProgressBarView({
   palette,
   tone,
   ariaLabel,
+  trackColor,
 }: MetricProgressBarViewProps) {
   const clamped = clampPercent(percent)
   const rounded = Math.round(clamped)
   const resolvedTone = tone ?? toneForPercent(percent)
   const fillColor = gaugeToneColor(percent, tone, palette)
-  const trackColor = blendHex(palette.sub, palette.card, 0.28)
+  const resolvedTrackColor = trackColor ?? blendHex(palette.sub, palette.card, 0.28)
 
   return (
     <div
       className="metric-progress-track h-1.5 w-full overflow-hidden rounded-full"
-      style={{ background: trackColor }}
+      style={{ background: resolvedTrackColor }}
       role="progressbar"
       aria-label={ariaLabel}
       aria-valuemin={0}

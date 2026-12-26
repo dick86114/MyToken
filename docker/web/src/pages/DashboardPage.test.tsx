@@ -9,7 +9,9 @@ import { ThemeProvider } from '../theme/ThemeProvider'
 import { DashboardPage } from './DashboardPage'
 
 let mockedViewport: '16:9' | '4:3' | '1:1' | '3:4' | '9:16' = '16:9'
-let mockedSummary: SummaryResponse
+let mockedSummary: SummaryResponse | null
+let mockedLoading = false
+let mockedError: string | null = null
 
 const { reloadMock } = vi.hoisted(() => ({ reloadMock: vi.fn(async () => {}) }))
 
@@ -20,8 +22,8 @@ vi.mock('../hooks/useViewportProfile', () => ({
 vi.mock('../data/SummaryProvider', () => ({
   useSummary: () => ({
     summary: mockedSummary,
-    loading: false,
-    error: null,
+    loading: mockedLoading,
+    error: mockedError,
     streamStatus: 'open',
     lastEventAt: null,
     refreshing: false,
@@ -55,10 +57,16 @@ function stubPointerFine(pointerFine: boolean) {
   })
 }
 
-function cardByAccountId(id: string): HTMLButtonElement {
-  const card = container.querySelector(`button.account-card[data-account-id="${id}"]`)
-  expect(card).not.toBeNull()
-  return card as HTMLButtonElement
+function rowByAccountId(id: string): HTMLElement {
+  const row = container.querySelector(`[data-account-id="${id}"]`)
+  expect(row).not.toBeNull()
+  return row as HTMLElement
+}
+
+function rowOrder(): (string | null)[] {
+  return Array.from(container.querySelectorAll('[data-ledger-row="active"]')).map((row) =>
+    row.getAttribute('data-account-id'),
+  )
 }
 
 function stubCardRect(card: HTMLElement, top: number, height: number) {
@@ -76,8 +84,8 @@ function stubCardRect(card: HTMLElement, top: number, height: number) {
 }
 
 async function dragCardTo(sourceId: string, targetId: string, clientY = 60) {
-  const source = cardByAccountId(sourceId)
-  const target = cardByAccountId(targetId)
+  const source = rowByAccountId(sourceId)
+  const target = rowByAccountId(targetId)
   stubCardRect(target, 0, 80)
   await act(async () => {
     source.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))
@@ -96,6 +104,24 @@ async function dragCardTo(sourceId: string, targetId: string, clientY = 60) {
   })
 }
 
+async function renderDashboard() {
+  await act(async () => {
+    root.render(
+      <ThemeProvider>
+        <DashboardPage />
+      </ThemeProvider>,
+    )
+  })
+}
+
+function providerChip(label: string): HTMLButtonElement {
+  const chip = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.ledger-provider-row button'),
+  ).find((button) => button.textContent?.trim() === label)
+  expect(chip, `provider chip ${label}`).toBeTruthy()
+  return chip as HTMLButtonElement
+}
+
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   vi.useFakeTimers()
@@ -104,6 +130,8 @@ beforeEach(() => {
   stubPointerFine(false)
   reloadMock.mockClear()
   mockedViewport = '16:9'
+  mockedLoading = false
+  mockedError = null
   mockedSummary = {
     version: '0.0.5',
     kpis: {
@@ -143,7 +171,10 @@ beforeEach(() => {
       },
     ],
   }
-  vi.spyOn(api, 'getAccount').mockResolvedValue(mockedSummary.accounts[0])
+  vi.spyOn(api, 'getAccount').mockImplementation(async (id: string) => {
+    const found = mockedSummary?.accounts.find((account) => account.id === id)
+    return found ?? mockedSummary!.accounts[0]
+  })
   vi.spyOn(api, 'getTrends').mockResolvedValue(normalizeTrends({ range: '7d', points: [] }))
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -163,17 +194,14 @@ afterEach(() => {
 })
 
 describe('DashboardPage overview UX polish', () => {
-  it('removes theme/appearance dropdowns and floating inspector toggle from TopBar and shows 24h sync success rate', async () => {
-    await act(async () => {
-      root.render(
-        <ThemeProvider>
-          <DashboardPage />
-        </ThemeProvider>,
-      )
-    })
+  it('renders the ledger list without density toggle or provider chips in TopBar and shows 24h sync success rate', async () => {
+    window.localStorage.setItem('mytoken.inspectorOpen', '1')
+    await renderDashboard()
 
     expect(container.querySelector('#theme-select')).toBeNull()
     expect(container.querySelector('#appearance-select')).toBeNull()
+    expect(container.querySelector('[aria-label="卡片密度"]')).toBeNull()
+    expect(container.querySelector('.masonry-grid')).toBeNull()
 
     const header = container.querySelector('header')
     expect(header).not.toBeNull()
@@ -182,6 +210,11 @@ describe('DashboardPage overview UX polish', () => {
     )
     expect(headerButtons).not.toContain('收起')
     expect(headerButtons).not.toContain('详情')
+    expect(header?.querySelector('.ledger-provider-row')).toBeNull()
+    expect(header?.querySelectorAll('.ledger-provider-chip').length).toBe(0)
+    // Provider chips now live in the ledger toolbar second row, outside the header.
+    expect(providerChip('GLM').closest('header')).toBeNull()
+    expect(providerChip('全部').getAttribute('aria-pressed')).toBe('true')
 
     expect(container.textContent).not.toContain('缓存命中')
     expect(container.textContent).toContain('24h 同步成功率')
@@ -196,75 +229,120 @@ describe('DashboardPage overview UX polish', () => {
     )
   })
 
+  it('defaults the wide-screen Inspector to collapsed and opens it when a row is selected', async () => {
+    await renderDashboard()
+
+    expect(container.querySelector('aside[aria-label="账户详情检查器"]')).toBeNull()
+    expect(container.querySelector('aside[aria-label="详情侧边栏入口"]')).not.toBeNull()
+    expect(container.querySelectorAll('[data-ledger-row="active"]')).toHaveLength(2)
+
+    const deepseekRow = rowByAccountId('cred-2')
+    expect(deepseekRow.getAttribute('aria-pressed')).toBe('false')
+    expect(deepseekRow.getAttribute('role')).toBe('button')
+    await act(async () => {
+      deepseekRow.click()
+    })
+
+    expect(container.querySelector('aside[aria-label="账户详情检查器"]')).not.toBeNull()
+    expect(rowByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
+    expect(rowByAccountId('cred-1').getAttribute('aria-pressed')).toBe('false')
+    expect(window.localStorage.getItem('mytoken.inspectorOpen')).toBe('1')
+  })
+
+  it('keeps an explicitly stored inspectorOpen=true preference', async () => {
+    window.localStorage.setItem('mytoken.inspectorOpen', '1')
+    await renderDashboard()
+    expect(container.querySelector('aside[aria-label="账户详情检查器"]')).not.toBeNull()
+    expect(container.querySelector('aside[aria-label="详情侧边栏入口"]')).toBeNull()
+  })
+
+  it('renders loading skeleton rows and a non-blocking cached reload error notice', async () => {
+    mockedSummary = null
+    mockedLoading = true
+    await renderDashboard()
+    expect(container.querySelectorAll('.ledger-skeleton-row')).toHaveLength(6)
+
+    mockedSummary = {
+      version: '0.0.5',
+      kpis: {
+        totalAccounts: 2,
+        enabledAccounts: 2,
+        alertCount: 0,
+        balances: [{ currency: 'CNY', amount: 36.8 }],
+        syncSuccessRate24h: 0.958,
+        syncTotal24h: 24,
+        syncFailed24h: 1,
+        lastSyncAt: new Date(2026, 11, 2, 10, 12, 0).toISOString(),
+      },
+      accounts: [
+        {
+          id: 'cred-1',
+          name: 'GLM 主号',
+          providerId: 'glm',
+          kind: 'progress',
+          healthStatus: 'normal',
+          enabled: true,
+          metrics: [{ id: 'fiveHour', label: '5 小时', semantic: 'usedQuota', percent: 35 }],
+        },
+      ],
+    }
+    mockedLoading = false
+    mockedError = '网络请求失败'
+    await renderDashboard()
+    const notice = Array.from(container.querySelectorAll('[role="status"]')).find((el) =>
+      el.textContent?.includes('刷新失败'),
+    )
+    expect(notice).toBeTruthy()
+    expect(notice?.textContent).toContain('刷新失败，正在显示上次缓存数据：网络请求失败')
+    expect(rowByAccountId('cred-1')).toBeTruthy()
+  })
+
   it('renders empty, warning (<95%), and critical (<80%) thresholds for 24h 同步成功率', async () => {
     mockedSummary = {
-      ...mockedSummary,
+      ...mockedSummary!,
       kpis: {
-        ...mockedSummary.kpis,
+        ...mockedSummary!.kpis,
         syncSuccessRate24h: null,
         syncTotal24h: 0,
         syncFailed24h: 0,
       },
     }
-    await act(async () => {
-      root.render(
-        <ThemeProvider>
-          <DashboardPage />
-        </ThemeProvider>,
-      )
-    })
+    await renderDashboard()
     expect(container.textContent).toContain('暂无同步记录')
     expect(container.textContent).not.toContain('0%')
 
     mockedSummary = {
-      ...mockedSummary,
+      ...mockedSummary!,
       kpis: {
-        ...mockedSummary.kpis,
+        ...mockedSummary!.kpis,
         syncSuccessRate24h: 0.875,
         syncTotal24h: 16,
         syncFailed24h: 2,
       },
     }
-    await act(async () => {
-      root.render(
-        <ThemeProvider>
-          <DashboardPage />
-        </ThemeProvider>,
-      )
-    })
+    await renderDashboard()
     expect(container.textContent).toContain('87.5%')
     expect(container.textContent).toContain('24h 16 次 · 2 失败')
     expect(container.innerHTML).toContain('var(--mt-warn)')
 
     mockedSummary = {
-      ...mockedSummary,
+      ...mockedSummary!,
       kpis: {
-        ...mockedSummary.kpis,
+        ...mockedSummary!.kpis,
         syncSuccessRate24h: 0.5,
         syncTotal24h: 4,
         syncFailed24h: 2,
       },
     }
-    await act(async () => {
-      root.render(
-        <ThemeProvider>
-          <DashboardPage />
-        </ThemeProvider>,
-      )
-    })
+    await renderDashboard()
     expect(container.textContent).toContain('50%')
     expect(container.textContent).toContain('24h 4 次 · 2 失败')
     expect(container.innerHTML).toContain('var(--mt-crit)')
   })
 
   it('anchors collapse and expand buttons directly to the right inspector panel in 16:9', async () => {
-    await act(async () => {
-      root.render(
-        <ThemeProvider>
-          <DashboardPage />
-        </ThemeProvider>,
-      )
-    })
+    window.localStorage.setItem('mytoken.inspectorOpen', '1')
+    await renderDashboard()
 
     const inspectorAside = container.querySelector('aside[aria-label="账户详情检查器"]')
     const collapseBtn = inspectorAside?.querySelector(
@@ -294,15 +372,22 @@ describe('DashboardPage overview UX polish', () => {
     expect(container.querySelector('aside[aria-label="账户详情检查器"]')).not.toBeNull()
   })
 
+  it('opens the 4:3 InspectorDrawer when a ledger row is selected on narrow profiles', async () => {
+    mockedViewport = '4:3'
+    await renderDashboard()
+
+    expect(container.querySelector('[role="dialog"]')).toBeNull()
+    const row = rowByAccountId('cred-2')
+    await act(async () => {
+      row.click()
+    })
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(rowByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('opens and collapses InspectorDrawer from the right edge rail in 4:3', async () => {
     mockedViewport = '4:3'
-    await act(async () => {
-      root.render(
-        <ThemeProvider>
-          <DashboardPage />
-        </ThemeProvider>,
-      )
-    })
+    await renderDashboard()
 
     const expandBtn = container.querySelector(
       'aside[aria-label="详情侧边栏入口"] button[data-testid="inspector-expand-toggle"]',
@@ -329,24 +414,14 @@ describe('DashboardPage overview UX polish', () => {
   })
 })
 
-describe('DashboardPage card drag reorder (#165)', () => {
-  async function renderDashboard() {
-    await act(async () => {
-      root.render(
-        <ThemeProvider>
-          <DashboardPage />
-        </ThemeProvider>,
-      )
-    })
-  }
-
+describe('DashboardPage ledger drag reorder (#165)', () => {
   it('highlights drag source and drop target, then persists the full ordered id list', async () => {
     stubPointerFine(true)
     const reorderSpy = vi.spyOn(api, 'reorderCredentials').mockResolvedValue([])
     await renderDashboard()
 
-    const source = cardByAccountId('cred-1')
-    const target = cardByAccountId('cred-2')
+    const source = rowByAccountId('cred-1')
+    const target = rowByAccountId('cred-2')
     expect(source.getAttribute('draggable')).toBe('true')
     expect(target.getAttribute('draggable')).toBe('true')
     expect(source.className).toContain('is-draggable')
@@ -379,20 +454,17 @@ describe('DashboardPage card drag reorder (#165)', () => {
     expect(reorderSpy).toHaveBeenCalledTimes(1)
     expect(reorderSpy).toHaveBeenCalledWith(['cred-2', 'cred-1'])
     expect(reloadMock).toHaveBeenCalled()
-    const order = Array.from(container.querySelectorAll('button.account-card')).map((card) =>
-      card.getAttribute('data-account-id'),
-    )
-    expect(order).toEqual(['cred-2', 'cred-1'])
+    expect(rowOrder()).toEqual(['cred-2', 'cred-1'])
     expect(container.querySelector('[data-dragging="true"]')).toBeNull()
     expect(container.querySelector('[data-drop-target="true"]')).toBeNull()
   })
 
-  it('sends every account id in the new order when three cards are present', async () => {
+  it('sends every account id in the new order when three rows are present', async () => {
     stubPointerFine(true)
     mockedSummary = {
-      ...mockedSummary,
+      ...mockedSummary!,
       accounts: [
-        ...mockedSummary.accounts,
+        ...mockedSummary!.accounts,
         {
           id: 'cred-3',
           name: '火山方舟',
@@ -423,41 +495,71 @@ describe('DashboardPage card drag reorder (#165)', () => {
     await dragCardTo('cred-1', 'cred-2', 60)
 
     expect(reorderSpy).toHaveBeenCalledWith(['cred-2', 'cred-1'])
-    const order = Array.from(container.querySelectorAll('button.account-card')).map((card) =>
-      card.getAttribute('data-account-id'),
-    )
-    expect(order).toEqual(['cred-1', 'cred-2'])
+    expect(rowOrder()).toEqual(['cred-1', 'cred-2'])
     const alert = container.querySelector('[role="alert"]')
     expect(alert?.textContent).toContain('排序保存失败')
     expect(alert?.textContent).toContain('boom')
     expect(reloadMock).toHaveBeenCalled()
   })
 
-  it('disables dragging while a provider filter is active and restores it for 全部', async () => {
+  it('disables dragging while a provider filter or non-default sort/filter is active and restores it', async () => {
     stubPointerFine(true)
     await renderDashboard()
-    expect(cardByAccountId('cred-1').getAttribute('draggable')).toBe('true')
+    expect(rowByAccountId('cred-1').getAttribute('draggable')).toBe('true')
 
-    const filterButton = Array.from(container.querySelectorAll('header button')).find(
-      (button) => button.textContent?.trim() === 'GLM',
-    ) as HTMLButtonElement | undefined
-    expect(filterButton).toBeTruthy()
     await act(async () => {
-      filterButton?.click()
+      providerChip('GLM').click()
     })
     expect(container.querySelectorAll('[draggable="true"]').length).toBe(0)
-    const filteredCard = cardByAccountId('cred-1')
-    expect(filteredCard.hasAttribute('draggable')).toBe(false)
-    expect(filteredCard.className).not.toContain('is-draggable')
+    const filteredRow = rowByAccountId('cred-1')
+    expect(filteredRow.hasAttribute('draggable')).toBe(false)
+    expect(filteredRow.className).not.toContain('is-draggable')
 
-    const allButton = Array.from(container.querySelectorAll('header button')).find(
-      (button) => button.textContent?.trim() === '全部',
-    ) as HTMLButtonElement | undefined
-    expect(allButton).toBeTruthy()
     await act(async () => {
-      allButton?.click()
+      providerChip('全部').click()
     })
-    expect(cardByAccountId('cred-1').getAttribute('draggable')).toBe('true')
+    expect(rowByAccountId('cred-1').getAttribute('draggable')).toBe('true')
+
+    const select = container.querySelector('select[aria-label="排序"]') as HTMLSelectElement
+    await act(async () => {
+      select.value = 'usage'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(rowByAccountId('cred-1').hasAttribute('draggable')).toBe(false)
+
+    await act(async () => {
+      select.value = 'default'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(rowByAccountId('cred-1').getAttribute('draggable')).toBe('true')
+
+    const search = container.querySelector('input[aria-label="搜索凭证"]') as HTMLInputElement
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value',
+      )?.set
+      setter?.call(search, 'glm')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(rowByAccountId('cred-1').hasAttribute('draggable')).toBe(false)
+  })
+
+  it('supports keyboard reorder on rows via Alt+ArrowUp/ArrowDown', async () => {
+    stubPointerFine(true)
+    const reorderSpy = vi.spyOn(api, 'reorderCredentials').mockResolvedValue([])
+    await renderDashboard()
+
+    const target = rowByAccountId('cred-2')
+    await act(async () => {
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(reorderSpy).toHaveBeenCalledWith(['cred-2', 'cred-1'])
+    expect(rowOrder()).toEqual(['cred-2', 'cred-1'])
   })
 
   it('does not bind draggable on coarse pointers', async () => {
@@ -465,25 +567,25 @@ describe('DashboardPage card drag reorder (#165)', () => {
     const reorderSpy = vi.spyOn(api, 'reorderCredentials').mockResolvedValue([])
     await renderDashboard()
 
-    const card = cardByAccountId('cred-1')
-    expect(card.hasAttribute('draggable')).toBe(false)
-    expect(card.className).not.toContain('is-draggable')
+    const row = rowByAccountId('cred-1')
+    expect(row.hasAttribute('draggable')).toBe(false)
+    expect(row.className).not.toContain('is-draggable')
     await act(async () => {
-      card.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))
+      row.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }))
     })
-    expect(card.getAttribute('data-dragging')).toBeNull()
+    expect(row.getAttribute('data-dragging')).toBeNull()
     expect(reorderSpy).not.toHaveBeenCalled()
   })
 
-  it('keeps card click selection working when drag is enabled', async () => {
+  it('keeps row click selection working when drag is enabled', async () => {
     stubPointerFine(true)
     await renderDashboard()
 
-    const target = cardByAccountId('cred-2')
+    const target = rowByAccountId('cred-2')
     await act(async () => {
       target.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
     })
-    expect(cardByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
-    expect(cardByAccountId('cred-1').getAttribute('aria-pressed')).toBe('false')
+    expect(rowByAccountId('cred-2').getAttribute('aria-pressed')).toBe('true')
+    expect(rowByAccountId('cred-1').getAttribute('aria-pressed')).toBe('false')
   })
 })
