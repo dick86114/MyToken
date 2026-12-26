@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import CoreImage.CIFilterBuiltins
 import SwiftUI
@@ -300,6 +301,8 @@ final class TransferToAndroidModel {
 }
 
 struct TransferToAndroidView: View {
+    private static let successAccessibilityLabel = "迁移成功。配置已加密发送，请在 Android 上完成导入。"
+
     @State private var model: TransferToAndroidModel
     @FocusState private var isCompletionFocused: Bool
     var onClose: () -> Void
@@ -421,12 +424,24 @@ struct TransferToAndroidView: View {
         .frame(minHeight: 620, idealHeight: 680, maxHeight: 820)
         .task { await model.start() }
         .onExitCommand(perform: onClose)
-        .onChange(of: isSent, initial: true) { _, sent in
+        .onChange(of: isSent, initial: true) { wasSent, sent in
+            if sent, !wasSent {
+                announceTransferSuccessIfNeeded()
+            }
             isCompletionFocused = sent
         }
         .onDisappear {
             Task { await model.stop() }
         }
+    }
+
+    /// Moving focus to "完成" when `.sent` arrives would otherwise skip the
+    /// success headline and the remaining Android import step for VoiceOver
+    /// users. Post one announcement on the real non-sent → sent transition and
+    /// only while VoiceOver is running, so sighted users hear nothing.
+    private func announceTransferSuccessIfNeeded() {
+        guard NSWorkspace.shared.isVoiceOverEnabled else { return }
+        AccessibilityNotification.Announcement(Self.successAccessibilityLabel).post()
     }
 
     /// Celebratory confirmation shown once the encrypted package has reached
@@ -481,7 +496,7 @@ struct TransferToAndroidView: View {
             )
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("迁移成功。配置已加密发送，请在 Android 上完成导入。")
+        .accessibilityLabel(Self.successAccessibilityLabel)
         .accessibilityAddTraits(.isHeader)
         .accessibilitySortPriority(1)
     }

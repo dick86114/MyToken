@@ -559,17 +559,19 @@ final class TransferCryptoTests: XCTestCase {
             "RoutinUsage", "Views", "Settings", "TransferToAndroidView.swift"
         ])
 
+        XCTAssertTrue(source.contains("import Accessibility"))
         XCTAssertTrue(source.contains("private var successCard: some View"))
         XCTAssertTrue(source.contains("checkmark.seal.fill"))
         XCTAssertTrue(source.contains("SettingsNoticeTone.success.color(colorScheme)"))
         XCTAssertTrue(source.contains("Text(\"迁移成功\")"))
         XCTAssertTrue(source.contains("配置已加密发送，请在 Android 上完成导入。"))
+        XCTAssertTrue(source.contains("private static let successAccessibilityLabel = \"迁移成功。配置已加密发送，请在 Android 上完成导入。\""))
         XCTAssertTrue(source.contains(".accessibilityElement(children: .combine)"))
-        XCTAssertTrue(source.contains(".accessibilityLabel(\"迁移成功。配置已加密发送，请在 Android 上完成导入。\")"))
+        XCTAssertTrue(source.contains(".accessibilityLabel(Self.successAccessibilityLabel)"))
         XCTAssertTrue(source.contains(".accessibilityAddTraits(.isHeader)"))
         XCTAssertTrue(source.contains("@FocusState private var isCompletionFocused: Bool"))
         XCTAssertTrue(source.contains(".focused($isCompletionFocused)"))
-        XCTAssertTrue(source.contains(".onChange(of: isSent, initial: true)"))
+        XCTAssertTrue(source.contains(".onChange(of: isSent, initial: true) { wasSent, sent in"))
         XCTAssertTrue(source.contains("Button(\"完成\", action: onClose)"))
         // Reduce Motion swaps the spring entrance for a static, identity transition.
         XCTAssertTrue(source.contains("reduceMotion ? .identity"))
@@ -579,6 +581,29 @@ final class TransferCryptoTests: XCTestCase {
         let successIndex = try XCTUnwrap(source.range(of: "successCard")?.lowerBound)
         let summaryIndex = try XCTUnwrap(source.range(of: "credentialSummary")?.lowerBound)
         XCTAssertLessThan(successIndex, summaryIndex)
+    }
+
+    func test迁移成功态仅在进入sent时向VoiceOver播报一次成功说明() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "TransferToAndroidView.swift"
+        ])
+
+        // The announcement fires only on a real non-sent → sent transition,
+        // never on the initial onChange callback or repeated updates.
+        let onChangeRange = try XCTUnwrap(source.range(of: ".onChange(of: isSent, initial: true)"))
+        let onChangeBlock = source[onChangeRange.lowerBound...].prefix(240)
+        XCTAssertTrue(onChangeBlock.contains("if sent, !wasSent {"))
+        XCTAssertTrue(onChangeBlock.contains("announceTransferSuccessIfNeeded()"))
+        XCTAssertTrue(onChangeBlock.contains("isCompletionFocused = sent"))
+
+        let helperRange = try XCTUnwrap(source.range(of: "private func announceTransferSuccessIfNeeded()"))
+        let helperBlock = source[helperRange.lowerBound...].prefix(320)
+        XCTAssertTrue(helperBlock.contains("guard NSWorkspace.shared.isVoiceOverEnabled else { return }"))
+        XCTAssertTrue(helperBlock.contains("AccessibilityNotification.Announcement(Self.successAccessibilityLabel).post()"))
+
+        // Guard against duplicate announcement call sites.
+        XCTAssertEqual(source.components(separatedBy: "announceTransferSuccessIfNeeded()").count - 1, 2)
+        XCTAssertEqual(source.components(separatedBy: ".post()").count - 1, 1)
     }
 
     func test过期态保留重新生成二维码按钮并调用重启() throws {
