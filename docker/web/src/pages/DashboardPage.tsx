@@ -152,7 +152,8 @@ export function DashboardPage() {
     }
   }, [accounts, localOrder])
 
-  const dragReorderEnabled = pointerFine && providerFilter === 'all' && accounts.length > 1
+  const reorderEnabled = providerFilter === 'all' && accounts.length > 1
+  const dragReorderEnabled = pointerFine && reorderEnabled
 
   const providerIds = useMemo(() => {
     const order = new Map<string, number>(PROVIDER_ORDER.map((id, index) => [id, index]))
@@ -471,13 +472,6 @@ export function DashboardPage() {
             </div>
           ) : loading && !summary ? (
             <LedgerSkeleton />
-          ) : accounts.length === 0 ? (
-            <div
-              className="surface-card rounded-2xl border border-line p-8 text-center text-xs"
-              style={{ background: palette.card, color: palette.sub }}
-            >
-              暂无凭证
-            </div>
           ) : (
             <div className="space-y-4">
               {error ? (
@@ -512,16 +506,26 @@ export function DashboardPage() {
                   {reorderNotice}
                 </div>
               ) : null}
-              <AccountLedger
-                accounts={orderedAccounts}
-                providerIds={providerIds}
-                providerFilter={providerFilter}
-                onProviderFilter={setProviderFilter}
-                selectedId={selectedId}
-                onSelect={handleSelect}
-                drag={ledgerDrag}
-                onKeyboardReorder={handleKeyboardReorder}
-              />
+              {accounts.length === 0 ? (
+                <div
+                  className="surface-card rounded-2xl border border-line p-8 text-center text-xs"
+                  style={{ background: palette.card, color: palette.sub }}
+                >
+                  暂无凭证
+                </div>
+              ) : (
+                <AccountLedger
+                  accounts={orderedAccounts}
+                  providerIds={providerIds}
+                  providerFilter={providerFilter}
+                  onProviderFilter={setProviderFilter}
+                  selectedId={selectedId}
+                  onSelect={handleSelect}
+                  reorderEnabled={reorderEnabled}
+                  drag={ledgerDrag}
+                  onKeyboardReorder={handleKeyboardReorder}
+                />
+              )}
             </div>
           )}
         </div>

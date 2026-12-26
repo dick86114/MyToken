@@ -14,6 +14,7 @@ import {
   ledgerCounts,
   ledgerOtherItems,
   ledgerUsage,
+  ledgerUsageSummary,
   matchesLedgerSearch,
   maxPercent,
   sortAccounts,
@@ -389,6 +390,54 @@ describe('ledgerModel usage & secondary metrics', () => {
       detail: null,
     })
     expect(ledgerOtherItems(account, usage)).toEqual([])
+  })
+
+  it('adds a compact hint for unknown-currency value/valueGrid primary values', () => {
+    const account = accountFixture({
+      kind: 'valueGrid',
+      metrics: [
+        metric({
+          id: 'credit',
+          label: '剩余积分',
+          semantic: 'value',
+          value: 3800,
+          currency: '积分',
+        }),
+      ],
+    })
+    const usage = ledgerUsage(account)
+    expect(usage.mode).toBe('value')
+    expect(usage.primaryValue).toEqual({
+      label: '剩余积分',
+      display: '3,800 积分',
+      exact: '3,800 积分',
+      compact: '≈ 3.8k',
+      detail: null,
+    })
+    expect(ledgerUsageSummary(usage)).toBe('剩余积分 3,800 积分')
+
+    const known = accountFixture({
+      kind: 'valueGrid',
+      metrics: [
+        metric({ id: 'usd', label: '累计消费', semantic: 'value', value: 12, currency: 'USD' }),
+      ],
+    })
+    const knownUsage = ledgerUsage(known)
+    expect(knownUsage.primaryValue?.compact).toBeUndefined()
+    expect(knownUsage.primaryValue?.display).toBe('$12.00')
+  })
+
+  it('summarizes usage cells for screen readers across windows, balance and value rows', () => {
+    expect(ledgerUsageSummary(ledgerUsage(byName('GLM Coding 主号')))).toBe(
+      '5 小时 32%，周额度 61%，MCP 调用量 24%',
+    )
+    expect(ledgerUsageSummary(ledgerUsage(byName('DeepSeek 生产号')))).toBe(
+      '¥36.80，预计可用 14 天',
+    )
+    expect(ledgerUsageSummary(ledgerUsage(byName('OpenDesign 主力')))).toBe(
+      '5 小时用量 10%，每周用量 5.5%，可用余额 $0.64',
+    )
+    expect(ledgerUsageSummary(ledgerUsage(byName('NAS NewAPI')))).toBe('已用 28%')
   })
 
   it('formats unknown-currency secondary metrics with their exact unit visible', () => {

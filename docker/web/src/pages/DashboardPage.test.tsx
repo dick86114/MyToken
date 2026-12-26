@@ -202,6 +202,7 @@ describe('DashboardPage overview UX polish', () => {
     expect(container.querySelector('#appearance-select')).toBeNull()
     expect(container.querySelector('[aria-label="卡片密度"]')).toBeNull()
     expect(container.querySelector('.masonry-grid')).toBeNull()
+    expect(container.querySelector('.ledger-panel')).not.toBeNull()
 
     const header = container.querySelector('header')
     expect(header).not.toBeNull()
@@ -295,6 +296,29 @@ describe('DashboardPage overview UX polish', () => {
     expect(notice).toBeTruthy()
     expect(notice?.textContent).toContain('刷新失败，正在显示上次缓存数据：网络请求失败')
     expect(rowByAccountId('cred-1')).toBeTruthy()
+  })
+
+  it('keeps the cached reload error notice visible when the cached summary has no accounts', async () => {
+    mockedSummary = {
+      ...mockedSummary!,
+      kpis: {
+        ...mockedSummary!.kpis,
+        totalAccounts: 0,
+        enabledAccounts: 0,
+        alertCount: 0,
+        balances: [],
+        lastSyncAt: null,
+      },
+      accounts: [],
+    }
+    mockedError = '网络请求失败'
+    await renderDashboard()
+    const notice = Array.from(container.querySelectorAll('[role="status"]')).find((el) =>
+      el.textContent?.includes('刷新失败'),
+    )
+    expect(notice).toBeTruthy()
+    expect(notice?.textContent).toContain('刷新失败，正在显示上次缓存数据：网络请求失败')
+    expect(container.textContent).toContain('暂无凭证')
   })
 
   it('renders empty, warning (<95%), and critical (<80%) thresholds for 24h 同步成功率', async () => {
@@ -514,11 +538,18 @@ describe('DashboardPage ledger drag reorder (#165)', () => {
     const filteredRow = rowByAccountId('cred-1')
     expect(filteredRow.hasAttribute('draggable')).toBe(false)
     expect(filteredRow.className).not.toContain('is-draggable')
+    expect(
+      filteredRow.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled,
+    ).toBe(true)
 
     await act(async () => {
       providerChip('全部').click()
     })
     expect(rowByAccountId('cred-1').getAttribute('draggable')).toBe('true')
+    expect(
+      rowByAccountId('cred-1').querySelector<HTMLButtonElement>('[data-move="down"]')
+        ?.disabled,
+    ).toBe(false)
 
     const select = container.querySelector('select[aria-label="排序"]') as HTMLSelectElement
     await act(async () => {
@@ -526,6 +557,10 @@ describe('DashboardPage ledger drag reorder (#165)', () => {
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(rowByAccountId('cred-1').hasAttribute('draggable')).toBe(false)
+    expect(
+      rowByAccountId('cred-1').querySelector<HTMLButtonElement>('[data-move="down"]')
+        ?.disabled,
+    ).toBe(true)
 
     await act(async () => {
       select.value = 'default'
@@ -575,6 +610,20 @@ describe('DashboardPage ledger drag reorder (#165)', () => {
     })
     expect(row.getAttribute('data-dragging')).toBeNull()
     expect(reorderSpy).not.toHaveBeenCalled()
+
+    const down = row.querySelector<HTMLButtonElement>('[data-move="down"]')!
+    expect(down).not.toBeNull()
+    expect(down.tagName).toBe('BUTTON')
+    expect(down.disabled).toBe(false)
+    expect(down.getAttribute('aria-label')).toBe('下移 GLM 主号')
+    await act(async () => {
+      down.click()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(reorderSpy).toHaveBeenCalledWith(['cred-2', 'cred-1'])
+    expect(rowOrder()).toEqual(['cred-2', 'cred-1'])
   })
 
   it('keeps row click selection working when drag is enabled', async () => {

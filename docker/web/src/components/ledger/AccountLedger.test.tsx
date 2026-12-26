@@ -331,6 +331,21 @@ describe('AccountLedger state overrides, status filter and disabled fold', () =>
     expect(rowElements('active')).toHaveLength(12)
   })
 
+  it('collapses the disabled fold again when leaving the 已停用 chip', () => {
+    renderLedger({ accounts: stateAccounts(), now: NOW })
+    act(() => statusChip('已停用').click())
+    expect(rowElements('disabled')).toHaveLength(2)
+    expect(
+      container.querySelector('.ledger-disabled-head')?.getAttribute('aria-expanded'),
+    ).toBe('true')
+
+    act(() => statusChip('全部').click())
+    expect(rowElements('disabled')).toHaveLength(0)
+    expect(
+      container.querySelector('.ledger-disabled-head')?.getAttribute('aria-expanded'),
+    ).toBe('false')
+  })
+
   it('folds disabled credentials at the bottom and expands simplified rows without alert participation', () => {
     renderLedger({ accounts: stateAccounts(), now: NOW })
 
@@ -461,6 +476,11 @@ describe('AccountLedger row selection, keyboard and title tooltips', () => {
     expect(glm.getAttribute('tabindex')).toBe('0')
     expect(glm.getAttribute('aria-pressed')).toBe('true')
     expect(glm.className).toContain('is-selected')
+    const summary = glm.getAttribute('aria-label') ?? ''
+    expect(summary).toContain('GLM Coding 主号')
+    expect(summary).toContain('正常')
+    expect(summary).toContain('32%')
+    expect(summary).toContain('61%')
 
     const deepseek = rowFor('DeepSeek 生产号')
     expect(deepseek.getAttribute('aria-pressed')).toBe('false')
@@ -555,6 +575,187 @@ describe('AccountLedger row selection, keyboard and title tooltips', () => {
     )
     expect(row.querySelector('.usage-meter-label')?.getAttribute('title')).toBe('主指标')
     expect(row.querySelector('.usage-meter-value')?.getAttribute('title')).toBe('主指标 42%')
+  })
+})
+
+describe('AccountLedger MVP reorder controls, compact hints and sync metadata', () => {
+  const dragConfig = {
+    enabled: true,
+    draggedId: null,
+    overId: null,
+    overPosition: null,
+    onDragStart: vi.fn(),
+    onDragOver: vi.fn(),
+    onDragLeave: vi.fn(),
+    onDrop: vi.fn(),
+    onDragEnd: vi.fn(),
+  }
+
+  it('renders visible up/down move buttons with aria-labels, boundary states and click reorder', () => {
+    const onKeyboardReorder = vi.fn()
+    const onSelect = vi.fn()
+    renderLedger({ reorderEnabled: true, onKeyboardReorder, onSelect })
+    const rows = rowElements()
+    expect(rows.length).toBeGreaterThan(2)
+
+    const firstButtons = Array.from(
+      rows[0].querySelectorAll<HTMLButtonElement>('.ledger-move-btn'),
+    )
+    expect(firstButtons).toHaveLength(2)
+    const [firstUp, firstDown] = firstButtons
+    expect(firstUp.tagName).toBe('BUTTON')
+    expect(firstUp.getAttribute('type')).toBe('button')
+    expect(firstUp.tabIndex).toBe(0)
+    expect(firstUp.hasAttribute('tabindex')).toBe(false)
+    expect(firstUp.getAttribute('aria-label')).toBe('上移 GLM Coding 主号')
+    expect(firstUp.disabled).toBe(true)
+    expect(firstUp.getAttribute('title')).toBe('已在最前')
+    expect(firstDown.disabled).toBe(false)
+    expect(firstDown.getAttribute('aria-label')).toBe('下移 GLM Coding 主号')
+    expect(firstDown.getAttribute('title')).toBe('下移 GLM Coding 主号')
+
+    act(() => firstDown.click())
+    expect(onKeyboardReorder).toHaveBeenCalledWith(
+      'A1B2C3D4-1111-4000-8000-000000000001',
+      'down',
+    )
+    expect(onSelect).not.toHaveBeenCalled()
+
+    // Activating a child move button must not select the row through bubbling.
+    act(() => {
+      firstDown.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+      )
+    })
+    expect(onSelect).not.toHaveBeenCalled()
+
+    const lastRow = rows[rows.length - 1]
+    const lastUp = lastRow.querySelector<HTMLButtonElement>('[data-move="up"]')!
+    const lastDown = lastRow.querySelector<HTMLButtonElement>('[data-move="down"]')!
+    expect(lastDown.disabled).toBe(true)
+    expect(lastDown.getAttribute('title')).toBe('已在最后')
+    expect(lastUp.disabled).toBe(false)
+    act(() => lastUp.click())
+    expect(onKeyboardReorder).toHaveBeenLastCalledWith(
+      lastRow.getAttribute('data-account-id'),
+      'up',
+    )
+
+    const middle = rows[1]
+    expect(
+      middle.querySelector<HTMLButtonElement>('[data-move="up"]')?.disabled,
+    ).toBe(false)
+    expect(
+      middle.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled,
+    ).toBe(false)
+  })
+
+  it('keeps reorder buttons available without pointer drag and disables them under filters/sorts', () => {
+    const onKeyboardReorder = vi.fn()
+    renderLedger({ reorderEnabled: true, onKeyboardReorder })
+    const first = rowElements()[0]
+    expect(first.hasAttribute('draggable')).toBe(false)
+    expect(first.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled).toBe(
+      false,
+    )
+    expect(first.getAttribute('aria-keyshortcuts')).toBe('Alt+ArrowUp Alt+ArrowDown')
+
+    const select = container.querySelector('select[aria-label="排序"]') as HTMLSelectElement
+    act(() => setSelect(select, 'usage'))
+    const sortedFirst = rowElements()[0]
+    expect(sortedFirst.hasAttribute('draggable')).toBe(false)
+    expect(sortedFirst.getAttribute('aria-keyshortcuts')).toBeNull()
+    const disabledDown =
+      sortedFirst.querySelector<HTMLButtonElement>('[data-move="down"]')!
+    expect(disabledDown.disabled).toBe(true)
+    expect(disabledDown.getAttribute('title')).toBe('默认排序且无筛选时可调整顺序')
+    expect(disabledDown.getAttribute('aria-label')).toBe(`下移 ${rowsByName()[0]}`)
+
+    act(() => setSelect(select, 'default'))
+    expect(rowElements()[0].querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled).toBe(
+      false,
+    )
+
+    act(() => statusChip('需关注').click())
+    for (const row of rowElements()) {
+      expect(row.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled).toBe(
+        true,
+      )
+    }
+
+    act(() => statusChip('全部').click())
+    const input = container.querySelector(
+      'input[aria-label="搜索凭证"]',
+    ) as HTMLInputElement
+    act(() => setInput(input, 'glm'))
+    expect(rowElements()).toHaveLength(1)
+    expect(
+      rowElements()[0].querySelector<HTMLButtonElement>('[data-move="up"]')?.disabled,
+    ).toBe(true)
+  })
+
+  it('downgrades drag without disabling buttons when drag is not bound', () => {
+    const onKeyboardReorder = vi.fn()
+    renderLedger({
+      reorderEnabled: true,
+      drag: { ...dragConfig, enabled: false },
+      onKeyboardReorder,
+    })
+    const row = rowElements()[0]
+    expect(row.hasAttribute('draggable')).toBe(false)
+    expect(row.querySelector<HTMLButtonElement>('[data-move="down"]')?.disabled).toBe(
+      false,
+    )
+    expect(row.className).not.toContain('is-draggable')
+  })
+
+  it('renders unknown-currency primary values with exact unit and compact hint', () => {
+    renderLedger({
+      reorderEnabled: true,
+      accounts: [
+        {
+          id: 'unknown-primary',
+          name: '积分主额度',
+          providerId: 'grsai',
+          kind: 'valueGrid',
+          healthStatus: 'normal',
+          metrics: [
+            {
+              id: 'credit',
+              label: '剩余积分',
+              semantic: 'value',
+              value: 3800,
+              currency: '积分',
+            },
+          ],
+        },
+      ],
+    })
+    const row = rowFor('积分主额度')
+    expect(row.getAttribute('data-usage-kind')).toBe('value')
+    expect(row.querySelector('.ledger-bal-amt')?.textContent).toBe('3,800 积分')
+    expect(row.querySelector('.ledger-bal-amt')?.getAttribute('title')).toBe(
+      '3,800 积分',
+    )
+    expect(row.querySelector('.ledger-bal-top .ledger-tiny')?.textContent).toBe(
+      '≈ 3.8k',
+    )
+  })
+
+  it('renders cross-day sync timestamps with full date title and aria-label', () => {
+    const account: AccountSummary = {
+      ...baseAccounts[0],
+      id: 'cross-day',
+      name: '跨天同步账户',
+      fetchedAt: new Date(NOW - 36 * 3600 * 1000).toISOString(),
+    }
+    renderLedger({ accounts: [account], now: NOW })
+    const sync = rowFor('跨天同步账户').querySelector(
+      '[data-testid="ledger-sync-time"]',
+    )
+    expect(sync?.textContent).toBe('12/25 00:00')
+    expect(sync?.getAttribute('title')).toBe('2026-12-25 00:00:00 · 1d')
+    expect(sync?.getAttribute('aria-label')).toBe('最近同步 2026-12-25 00:00:00')
   })
 })
 

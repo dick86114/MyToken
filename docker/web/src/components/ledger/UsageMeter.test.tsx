@@ -48,6 +48,7 @@ describe('UsageMeter', () => {
       <UsageMeter label="每周用量" percent={5.5} resetAt={null} />,
     )
     expect(markup).toContain('5.5%')
+    expect(markup).toContain('metric-progress-track h-1.5')
     expect(markup).toContain('role="progressbar"')
     expect(markup).toContain('aria-valuenow="6"')
     expect(markup).toContain('aria-label="每周用量 5.5%"')

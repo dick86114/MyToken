@@ -16,7 +16,7 @@ import {
   formatSyncTime,
 } from '../../utils/time'
 import type { CardDropPosition } from '../../utils/cardReorder'
-import { accountSubtitle } from '../AccountCard'
+import { accountSubtitle } from '../../utils/account'
 import { Icon } from '../Icons'
 import { ProviderBadge } from '../ProviderBadge'
 import {
@@ -31,6 +31,7 @@ import {
   ledgerCounts,
   ledgerOtherItems,
   ledgerUsage,
+  ledgerUsageSummary,
   matchesLedgerSearch,
   sortAccounts,
   staleNotice,
@@ -62,6 +63,12 @@ export interface AccountLedgerProps {
   onProviderFilter: (providerId: string) => void
   selectedId: string | null
   onSelect: (account: AccountSummary) => void
+  /**
+   * Enables visible per-row move buttons and keyboard reorder when the list is
+   * in default order with no active filters. Independent of `pointerFine`;
+   * HTML5 drag-and-drop additionally requires `drag.enabled`.
+   */
+  reorderEnabled?: boolean
   drag?: LedgerDragConfig
   onKeyboardReorder?: (accountId: string, direction: 'up' | 'down') => void
   /** Injectable clock for deterministic stale/sync labels in tests. */
@@ -191,12 +198,19 @@ function LedgerUsageBody({ usage }: { usage: LedgerUsageView }) {
         <div className="ledger-tiny" title={primary.label}>
           {primary.label}
         </div>
-        <div
-          className="ledger-bal-amt font-mono tabular-nums"
-          title={primary.exact}
-          aria-label={primary.exact}
-        >
-          {primary.display}
+        <div className="ledger-bal-top">
+          <span
+            className="ledger-bal-amt font-mono tabular-nums"
+            title={primary.exact}
+            aria-label={primary.exact}
+          >
+            {primary.display}
+          </span>
+          {primary.compact ? (
+            <span className="ledger-tiny font-mono tabular-nums" title={primary.exact}>
+              {primary.compact}
+            </span>
+          ) : null}
         </div>
         {primary.detail ? (
           <div className="ledger-bal-sub" title={primary.detail}>
@@ -256,7 +270,12 @@ function LedgerOtherCell({
 interface ActiveLedgerRowProps {
   account: AccountSummary
   selected: boolean
-  reorderEnabled: boolean
+  /** Visible move buttons and keyboard reorder are available. */
+  reorderAllowed: boolean
+  /** HTML5 drag-and-drop is bound (subset of reorderAllowed + pointer fine). */
+  dragEnabled: boolean
+  canMoveUp: boolean
+  canMoveDown: boolean
   drag?: LedgerDragConfig
   onSelect: (account: AccountSummary) => void
   onKeyboardReorder?: (accountId: string, direction: 'up' | 'down') => void
@@ -266,7 +285,10 @@ interface ActiveLedgerRowProps {
 function ActiveLedgerRow({
   account,
   selected,
-  reorderEnabled,
+  reorderAllowed,
+  dragEnabled,
+  canMoveUp,
+  canMoveDown,
   drag,
   onSelect,
   onKeyboardReorder,
@@ -280,15 +302,19 @@ function ActiveLedgerRow({
   const staleText = staleNotice(account, now)
   const usage = useMemo(() => ledgerUsage(account), [account])
   const otherItems = useMemo(() => ledgerOtherItems(account, usage), [account, usage])
+  const usageSummary = ledgerUsageSummary(usage)
+  const rowAriaLabel = `${account.name}，${statusPillLabel(status)}${
+    usageSummary ? `，${usageSummary}` : ''
+  }`
   const syncLabel = formatSyncTime(account.fetchedAt, now)
   const syncFull = formatFullDateTime(account.fetchedAt)
   const syncRelative = formatRelativeTime(account.fetchedAt, now)
   const syncTitle = syncFull ? `${syncFull} · ${syncRelative}` : '未同步'
   const syncAria = syncFull ? `最近同步 ${syncFull}` : '未同步'
 
-  const dragging = reorderEnabled && drag?.draggedId === account.id
+  const dragging = dragEnabled && drag?.draggedId === account.id
   const dropTarget =
-    reorderEnabled &&
+    dragEnabled &&
     drag?.draggedId !== null &&
     drag?.draggedId !== undefined &&
     drag.draggedId !== account.id &&
@@ -297,7 +323,7 @@ function ActiveLedgerRow({
 
   const handleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (
-      reorderEnabled &&
+      dragEnabled &&
       (draggedRef.current || Date.now() < suppressClickUntilRef.current)
     ) {
       event.preventDefault()
@@ -308,13 +334,15 @@ function ActiveLedgerRow({
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    // Child controls (move buttons) handle their own Enter/Space activation.
+    if (event.target !== event.currentTarget) return
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       onSelect(account)
       return
     }
     if (
-      reorderEnabled &&
+      reorderAllowed &&
       event.altKey &&
       (event.key === 'ArrowUp' || event.key === 'ArrowDown')
     ) {
@@ -339,10 +367,22 @@ function ActiveLedgerRow({
     drag?.onDrop(account.id, event)
   }
 
+  const unavailableReorderTitle = '默认排序且无筛选时可调整顺序'
+  const moveUpTitle = !reorderAllowed
+    ? unavailableReorderTitle
+    : canMoveUp
+      ? `上移 ${account.name}`
+      : '已在最前'
+  const moveDownTitle = !reorderAllowed
+    ? unavailableReorderTitle
+    : canMoveDown
+      ? `下移 ${account.name}`
+      : '已在最后'
+
   const rowClass = [
     'ledger-row',
     selected ? 'is-selected' : '',
-    reorderEnabled ? 'is-draggable' : '',
+    dragEnabled ? 'is-draggable' : '',
     dragging ? 'is-dragging' : '',
     dropTarget ? 'is-drop-target' : '',
     dropTarget && dropPosition === 'before' ? 'drop-before' : '',
@@ -359,15 +399,15 @@ function ActiveLedgerRow({
       data-ledger-row="active"
       data-usage-kind={usage.mode}
       aria-pressed={selected}
-      aria-label={`${account.name}，${statusPillLabel(status)}`}
-      aria-keyshortcuts={reorderEnabled ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      aria-label={rowAriaLabel}
+      aria-keyshortcuts={reorderAllowed ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
-      draggable={reorderEnabled ? true : undefined}
+      draggable={dragEnabled ? true : undefined}
       data-dragging={dragging ? 'true' : undefined}
       data-drop-target={dropTarget ? 'true' : undefined}
       data-drop-position={dropTarget && dropPosition ? dropPosition : undefined}
-      {...(reorderEnabled && drag
+      {...(dragEnabled && drag
         ? {
             onDragStart: handleDragStart,
             onDragOver: (event: ReactDragEvent<HTMLDivElement>) =>
@@ -411,8 +451,35 @@ function ActiveLedgerRow({
         </span>
         {stale ? <span className="ledger-sync-flag">陈旧</span> : null}
       </div>
-      <div className="ledger-chev">
-        <Icon name="chevronRight" size={16} />
+      <div className="ledger-actions">
+        <button
+          type="button"
+          className="ledger-move-btn"
+          data-move="up"
+          aria-label={`上移 ${account.name}`}
+          title={moveUpTitle}
+          disabled={!reorderAllowed || !canMoveUp}
+          onClick={(event) => {
+            event.stopPropagation()
+            onKeyboardReorder?.(account.id, 'up')
+          }}
+        >
+          <Icon name="up" size={12} />
+        </button>
+        <button
+          type="button"
+          className="ledger-move-btn"
+          data-move="down"
+          aria-label={`下移 ${account.name}`}
+          title={moveDownTitle}
+          disabled={!reorderAllowed || !canMoveDown}
+          onClick={(event) => {
+            event.stopPropagation()
+            onKeyboardReorder?.(account.id, 'down')
+          }}
+        >
+          <Icon name="down" size={12} />
+        </button>
       </div>
     </div>
   )
@@ -463,7 +530,7 @@ function DisabledLedgerRow({
       <div className="ledger-sync">
         <span className="ledger-mini-dash">—</span>
       </div>
-      <div className="ledger-chev">
+      <div className="ledger-actions ledger-actions-static">
         <Icon name="chevronRight" size={16} />
       </div>
     </div>
@@ -477,6 +544,7 @@ export function AccountLedger({
   onProviderFilter,
   selectedId,
   onSelect,
+  reorderEnabled: externalReorderEnabled,
   drag,
   onKeyboardReorder,
   now: nowProp,
@@ -520,13 +588,18 @@ export function AccountLedger({
     [searched],
   )
 
+  // The 已停用 chip forces the fold open; leaving it returns to the collapsed
+  // default. A manual chevron expansion is preserved across other filters.
   const showDisabled = statusFilter === 'disabled' || disabledExpanded
-  const reorderEnabled =
-    Boolean(drag?.enabled) &&
+  const reorderSource =
+    externalReorderEnabled ?? Boolean(drag?.enabled)
+  const reorderAllowed =
+    reorderSource &&
     sort === 'default' &&
     statusFilter === 'all' &&
     query.trim() === '' &&
     activeAccounts.length > 1
+  const dragEnabled = reorderAllowed && Boolean(drag?.enabled)
 
   const clearFilters = () => {
     setQuery('')
@@ -570,10 +643,7 @@ export function AccountLedger({
                 type="button"
                 className="ledger-chip"
                 aria-pressed={statusFilter === option.value}
-                onClick={() => {
-                  setStatusFilter(option.value)
-                  if (option.value === 'disabled') setDisabledExpanded(true)
-                }}
+                onClick={() => setStatusFilter(option.value)}
               >
                 <span>{option.label}</span>
                 <span className="ledger-chip-count">{counts[option.countKey]}</span>
@@ -623,12 +693,15 @@ export function AccountLedger({
         <LedgerHeader />
         {activeAccounts.length > 0 ? (
           <div className="ledger-rows">
-            {activeAccounts.map((account) => (
+            {activeAccounts.map((account, index) => (
               <ActiveLedgerRow
                 key={account.id}
                 account={account}
                 selected={selectedId === account.id}
-                reorderEnabled={reorderEnabled}
+                reorderAllowed={reorderAllowed}
+                dragEnabled={dragEnabled}
+                canMoveUp={index > 0}
+                canMoveDown={index < activeAccounts.length - 1}
                 drag={drag}
                 onSelect={onSelect}
                 onKeyboardReorder={onKeyboardReorder}
@@ -726,7 +799,7 @@ export function LedgerSkeleton() {
             <div className="ledger-sync">
               <div className="ledger-skel ml-auto h-2.5 w-10 animate-pulse" />
             </div>
-            <div className="ledger-chev" />
+            <div className="ledger-actions" />
           </div>
         ))}
       </div>

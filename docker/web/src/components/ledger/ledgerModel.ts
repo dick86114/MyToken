@@ -9,8 +9,8 @@ import {
   isKnownCurrency,
 } from '../../utils/format'
 import { isAlerting } from '../../utils/health'
+import { accountSubtitle } from '../../utils/account'
 import { toMillis, type Timestamp } from '../../utils/time'
-import { accountSubtitle } from '../AccountCard'
 
 export type LedgerStatusFilter = 'all' | 'attention' | 'auth_failed' | 'stale' | 'disabled'
 export type LedgerSort = 'default' | 'usage' | 'name' | 'sync'
@@ -79,6 +79,8 @@ export interface LedgerPrimaryValueView {
   display: string
   exact: string
   detail: string | null
+  /** Compact hint (e.g. `≈ 3.8k`) for unknown credit units. */
+  compact?: string
 }
 
 export type LedgerUsageMode = 'windows' | 'balance' | 'valueGrid' | 'mixed' | 'value' | 'empty'
@@ -332,6 +334,15 @@ export function ledgerCounts(accounts: readonly AccountSummary[]): LedgerCounts 
   return counts
 }
 
+function compactCreditHint(
+  amount: number | string,
+  currency: string,
+): string | undefined {
+  const compactNumber = formatMoney(amount, currency)
+  const plainNumber = formatNumber(amount)
+  return compactNumber !== plainNumber ? `≈ ${compactNumber}` : undefined
+}
+
 /** Balance display model; unknown credit units show the exact value + unit and a compact hint. */
 export function ledgerBalanceView(balance: AccountBalance): LedgerBalanceView {
   const currency = balance.currency ?? ''
@@ -339,12 +350,10 @@ export function ledgerBalanceView(balance: AccountBalance): LedgerBalanceView {
   const days = balance.estimatedRemainingDays ?? null
   if (!isKnownCurrency(currency)) {
     const exact = formatMoneyExact(balance.amount, currency)
-    const compactNumber = formatMoney(balance.amount, currency)
-    const plainNumber = formatNumber(balance.amount)
     return {
       amount: exact,
       exact,
-      compact: compactNumber !== plainNumber ? `≈ ${compactNumber}` : undefined,
+      compact: compactCreditHint(balance.amount, currency),
       composition,
       days,
     }
@@ -361,12 +370,46 @@ function ledgerPrimaryValueView(metric: UsageMetric): LedgerPrimaryValueView {
   const exact = formatMetricValueExact(metric)
   const display = formatMetricValue(metric)
   const unknownCurrency = Boolean(metric.currency && !isKnownCurrency(metric.currency))
+  const showExact = unknownCurrency ? exact : display
+  const rawValue = metric.value ?? metric.balance
+  let compact: string | undefined
+  if (
+    unknownCurrency &&
+    metric.currency &&
+    rawValue !== null &&
+    rawValue !== undefined &&
+    rawValue !== ''
+  ) {
+    const numeric = typeof rawValue === 'number' ? rawValue : Number(rawValue)
+    if (Number.isFinite(numeric)) compact = compactCreditHint(numeric, metric.currency)
+  }
   return {
     label: metric.label,
-    display: unknownCurrency ? exact : display,
+    display: showExact,
     exact,
     detail: metric.detail?.trim() || null,
+    ...(compact ? { compact } : {}),
   }
+}
+
+/** Concise screen-reader summary for a ledger row's usage cell. */
+export function ledgerUsageSummary(usage: LedgerUsageView): string {
+  if (usage.balance) {
+    const parts = [usage.balance.amount]
+    if (usage.balance.days !== null) parts.push(`预计可用 ${usage.balance.days} 天`)
+    return parts.join('，')
+  }
+  const parts: string[] = []
+  for (const metric of usage.meters) {
+    parts.push(`${metric.label} ${formatMeterPercent(metric.percent)}`)
+  }
+  if (usage.mixedBalance) {
+    parts.push(`${usage.mixedBalance.label} ${usage.mixedBalance.amount}`)
+  }
+  if (usage.primaryValue) {
+    parts.push(`${usage.primaryValue.label} ${usage.primaryValue.display}`)
+  }
+  return parts.join('，')
 }
 
 function emptyUsage(): LedgerUsageView {

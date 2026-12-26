@@ -28,17 +28,15 @@
 
   --mt-ok: #2a9d74;
   --mt-ok-soft: rgba(42, 157, 116, 0.12);
-  --mt-ok-text: #1d7a5a;
+  --mt-ok-text: #1a7052;
   --mt-warn: #c9831b;
   --mt-warn-soft: rgba(201, 131, 27, 0.13);
   --mt-warn-text: #8a570b;
   --mt-crit: #d94b4b;
   --mt-crit-soft: rgba(217, 75, 75, 0.12);
   --mt-crit-text: #b33636;
-  --mt-neutral-text: #5f6875;
+  --mt-neutral-text: #5a6370;
   --mt-neutral-soft: rgba(110, 119, 133, 0.12);
-  --mt-warn-bar: #d9932e;
-  --mt-crit-bar: #e15b5b;
   --mt-track: rgba(17, 19, 24, 0.085);
   --mt-row-hover: rgba(17, 19, 24, 0.028);
   --mt-row-selected: color-mix(in srgb, var(--mt-accent) 6%, transparent);
@@ -86,10 +84,8 @@ html[data-mode='dark'] {
   --mt-crit: #ea6666;
   --mt-crit-soft: rgba(234, 102, 102, 0.16);
   --mt-crit-text: #f48f8f;
-  --mt-neutral-text: #9aa3b2;
+  --mt-neutral-text: #a3acba;
   --mt-neutral-soft: rgba(154, 163, 178, 0.14);
-  --mt-warn-bar: #e0a03b;
-  --mt-crit-bar: #ea6666;
   --mt-track: rgba(230, 232, 236, 0.12);
   --mt-row-hover: rgba(230, 232, 236, 0.035);
   --mt-row-selected: color-mix(in srgb, var(--mt-accent) 10%, transparent);
@@ -523,8 +519,8 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 .ledger-head,
 .ledger-row {
   display: grid;
-  grid-template-columns: 236px 102px minmax(0, 1fr) 214px 66px 18px;
-  grid-template-areas: 'ident status usage other sync chev';
+  grid-template-columns: 236px 102px minmax(0, 1fr) 214px 66px 32px;
+  grid-template-areas: 'ident status usage other sync actions';
   gap: 18px;
   align-items: center;
   padding-left: 18px;
@@ -538,7 +534,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
 }
 
 .ledger-th-sync {
@@ -573,7 +569,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   margin-top: 1px;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -611,6 +607,9 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 
 .ledger-sync-time {
   font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .ledger-sync.is-stale .ledger-sync-time {
@@ -623,20 +622,62 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   color: var(--mt-warn-text);
 }
 
-.ledger-chev {
-  grid-area: chev;
+.ledger-actions {
+  grid-area: actions;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: flex-end;
-  color: var(--mt-muted);
+  justify-content: center;
+  gap: 2px;
+  width: 32px;
+  justify-self: end;
+  color: var(--mt-sub);
+}
+
+.ledger-actions-static {
+  align-items: flex-end;
   transition:
     transform 150ms var(--mt-spring-ui),
     color 150ms ease;
 }
 
-.ledger-row:hover .ledger-chev {
+.ledger-row:hover .ledger-actions-static {
   color: var(--mt-accent-text);
   transform: translateX(1px);
+}
+
+.ledger-move-btn {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--mt-sub);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    opacity 120ms ease;
+}
+
+.ledger-move-btn:hover:not(:disabled) {
+  background: var(--mt-tile);
+  color: var(--mt-accent-text);
+}
+
+.ledger-move-btn:focus-visible {
+  outline: 2px solid var(--mt-accent);
+  outline-offset: 1px;
+}
+
+.ledger-move-btn:disabled {
+  color: var(--mt-sub);
+  opacity: 0.38;
+  cursor: default;
 }
 
 .ledger-rows {
@@ -709,7 +750,16 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 
 .ledger-row.is-disabled {
   min-height: 56px;
-  opacity: 0.72;
+  background: var(--mt-ledger-head);
+}
+
+.ledger-row.is-disabled:hover {
+  background: var(--mt-ledger-head);
+}
+
+.ledger-row.is-disabled.is-selected,
+.ledger-row.is-disabled.is-selected:hover {
+  background: var(--mt-row-selected);
 }
 
 .ledger-row.is-disabled .ledger-name {
@@ -719,7 +769,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 .ledger-dis-note {
   font-size: 12px;
   line-height: 1.45;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -728,7 +778,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 
 .ledger-mini-dash {
   font-size: 12px;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
 }
 
 /* Status pills: dot + readable label, AA text tokens per tone. */
@@ -813,7 +863,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 .usage-meter-detail {
   margin-top: 1px;
   font-size: 12px;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -821,6 +871,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 
 .usage-meter .metric-progress-track {
   margin-top: 6px;
+  height: 6px;
 }
 
 .usage-meter-reset {
@@ -830,7 +881,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   gap: 4px;
   min-width: 0;
   font-size: 12px;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -883,9 +934,11 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 }
 
 .ledger-tiny {
+  flex: 0 0 auto;
   font-size: 12px;
   line-height: 1.5;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
+  white-space: nowrap;
 }
 
 .ledger-bal {
@@ -900,6 +953,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 }
 
 .ledger-bal-amt {
+  min-width: 0;
   font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -978,7 +1032,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 
 .ledger-num-line > :first-child {
   min-width: 0;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1044,7 +1098,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 .ledger-disabled-head .ledger-disabled-hint {
   margin-left: auto;
   font-size: 12px;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
 }
 
 /* Toolbar */
@@ -1076,7 +1130,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   left: 10px;
   top: 50%;
   transform: translateY(-50%);
-  color: var(--mt-muted);
+  color: var(--mt-sub);
   pointer-events: none;
 }
 
@@ -1093,7 +1147,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 }
 
 .ledger-search-input::placeholder {
-  color: var(--mt-muted);
+  color: var(--mt-sub);
 }
 
 .ledger-search-input:focus {
@@ -1140,7 +1194,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
 .ledger-chip-count {
   font-size: 12px;
   font-weight: 600;
-  color: var(--mt-muted);
+  color: var(--mt-sub);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1247,30 +1301,30 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   background: var(--mt-tile);
 }
 
-/* Ledger responsive tiers follow the plan's viewport breakpoints, with
- * container guards on top so a wide viewport whose center-pane is narrowed
- * (Inspector open, collapsed sidebar) folds instead of clipping its columns. */
-@media (min-width: 1024px) and (max-width: 1279px) {
+/* Ledger responsive tiers are driven by the center-pane container width, so
+ * viewport breakpoints cannot disagree with the actual pane width (collapsed
+ * sidebar, open Inspector, compact tablet rail). */
+@container center (min-width: 920px) and (max-width: 1139.98px) {
   .ledger-head,
   .ledger-row {
-    grid-template-columns: 236px 102px minmax(0, 1fr) 66px 18px;
-    grid-template-areas: 'ident status usage sync chev';
+    grid-template-columns: 236px 102px minmax(0, 1fr) 66px 32px;
+    grid-template-areas: 'ident status usage sync actions';
   }
   .ledger-other {
     display: none;
   }
 }
 
-/* 720–1023: usage and secondary values fold into a second row. */
-@media (min-width: 720px) and (max-width: 1023px) {
+/* 720–919: usage and secondary values fold into a second row. */
+@container center (min-width: 720px) and (max-width: 919.98px) {
   .ledger-head {
     display: none;
   }
   .ledger-row {
-    grid-template-columns: minmax(0, 1fr) 102px 214px 18px;
+    grid-template-columns: minmax(0, 1fr) 102px 214px 32px;
     grid-template-areas:
-      'ident status sync chev'
-      'usage usage other other';
+      'ident status sync actions'
+      'usage usage other actions';
     row-gap: 10px;
     align-items: center;
   }
@@ -1279,100 +1333,7 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   }
 }
 
-/* <720: single-column ledger rows (narrow shell / Drawer). */
-@media (max-width: 719px) {
-  .ledger-head {
-    display: none;
-  }
-  .ledger-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      'ident chev'
-      'status sync'
-      'usage usage'
-      'other other';
-    gap: 8px 12px;
-    padding: 12px 14px;
-  }
-  .ledger-chev {
-    align-self: center;
-  }
-  .ledger-status {
-    align-self: center;
-  }
-  .ledger-sync {
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-  }
-  .ledger-meters {
-    gap: 12px;
-  }
-  .ledger-mixed {
-    gap: 10px;
-  }
-  .ledger-mini-bal {
-    padding-left: 10px;
-  }
-  .ledger-search {
-    flex: 1 1 100%;
-    min-width: 0;
-  }
-  .ledger-toolbar-spacer {
-    display: none;
-  }
-  .ledger-sort {
-    flex: 0 0 auto;
-  }
-  .ledger-chips-group {
-    flex: 1 1 200px;
-    min-width: 0;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .ledger-chips-group::-webkit-scrollbar,
-  .ledger-provider-row::-webkit-scrollbar {
-    display: none;
-  }
-  .ledger-provider-row {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    scrollbar-width: none;
-  }
-  .ledger-provider-chip {
-    flex: 0 0 auto;
-  }
-  .ledger-disabled-head {
-    padding: 10px 14px;
-  }
-  .ledger-disabled-head .ledger-disabled-hint {
-    display: none;
-  }
-  .ledger-empty {
-    padding: 32px 14px;
-  }
-}
-
-/* Container guards for a narrowed center-pane inside a wide viewport. */
-@container center (min-width: 720px) and (max-width: 899.98px) {
-  .ledger-head {
-    display: none;
-  }
-  .ledger-row {
-    grid-template-columns: minmax(0, 1fr) 102px 214px 18px;
-    grid-template-areas:
-      'ident status sync chev'
-      'usage usage other other';
-    row-gap: 10px;
-    align-items: center;
-  }
-  .ledger-other {
-    display: block;
-  }
-}
-
+/* <720: single-column ledger rows (narrow shell / Drawer / embedded). */
 @container center (max-width: 719.98px) {
   .ledger-head {
     display: none;
@@ -1380,14 +1341,21 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   .ledger-row {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      'ident chev'
+      'ident actions'
       'status sync'
       'usage usage'
       'other other';
     gap: 8px 12px;
     padding: 12px 14px;
   }
-  .ledger-chev,
+  .ledger-actions {
+    flex-direction: row;
+    width: auto;
+    align-self: center;
+  }
+  .ledger-actions-static {
+    align-items: flex-end;
+  }
   .ledger-status {
     align-self: center;
   }
@@ -1483,13 +1451,22 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   button:active:not(:disabled),
   .pressable:active,
   .account-card:hover,
-  .ledger-row:hover .ledger-chev,
-  .ledger-disabled-head .ledger-chevron {
+  .ledger-row:hover .ledger-actions-static {
     transform: none !important;
+  }
+  /* Keep the folded/expanded chevron as a static state indicator. */
+  .ledger-disabled-head .ledger-chevron {
+    transition: none !important;
   }
 }
 
 /* Liquid Glass surface hierarchy (lightweight compositor blur + specular rim, zero drop shadows) */
+/* Ledger rows stay on an opaque surface so 12px secondary text keeps its AA backing. */
+html[data-material='liquidGlass'] .ledger-panel {
+  background: var(--mt-card);
+  border-color: var(--mt-border);
+}
+
 html[data-material='liquidGlass'] .surface-card,
 html[data-material='liquidGlass'] .account-card {
   background: linear-gradient(
