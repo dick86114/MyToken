@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,6 +47,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.outlined.ArrowCircleUp
+import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Handyman
@@ -76,7 +82,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ai.routin.mytoken.core.ui.SectionCard
 import ai.routin.mytoken.core.ui.MyTokenAdaptiveContent
@@ -89,6 +98,7 @@ import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import ai.routin.mytoken.core.ui.MyTokenReportBodyShape
 import ai.routin.mytoken.core.ui.MyTokenReportTicketShape
 import ai.routin.mytoken.core.ui.MyTokenRadius
+import ai.routin.mytoken.core.ui.MyTokenMotion
 import ai.routin.mytoken.core.ui.MyTokenRow
 import ai.routin.mytoken.core.ui.MyTokenSection
 import ai.routin.mytoken.core.ui.MyTokenSwitch
@@ -182,6 +192,9 @@ fun SettingsScreen(
     layoutMode: MyTokenLayoutMode = MyTokenLayoutMode.Compact,
     drawerMode: Boolean = false,
     onClose: (() -> Unit)? = null,
+    /** 匿名使用统计引导：为 true 时自动打开「更新设置」弹窗并高亮开关位置，直到用户结束指引。 */
+    usageAnalyticsGuideRequested: Boolean = false,
+    onUsageAnalyticsGuideFinished: () -> Unit = {},
 ) {
     var themeSettingsOpen by rememberSaveable { mutableStateOf(false) }
     val motionEnabled = rememberMyTokenMotionEnabled()
@@ -189,6 +202,23 @@ fun SettingsScreen(
     BackHandler(enabled = themeSettingsOpen) { themeSettingsOpen = false }
     var showReleaseHistory by remember { mutableStateOf(false) }
     var showUpdateSettings by remember { mutableStateOf(false) }
+    var usageAnalyticsGuideActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(usageAnalyticsGuideRequested) {
+        if (!usageAnalyticsGuideRequested) {
+            usageAnalyticsGuideActive = false
+            return@LaunchedEffect
+        }
+        themeSettingsOpen = false
+        showUpdateSettings = true
+        usageAnalyticsGuideActive = true
+    }
+
+    fun finishUsageAnalyticsGuide() {
+        val wasActive = usageAnalyticsGuideActive
+        usageAnalyticsGuideActive = false
+        if (wasActive) onUsageAnalyticsGuideFinished()
+    }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var updateDialogDownloadStarted by remember { mutableStateOf(false) }
     val versionScale = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -619,13 +649,22 @@ fun SettingsScreen(
             tokenMask = state.update.githubTokenMask,
             tokenError = state.update.githubTokenError,
             usageAnalyticsEnabled = state.update.usageAnalyticsEnabled,
-            onUsageAnalyticsEnabledChange = onUsageAnalyticsEnabledChange,
+            usageAnalyticsGuide = usageAnalyticsGuideActive,
+            onUsageAnalyticsEnabledChange = { enabled ->
+                onUsageAnalyticsEnabledChange(enabled)
+                // 用户已找到并拨动开关，撤掉指引高亮并结束本次引导，避免残留或重建后重放。
+                finishUsageAnalyticsGuide()
+            },
             onSave = { token ->
                 if (!token.isNullOrBlank()) onGitHubTokenSave(token)
                 showUpdateSettings = false
+                finishUsageAnalyticsGuide()
             },
             onRemoveToken = onGitHubTokenRemove,
-            onDismiss = { showUpdateSettings = false },
+            onDismiss = {
+                showUpdateSettings = false
+                finishUsageAnalyticsGuide()
+            },
         )
     }
 }
@@ -675,6 +714,7 @@ private fun BreathingUpdateArrow(onClick: () -> Unit) {
 }
 
 /** 更新设置弹窗：说明分发源优先级，提供匿名使用统计开关与可选 GitHub 令牌。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UpdateSettingsDialog(
     tokenMask: String?,
@@ -684,9 +724,48 @@ private fun UpdateSettingsDialog(
     onSave: (String?) -> Unit,
     onRemoveToken: () -> Unit,
     onDismiss: () -> Unit,
+    usageAnalyticsGuide: Boolean = false,
 ) {
     val colors = MyTokenThemeTokens.colors
     var tokenInput by rememberSaveable { mutableStateOf("") }
+    val motionEnabled = rememberMyTokenMotionEnabled()
+    var guideHighlightVisible by remember { mutableStateOf(usageAnalyticsGuide) }
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+
+    // 引导模式：滚动到匿名使用统计行并短暂脉冲高亮；关闭弹窗/拨动开关后自动清理。
+    LaunchedEffect(usageAnalyticsGuide) {
+        if (!usageAnalyticsGuide) {
+            guideHighlightVisible = false
+            return@LaunchedEffect
+        }
+        guideHighlightVisible = true
+        try {
+            withFrameNanos { }
+            bringIntoViewRequester.bringIntoView()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // 滚动定位失败不应影响弹窗与开关本身。
+        }
+        delay(usageAnalyticsGuideHighlightWindowMillis(motionEnabled).toLong())
+        guideHighlightVisible = false
+    }
+    val highlightPulse = if (motionEnabled && usageAnalyticsGuide && guideHighlightVisible) {
+        val transition = rememberInfiniteTransition(label = "usageAnalyticsGuide")
+        val value by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = MyTokenMotion.locateDurationMillis(true)),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "usageAnalyticsGuidePulse",
+        )
+        value
+    } else {
+        1f
+    }
+    val showHighlight = usageAnalyticsGuide && guideHighlightVisible
 
     MyTokenDialog(
         title = "更新设置",
@@ -696,38 +775,95 @@ private fun UpdateSettingsDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("settings_update_settings_dialog"),
         content = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(
                     text = "更新优先走阿里云分发源，失败自动回退 GitHub 官方直连",
                     style = MyTokenType.caption,
                     color = colors.muted,
                     modifier = Modifier.testTag("update_source_policy"),
                 )
-                Column(
+                if (usageAnalyticsGuide) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("usage_analytics_guide_hint"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ArrowDownward,
+                            contentDescription = null,
+                            tint = colors.actionFill,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "请在这里打开「匿名使用统计」开关",
+                            style = MyTokenType.label,
+                            color = colors.actionText,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("usage_analytics_setting"),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .bringIntoViewRequester(bringIntoViewRequester)
+                        .then(
+                            if (showHighlight) {
+                                Modifier.testTag("usage_analytics_guide_highlight")
+                            } else {
+                                Modifier
+                            },
+                        ),
                 ) {
-                    MyTokenRow(
-                        icon = Icons.Outlined.Analytics,
-                        title = "匿名使用统计",
-                        iconTint = colors.actionFill,
-                        iconSize = 22.dp,
-                        trailing = {
-                            MyTokenSwitch(
-                                checked = usageAnalyticsEnabled,
-                                onCheckedChange = onUsageAnalyticsEnabledChange,
-                                contentDescription = "匿名使用统计",
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (showHighlight) {
+                                    val highlightShape = RoundedCornerShape(MyTokenRadius.inner)
+                                    Modifier
+                                        .background(
+                                            colors.actionFill.copy(alpha = 0.06f + 0.08f * highlightPulse),
+                                            highlightShape,
+                                        )
+                                        .border(
+                                            1.5.dp,
+                                            colors.actionFill.copy(alpha = 0.35f + 0.65f * highlightPulse),
+                                            highlightShape,
+                                        )
+                                } else {
+                                    Modifier
+                                },
                             )
-                        },
-                    )
-                    Text(
-                        text = "开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、用量或任何个人数据",
-                        style = MyTokenType.caption,
-                        color = colors.muted,
-                        modifier = Modifier.testTag("usage_analytics_description"),
-                    )
+                            .testTag("usage_analytics_setting"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        MyTokenRow(
+                            icon = Icons.Outlined.Analytics,
+                            title = "匿名使用统计",
+                            iconTint = colors.actionFill,
+                            iconSize = 22.dp,
+                            trailing = {
+                                MyTokenSwitch(
+                                    checked = usageAnalyticsEnabled,
+                                    onCheckedChange = onUsageAnalyticsEnabledChange,
+                                    contentDescription = "匿名使用统计",
+                                )
+                            },
+                        )
+                        Text(
+                            text = "开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、用量或任何个人数据",
+                            style = MyTokenType.caption,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("usage_analytics_description"),
+                        )
+                    }
                 }
                 Text(
                     text = "GitHub 令牌（可选）",

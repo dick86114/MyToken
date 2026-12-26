@@ -14,6 +14,8 @@ import ai.routin.mytoken.feature.home.CredentialDetailScreen
 import ai.routin.mytoken.feature.settings.AppUpdateUiState
 import ai.routin.mytoken.feature.settings.SettingsScreen
 import ai.routin.mytoken.feature.settings.SettingsViewModel
+import ai.routin.mytoken.feature.settings.UsageAnalyticsPromptDialog
+import ai.routin.mytoken.feature.settings.UsageAnalyticsPromptViewModel
 import ai.routin.mytoken.feature.serversync.ServerSyncPhase
 import ai.routin.mytoken.feature.serversync.ServerSyncScreen
 import ai.routin.mytoken.feature.serversync.ServerSyncViewModel
@@ -76,6 +78,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -215,11 +220,25 @@ fun MyTokenApp(
             },
         )
     }
+    // 用真正的 ViewModel 跨配置变化（旋转/折叠/分屏）保留弹窗与引导状态；
+    // 重建后不会再次 claim，也不会重复写决定。
+    val usageAnalyticsPromptViewModel: UsageAnalyticsPromptViewModel = viewModel(
+        factory = remember(graph) {
+            viewModelFactory {
+                initializer {
+                    UsageAnalyticsPromptViewModel(graph.usageAnalyticsPromptStore)
+                }
+            }
+        },
+    )
+    var usageAnalyticsGuideRequested by remember { mutableStateOf(false) }
 
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
     val usageCardDensity by homeViewModel.usageCardDensity.collectAsStateWithLifecycle()
     val listState by credentialListViewModel.state.collectAsStateWithLifecycle()
     val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
+    val usageAnalyticsPromptState by usageAnalyticsPromptViewModel.state
+        .collectAsStateWithLifecycle()
     // 详情页实时展示每凭证阈值覆盖；DataStore flow 变化会直接触发重组。
     val alertThresholdOverrides by graph.credentialAlertThresholdStore.overrides
         .collectAsStateWithLifecycle(initialValue = emptyMap<UUID, AlertThresholds>())
@@ -278,6 +297,28 @@ fun MyTokenApp(
     // 匿名使用统计：默认关闭，应用启动后非阻塞在 IO 协程尝试一次；不阻塞启动与更新检查。
     LaunchedEffect(Unit) {
         graph.startUsageAnalyticsOnLaunch()
+    }
+
+    // 匿名使用统计引导：主界面可见、设置加载完成且无抽屉/弹层遮挡时只判定一次。
+    val usageAnalyticsPromptHostReady = !settingsState.isLoading &&
+        screen == AppScreen.Home &&
+        drawerSide == null &&
+        homeSheet == null
+    LaunchedEffect(usageAnalyticsPromptHostReady) {
+        if (usageAnalyticsPromptHostReady) {
+            usageAnalyticsPromptViewModel.onHostReady()
+        }
+    }
+    // 用户同意后：回到首页并打开右侧设置抽屉，再自动展开「更新设置」并定位开关。
+    LaunchedEffect(usageAnalyticsPromptState.guideRequestId) {
+        if (usageAnalyticsPromptState.guideRequestId > 0) {
+            pageDirection = 1
+            homeSheet = null
+            backStack.clear()
+            screen = AppScreen.Home
+            usageAnalyticsGuideRequested = true
+            drawerSide = MyTokenEdgeDrawerSide.End
+        }
     }
 
     val layoutMode = rememberMyTokenLayoutMode()
@@ -382,6 +423,11 @@ fun MyTokenApp(
                         onShareLogs = logExportController::share,
                         onDismissLogExport = logExportController::dismiss,
                         onClose = { drawerSide = null },
+                        usageAnalyticsGuideRequested = usageAnalyticsGuideRequested,
+                        onUsageAnalyticsGuideFinished = {
+                            usageAnalyticsGuideRequested = false
+                            usageAnalyticsPromptViewModel.onGuideFinished()
+                        },
                     )
                 },
             ) {
@@ -640,6 +686,12 @@ fun MyTokenApp(
 
         null -> Unit
     }
+
+    UsageAnalyticsPromptDialog(
+        visible = usageAnalyticsPromptState.visible,
+        onAccept = usageAnalyticsPromptViewModel::accept,
+        onDecline = usageAnalyticsPromptViewModel::decline,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

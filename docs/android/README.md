@@ -374,6 +374,19 @@ DataStore，无保存按钮。关闭时不发送任何请求，也不生成匿�
 上报。说明文案：开启后发送匿名设备 ID、平台、版本、架构、系统版本与语言，用于统计版本分布
 与更新节奏；不包含账号、密钥、用量或任何个人数据。
 
+- **首次引导弹窗**：仅当 `usageAnalyticsEnabled=false` 且 `usageAnalyticsPromptShown=false`、
+  `usageAnalyticsPromptDeclined=false` 时才展示。开关未开启且从未处理过的用户，主界面可见后
+  仅弹一次引导弹窗；展示即落盘 `usageAnalyticsPromptShown=true`（与判定同一次 DataStore edit），
+  `usageAnalyticsPromptDeclined` 记录「暂不开启」或关闭弹窗；拒绝/已开启/已处理用户永不弹。
+  弹窗状态与引导请求由真正的 ViewModel 跨配置变化保留：旋转/折叠/分屏/Activity 重建后弹窗
+  仍可见、同意后的设置抽屉/「更新设置」弹窗/高亮继续展示，且不重复 claim、accepted 或
+  decline；应用重启后 `claimUsageAnalyticsPrompt()` 也返回 false，不会再次弹。弹窗不自动开启
+  开关：「愿意，去开启」只回到首页并打开设置抽屉、展开「更新设置」弹窗，将「匿名使用统计」行
+  滚动到可见并短暂脉冲高亮（减少动画时静态高亮，拨动开关/取消/保存/关闭弹窗/返回即清除并结束
+  一次性引导请求，后续重建不重放），由用户自行拨动开关；「暂不开启」/关闭弹窗不打开设置、
+  不改开关，之后不再弹。弹窗文案：MyToken 匿名使用统计默认关闭；开启后仅发送随机设备 ID、
+  平台、应用版本、版本号、架构、系统版本与语言，用于统计版本分布与更新节奏；不包含账号、密钥、
+  Token、用量、余额或任何个人数据。
 - **端点**：`POST https://download.ali.idickies.cc/api/v1/telemetry`，`Content-Type:
   application/json`，连接与读取超时均不超过 8 秒。
 - **请求体**（只有以下字段）：

@@ -16,7 +16,9 @@ import ai.routin.mytoken.feature.credentials.DataStoreCredentialOrderStore
 import ai.routin.mytoken.feature.settings.AppPreferencesNotificationSettingsStore
 import ai.routin.mytoken.feature.settings.AppPreferencesRefreshSettingsStore
 import ai.routin.mytoken.feature.settings.AppPreferencesUpdateSettingsStore
+import ai.routin.mytoken.feature.settings.AppPreferencesUsageAnalyticsPromptStore
 import ai.routin.mytoken.feature.settings.DataStoreDisplaySettingsStore
+import ai.routin.mytoken.feature.settings.UsageAnalyticsPromptStore
 import ai.routin.mytoken.feature.serversync.DataStoreServerSyncSettingsStore
 import ai.routin.mytoken.feature.serversync.ServerSyncClient
 import ai.routin.mytoken.feature.serversync.ServerSyncRepositoryImpl
@@ -40,7 +42,12 @@ import kotlinx.coroutines.launch
  * Hand-rolled app graph (a full DI framework is out of scope for Task 9; Task 11 may
  * revisit the wiring when the navigation layer is rebuilt).
  */
-class AppGraph(context: Context) {
+class AppGraph(
+    context: Context,
+    private val preferencesRepository: AppPreferencesRepository =
+        AppPreferencesRepository(context.applicationContext),
+    private val usageAnalyticsPromptStoreOverride: UsageAnalyticsPromptStore? = null,
+) {
 
     private val appContext = context.applicationContext
 
@@ -92,12 +99,14 @@ class AppGraph(context: Context) {
         )
     }
 
-    private val preferencesRepository: AppPreferencesRepository by lazy {
-        AppPreferencesRepository(appContext)
-    }
-
     val displaySettingsStore: DataStoreDisplaySettingsStore by lazy {
         DataStoreDisplaySettingsStore(appContext)
+    }
+
+    /** 匿名使用统计引导弹窗状态与决定记录；复用设置 DataStore。 */
+    val usageAnalyticsPromptStore: UsageAnalyticsPromptStore by lazy {
+        usageAnalyticsPromptStoreOverride
+            ?: AppPreferencesUsageAnalyticsPromptStore(preferencesRepository)
     }
 
     val launcherIconController: LauncherIconController by lazy {
