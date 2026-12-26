@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -80,6 +81,9 @@ type Deps struct {
 	// TrustedProxies lists reverse-proxy CIDRs whose X-Forwarded-For chain is
 	// trusted. Empty ignores X-Forwarded-For and keys on RemoteAddr.
 	TrustedProxies []netip.Prefix
+	// ExtensionOrigins lists browser-extension origins allowed past the
+	// same-origin write guard. Empty rejects all extension origins.
+	ExtensionOrigins []string
 }
 
 // Server holds the dependency set and route handlers.
@@ -111,6 +115,7 @@ type Server struct {
 	anonymous            *anonymousRateLimiter
 	loginLimiter         *anonymousRateLimiter
 	trustedProxies       []netip.Prefix
+	extensionOrigins     map[string]struct{}
 	// selectionCache keeps validated AI selection advice per hashed request
 	// and provider fingerprint; it shares the insights cache TTL settings.
 	selectionCache *selectionCache
@@ -200,6 +205,14 @@ func New(deps Deps) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	extensionOrigins := make(map[string]struct{}, len(deps.ExtensionOrigins))
+	for _, origin := range deps.ExtensionOrigins {
+		normalized, normalizeErr := config.NormalizeExtensionOrigin(origin)
+		if normalizeErr != nil {
+			return nil, fmt.Errorf("extension origin %q: %w", origin, normalizeErr)
+		}
+		extensionOrigins[normalized] = struct{}{}
+	}
 	embedDefaults := defaultEmbedPolicy()
 	if deps.EmbedPolicy != nil {
 		embedDefaults = *deps.EmbedPolicy
@@ -247,6 +260,7 @@ func New(deps Deps) (*Server, error) {
 		anonymous:            newAnonymousRateLimiter(deps.AnonymousRateLimit, deps.Now),
 		loginLimiter:         newAnonymousRateLimiter(loginRateLimit(deps.LoginRateLimit), deps.Now),
 		trustedProxies:       append([]netip.Prefix(nil), deps.TrustedProxies...),
+		extensionOrigins:     extensionOrigins,
 	}
 	if provider, ok := deps.Static.(indexHTMLProvider); ok {
 		if index, err := provider.IndexHTML(); err == nil {
@@ -261,7 +275,7 @@ func (s *Server) Router() http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer)
 	router.Use(securityHeadersMiddleware)
-	router.Use(sameOriginWriteGuard)
+	router.Use(sameOriginWriteGuard(s.extensionOrigins))
 
 	router.Get("/healthz", s.handleHealthz)
 	router.Get("/metrics", s.handleMetrics)
@@ -502,32 +516,39 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 // Sec-Fetch-Site is cross-site/same-site, and requests carrying an Origin that
 // neither matches the request Host nor is accompanied by Sec-Fetch-Site:
 // same-origin (the latter covers local Vite dev proxies that rewrite Host).
-// Browser-extension fetch contexts (chrome-extension://, moz-extension://,
-// safari-web-extension://) are allowed because the MyToken extension's Docker
-// sync authenticates against this API from its service worker. Non-browser
-// clients (CLI, API tokens, MCP) that send neither header are unaffected.
-func sameOriginWriteGuard(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-			origin := strings.TrimSpace(r.Header.Get("Origin"))
-			if origin != "" && isExtensionOrigin(origin) {
-				next.ServeHTTP(w, r)
-				return
+// Browser-extension origins (chrome-extension://, moz-extension://,
+// safari-web-extension://) are only exempt when explicitly listed in
+// extensionOrigins (MYTOKEN_EXTENSION_ORIGINS); any other extension origin is
+// rejected like a cross-origin caller. Non-browser clients (CLI, API tokens,
+// MCP) that send neither header are unaffected.
+func sameOriginWriteGuard(extensionOrigins map[string]struct{}) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+				origin := strings.TrimSpace(r.Header.Get("Origin"))
+				if origin != "" {
+					if normalized, err := config.NormalizeExtensionOrigin(origin); err == nil {
+						if _, allowed := extensionOrigins[normalized]; allowed {
+							next.ServeHTTP(w, r)
+							return
+						}
+					}
+				}
+				site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+				if site != "" && site != "same-origin" && site != "none" {
+					writeAPIError(w, http.StatusForbidden, "forbidden", "cross-site request rejected")
+					return
+				}
+				sameOriginSignal := site == "same-origin" || site == "none"
+				if origin != "" && !originMatchesHost(origin, r.Host) && !sameOriginSignal {
+					writeAPIError(w, http.StatusForbidden, "forbidden", "cross-origin request rejected")
+					return
+				}
 			}
-			site := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
-			if site != "" && site != "same-origin" && site != "none" {
-				writeAPIError(w, http.StatusForbidden, "forbidden", "cross-site request rejected")
-				return
-			}
-			sameOriginSignal := site == "same-origin" || site == "none"
-			if origin != "" && !originMatchesHost(origin, r.Host) && !sameOriginSignal {
-				writeAPIError(w, http.StatusForbidden, "forbidden", "cross-origin request rejected")
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func originMatchesHost(origin, host string) bool {
@@ -536,18 +557,6 @@ func originMatchesHost(origin, host string) bool {
 		return false
 	}
 	return strings.EqualFold(parsed.Host, host)
-}
-
-func isExtensionOrigin(origin string) bool {
-	parsed, err := url.Parse(origin)
-	if err != nil {
-		return false
-	}
-	switch strings.ToLower(parsed.Scheme) {
-	case "chrome-extension", "moz-extension", "safari-web-extension":
-		return parsed.Host != ""
-	}
-	return false
 }
 
 func firstNonEmptyString(values ...string) string {

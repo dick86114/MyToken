@@ -20,6 +20,16 @@ type updateSettingsRequest struct {
 	BackgroundMaterial *string `json:"backgroundMaterial"`
 }
 
+// normalizeDensity maps the macOS-only "minimal" density onto the Docker web
+// vocabulary. Backups/imports may still carry minimal, and legacy rows may
+// store it, but the web UI only renders compact/full.
+func normalizeDensity(value string) string {
+	if value == "minimal" {
+		return "compact"
+	}
+	return value
+}
+
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.currentSettings(r.Context(), workspaceIDFromContext(r.Context())))
 }
@@ -65,7 +75,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if request.Density != nil {
-			if err := tx.SetWorkspaceJSON(ctx, workspaceID, transfer.SettingUIDensity, *request.Density); err != nil {
+			if err := tx.SetWorkspaceJSON(ctx, workspaceID, transfer.SettingUIDensity, normalizeDensity(*request.Density)); err != nil {
 				return err
 			}
 		}

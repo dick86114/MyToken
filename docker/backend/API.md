@@ -37,17 +37,27 @@ workspace data.
    the user and rejects disabled accounts, stale `session_version` values and
    removed workspace memberships with `401 unauthorized`.
    `POST /api/v1/auth/password` increments `session_version`, invalidating
-   every other session, and returns a fresh cookie for the caller. Cookies
-   issued before the `jti`/v5 migration have no `jti` and remain valid until
-   expiry; they cannot be individually revoked by logout. State-changing
+   every other session, and returns a fresh cookie for the caller. Login,
+   setup and workspace switch revoke the previous browser cookie's `jti`
+   before issuing a fresh one (other devices keep their own sessions). A
+   logout revocation write is bounded by a short timeout and detached from
+   request cancellation; if the revocation cannot be persisted, logout returns
+   `500 internal_error` without clearing the cookie so the browser can retry.
+   Cookies issued before the `jti`/v5 migration have no `jti` and remain valid
+   until expiry; they cannot be individually revoked by logout. State-changing
    requests (`POST`/`PUT`/`PATCH`/`DELETE`) also pass a same-origin guard:
    `Sec-Fetch-Site: cross-site`/`same-site` is rejected with `403 forbidden`,
    and an `Origin` that does not match the request `Host` is rejected unless
    the browser also asserts `Sec-Fetch-Site: same-origin`/`none` (local Vite
-   dev proxy rewriting `Host`) or the origin is a browser-extension scheme
-   (`chrome-extension://`, `moz-extension://`, `safari-web-extension://`, used
-   by the MyToken extension's Docker sync). Requests with neither header
-   (CLI, API tokens, MCP) are unaffected.
+   dev proxy rewriting `Host`) or the origin is a complete browser-extension
+   origin listed in `MYTOKEN_EXTENSION_ORIGINS` (`chrome-extension://<id>`,
+   `moz-extension://<uuid>`, `safari-web-extension://<id>`, comma-separated;
+   default empty rejects every extension origin like any other cross-origin
+   caller). The MyToken extension's Docker sync `POST /api/v1/refresh` sends
+   its `chrome-extension://<id>` Origin; add that origin to
+   `MYTOKEN_EXTENSION_ORIGINS` when using extension refresh (the repository
+   does not pin an extension ID). Requests with neither header (CLI, API
+   tokens, MCP) are unaffected.
 2. **Bearer API token** — `Authorization: Bearer mt_...`, created in the UI or
    with `POST /api/v1/tokens`. Tokens belong to the workspace of the session
    that created them (`api_tokens.workspace_id`); all reads/refreshes/MCP/embed
@@ -514,7 +524,7 @@ exclusively via CSP `frame-ancestors`.)
 | --- | --- | --- |
 | `theme` | `default`, `amber`, `obsidian`, `fjord`, `celadon`, `sand`, `iris` | stored UI theme |
 | `mode` | `light`, `dark`, `auto` | stored appearance |
-| `density` | `compact`, `full` | stored density |
+| `density` | `compact`, `full` (`minimal` accepted and normalized to `compact`) | stored density |
 | `cols` | `1`, `2`, `3` | `2` |
 | `transparent` | `true`, `false` | `false` |
 | `hideBalance` | `true`, `false` | `true` when `policy.forceHideBalance=true` (query `false` ignored) |
@@ -1472,7 +1482,9 @@ The same values are embedded in `GET /api/v1/summary` as `settings`.
 
 Partial update; omitted fields keep their stored value. Values are validated
 against the locked enums (`theme`: 7 IDs, `appearance`: `system|light|dark`,
-`density`: `full|compact`, `backgroundMaterial`:
+`density`: `full|compact`; `minimal` is accepted for backup/settings
+compatibility and normalized to `compact` on write, read and `/embed` query;
+`backgroundMaterial`:
 `solid|cottonPaper|brushedAluminum|liquidGlass|crumpledPaper`). Persisted to
 `workspace_settings` for the current workspace under `ui.theme`,
 `ui.appearance`, `ui.density` and `ui.backgroundMaterial` — the same keys the
@@ -1606,7 +1618,7 @@ Invalid provider/base-URL/model values return `400 invalid_llm_settings`
 (validation happens before any upstream call). Base URLs must be `http`/
 `https` without userinfo/query/fragment; cloud metadata and link-local
 addresses and metadata hostnames (`169.254.0.0/16`, `100.100.100.200`,
-`fd00:ec2::254`, `fe80::/10`, IPv4-mapped variants, `metadata.google.internal`,
+`192.0.0.0/24`, `fd00:ec2::254`, `fe80::/10`, IPv4-mapped variants, `metadata.google.internal`,
 `metadata.goog`, `instance-data.ec2.internal`, ...) are rejected both at
 validation and at connection time. Loopback, RFC 1918 private networks and
 `host.docker.internal` remain allowed (self-hosted Ollama / LAN model servers)
@@ -1901,11 +1913,19 @@ that the Mac shows as a QR code.
 - Limits: each workspace holds at most 8 pending previews (expired entries are
   pruned; overflow evicts only that workspace's own oldest entry, never another
   tenant's). Preview (`Pull`) attempts are limited to 10 per workspace per fixed
-  60-second window and 2 concurrent handshakes process-wide; exceeding either
-  returns `429 rate_limited` with `Retry-After` before any DNS lookup or dial.
-  Every timeout (dial, handshake deadline, request deadline) maps to one
-  `504 timeout` error code, so port state cannot be inferred from differing
-  timeout responses; non-timeout transport failures map to `502 unreachable`.
+  60-second window, 1 concurrent handshake per workspace and 4 concurrent
+  handshakes process-wide; exceeding any limit returns `429 rate_limited` with
+  `Retry-After` (workspace concurrency is checked before any DNS lookup or
+  dial; a busy workspace never consumes another workspace's slot). Every
+  timeout (dial, handshake deadline, request deadline) maps to one `504 timeout`
+  error code, so port state cannot be inferred from differing timeout
+  responses; non-timeout transport failures map to `502 unreachable`.
+  This endpoint is intended for trusted workspace members: by design it allows
+  members to dial arbitrary RFC 1918 IPv4 targets and ports (loopback only with
+  `MYTOKEN_LAN_ALLOW_LOOPBACK=true`), leaving a rate-limited internal
+  port-probing surface; do not grant member roles to untrusted users. Link-local
+  metadata ranges including `192.0.0.0/24`, CGNAT and public addresses stay
+  rejected on every dial and every resolved A/AAAA answer.
 - TCP, one JSON line per message, 64 KiB line cap:
   1. Docker → Mac `{"sessionID","connectionCode","macEphemeralPublicKey"}`
   2. Mac → Docker `{"ok":true,"protocolVersion":1}`

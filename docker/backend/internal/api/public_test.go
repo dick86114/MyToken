@@ -12,6 +12,7 @@ import (
 	mtcrypto "github.com/mytoken/server/internal/crypto"
 	"github.com/mytoken/server/internal/model"
 	"github.com/mytoken/server/internal/storage"
+	"github.com/mytoken/server/internal/transfer"
 )
 
 // seedPublicAccount stores one credential and its latest cached snapshot with
@@ -152,6 +153,48 @@ func TestEmbedPageInjectsNormalizedOptionsAndFrameHeaders(t *testing.T) {
 		if !strings.Contains(fallback.Body.String(), needle) {
 			t.Fatalf("fallback embed page missing %q in %s", needle, fallback.Body.String())
 		}
+	}
+}
+
+func TestEmbedDensityMinimalNormalizesToCompact(t *testing.T) {
+	env := newTestEnvWithOptions(t, false, false, func(deps *Deps) {
+		deps.EmbedPolicy = &EmbedPolicy{
+			Enabled:          true,
+			ForceHideBalance: false,
+			FrameAncestors:   "'self'",
+		}
+	})
+	env.setupAdmin()
+
+	for _, testCase := range []struct {
+		query string
+		want  string
+	}{
+		{"/embed?density=minimal", "compact"},
+		{"/embed?density=compact", "compact"},
+		{"/embed?density=full", "full"},
+	} {
+		recorder := env.do(http.MethodGet, testCase.query, nil, nil)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s = %d, body = %s", testCase.query, recorder.Code, recorder.Body.String())
+		}
+		body := recorder.Body.String()
+		if !strings.Contains(body, `"density":"`+testCase.want+`"`) {
+			t.Fatalf("%s missing density %q in %s", testCase.query, testCase.want, body)
+		}
+		if strings.Contains(body, `"density":"minimal"`) {
+			t.Fatalf("%s leaked minimal density in %s", testCase.query, body)
+		}
+	}
+
+	// A workspace whose stored preference is legacy minimal also renders as
+	// compact when the query omits density.
+	if err := env.store.SetWorkspaceJSON(context.Background(), env.ws(), transfer.SettingUIDensity, "minimal"); err != nil {
+		t.Fatalf("seed legacy minimal density: %v", err)
+	}
+	recorder := env.do(http.MethodGet, "/embed", nil, nil)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"density":"compact"`) {
+		t.Fatalf("legacy minimal embed = %d, body = %s", recorder.Code, recorder.Body.String())
 	}
 }
 

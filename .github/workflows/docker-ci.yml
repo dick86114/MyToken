@@ -1,5 +1,5 @@
 # Docker 后端（Go）与 Web 前端（React）测试门禁。
-# 仅当 docker/backend、docker/web、shared 契约或相关 workflow 变更时运行。
+# 仅当 docker/backend、docker/web、shared 契约、Docker 构建/部署模板或相关 workflow 变更时运行。
 name: Docker Backend & Web CI
 
 on:
@@ -8,6 +8,9 @@ on:
       - 'docker/backend/**'
       - 'docker/backend/testdata/**'
       - 'docker/web/**'
+      - 'docker/Dockerfile'
+      - 'docker/docker-compose*.yml'
+      - 'docker/.env.example'
       - 'shared/**'
       - '.github/workflows/docker-ci.yml'
       - '.github/workflows/docker-publish.yml'
@@ -16,6 +19,9 @@ on:
       - 'docker/backend/**'
       - 'docker/backend/testdata/**'
       - 'docker/web/**'
+      - 'docker/Dockerfile'
+      - 'docker/docker-compose*.yml'
+      - 'docker/.env.example'
       - 'shared/**'
       - '.github/workflows/docker-ci.yml'
       - '.github/workflows/docker-publish.yml'

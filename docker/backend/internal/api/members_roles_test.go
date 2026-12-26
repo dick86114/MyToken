@@ -215,15 +215,16 @@ func TestWorkspaceMembersManagementAndRoleMatrix(t *testing.T) {
 		t.Fatalf("admin update member = %d, %s", recorder.Code, recorder.Body.String())
 	}
 	// outsider can now switch into the shared workspace as member.
-	if recorder := env.do(http.MethodPost, "/api/auth/workspace", []byte(`{"workspaceId":"`+sharedWorkspaceID+`"}`), outsiderPlain); recorder.Code != http.StatusOK {
-		t.Fatalf("outsider switch after add = %d, %s", recorder.Code, recorder.Body.String())
-	}
-	// Removed membership invalidates a previously switched workspace cookie.
 	recorder = env.do(http.MethodPost, "/api/auth/workspace", []byte(`{"workspaceId":"`+sharedWorkspaceID+`"}`), outsiderPlain)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("outsider switch after add = %d, %s", recorder.Code, recorder.Body.String())
 	}
+	// Switching revokes the previous browser cookie and issues a fresh jti.
 	outsiderSwitched := sessionCookieFrom(t, recorder)
+	if recorder := env.do(http.MethodGet, "/api/v1/credentials", nil, outsiderPlain); recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("outsider pre-switch cookie = %d, want 401", recorder.Code)
+	}
+	// Removed membership invalidates the previously switched workspace cookie.
 	if recorder := env.do(http.MethodGet, "/api/v1/credentials", nil, outsiderSwitched); recorder.Code != http.StatusOK {
 		t.Fatalf("outsider switched credentials = %d", recorder.Code)
 	}

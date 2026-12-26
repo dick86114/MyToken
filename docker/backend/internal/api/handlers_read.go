@@ -337,7 +337,7 @@ func (s *Server) currentSettings(ctx context.Context, workspaceID string) Summar
 	return SummarySettings{
 		Theme:              s.uiSetting(ctx, workspaceID, transfer.SettingUITheme, transfer.ValidThemes, "default"),
 		Appearance:         s.uiSetting(ctx, workspaceID, transfer.SettingUIAppearance, transfer.ValidAppearances, "system"),
-		Density:            s.uiSetting(ctx, workspaceID, transfer.SettingUIDensity, transfer.ValidDensities, "full"),
+		Density:            normalizeDensity(s.uiSetting(ctx, workspaceID, transfer.SettingUIDensity, transfer.ValidDensities, "full")),
 		BackgroundMaterial: s.uiSetting(ctx, workspaceID, transfer.SettingUIBackgroundMaterial, transfer.ValidBackgroundMaterials, "solid"),
 	}
 }

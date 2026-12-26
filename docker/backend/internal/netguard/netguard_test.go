@@ -43,6 +43,9 @@ func TestCheckIPBlocksMetadataAndPrivateRanges(t *testing.T) {
 		"fe80::1",
 		"ff02::1",
 		"fd00:ec2::254",
+		"192.0.0.192",
+		"192.0.0.1",
+		"::ffff:192.0.0.192",
 		"::ffff:169.254.169.254",
 	}
 	for _, raw := range alwaysBlocked {
@@ -164,6 +167,23 @@ func TestWebhookHTTPClientBlocksRedirects(t *testing.T) {
 		t.Fatal("expected webhook client to block 302 redirect")
 	}
 	if !strings.Contains(err.Error(), "redirects are blocked") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestProviderRedirectsToCloudMetadataBlockedEvenWithAllowPrivate(t *testing.T) {
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://192.0.0.192/latest/meta-data", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	client := NewHTTPClient(true, 5*time.Second, false)
+	resp, err := client.Get(redirector.URL)
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("expected redirect to 192.0.0.192 to be rejected")
+	}
+	if !strings.Contains(err.Error(), "redirect target rejected") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

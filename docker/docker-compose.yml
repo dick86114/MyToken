@@ -27,6 +27,10 @@ services:
       # Comma-separated CIDR list of trusted reverse proxies. Leave empty when
       # clients connect directly: X-Forwarded-For is then ignored.
       MYTOKEN_TRUSTED_PROXIES: "${MYTOKEN_TRUSTED_PROXIES:-}"
+      # Comma-separated complete browser-extension origins allowed past the
+      # same-origin write guard (e.g. chrome-extension://<extension-id>).
+      # Empty rejects every extension origin like any other cross-origin caller.
+      MYTOKEN_EXTENSION_ORIGINS: "${MYTOKEN_EXTENSION_ORIGINS:-}"
       # Public /embed and /badge endpoints stay closed by default (/share/{token} unaffected).
       MYTOKEN_EMBED_ENABLED: "${MYTOKEN_EMBED_ENABLED:-false}"
       MYTOKEN_EMBED_REQUIRE_TOKEN: "${MYTOKEN_EMBED_REQUIRE_TOKEN:-false}"
@@ -34,12 +38,14 @@ services:
       MYTOKEN_EMBED_FRAME_ANCESTORS: "${MYTOKEN_EMBED_FRAME_ANCESTORS:-'self'}"
       MYTOKEN_REFRESH_COOLDOWN_SEC: "30"
       MYTOKEN_SYNC_WORKERS: "4"
-      # 默认关闭：Adapter / 告警 / LLM 仅允许公网目标。需要访问同机或局域网
-      # New API / 模型服务时在 .env 设置 MYTOKEN_ALLOW_PRIVATE_UPSTREAM=true。
-      # 云元数据与链路本地地址无论该值如何始终被拦截。
+      # 默认关闭：Adapter / 告警仅允许公网目标；需要访问同机或局域网
+      # New API / 告警接收端时在 .env 设置 MYTOKEN_ALLOW_PRIVATE_UPSTREAM=true。
+      # 云元数据（含 192.0.0.0/24）与链路本地地址无论该值如何始终被拦截。
+      # AI 趋势分析的 LLM 路径不受该变量影响（恒定放行本机/私网，恒拦截元数据/链路本地）。
       MYTOKEN_ALLOW_PRIVATE_UPSTREAM: "${MYTOKEN_ALLOW_PRIVATE_UPSTREAM:-false}"
       # 迁移拉取默认只允许 RFC 1918 局域网地址；仅本机开发/测试时才可显式放行
-      # 回环地址（MYTOKEN_LAN_ALLOW_LOOPBACK=true）。
+      # 回环地址（MYTOKEN_LAN_ALLOW_LOOPBACK=true）。每 workspace 10 次/60s、
+      # 并发每 workspace 1 + 进程级 4；仅面向可信 workspace 成员。
       MYTOKEN_LAN_ALLOW_LOOPBACK: "${MYTOKEN_LAN_ALLOW_LOOPBACK:-false}"
       # Docker Hub repository used by the header update reminder.
       MYTOKEN_UPDATE_IMAGE: "${MYTOKEN_UPDATE_IMAGE:-dick86114/mytoken}"
