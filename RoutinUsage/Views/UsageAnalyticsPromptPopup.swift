@@ -1,5 +1,38 @@
 import SwiftUI
 
+/// 引导弹窗按钮的可测试配色 token：主/次按钮在浅色与深色外观、常态与悬停态均满足 WCAG AA 文字对比度。
+enum UsageAnalyticsPromptAppearance {
+    struct ButtonPalette: Equatable, Sendable {
+        let primaryForeground: ThemeColor
+        let primaryBackground: ThemeColor
+        let primaryHoverBackground: ThemeColor
+        let secondaryForeground: ThemeColor
+        let secondaryBackground: ThemeColor
+        let secondaryHoverBackground: ThemeColor
+    }
+
+    static func buttonPalette(dark: Bool) -> ButtonPalette {
+        if dark {
+            return ButtonPalette(
+                primaryForeground: ThemeColor(0xFFFFFF),
+                primaryBackground: ThemeColor(0x0B5FCC),
+                primaryHoverBackground: ThemeColor(0x0D6AE0),
+                secondaryForeground: ThemeColor(0xF2F3F5),
+                secondaryBackground: ThemeColor(0x232833),
+                secondaryHoverBackground: ThemeColor(0x2B303B)
+            )
+        }
+        return ButtonPalette(
+            primaryForeground: ThemeColor(0xFFFFFF),
+            primaryBackground: ThemeColor(0x0A59BF),
+            primaryHoverBackground: ThemeColor(0x084FA8),
+            secondaryForeground: ThemeColor(0x1F2633),
+            secondaryBackground: ThemeColor(0xF2F4F7),
+            secondaryHoverBackground: ThemeColor(0xE8EBF0)
+        )
+    }
+}
+
 /// 匿名使用统计引导弹窗：在菜单栏弹窗内以模态覆盖层呈现，
 /// 只负责收集用户意愿并回调，不直接修改匿名统计开关。
 struct UsageAnalyticsPromptPopup: View {
@@ -15,6 +48,9 @@ struct UsageAnalyticsPromptPopup: View {
     private var accent: Color { CompactPopoverPalette.brand(colorScheme) }
     private var muted: Color { CompactPopoverPalette.subtitle(colorScheme) }
     private var bodyInk: Color { CompactPopoverPalette.chipText(colorScheme) }
+    private var buttonPalette: UsageAnalyticsPromptAppearance.ButtonPalette {
+        UsageAnalyticsPromptAppearance.buttonPalette(dark: colorScheme == .dark)
+    }
 
     var body: some View {
         ZStack {
@@ -29,6 +65,7 @@ struct UsageAnalyticsPromptPopup: View {
         }
         .onExitCommand(perform: onDecline)
         .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
     }
 
     private var card: some View {
@@ -112,7 +149,7 @@ struct UsageAnalyticsPromptPopup: View {
         Button(action: onDecline) {
             Text("暂不开启")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(bodyInk)
+                .foregroundStyle(buttonPalette.secondaryForeground.color)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)
                 .contentShape(Rectangle())
@@ -123,7 +160,11 @@ struct UsageAnalyticsPromptPopup: View {
                 cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button),
                 style: .continuous
             )
-            .fill(CompactPopoverPalette.chipFill(hovered: isDeclineHovered, colorScheme))
+            .fill(
+                isDeclineHovered
+                    ? buttonPalette.secondaryHoverBackground.color
+                    : buttonPalette.secondaryBackground.color
+            )
         }
         .overlay {
             RoundedRectangle(
@@ -142,7 +183,7 @@ struct UsageAnalyticsPromptPopup: View {
         Button(action: onAccept) {
             Text("愿意，去开启")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color.white)
+                .foregroundStyle(buttonPalette.primaryForeground.color)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)
                 .contentShape(Rectangle())
@@ -153,7 +194,11 @@ struct UsageAnalyticsPromptPopup: View {
                 cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button),
                 style: .continuous
             )
-            .fill(accent.opacity(isAcceptHovered ? 0.86 : 1))
+            .fill(
+                isAcceptHovered
+                    ? buttonPalette.primaryHoverBackground.color
+                    : buttonPalette.primaryBackground.color
+            )
         }
         .onHover { isAcceptHovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isAcceptHovered)

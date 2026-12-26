@@ -15,6 +15,8 @@ struct HelpUpdateView: View {
     @State private var isStarHovered = false
     @State private var scrollProxy: ScrollViewProxy?
     @State private var isAnalyticsHighlighted = false
+    @State private var analyticsScrollRetryCount = 0
+    @State private var rescrollTask: Task<Void, Never>?
 
     private static let analyticsRowAnchor = "helpUpdate.analyticsToggle"
 
@@ -46,6 +48,13 @@ struct HelpUpdateView: View {
             ReleaseHistorySheet(state: environment.releaseHistoryState) {
                 await environment.loadReleaseHistoryIfNeeded(force: true)
             }
+        }
+        .onChange(of: environment.releaseHistoryState) { _, state in
+            scheduleAnalyticsRescrollIfNeeded(state: state)
+        }
+        .onDisappear {
+            rescrollTask?.cancel()
+            rescrollTask = nil
         }
     }
 
@@ -353,6 +362,9 @@ struct HelpUpdateView: View {
     @MainActor
     private func handleAnalyticsHighlight(token: UUID?) async {
         guard token != nil else {
+            analyticsScrollRetryCount = 0
+            rescrollTask?.cancel()
+            rescrollTask = nil
             if isAnalyticsHighlighted {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                     isAnalyticsHighlighted = false
@@ -362,21 +374,70 @@ struct HelpUpdateView: View {
         }
 
         isAnalyticsHighlighted = true
+        analyticsScrollRetryCount = 0
+
+        // 先等更新日志离开 loading/idle，避免异步展开的日志把「匿名使用统计」行下推。
+        // 轮询有上限，网络较慢或失败时也会在有限等待后滚动一次。
+        var readinessPolls = 0
+        while !AnalyticsHighlightScrollPolicy.isReleaseHistoryReady(environment.releaseHistoryState),
+              readinessPolls < AnalyticsHighlightScrollPolicy.maxReadinessPolls {
+            try? await Task.sleep(for: .milliseconds(
+                AnalyticsHighlightScrollPolicy.readinessPollIntervalMilliseconds
+            ))
+            guard !Task.isCancelled else { return }
+            readinessPolls += 1
+        }
+
         // 等待设置页完成首次布局并拿到 ScrollViewProxy 后再滚动到开关行。
-        try? await Task.sleep(for: .milliseconds(160))
+        var proxyPolls = 0
+        while scrollProxy == nil,
+              proxyPolls < AnalyticsHighlightScrollPolicy.maxProxyPolls {
+            try? await Task.sleep(for: .milliseconds(
+                AnalyticsHighlightScrollPolicy.proxyPollIntervalMilliseconds
+            ))
+            guard !Task.isCancelled else { return }
+            proxyPolls += 1
+        }
         guard !Task.isCancelled else { return }
-        if reduceMotion {
-            scrollProxy?.scrollTo(Self.analyticsRowAnchor, anchor: .center)
-        } else {
+        scrollToAnalyticsRow(animated: true)
+
+        try? await Task.sleep(for: .milliseconds(
+            AnalyticsHighlightScrollPolicy.highlightDurationMilliseconds
+        ))
+        guard !Task.isCancelled else { return }
+        rescrollTask?.cancel()
+        rescrollTask = nil
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+            isAnalyticsHighlighted = false
+        }
+    }
+
+    private func scheduleAnalyticsRescrollIfNeeded(state: AppReleaseHistoryState) {
+        guard AnalyticsHighlightScrollPolicy.shouldRescroll(
+            isHighlighted: isAnalyticsHighlighted,
+            releaseHistoryState: state,
+            retryCount: analyticsScrollRetryCount
+        ) else {
+            return
+        }
+        analyticsScrollRetryCount += 1
+        rescrollTask?.cancel()
+        rescrollTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(
+                AnalyticsHighlightScrollPolicy.rescrollDebounceMilliseconds
+            ))
+            guard !Task.isCancelled, isAnalyticsHighlighted else { return }
+            scrollToAnalyticsRow(animated: true)
+        }
+    }
+
+    private func scrollToAnalyticsRow(animated: Bool) {
+        if animated, !reduceMotion {
             withAnimation(.easeInOut(duration: 0.35)) {
                 scrollProxy?.scrollTo(Self.analyticsRowAnchor, anchor: .center)
             }
-        }
-
-        try? await Task.sleep(for: .seconds(3.4))
-        guard !Task.isCancelled else { return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-            isAnalyticsHighlighted = false
+        } else {
+            scrollProxy?.scrollTo(Self.analyticsRowAnchor, anchor: .center)
         }
     }
 
@@ -656,6 +717,36 @@ private struct CurrentReleaseNotesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(item.category.title)，\(item.text)")
+    }
+}
+
+/// 匿名统计高亮滚动策略：等待更新日志就绪、限制轮询与重试次数，避免异步内容撑开时滚偏。
+enum AnalyticsHighlightScrollPolicy {
+    static let readinessPollIntervalMilliseconds = 120
+    static let maxReadinessPolls = 10
+    static let proxyPollIntervalMilliseconds = 40
+    static let maxProxyPolls = 10
+    static let rescrollDebounceMilliseconds = 100
+    static let maxRescrolls = 3
+    static let highlightDurationMilliseconds = 3_400
+
+    static func isReleaseHistoryReady(_ state: AppReleaseHistoryState) -> Bool {
+        switch state {
+        case .idle, .loading:
+            return false
+        case .failed, .loaded:
+            return true
+        }
+    }
+
+    static func shouldRescroll(
+        isHighlighted: Bool,
+        releaseHistoryState: AppReleaseHistoryState,
+        retryCount: Int
+    ) -> Bool {
+        isHighlighted
+            && retryCount < maxRescrolls
+            && isReleaseHistoryReady(releaseHistoryState)
     }
 }
 

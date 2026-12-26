@@ -27,7 +27,7 @@ final class DonationSupportTests: XCTestCase {
         for palette in [light, dark] {
             for ink in [palette.title, palette.body, palette.secondary] {
                 XCTAssertGreaterThanOrEqual(
-                    contrastRatio(ink, over: palette.card),
+                    WCAGContrast.ratio(ink, over: palette.card),
                     4.5,
                     "文字颜色 \(ink) 在卡片 \(palette.card) 上对比度不足"
                 )
@@ -142,6 +142,9 @@ final class DonationSupportTests: XCTestCase {
         XCTAssertTrue(source.contains("accessibilityLabel(\"微信赞赏二维码\")"))
         XCTAssertTrue(source.contains("accessibilityHint(\"使用微信扫一扫识别，或长按保存二维码\")"))
         XCTAssertTrue(source.contains("accessibilityAddTraits(.isHeader)"))
+        XCTAssertTrue(source.contains("accessibilityAddTraits(.isModal)"))
+        XCTAssertTrue(source.contains("accessibilityLabel(\"关闭赞赏\")"))
+        XCTAssertTrue(source.contains("accessibilityLabel(\"关闭赞赏弹窗\")"))
         XCTAssertTrue(source.contains("accessibilityReduceMotion"))
         XCTAssertTrue(source.contains(".animation(reduceMotion ? nil :"))
 
@@ -153,6 +156,8 @@ final class DonationSupportTests: XCTestCase {
         XCTAssertFalse(source.contains("https://"))
         XCTAssertTrue(popover.contains("if showsDonation"))
         XCTAssertTrue(popover.contains("showsAnalyticsPrompt"))
+        XCTAssertTrue(popover.contains("isAnalyticsOrDonationOverlayPresented"))
+        XCTAssertTrue(popover.contains(".accessibilityHidden(isAnalyticsOrDonationOverlayPresented)"))
         XCTAssertTrue(popover.contains("reduceMotion ? nil : .easeOut(duration: 0.18)"))
     }
 
@@ -211,23 +216,3 @@ final class DonationSupportTests: XCTestCase {
     }
 }
 
-private extension DonationSupportTests {
-    func contrastRatio(_ foreground: ThemeColor, over background: ThemeColor) -> Double {
-        let foregroundLuminance = relativeLuminance(foreground)
-        let backgroundLuminance = relativeLuminance(background)
-        let lighter = max(foregroundLuminance, backgroundLuminance)
-        let darker = min(foregroundLuminance, backgroundLuminance)
-        return (lighter + 0.05) / (darker + 0.05)
-    }
-
-    func relativeLuminance(_ color: ThemeColor) -> Double {
-        func channel(_ value: Double) -> Double {
-            value <= 0.03928
-                ? value / 12.92
-                : pow((value + 0.055) / 1.055, 2.4)
-        }
-        return 0.2126 * channel(color.red)
-            + 0.7152 * channel(color.green)
-            + 0.0722 * channel(color.blue)
-    }
-}

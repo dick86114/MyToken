@@ -122,9 +122,14 @@ struct UsagePopoverView: View {
         .onAppear {
             presentAnalyticsPromptIfNeeded()
         }
-        .onChange(of: updateStatus.readyToInstallUpdate) { _, readyUpdate in
-            // 首次打开时若正在等待重启更新则先让路，更新提示结束后再补弹一次。
-            if readyUpdate == nil {
+        .onChange(of: isInstallingUpdate) { _, installing in
+            // 首次打开时若正在安装/重启更新则先让路，安装状态结束后再补弹一次。
+            if !installing {
+                presentAnalyticsPromptIfNeeded()
+            }
+        }
+        .onChange(of: selectedUpdate != nil) { _, showingUpdateDetails in
+            if !showingUpdateDetails {
                 presentAnalyticsPromptIfNeeded()
             }
         }
@@ -141,6 +146,8 @@ struct UsagePopoverView: View {
             settings.appTheme,
             material: settings.headerDecoration
         )
+        // 引导/赞赏模态覆盖层展示时，底层主弹窗内容退出辅助树；关闭后自动恢复。
+        .accessibilityHidden(isAnalyticsOrDonationOverlayPresented)
         .overlay {
             updateReleaseOverlay
         }
@@ -162,6 +169,10 @@ struct UsagePopoverView: View {
             reduceMotion ? nil : .easeOut(duration: 0.18),
             value: showsDonation
         )
+    }
+
+    private var isAnalyticsOrDonationOverlayPresented: Bool {
+        showsAnalyticsPrompt || showsDonation
     }
 
     private var overlayMinHeight: CGFloat? {
@@ -196,13 +207,15 @@ struct UsagePopoverView: View {
     private func presentAnalyticsPromptIfNeeded() {
         guard !showsAnalyticsPrompt,
               !showsDonation,
-              selectedUpdate == nil,
-              updateStatus.readyToInstallUpdate == nil,
               let controller = analyticsPromptController,
-              controller.shouldPresent(isAnalyticsEnabled: usageAnalyticsEnabled) else {
+              controller.presentIfEligible(in: UsageAnalyticsPromptContext(
+                  isAnalyticsEnabled: usageAnalyticsEnabled,
+                  isUpdateReadyToInstall: updateStatus.readyToInstallUpdate != nil,
+                  isInstallingUpdate: isInstallingUpdate,
+                  isUpdateDetailsPresented: selectedUpdate != nil
+              )) else {
             return
         }
-        controller.markPresented()
         showsAnalyticsPrompt = true
     }
 

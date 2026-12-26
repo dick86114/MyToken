@@ -215,6 +215,7 @@ struct DonationPopup: View {
         }
         .onExitCommand(perform: onClose)
         .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
     }
 
     private var card: some View {
@@ -312,8 +313,8 @@ struct DonationPopup: View {
         .buttonStyle(.plain)
         .onHover { isTopCloseHovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isTopCloseHovered)
-        .help("关闭")
-        .accessibilityLabel("关闭赞赏弹窗")
+        .help("关闭赞赏")
+        .accessibilityLabel("关闭赞赏")
     }
 
     private var qrCode: some View {
