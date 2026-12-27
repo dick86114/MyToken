@@ -650,7 +650,7 @@ private extension UsagePopoverView {
         }
         .coordinateSpace(name: UsageCardDragMetrics.coordinateSpaceName)
         .overlay {
-            // 拖拽期间拦截卡片悬停：悬停刷新等按钮不随指针经过显隐。
+            // 拖拽期间拦截卡片悬停：极简 logo 的手型光标/提示与官网链接悬停不随指针经过触发。
             UsageCardDragHoverShield()
                 .allowsHitTesting(dragCoordinator.isDragging)
         }
