@@ -671,6 +671,7 @@ fun HomeScreen(
         card: CredentialCardUi,
         density: UsageCardDensity,
         onOpen: (() -> Unit)? = null,
+        onRefresh: (() -> Unit)? = null,
     ) {
         val isHighlighted = highlightedCredentialId == card.credential.id
         CredentialUsageCard(
@@ -680,7 +681,7 @@ fun HomeScreen(
             usageCardDensity = density,
             highlightSignal = if (isHighlighted) flashTick else 0,
             onOpen = onOpen ?: { onOpenCredential(card.credential.id) },
-            onRefresh = { onRefreshCredential(card.credential.id) },
+            onRefresh = onRefresh ?: { onRefreshCredential(card.credential.id) },
             onRetry = { onRetryCredential(card.credential.id) },
         )
     }
@@ -1073,10 +1074,11 @@ fun HomeScreen(
                             autoScrollHotZonePx = autoScrollHotZonePx,
                             autoScrollMaxSpeedPxPerSec = autoScrollMaxSpeedPxPerSec,
                             onOpenCredential = onOpenCredential,
+                            onRefreshCredential = onRefreshCredential,
                             onManageCredentials = onManageCredentials,
                             onReorderCredentials = onReorderCredentials,
-                            cardItem = { card, cardDensity, onOpen ->
-                                cardItem(card, cardDensity, onOpen)
+                            cardItem = { card, cardDensity, onOpen, onRefresh ->
+                                cardItem(card, cardDensity, onOpen, onRefresh)
                             },
                         )
                     }

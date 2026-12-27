@@ -494,7 +494,7 @@ class MinimalUsageCardPresentationTest {
             now = now,
         )
         assertEquals(
-            "空态账号，智谱 GLM，暂无用量数据",
+            "空态账号，智谱 GLM，暂无用量数据，点 logo 刷新",
             MinimalUsageCardPresentation.cardDescription(
                 name = "空态账号",
                 providerName = "智谱 GLM",
@@ -504,7 +504,7 @@ class MinimalUsageCardPresentationTest {
         )
         // 若调用方仍传「正常」，空态总述也会补入「暂无用量数据」。
         assertEquals(
-            "空态账号，智谱 GLM，正常，暂无用量数据",
+            "空态账号，智谱 GLM，正常，暂无用量数据，点 logo 刷新",
             MinimalUsageCardPresentation.cardDescription(
                 name = "空态账号",
                 providerName = "智谱 GLM",
@@ -526,7 +526,7 @@ class MinimalUsageCardPresentationTest {
             now = now,
         )
         assertEquals(
-            "主账号，智谱 GLM，正常，5h 68%，剩 2h13m，周 12%，剩 4d02h",
+            "主账号，智谱 GLM，正常，5h 68%，剩 2h13m，周 12%，剩 4d02h，点 logo 刷新",
             MinimalUsageCardPresentation.cardDescription(
                 name = "主账号",
                 providerName = "智谱 GLM",
@@ -546,7 +546,7 @@ class MinimalUsageCardPresentationTest {
             now = now,
         )
         assertEquals(
-            "DeepSeek，更新失败，余额 ¥12.40，构成 充值 ¥10.00，赠金 ¥2.40",
+            "DeepSeek，更新失败，余额 ¥12.40，构成 充值 ¥10.00，赠金 ¥2.40，点 logo 刷新",
             MinimalUsageCardPresentation.cardDescription(
                 name = "DeepSeek",
                 providerName = "DeepSeek",

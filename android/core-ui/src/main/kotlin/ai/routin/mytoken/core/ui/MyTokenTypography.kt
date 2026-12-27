@@ -3,6 +3,7 @@ package ai.routin.mytoken.core.ui
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.sp
 
 /**
@@ -31,12 +32,13 @@ object MyTokenType {
         fontFeatureSettings = "tnum",
     )
 
-    /** 极简模式别名：13.5sp 半粗，最多两行。 */
+    /** 极简模式别名：13.5sp 半粗，最多两行；平衡换行避免孤字与英文单词中断。 */
     val minimalAlias = TextStyle(
         fontSize = 13.5.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.1.sp,
+        lineBreak = LineBreak.Heading,
     )
 
     /** 极简模式周期列标签（5h / 周 / 月 / 加油…）。 */
@@ -79,14 +81,6 @@ object MyTokenType {
         fontSize = 10.sp,
         lineHeight = 13.sp,
         fontWeight = FontWeight.Normal,
-        letterSpacing = 0.sp,
-    )
-
-    /** 极简模式失败角标感叹号。 */
-    val minimalFailureBadge = TextStyle(
-        fontSize = 9.sp,
-        lineHeight = 9.sp,
-        fontWeight = FontWeight.Black,
         letterSpacing = 0.sp,
     )
 

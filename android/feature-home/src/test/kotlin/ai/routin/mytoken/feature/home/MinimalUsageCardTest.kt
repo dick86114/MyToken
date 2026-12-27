@@ -227,7 +227,7 @@ class MinimalUsageCardTest {
             assertTrue("文本 $tag 至少应有一行", layout.lineCount >= 1)
             val lastLine = layout.lineCount - 1
             assertEquals(
-                "文本 $tag 应完整排版，不应被截断/省略（text=$text layoutW=${layout.size.width} lineEnd=${layout.getLineEnd(lastLine)} lineW=${layout.getLineRight(lastLine) - layout.getLineLeft(lastLine)}）",
+                "文本 $tag 应完整排版，不应被截断/省略（text=$text layoutW=${layout.size.width} lineEnd=${layout.getLineEnd(lastLine)} lineW=${layout.getLineRight(lastLine) - layout.getLineLeft(lastLine)} lineCount=${layout.lineCount} fontSize=${layout.layoutInput.style.fontSize} maxLines=${layout.layoutInput.maxLines} softWrap=${layout.layoutInput.softWrap} constraints=${layout.layoutInput.constraints}）",
                 text.length,
                 layout.getLineEnd(lastLine),
             )
@@ -297,6 +297,107 @@ class MinimalUsageCardTest {
         assertTrue("别名 ${layout.layoutInput.text.text} 可见字符 $visible 应 ≥$minVisible", visible >= minVisible)
     }
 
+    private fun visibleNonWhitespaceCount(
+        cardId: UUID,
+        cardTag: String = "credential_card_$cardId",
+    ): Int = aliasLineTexts(cardId, cardTag).sumOf { line ->
+        line.count { !it.isWhitespace() }
+    }
+
+    private fun nonWhitespaceLength(text: String): Int = text.count { !it.isWhitespace() }
+
+    private fun aliasLineTexts(
+        cardId: UUID,
+        cardTag: String = "credential_card_$cardId",
+    ): List<String> {
+        val layout = textLayouts("credential_name_$cardId", cardTag).single()
+        return (0 until layout.lineCount).map { line ->
+            val text = layout.layoutInput.text.text
+            text.substring(
+                layout.getLineStart(line),
+                layout.getLineEnd(line, visibleEnd = true),
+            )
+        }
+    }
+
+    /** 英文 / 数字单词不可被换行拆开（例如 DeepSee / k 或 DeepSe / ek）。 */
+    private fun assertAliasWordBoundaries(
+        cardId: UUID,
+        cardTag: String = "credential_card_$cardId",
+    ) {
+        val lines = aliasLineTexts(cardId, cardTag)
+        val name = textLayouts("credential_name_$cardId", cardTag).single().layoutInput.text.text
+        val words = Regex("[A-Za-z0-9]+(?:[._'-][A-Za-z0-9]+)*")
+            .findAll(name)
+            .map { it.value }
+            .toList()
+        words.forEach { word ->
+            assertTrue(
+                "别名单词 $word 不应跨行拆开，实际行=$lines",
+                lines.any { it.contains(word) },
+            )
+        }
+    }
+
+    /** 多行别名不得出现孤字行（除总长本就只有 1 字的别名）。 */
+    private fun assertNoOrphanLine(
+        cardId: UUID,
+        cardTag: String = "credential_card_$cardId",
+    ) {
+        val layout = textLayouts("credential_name_$cardId", cardTag).single()
+        if (layout.lineCount <= 1) return
+        val lines = aliasLineTexts(cardId, cardTag)
+        lines.forEach { line ->
+            assertTrue(
+                "别名不应出现孤字行：lines=$lines",
+                line.trim().length >= 2,
+            )
+        }
+    }
+
+    private fun assertAliasGapAtLeast(
+        cardId: UUID,
+        cardTag: String = "credential_card_$cardId",
+        rightTag: String,
+        minGapDp: Float,
+    ) {
+        val name = bounds("credential_name_$cardId", cardTag)
+        val right = bounds(rightTag, cardTag)
+        val gap = right.left.value - name.right.value
+        assertTrue(
+            "别名区 $rightTag 间距应 ≥${minGapDp}dp，实际 $gap（name=${name.right}, right=${right.left}）",
+            gap >= minGapDp - 0.5f,
+        )
+    }
+
+    private fun assertColumnGeometry(
+        cardId: UUID,
+        cardTag: String = "credential_card_$cardId",
+        columnIds: List<String>,
+        spacingDp: Float,
+    ) {
+        val card = bounds(cardTag)
+        val cols = columnIds.map { id -> bounds("minimal_column_$id", cardTag) }
+        cols.forEachIndexed { index, col ->
+            assertEquals("列 ${columnIds[index]} 宽应为 52dp", 52f, width(col), 0.5f)
+        }
+        cols.zipWithNext().forEach { (a, b) ->
+            assertEquals("列间距应为 ${spacingDp}dp", spacingDp, b.left.value - a.right.value, 0.6f)
+        }
+        assertEquals(
+            "右侧用量区应距卡片右边框 14dp",
+            14f,
+            card.right.value - cols.last().right.value,
+            0.6f,
+        )
+        columnIds.forEachIndexed { index, id ->
+            val barTag = "minimal_bar_$id"
+            if (hasTextTag(barTag, cardTag)) {
+                assertEquals("进度条 $id 宽应为 52dp", 52f, width(bounds(barTag, cardTag)), 0.5f)
+            }
+        }
+    }
+
     private fun assertAliasInsideCard(
         cardId: UUID,
         cardTag: String = "credential_card_$cardId",
@@ -344,11 +445,15 @@ class MinimalUsageCardTest {
             val resetTag = "minimal_reset_$id"
             if (hasTextTag(resetTag, cardTag)) {
                 assertNoVisualOverflow(resetTag, cardTag)
+                val label = bounds(labelTag, cardTag)
                 val reset = bounds(resetTag, cardTag)
                 assertInside(reset, column, "倒计时 $resetTag")
+                // 常规字体同一行左右排布；大字体两行表头时上下排布，两种都不得重叠。
+                val sideBySide = label.right.value <= reset.left.value + 0.5f
+                val stacked = label.bottom.value <= reset.top.value + 0.5f
                 assertTrue(
-                    "标签 $labelTag 与倒计时 $resetTag 不应重叠：${bounds(labelTag, cardTag).right} vs ${reset.left}",
-                    bounds(labelTag, cardTag).right.value <= reset.left.value + 0.5f,
+                    "标签 $labelTag 与倒计时 $resetTag 不应重叠：label=$label reset=$reset",
+                    sideBySide || stacked,
                 )
             }
             val valueTag = "minimal_value_$id"
@@ -442,6 +547,7 @@ class MinimalUsageCardTest {
         listOf("logo" to logo, "别名" to name, "用量列" to columns).forEach { (label, b) ->
             assertEquals("$label 应与整卡垂直居中", centerY(cardBounds), centerY(b), 2.5f)
         }
+        assertAliasGapAtLeast(credential.id, rightTag = "minimal_column_five-hour", minGapDp = 10f)
         assertEquals(
             0,
             composeRule.onAllNodesWithTag("credential_refresh_${credential.id}", useUnmergedTree = true)
@@ -589,15 +695,34 @@ class MinimalUsageCardTest {
         )
 
         listOf(withCache, noCache).forEach { credential ->
+            val cardTag = "credential_card_${credential.id}"
             composeRule.onNodeWithTag("minimal_logo_spinner_${credential.id}", useUnmergedTree = true)
                 .assertExists()
+            val avatar = bounds("credential_avatar_${credential.id}", cardTag)
+            val spinner = bounds("minimal_logo_spinner_${credential.id}", cardTag)
+            // M-1：28dp 环直接挂在 44×52dp logo 触控容器下，不再被 24dp 头像盒钳制。
+            assertEquals("刷新环宽应为 28dp", 28f, width(spinner), 0.5f)
+            assertEquals("刷新环高应为 28dp", 28f, height(spinner), 0.5f)
+            assertEquals(
+                "刷新环应与 24dp 头像同心",
+                (avatar.left.value + avatar.right.value) / 2f,
+                (spinner.left.value + spinner.right.value) / 2f,
+                0.6f,
+            )
+            assertEquals(
+                "刷新环应与 24dp 头像同高",
+                centerY(avatar),
+                centerY(spinner),
+                0.6f,
+            )
             composeRule.onNodeWithTag("minimal_logo_${credential.id}")
                 .assertContentDescriptionContains("正在刷新 ${credential.name}")
                 .assertIsNotEnabled()
                 .performClick()
             assertEquals(
+                "28dp 外圈不应撑开卡片最小高度",
                 52f,
-                height(bounds("credential_card_${credential.id}")),
+                height(bounds(cardTag)),
                 1f,
             )
         }
@@ -643,6 +768,49 @@ class MinimalUsageCardTest {
         // 失败详情仍可经点击卡片进入详情查看。
         composeRule.onNodeWithTag("credential_card_${credential.id}").performClick()
         assertEquals(listOf(credential.id), opened)
+    }
+
+    @Test
+    fun `minimal failed card click into detail shows concrete failure reason`() {
+        val credential = credential("极简失败账号", ProviderId.Glm)
+        val failed = card(
+            credential,
+            metrics = listOf(
+                progress("five-hour", "5 小时用量", 42.0, endInMinutes(2 * 60 + 13)),
+            ),
+            status = RefreshStatus.Failed,
+            error = AppError.Authentication("凭证无效"),
+            isStale = true,
+        )
+        var showDetail by mutableStateOf(false)
+        composeRule.setContent {
+            MyTokenTheme {
+                MyTokenAdaptiveContent(maxWidth = 1440.dp) {
+                    if (showDetail) {
+                        CredentialDetailScreen(
+                            card = failed,
+                            onBack = { showDetail = false },
+                            onRefresh = {},
+                            onEdit = {},
+                            onDelete = {},
+                        )
+                    } else {
+                        CredentialUsageCard(
+                            card = failed,
+                            usageCardDensity = UsageCardDensity.MINIMAL,
+                            onOpen = { showDetail = true },
+                            onRefresh = {},
+                            onRetry = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithTag("credential_card_${credential.id}").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_failure_reason", useUnmergedTree = true)
+            .assertExists()
+            .assertTextEquals("失败原因：凭证无效")
     }
 
     @Test
@@ -1054,9 +1222,16 @@ class MinimalUsageCardTest {
     fun `card style contract corners 16dp shared meter and no legacy refresh`() {
         assertEquals(16.dp, MinimalUsageCardMetrics.cardCornerRadius)
         assertEquals(52.dp, MinimalUsageCardMetrics.cardMinHeight)
+        assertEquals(0.dp, MinimalUsageCardMetrics.cardStartPadding)
+        assertEquals(2.dp, MinimalUsageCardMetrics.logoContentOffset)
+        assertEquals(44.dp, MinimalUsageCardMetrics.logoButtonWidth)
         assertEquals(14.dp, MinimalUsageCardMetrics.cardEndPadding)
         assertEquals(52.dp, MinimalUsageCardMetrics.columnWidth)
         assertEquals(10.dp, MinimalUsageCardMetrics.columnSpacing)
+        assertEquals(4.dp, MinimalUsageCardMetrics.columnSpacingDense)
+        assertEquals(10.dp, MinimalUsageCardMetrics.leftRightGap)
+        assertEquals(8.dp, MinimalUsageCardMetrics.leftRightGapDense)
+        assertEquals(28.dp, MinimalUsageCardMetrics.logoSpinnerSize)
         assertEquals(5.dp, MinimalUsageCardMetrics.barHeight)
         val viewSource = sourceText("MinimalUsageCardView.kt")
         assertTrue(viewSource.contains("RoundedCornerShape(MinimalUsageCardMetrics.cardCornerRadius)"))
@@ -1077,7 +1252,8 @@ class MinimalUsageCardTest {
     fun `411dp alias shows naturally in at most two lines without truncating short names`() {
         val glm = credential("GLM 主账号", ProviderId.Glm)
         val openDesign = credential("OpenDesign 主账号", ProviderId.OpenDesign)
-        val volcengine = credential("火山方舟主账号", ProviderId.Volcengine)
+        val volcengine = credential("火山方舟 主账号", ProviderId.Volcengine)
+        val deepSeek = credential("DeepSeek 主账号", ProviderId.DeepSeek)
         renderMinimal(
             listOf(
                 card(
@@ -1103,34 +1279,66 @@ class MinimalUsageCardTest {
                         progress("monthly", "月", 30.0, endInDaysHours(18, 0)),
                     ),
                 ),
+                card(
+                    deepSeek,
+                    listOf(
+                        balance("12.40"),
+                        currencyValue("toppedUpBalance", "充值余额", "10.00"),
+                        currencyValue("grantedBalance", "赠金余额", "2.40"),
+                    ),
+                ),
             ),
         )
         assertCardContained(glm.id, columnIds = listOf("five-hour", "weekly"))
         assertCardContained(openDesign.id, columnIds = listOf("five-hour", "weekly"))
         assertCardContained(volcengine.id, columnIds = listOf("fiveHour", "weekly", "monthly"))
-        listOf(glm, openDesign, volcengine).forEach { credential ->
+        assertCardContained(deepSeek.id, columnIds = emptyList())
+        listOf(glm, openDesign, volcengine, deepSeek).forEach { credential ->
             assertAliasRule(credential.id, minVisible = minOf(8, credential.name.length))
+            val layout = textLayouts("credential_name_${credential.id}").single()
             val visible = visibleCharCount(credential.id)
-            assertTrue(
-                "411dp 别名 ${credential.name} 可见字符 $visible 应 ≥${minOf(8, credential.name.length)}",
-                visible >= minOf(8, credential.name.length),
+            // 411dp 下四个代表性名称都完整显示；DeepSeek 主账号必须单行，不再「主账 / 号」。
+            assertEquals(
+                "411dp 别名 ${credential.name} 应单行显示，实际 ${aliasLineTexts(credential.id)}",
+                1,
+                layout.lineCount,
             )
+            assertEquals(
+                "411dp 别名 ${credential.name} 应完整显示，实际行=${aliasLineTexts(credential.id)}",
+                nonWhitespaceLength(credential.name),
+                visibleNonWhitespaceCount(credential.id),
+            )
+            assertNoOrphanLine(credential.id)
+            assertAliasWordBoundaries(credential.id)
+            assertNoVisualOverflow("credential_name_${credential.id}")
         }
-        assertEquals(glm.name.length, visibleCharCount(glm.id))
-        assertTrue(visibleCharCount(openDesign.id) >= 8)
-        // 3 列同样等长 52dp、列距 10dp、整体右对齐 14dp。
-        val ventCard = "credential_card_${volcengine.id}"
-        val cols = listOf("fiveHour", "weekly", "monthly").map { bounds("minimal_column_$it", ventCard) }
-        cols.forEach { assertEquals(52f, width(it), 0.5f) }
-        cols.zipWithNext().forEach { (a, b) -> assertEquals(10f, b.left.value - a.right.value, 0.6f) }
-        assertEquals(14f, bounds(ventCard).right.value - cols.last().right.value, 0.6f)
+        // 列宽 / 间距 / 右对齐与别名→右区最小间距 10dp。
+        assertColumnGeometry(glm.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f)
+        assertColumnGeometry(openDesign.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f)
+        assertColumnGeometry(
+            volcengine.id,
+            columnIds = listOf("fiveHour", "weekly", "monthly"),
+            spacingDp = 10f,
+        )
+        assertAliasGapAtLeast(glm.id, rightTag = "minimal_column_five-hour", minGapDp = 10f)
+        assertAliasGapAtLeast(openDesign.id, rightTag = "minimal_column_five-hour", minGapDp = 10f)
+        assertAliasGapAtLeast(volcengine.id, rightTag = "minimal_column_fiveHour", minGapDp = 10f)
+        assertAliasGapAtLeast(deepSeek.id, rightTag = "minimal_balance_row", minGapDp = 10f)
+        assertNoVisualOverflow("minimal_balance_composition", "credential_card_${deepSeek.id}")
+        // 411dp 余额仍保持大字 + 构成同一行右对齐，不靠压缩别名换空间。
+        val deepSeekCard = bounds("credential_card_${deepSeek.id}")
+        assertEquals(
+            14f,
+            deepSeekCard.right.value - bounds("minimal_balance_row", "credential_card_${deepSeek.id}").right.value,
+            0.6f,
+        )
     }
 
     @Test
     @Config(qualifiers = "w360dp-h1200dp")
     fun `360dp narrow screen keeps columns inside card without overlap or clipping`() {
         val glm = credential("GLM 主账号", ProviderId.Glm)
-        val volcengine = credential("火山方舟主账号", ProviderId.Volcengine)
+        val volcengine = credential("火山方舟 主账号", ProviderId.Volcengine)
         val newApi = credential("New API 一百零八层代理超长名称账号", ProviderId.NewAPI)
         val miniMax = credential("MiniMax 按量账号", ProviderId.MiniMax)
         val openDesign = credential("OpenDesign", ProviderId.OpenDesign)
@@ -1191,22 +1399,41 @@ class MinimalUsageCardTest {
         }
         assertCardContained(newApi.id, columnIds = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token"))
         assertCardContained(openDesign.id, columnIds = listOf("five-hour", "weekly"))
-        // 窄屏别名允许折两行，不截成 2–3 字。
-        listOf(glm, volcengine, newApi, openDesign).forEach { credential ->
-            assertAliasRule(credential.id, minVisible = 4)
+        val newApiColumns = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token")
+        assertColumnGeometry(glm.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f)
+        assertColumnGeometry(
+            volcengine.id,
+            columnIds = listOf("fiveHour", "weekly", "monthly"),
+            spacingDp = 10f,
+        )
+        assertColumnGeometry(newApi.id, columnIds = newApiColumns, spacingDp = 4f)
+        assertColumnGeometry(openDesign.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f)
+        assertAliasGapAtLeast(glm.id, rightTag = "minimal_column_five-hour", minGapDp = 10f)
+        assertAliasGapAtLeast(volcengine.id, rightTag = "minimal_column_fiveHour", minGapDp = 10f)
+        assertAliasGapAtLeast(newApi.id, rightTag = "minimal_column_today-token", minGapDp = 8f)
+        assertAliasGapAtLeast(openDesign.id, rightTag = "minimal_column_five-hour", minGapDp = 10f)
+        assertAliasGapAtLeast(miniMax.id, rightTag = "minimal_balance_row", minGapDp = 10f)
+        // 窄屏别名允许折两行，不截成 2–3 字、不出现孤字、英文不拆词。
+        listOf(glm, volcengine, newApi, miniMax, openDesign).forEach { credential ->
+            assertAliasRule(credential.id, minVisible = 6)
             val visible = visibleCharCount(credential.id)
             assertTrue(
-                "360dp 别名 ${credential.name} 可见字符 $visible 应 >3",
-                visible > 3,
+                "360dp 别名 ${credential.name} 可见字符 $visible 应 ≥6",
+                visible >= 6,
+            )
+            assertNoOrphanLine(credential.id)
+            assertAliasWordBoundaries(credential.id)
+        }
+        // 2/3 列及常见名称完整显示：火山方舟 无「主账 / 号」孤字。
+        listOf(glm, volcengine, miniMax, openDesign).forEach { credential ->
+            assertEquals(
+                "360dp 别名 ${credential.name} 应完整显示，实际行=${aliasLineTexts(credential.id)}",
+                nonWhitespaceLength(credential.name),
+                visibleNonWhitespaceCount(credential.id),
             )
         }
-        // 2/3 列窄屏同样保留 6 字符以上可读别名。
-        listOf(glm, volcengine, openDesign).forEach { credential ->
-            assertTrue(
-                "360dp 别名 ${credential.name} 可见字符 ${visibleCharCount(credential.id)} 应 ≥6",
-                visibleCharCount(credential.id) >= 6,
-            )
-        }
+        assertAliasRule(volcengine.id, minVisible = volcengine.name.length)
+        assertNoVisualOverflow("credential_name_${volcengine.id}")
 
         val miniMaxCard = bounds("credential_card_${miniMax.id}")
         assertTrue("窄屏别名不挤出卡片", bounds("credential_name_${miniMax.id}").right.value <= miniMaxCard.right.value + 1f)
@@ -1218,12 +1445,14 @@ class MinimalUsageCardTest {
     }
 
     @Test
-    @Config(qualifiers = "w360dp-h1400dp")
+    @Config(qualifiers = "w360dp-h1800dp")
     fun `360dp large font scale keeps minimal cards contained without clipping`() {
         val glm = credential("GLM 主账号", ProviderId.Glm)
-        val volcengine = credential("火山方舟主账号", ProviderId.Volcengine)
+        val volcengine = credential("火山方舟 主账号", ProviderId.Volcengine)
         val newApi = credential("New API 超长名称账号", ProviderId.NewAPI)
         val miniMax = credential("MiniMax 按量账号", ProviderId.MiniMax)
+        val openDesign = credential("OpenDesign 主账号", ProviderId.OpenDesign)
+        val deepSeek = credential("DeepSeek 主账号", ProviderId.DeepSeek)
         val items = listOf(
             card(
                 glm,
@@ -1257,6 +1486,22 @@ class MinimalUsageCardTest {
                     currencyValue("voucherBalance", "代金券", "28.40"),
                 ),
             ),
+            card(
+                openDesign,
+                metrics = listOf(
+                    progress("five-hour", "5 小时用量", 2.0, endInMinutes(1 * 60 + 58)),
+                    progress("weekly", "每周用量", 7.0, endInDaysHours(6, 11)),
+                    balance("1.20", currency = "USD"),
+                ),
+            ),
+            card(
+                deepSeek,
+                metrics = listOf(
+                    balance("12.40"),
+                    currencyValue("toppedUpBalance", "充值余额", "10.00"),
+                    currencyValue("grantedBalance", "赠金余额", "2.40"),
+                ),
+            ),
         )
         var fontScale by mutableStateOf(1f)
         composeRule.setContent {
@@ -1285,50 +1530,168 @@ class MinimalUsageCardTest {
             }
         }
 
+        val columnsByCard = mapOf(
+            glm.id to listOf("five-hour", "weekly"),
+            volcengine.id to listOf("fiveHour", "weekly", "monthly"),
+            newApi.id to listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token"),
+            openDesign.id to listOf("five-hour", "weekly"),
+        )
+        val countdownCards = listOf(glm, volcengine, openDesign)
         listOf(1.3f, 1.5f).forEach { scale ->
             composeRule.runOnIdle { fontScale = scale }
             composeRule.waitForIdle()
-            assertCardContained(glm.id, columnIds = listOf("five-hour", "weekly"))
-            assertCardContained(volcengine.id, columnIds = listOf("fiveHour", "weekly", "monthly"))
-            assertCardContained(newApi.id, columnIds = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token"))
-            val miniMaxCard = bounds("credential_card_${miniMax.id}")
             val rootBounds = composeRule.onRoot().getUnclippedBoundsInRoot()
-            assertInside(miniMaxCard, rootBounds, "fontScale=$scale 余额卡")
-            assertTrue("fontScale=$scale 余额卡高度不应异常 ${height(miniMaxCard)}", height(miniMaxCard) in 51f..160f)
-            assertInside(bounds("minimal_balance_amount"), miniMaxCard, "fontScale=$scale 余额大字")
-            assertInside(bounds("minimal_balance_composition"), miniMaxCard, "fontScale=$scale 余额构成")
-            assertNoVisualOverflow("minimal_balance_amount")
-            assertNoVisualOverflow("minimal_balance_composition")
-            // 用两行别名保留可读字符，不被截到 2–3 字、不越界。
-            assertTrue(
-                "fontScale=$scale 别名不应挤出卡片",
-                bounds("credential_name_${miniMax.id}").right.value <= miniMaxCard.right.value + 1f,
-            )
-            listOf(glm, volcengine, newApi, miniMax).forEach { credential ->
-                assertAliasRule(credential.id, minVisible = 4)
-                assertAliasInsideCard(
+            listOf(glm, volcengine, newApi, openDesign).forEach { credential ->
+                assertCardContained(credential.id, columnIds = columnsByCard.getValue(credential.id))
+                assertAliasGapAtLeast(
                     credential.id,
-                    columnIds = when (credential.id) {
-                        glm.id -> listOf("five-hour", "weekly")
-                        volcengine.id -> listOf("fiveHour", "weekly", "monthly")
-                        newApi.id -> listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token")
-                        else -> emptyList()
-                    },
+                    rightTag = "minimal_column_${columnsByCard.getValue(credential.id).first()}",
+                    minGapDp = if (columnsByCard.getValue(credential.id).size >= 4) 8f else 10f,
                 )
             }
-            // 2/3 列大字体下别名仍保留 ≥6 个可见字符（两行合计）。
-            listOf(glm, volcengine).forEach { credential ->
-                val visible = visibleCharCount(credential.id)
+            assertCardContained(miniMax.id, columnIds = emptyList())
+            assertCardContained(deepSeek.id, columnIds = emptyList())
+            assertAliasGapAtLeast(miniMax.id, rightTag = "minimal_balance_row", minGapDp = 10f)
+            assertAliasGapAtLeast(deepSeek.id, rightTag = "minimal_balance_row", minGapDp = 10f)
+
+            listOf(glm, volcengine, openDesign, deepSeek).forEach { credential ->
+                val cardTag = "credential_card_${credential.id}"
+                val cardBounds = bounds(cardTag)
+                assertInside(cardBounds, rootBounds, "fontScale=$scale ${credential.name}")
                 assertTrue(
-                    "fontScale=$scale 别名 ${credential.name} 可见字符 $visible 应 ≥6",
-                    visible >= 6,
+                    "fontScale=$scale 卡片高度应 ≥52dp 且不异常，实际 ${height(cardBounds)}",
+                    height(cardBounds) in 51f..90f,
                 )
+            }
+            listOf(miniMax, deepSeek).forEach { credential ->
+                val cardTag = "credential_card_${credential.id}"
+                val cardBounds = bounds(cardTag)
+                assertInside(cardBounds, rootBounds, "fontScale=$scale ${credential.name}")
+                assertTrue(
+                    "fontScale=$scale 余额卡高度不应异常 ${height(cardBounds)}",
+                    height(cardBounds) in 51f..160f,
+                )
+                assertInside(bounds("minimal_balance_amount", cardTag), cardBounds, "fontScale=$scale 余额大字")
+                assertInside(
+                    bounds("minimal_balance_composition", cardTag),
+                    cardBounds,
+                    "fontScale=$scale 余额构成",
+                )
+                assertNoVisualOverflow("minimal_balance_amount", cardTag)
+                assertNoVisualOverflow("minimal_balance_composition", cardTag)
+            }
+
+            // A1：大字体下按词换行、不拆英文单词、无孤字；2/3 列完整显示，4 列至少 6 字符。
+            listOf(glm, volcengine, openDesign, deepSeek, miniMax, newApi).forEach { credential ->
+                assertAliasRule(credential.id, minVisible = if (credential == newApi) 6 else 6)
+                assertAliasInsideCard(
+                    credential.id,
+                    columnIds = columnsByCard[credential.id].orEmpty(),
+                )
+                assertNoOrphanLine(credential.id)
+                assertAliasWordBoundaries(credential.id)
+            }
+            listOf(glm, volcengine, openDesign, deepSeek, miniMax).forEach { credential ->
+                val visible = visibleNonWhitespaceCount(credential.id)
+                assertEquals(
+                    "fontScale=$scale 别名 ${credential.name} 应完整显示，实际行=${aliasLineTexts(credential.id)}",
+                    nonWhitespaceLength(credential.name),
+                    visible,
+                )
+                assertNoVisualOverflow("credential_name_${credential.id}")
+            }
+            assertTrue(
+                "fontScale=$scale 4 列 Latin 别名应保留 ≥6 可见字符，实际 ${aliasLineTexts(newApi.id)}",
+                visibleCharCount(newApi.id) >= 6,
+            )
+
+            // A2：fontScale 1.3 / 1.5 下所有周期列倒计时都必须存在、非空、不裁切且在两行表头内。
+            countdownCards.forEach { credential ->
+                val cardTag = "credential_card_${credential.id}"
+                val columnIds = columnsByCard.getValue(credential.id)
+                val barTops = mutableListOf<Float>()
+                columnIds.forEach { id ->
+                    val resetTag = "minimal_reset_$id"
+                    assertTrue(
+                        "fontScale=$scale ${credential.name} 列 $id 倒计时必须存在",
+                        hasTextTag(resetTag, cardTag),
+                    )
+                    val resetNode = nodeInCard(cardTag, resetTag).fetchSemanticsNode()
+                    val resetText = resetNode.config[SemanticsProperties.Text]
+                        .joinToString("") { it.text }
+                    assertTrue(
+                        "fontScale=$scale ${credential.name} 列 $id 倒计时不应为空：$resetText",
+                        resetText.isNotBlank() && resetText.contains("剩"),
+                    )
+                    assertNoVisualOverflow(resetTag, cardTag)
+                    val label = bounds("minimal_label_$id", cardTag)
+                    val reset = bounds(resetTag, cardTag)
+                    assertTrue(
+                        "fontScale=$scale 倒计时 $resetTag 应在标签下方（两行表头）：label=$label reset=$reset",
+                        reset.top.value >= label.bottom.value - 0.5f,
+                    )
+                    val bar = bounds("minimal_bar_$id", cardTag)
+                    assertEquals(52f, width(bar), 0.5f)
+                    barTops += bar.top.value
+                }
+                barTops.zipWithNext().forEach { (a, b) ->
+                    assertEquals("fontScale=$scale ${credential.name} 各列刻度条仍应顶对齐", a, b, 0.5f)
+                }
             }
             // 触控目标在放大字体下仍达标；logo 点按可刷新。
             val logoBounds = bounds("minimal_logo_${glm.id}")
             assertTrue(width(logoBounds) >= 44f)
             assertTrue(height(logoBounds) >= 44f)
         }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1200dp")
+    fun `360dp four column NewAPI pure Chinese alias at font scale 1_5 keeps six characters readable`() {
+        val newApi = credential("长风客栈青云", ProviderId.NewAPI)
+        val columns = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token")
+        renderMinimal(
+            listOf(
+                card(
+                    newApi,
+                    metrics = listOf(
+                        tokenValue("today-token", "今日 Token", "1234567"),
+                        tokenValue("one-day-token", "近 24 小时 Token", "2500"),
+                        tokenValue("seven-day-token", "近 7 天 Token", "12000000"),
+                        tokenValue("thirty-day-token", "近 30 天 Token", "999"),
+                    ),
+                ),
+            ),
+            fontScale = 1.5f,
+        )
+        val cardTag = "credential_card_${newApi.id}"
+        assertCardContained(newApi.id, columnIds = columns)
+        assertColumnGeometry(newApi.id, columnIds = columns, spacingDp = 4f)
+        assertAliasGapAtLeast(newApi.id, rightTag = "minimal_column_today-token", minGapDp = 8f)
+        assertAliasRule(newApi.id, minVisible = 6)
+        assertNoOrphanLine(newApi.id)
+        assertAliasWordBoundaries(newApi.id)
+        assertNoVisualOverflow("credential_name_${newApi.id}")
+        assertEquals(
+            "纯中文 6 字别名在 360dp 4 列 fontScale 1.5 下应完整可见",
+            nonWhitespaceLength(newApi.name),
+            visibleNonWhitespaceCount(newApi.id),
+        )
+        val lines = aliasLineTexts(newApi.id)
+        assertEquals("应平衡折为两行 3+3", 2, lines.size)
+        lines.forEach { line ->
+            val visibleChars = line.trim().length
+            assertTrue(
+                "纯中文别名每行应 ≥3 个全角字，实际行=$lines",
+                visibleChars >= 3,
+            )
+        }
+        val card = bounds(cardTag)
+        assertTrue("360dp 极简卡高度应 ≥52dp，实际 ${height(card)}", height(card) in 51f..90f)
+        assertTrue(
+            "4 列 52dp 条不变，别名区仍保留可读宽度",
+            width(bounds("credential_name_${newApi.id}", cardTag)) >= 40f,
+        )
     }
 
     @Test

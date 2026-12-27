@@ -1,6 +1,7 @@
 package ai.routin.mytoken.core.ui
 
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -54,6 +55,7 @@ class MyTokenTypographyTest {
         assertEquals(13.5.sp, MyTokenType.minimalAlias.fontSize)
         assertEquals(16.sp, MyTokenType.minimalAlias.lineHeight)
         assertEquals(FontWeight.SemiBold, MyTokenType.minimalAlias.fontWeight)
+        assertEquals(LineBreak.Heading, MyTokenType.minimalAlias.lineBreak)
         assertEquals(10.sp, MyTokenType.minimalColumnLabel.fontSize)
         assertEquals(12.sp, MyTokenType.minimalColumnLabel.lineHeight)
         assertEquals(FontWeight.SemiBold, MyTokenType.minimalColumnLabel.fontWeight)

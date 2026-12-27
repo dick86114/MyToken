@@ -296,6 +296,7 @@ internal object MinimalUsageCardPresentation {
                 }
             }
         }
+        parts += "点 logo 刷新"
         return parts.filter { it.isNotBlank() }.joinToString("，")
     }
 }
