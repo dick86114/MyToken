@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,22 +28,43 @@ import kotlin.math.roundToInt
 
 internal const val SegmentCells = 12
 
-/** 主机面板式分段进度条：12 格刻度，对应设计稿的硬件仪表。 */
+/** 分段刻度条配色：简洁 / 完整 / 极简共用同一套点亮色与轨道色 token。 */
+internal data class UsageSegmentMeterPalette(
+    val lit: Color,
+    val track: Color,
+)
+
 @Composable
-internal fun UsageSegmentMeter(
-    percent: Double?,
-    tone: UsageMetricTone,
-    modifier: Modifier = Modifier,
-    height: Dp = 9.dp,
-) {
+@ReadOnlyComposable
+internal fun usageSegmentMeterPalette(tone: UsageMetricTone): UsageSegmentMeterPalette {
     val colors = MyTokenThemeTokens.colors
-    val tickColor = themeGaugeTickColor()
     val litColor = when (tone) {
         UsageMetricTone.Warning -> colors.warningFill
         UsageMetricTone.Critical -> colors.criticalFill
         // 正常刻度跟随主题 accent，替代此前的黑/白墨色。
         UsageMetricTone.Normal -> colors.actionFill
     }
+    return UsageSegmentMeterPalette(lit = litColor, track = themeGaugeTickColor())
+}
+
+/**
+ * 主机面板式分段进度条：12 格刻度，对应设计稿的硬件仪表。
+ *
+ * 默认参数保持简洁 / 完整 / 详情档的既有外观与像素输出；极简卡只传入尺寸与
+ * 无框样式参数（仍复用同一 12 格绘制逻辑与 [usageSegmentMeterPalette] 颜色）。
+ */
+@Composable
+internal fun UsageSegmentMeter(
+    percent: Double?,
+    tone: UsageMetricTone,
+    modifier: Modifier = Modifier,
+    height: Dp = 9.dp,
+    framed: Boolean = true,
+) {
+    val colors = MyTokenThemeTokens.colors
+    val palette = usageSegmentMeterPalette(tone)
+    val litColor = palette.lit
+    val tickColor = palette.track
     val clamped = ((percent ?: 0.0).coerceIn(0.0, 100.0)).toFloat()
     val motionEnabled = rememberMyTokenMotionEnabled()
     val animatedPercent by animateFloatAsState(
@@ -53,16 +75,19 @@ internal fun UsageSegmentMeter(
         label = "usageSegmentMeter",
     )
     val fill = UsageSegmentMeterGeometry.fill(animatedPercent)
-    val shape = RoundedCornerShape(4.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
+    var rowModifier = modifier
+        .fillMaxWidth()
+        .height(height)
+    if (framed) {
+        val shape = RoundedCornerShape(4.dp)
+        rowModifier = rowModifier
             .clip(shape)
             .background(colors.subtle)
             .border(1.dp, colors.line, shape)
             .padding(2.dp)
-            .testTag("usage_segment_meter"),
+    }
+    Row(
+        modifier = rowModifier.testTag("usage_segment_meter"),
         horizontalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         repeat(SegmentCells) { index ->

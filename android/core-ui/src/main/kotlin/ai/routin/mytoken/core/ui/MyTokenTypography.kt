@@ -31,19 +31,27 @@ object MyTokenType {
         fontFeatureSettings = "tnum",
     )
 
+    /** 极简模式别名：13.5sp 半粗，最多两行。 */
+    val minimalAlias = TextStyle(
+        fontSize = 13.5.sp,
+        lineHeight = 16.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.1.sp,
+    )
+
     /** 极简模式周期列标签（5h / 周 / 月 / 加油…）。 */
     val minimalColumnLabel = TextStyle(
-        fontSize = 10.5.sp,
-        lineHeight = 14.sp,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.sp,
     )
 
     /** 极简模式重置倒计时。 */
     val minimalColumnReset = TextStyle(
-        fontSize = 9.5.sp,
-        lineHeight = 13.sp,
-        fontWeight = FontWeight.Medium,
+        fontSize = 9.sp,
+        lineHeight = 12.sp,
+        fontWeight = FontWeight.Normal,
         letterSpacing = 0.sp,
         fontFeatureSettings = "tnum",
     )
@@ -59,17 +67,17 @@ object MyTokenType {
 
     /** 极简模式余额大字。 */
     val minimalBalanceAmount = TextStyle(
-        fontSize = 17.sp,
-        lineHeight = 21.sp,
-        fontWeight = FontWeight(750),
-        letterSpacing = (-0.3).sp,
+        fontSize = 15.5.sp,
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.2).sp,
         fontFeatureSettings = "tnum",
     )
 
     /** 极简模式余额构成小字。 */
     val minimalBalanceComposition = TextStyle(
-        fontSize = 10.5.sp,
-        lineHeight = 14.sp,
+        fontSize = 10.sp,
+        lineHeight = 13.sp,
         fontWeight = FontWeight.Normal,
         letterSpacing = 0.sp,
     )

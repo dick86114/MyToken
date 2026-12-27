@@ -50,6 +50,24 @@ class MyTokenTypographyTest {
     }
 
     @Test
+    fun `minimal redesign tokens match approved scale`() {
+        assertEquals(13.5.sp, MyTokenType.minimalAlias.fontSize)
+        assertEquals(16.sp, MyTokenType.minimalAlias.lineHeight)
+        assertEquals(FontWeight.SemiBold, MyTokenType.minimalAlias.fontWeight)
+        assertEquals(10.sp, MyTokenType.minimalColumnLabel.fontSize)
+        assertEquals(12.sp, MyTokenType.minimalColumnLabel.lineHeight)
+        assertEquals(FontWeight.SemiBold, MyTokenType.minimalColumnLabel.fontWeight)
+        assertEquals(9.sp, MyTokenType.minimalColumnReset.fontSize)
+        assertEquals(12.sp, MyTokenType.minimalColumnReset.lineHeight)
+        assertEquals(15.5.sp, MyTokenType.minimalBalanceAmount.fontSize)
+        assertEquals(19.sp, MyTokenType.minimalBalanceAmount.lineHeight)
+        assertEquals(FontWeight.Bold, MyTokenType.minimalBalanceAmount.fontWeight)
+        assertEquals(10.sp, MyTokenType.minimalBalanceComposition.fontSize)
+        assertEquals(13.sp, MyTokenType.minimalBalanceComposition.lineHeight)
+        assertEquals("tnum", MyTokenType.minimalBalanceAmount.fontFeatureSettings)
+    }
+
+    @Test
     fun `numbers are tabular`() {
         listOf(
             MyTokenType.display,

@@ -142,25 +142,15 @@ fun CredentialUsageCard(
     }
 
     // 极简第三档：单行卡走独立视图，完整/简洁路径保持原样零改动。
+    // 极简卡 logo 已是刷新入口，失败详情通过点击卡片进入详情查看。
     if (usageCardDensity.isMinimal()) {
         MinimalUsageCard(
             card = card,
             onOpen = onOpen,
             onRefresh = onRefresh,
-            onShowFailure = { showsFailureDetails = true },
             modifier = modifier.then(locateBounceModifier),
             flat = flat,
         )
-        if (showsFailureDetails) {
-            RefreshFailureDialog(
-                card = card,
-                onDismiss = { showsFailureDetails = false },
-                onRetry = {
-                    showsFailureDetails = false
-                    onRetry()
-                },
-            )
-        }
         return
     }
 

@@ -418,7 +418,7 @@ class MinimalHomeScreenTest {
             onRefreshCredential = { refreshed += it },
         )
         composeRule.waitUntil(5_000) { activeExists("home_list_minimal") }
-        activeNode("credential_refresh_${item.credential.id}").performClick()
+        activeNode("minimal_logo_${item.credential.id}").performClick()
         assertEquals(listOf(item.credential.id), refreshed)
         activeNode("credential_card_${item.credential.id}").performClick()
         assertEquals(listOf(item.credential.id), opened)

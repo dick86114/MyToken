@@ -1,7 +1,5 @@
 package ai.routin.mytoken.feature.home
 
-import ai.routin.mytoken.domain.model.Credential
-import ai.routin.mytoken.domain.model.CredentialKind
 import ai.routin.mytoken.domain.model.CredentialMetadataKey
 import ai.routin.mytoken.domain.model.ProviderId
 import ai.routin.mytoken.domain.model.UsageCardDensity
@@ -10,9 +8,9 @@ import ai.routin.mytoken.domain.model.UsageMetricHealthState
 import ai.routin.mytoken.domain.model.UsageMetricPresentation
 import ai.routin.mytoken.domain.model.UsageMetricSemantic
 import ai.routin.mytoken.domain.model.UsageMetricUnit
+import ai.routin.mytoken.domain.usage.RefreshStatus
 import java.math.BigDecimal
 import java.time.Instant
-import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -131,7 +129,6 @@ class MinimalUsageCardPresentationTest {
         assertEquals(listOf("5h", "周"), glm.columns.map { it.title })
         assertEquals("剩 2h13m", glm.columns[0].resetText)
         assertEquals("剩 4d02h", glm.columns[1].resetText)
-        assertNull(glm.trailingBalance)
 
         val volcengine = MinimalUsageCardPresentation.content(
             providerId = ProviderId.Volcengine,
@@ -313,7 +310,7 @@ class MinimalUsageCardPresentationTest {
     }
 
     @Test
-    fun `aggregate provider puts balance at row end and falls back to balance row`() {
+    fun `aggregate provider drops row end balance and falls back to balance row`() {
         val aggregate = MinimalUsageCardPresentation.content(
             providerId = ProviderId.OpenDesign,
             metadata = emptyMap(),
@@ -336,9 +333,15 @@ class MinimalUsageCardPresentationTest {
         assertEquals(listOf("5h", "周"), aggregate.columns.map { it.title })
         assertEquals("剩 1h58m", aggregate.columns[0].resetText)
         assertEquals("剩 6d11h", aggregate.columns[1].resetText)
-        assertEquals("balance", aggregate.trailingBalance?.id)
-        assertEquals("$1.20", aggregate.trailingBalance?.amountText)
-        assertEquals("$1.20", aggregate.trailingBalance?.exactAmountText)
+        // 主人确认：OpenDesign 等聚合型不再渲染行尾余额，总述也不再包含余额。
+        val aggregateDescription = MinimalUsageCardPresentation.cardDescription(
+            name = "OpenDesign 主账号",
+            providerName = "OpenDesign",
+            statusText = "正常",
+            content = aggregate,
+        )
+        assertFalse(aggregateDescription.contains("余额"))
+        assertFalse(aggregateDescription.contains("$1.20"))
 
         val fallback = MinimalUsageCardPresentation.content(
             providerId = ProviderId.OpenDesign,
@@ -391,84 +394,55 @@ class MinimalUsageCardPresentationTest {
     }
 
     @Test
-    fun `logo destination prefers website url then default console url`() {
-        val id = UUID.randomUUID()
-        fun credential(provider: ProviderId, website: String? = null) = Credential(
-            id = id,
-            providerId = provider,
-            credentialKind = CredentialKind.ApiKey,
-            name = "测试",
-            metadata = if (website == null) {
-                emptyMap()
-            } else {
-                mapOf(CredentialMetadataKey.WebsiteURL to website)
-            },
-        )
-
-        val custom = credential(ProviderId.Glm, "https://custom.example.com/console")
-        assertEquals("https://custom.example.com/console", MinimalUsageCardPresentation.logoDestination(custom))
+    fun `logo refresh description reads normal loading failed and disabled states`() {
         assertEquals(
-            MinimalLogoAction.OpenUrl("https://custom.example.com/console"),
-            MinimalUsageCardPresentation.logoAction(hasError = false, credential = custom),
-        )
-        // 官网空白时回退供应商默认控制台。
-        val fallback = credential(ProviderId.Glm, "   ")
-        assertEquals("https://open.bigmodel.cn", MinimalUsageCardPresentation.logoDestination(fallback))
-        assertEquals(
-            MinimalLogoAction.OpenUrl("https://open.bigmodel.cn"),
-            MinimalUsageCardPresentation.logoAction(hasError = false, credential = fallback),
-        )
-        // New API 无默认地址且未填官网 → 不可点。
-        val noDestination = credential(ProviderId.NewAPI)
-        assertNull(MinimalUsageCardPresentation.logoDestination(noDestination))
-        assertEquals(
-            MinimalLogoAction.Disabled,
-            MinimalUsageCardPresentation.logoAction(hasError = false, credential = noDestination),
-        )
-        // 失败态优先于官网跳转。
-        assertEquals(
-            MinimalLogoAction.FailureDetails,
-            MinimalUsageCardPresentation.logoAction(hasError = true, credential = custom),
-        )
-    }
-
-    @Test
-    fun `logo destination rejects non-http or hostless website urls`() {
-        val id = UUID.randomUUID()
-        fun credential(provider: ProviderId, website: String) = Credential(
-            id = id,
-            providerId = provider,
-            credentialKind = CredentialKind.ApiKey,
-            name = "测试",
-            metadata = mapOf(CredentialMetadataKey.WebsiteURL to website),
-        )
-        listOf(
-            "javascript:alert(1)",
-            "ftp://example.com/console",
-            "https://",
-            "not a url",
-            "//example.com",
-            "http://",
-        ).forEach { bad ->
-            val credential = credential(ProviderId.Glm, bad)
-            assertNull("非法官网 $bad 应不可点", MinimalUsageCardPresentation.logoDestination(credential))
-            assertEquals(
-                "非法官网 $bad 应禁用 Logo 点击",
-                MinimalLogoAction.Disabled,
-                MinimalUsageCardPresentation.logoAction(hasError = false, credential = credential),
-            )
-        }
-        // 合法 http / https 均接受，端口与路径保留。
-        assertEquals(
-            "https://example.com:8443/console",
-            MinimalUsageCardPresentation.logoDestination(
-                credential(ProviderId.Glm, "https://example.com:8443/console"),
+            "刷新 主账号",
+            MinimalUsageCardPresentation.logoRefreshDescription(
+                name = "主账号",
+                status = RefreshStatus.Ready,
+                isEnabled = true,
             ),
         )
         assertEquals(
-            "http://192.168.1.2:3000",
-            MinimalUsageCardPresentation.logoDestination(
-                credential(ProviderId.NewAPI, "http://192.168.1.2:3000"),
+            "正在刷新 主账号",
+            MinimalUsageCardPresentation.logoRefreshDescription(
+                name = "主账号",
+                status = RefreshStatus.Loading,
+                isEnabled = true,
+            ),
+        )
+        assertEquals(
+            "刷新失败，点按重试 主账号",
+            MinimalUsageCardPresentation.logoRefreshDescription(
+                name = "主账号",
+                status = RefreshStatus.Failed,
+                isEnabled = true,
+            ),
+        )
+        // error 残留但状态尚未切成 Failed 时仍按失败语义播报。
+        assertEquals(
+            "刷新失败，点按重试 主账号",
+            MinimalUsageCardPresentation.logoRefreshDescription(
+                name = "主账号",
+                status = RefreshStatus.Ready,
+                isEnabled = true,
+                hasError = true,
+            ),
+        )
+        assertEquals(
+            "刷新 主账号，已停用",
+            MinimalUsageCardPresentation.logoRefreshDescription(
+                name = "主账号",
+                status = RefreshStatus.Disabled,
+                isEnabled = false,
+            ),
+        )
+        assertEquals(
+            "刷新 主账号，已停用",
+            MinimalUsageCardPresentation.logoRefreshDescription(
+                name = "主账号",
+                status = RefreshStatus.Ready,
+                isEnabled = false,
             ),
         )
     }
@@ -538,22 +512,6 @@ class MinimalUsageCardPresentationTest {
                 content = empty,
             ),
         )
-    }
-
-    @Test
-    fun `every provider default console url mirrors mac table`() {
-        assertEquals("https://routin.ai/dashboard", ProviderCatalog.defaultConsoleUrl(ProviderId.Routin))
-        assertEquals("https://platform.deepseek.com", ProviderCatalog.defaultConsoleUrl(ProviderId.DeepSeek))
-        assertEquals("https://open.bigmodel.cn", ProviderCatalog.defaultConsoleUrl(ProviderId.Glm))
-        assertEquals("https://console.volcengine.com/ark", ProviderCatalog.defaultConsoleUrl(ProviderId.Volcengine))
-        assertNull(ProviderCatalog.defaultConsoleUrl(ProviderId.NewAPI))
-        assertEquals("https://commandcode.ai", ProviderCatalog.defaultConsoleUrl(ProviderId.CommandCode))
-        assertEquals("https://platform.xiaomimimo.com", ProviderCatalog.defaultConsoleUrl(ProviderId.Xiaomi))
-        assertEquals("https://opencode.ai/console", ProviderCatalog.defaultConsoleUrl(ProviderId.OpenCode))
-        assertEquals("https://platform.stepfun.com", ProviderCatalog.defaultConsoleUrl(ProviderId.StepFun))
-        assertEquals("https://platform.minimax.cn", ProviderCatalog.defaultConsoleUrl(ProviderId.MiniMax))
-        assertEquals("https://open-design.ai", ProviderCatalog.defaultConsoleUrl(ProviderId.OpenDesign))
-        assertEquals("https://grsai.com", ProviderCatalog.defaultConsoleUrl(ProviderId.Grsai))
     }
 
     @Test

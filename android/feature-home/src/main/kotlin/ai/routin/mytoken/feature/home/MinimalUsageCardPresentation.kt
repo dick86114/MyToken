@@ -1,14 +1,13 @@
 package ai.routin.mytoken.feature.home
 
-import ai.routin.mytoken.domain.model.Credential
 import ai.routin.mytoken.domain.model.CredentialMetadataKey
 import ai.routin.mytoken.domain.model.ProviderId
 import ai.routin.mytoken.domain.model.UsageMetric
 import ai.routin.mytoken.domain.model.UsageMetricHealthState
 import ai.routin.mytoken.domain.model.UsageMetricPresentation
 import ai.routin.mytoken.domain.model.UsageMetricUnit
+import ai.routin.mytoken.domain.usage.RefreshStatus
 import java.math.BigDecimal
-import java.net.URI
 import java.time.Duration
 import java.time.Instant
 import kotlin.math.max
@@ -47,27 +46,12 @@ internal data class MinimalBalance(
             ?.joinToString(" / ") { "${it.label} ${it.text}" }
 }
 
-internal data class MinimalTrailingBalance(
-    val id: String,
-    val value: BigDecimal?,
-    val currencyCode: String?,
-    val amountText: String,
-    val exactAmountText: String,
-)
-
 internal sealed interface MinimalCardContent {
     data class Balance(val balance: MinimalBalance) : MinimalCardContent
+    /** 周期指标列；聚合型（如 OpenDesign）的行尾余额已按确认口径移除。 */
     data class Windows(
         val columns: List<MinimalColumn>,
-        val trailingBalance: MinimalTrailingBalance?,
     ) : MinimalCardContent
-}
-
-/** 极简卡 logo 点击行为：失败详情优先于官网跳转，均无则不可点。 */
-internal sealed interface MinimalLogoAction {
-    data object FailureDetails : MinimalLogoAction
-    data class OpenUrl(val url: String) : MinimalLogoAction
-    data object Disabled : MinimalLogoAction
 }
 
 /**
@@ -92,7 +76,7 @@ internal object MinimalUsageCardPresentation {
         if (ordered.isEmpty()) {
             val balance = metrics.firstOrNull {
                 it.presentation == UsageMetricPresentation.Balance
-            } ?: return MinimalCardContent.Windows(emptyList(), trailingBalance = null)
+            } ?: return MinimalCardContent.Windows(emptyList())
             return MinimalCardContent.Balance(balanceModel(balance, metrics))
         }
 
@@ -117,19 +101,8 @@ internal object MinimalUsageCardPresentation {
                 },
             )
         }
-        val orderedIds = ordered.mapTo(mutableSetOf()) { it.id }
-        val trailing = metrics.firstOrNull {
-            it.presentation == UsageMetricPresentation.Balance && it.id !in orderedIds
-        }?.let { metric ->
-            MinimalTrailingBalance(
-                id = metric.id,
-                value = metric.value,
-                currencyCode = metric.currencyCode,
-                amountText = currencyTextWithUnit(metric.value, metric.currencyCode),
-                exactAmountText = formatCurrencyExact(metric.value, metric.currencyCode),
-            )
-        }
-        return MinimalCardContent.Windows(columns = columns, trailingBalance = trailing)
+        // 聚合型（OpenDesign 等）的行尾余额不再渲染，只保留周期指标列。
+        return MinimalCardContent.Windows(columns = columns)
     }
 
     /** 周期列标题：与 macOS 极简卡相同的短标签（5h / 周 / 月 / 加油 …）。 */
@@ -254,33 +227,19 @@ internal object MinimalUsageCardPresentation {
     }
 
     /**
-     * logo 目标：凭证自定义官网优先（仅接受合法 http/https 且 host 非空），
-     * 空值回退供应商默认控制台（均为合法 https）；自定义值非法或均无则 null（不可点）。
+     * Logo 即刷新入口的无障碍语义：成功态为「刷新 <别名>」，刷新中 / 失败重试 / 停用
+     * 状态直接写入描述，读屏用户无需依赖视觉环形进度或红点。
      */
-    fun logoDestination(credential: Credential): String? {
-        val website = credential.metadata[CredentialMetadataKey.WebsiteURL]
-            ?.trim()
-            .orEmpty()
-        val candidate = if (website.isNotEmpty()) {
-            website
-        } else {
-            ProviderCatalog.defaultConsoleUrl(credential.providerId)
-        }
-        return candidate?.trim()?.takeIf(::isValidWebUrl)
-    }
-
-    /** 仅接受 http/https 且 host 非空的 URL，拒绝 javascript:/相对路径/无 host 值。 */
-    fun isValidWebUrl(value: String): Boolean {
-        val uri = runCatching { URI(value.trim()) }.getOrNull() ?: return false
-        val scheme = uri.scheme?.lowercase() ?: return false
-        return (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
-    }
-
-    /** 失败态优先：出错时点击 logo 仍打开刷新失败详情。 */
-    fun logoAction(hasError: Boolean, credential: Credential): MinimalLogoAction {
-        if (hasError) return MinimalLogoAction.FailureDetails
-        val destination = logoDestination(credential) ?: return MinimalLogoAction.Disabled
-        return MinimalLogoAction.OpenUrl(destination)
+    fun logoRefreshDescription(
+        name: String,
+        status: RefreshStatus,
+        isEnabled: Boolean,
+        hasError: Boolean = false,
+    ): String = when {
+        !isEnabled || status == RefreshStatus.Disabled -> "刷新 $name，已停用"
+        status == RefreshStatus.Loading -> "正在刷新 $name"
+        hasError || status == RefreshStatus.Failed -> "刷新失败，点按重试 $name"
+        else -> "刷新 $name"
     }
 
     /** 单列 TalkBack 文案：周期 + 百分比/数值（进度百分比仅朗读，不视觉渲染）+ 倒计时。 */
@@ -327,14 +286,13 @@ internal object MinimalUsageCardPresentation {
             }
 
             is MinimalCardContent.Windows -> {
-                if (content.columns.isEmpty() && content.trailingBalance == null) {
+                if (content.columns.isEmpty()) {
                     // 空态也必须进入总述，避免只读出「正常」而让人误以为有数据。
                     if (parts.none { it == "暂无用量数据" }) parts += "暂无用量数据"
                 } else {
                     content.columns.forEach { column ->
                         parts += columnAccessibilityLabel(column)
                     }
-                    content.trailingBalance?.let { parts += "余额 ${it.exactAmountText}" }
                 }
             }
         }
