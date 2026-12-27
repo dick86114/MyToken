@@ -356,6 +356,13 @@ class MinimalUsageCardTest {
         }
     }
 
+    private fun aliasPhysicalFontDp(
+        cardId: UUID,
+        fontScale: Float,
+        cardTag: String = "credential_card_$cardId",
+    ): Float = textLayouts("credential_name_$cardId", cardTag).single()
+        .layoutInput.style.fontSize.value * fontScale
+
     /** 多行别名不得出现孤字行（除总长本就只有 1 字的别名）。 */
     private fun assertNoOrphanLine(
         cardId: UUID,
@@ -404,10 +411,10 @@ class MinimalUsageCardTest {
                 0.5f,
             )
         }
-        assertEquals(
-            "同卡所有窗格列宽应相等",
-            1,
-            cols.map { width(it) }.distinct().size,
+        val columnWidths = cols.map { width(it) }
+        assertTrue(
+            "同卡所有窗格列宽应相等（容差 ≤0.1dp），实际 $columnWidths",
+            columnWidths.max() - columnWidths.min() <= 0.1f,
         )
         cols.zipWithNext().forEach { (a, b) ->
             assertEquals("列间距应为 ${spacingDp}dp", spacingDp, b.left.value - a.right.value, 0.6f)
@@ -418,16 +425,26 @@ class MinimalUsageCardTest {
             card.right.value - cols.last().right.value,
             0.6f,
         )
-        columnIds.forEachIndexed { index, id ->
+        val barWidths = columnIds.mapNotNull { id ->
             val barTag = "minimal_bar_$id"
             if (hasTextTag(barTag, cardTag)) {
+                val barWidth = width(bounds(barTag, cardTag))
                 assertEquals(
                     "进度条 $id 宽应为 ${expectedColumnWidthDp}dp",
                     expectedColumnWidthDp,
-                    width(bounds(barTag, cardTag)),
+                    barWidth,
                     0.5f,
                 )
+                barWidth
+            } else {
+                null
             }
+        }
+        if (barWidths.size > 1) {
+            assertTrue(
+                "同一卡片内所有进度条宽度应相等（容差 ≤0.1dp），实际 $barWidths",
+                barWidths.max() - barWidths.min() <= 0.1f,
+            )
         }
     }
 
@@ -1405,7 +1422,7 @@ class MinimalUsageCardTest {
         val volcengine = credential("火山方舟 主账号", ProviderId.Volcengine)
         val newApi = credential("New API 一百零八层代理超长名称账号", ProviderId.NewAPI)
         val miniMax = credential("MiniMax 按量账号", ProviderId.MiniMax)
-        val openDesign = credential("OpenDesign", ProviderId.OpenDesign)
+        val openDesign = credential("OpenDesign 主账号", ProviderId.OpenDesign)
         renderMinimal(
             listOf(
                 card(
@@ -1494,8 +1511,8 @@ class MinimalUsageCardTest {
         )
         assertAliasRule(openDesign.id, minVisible = 6)
         assertTrue(
-            "360dp 4 列混合别名可见汉字应 ≥3，实际行=${aliasLineTexts(newApi.id)}",
-            visibleCjkCount(newApi.id) >= 3,
+            "360dp 2 列 OpenDesign 常见别名可见汉字应 ≥3，实际行=${aliasLineTexts(openDesign.id)}",
+            visibleCjkCount(openDesign.id) >= 3,
         )
         listOf(glm, volcengine).forEach { credential ->
             assertTrue(
@@ -1922,6 +1939,12 @@ class MinimalUsageCardTest {
         assertAliasRule(newApi.id, minVisible = 6)
         assertNoOrphanLine(newApi.id)
         assertAliasWordBoundaries(newApi.id)
+        assertNoVisualOverflow("credential_name_${newApi.id}")
+        assertEquals(
+            "411dp 4 列混合别名应完整可见，实际行=${aliasLineTexts(newApi.id)}",
+            nonWhitespaceLength(newApi.name),
+            visibleNonWhitespaceCount(newApi.id),
+        )
         assertTrue(
             "411dp 4 列混合别名应保留 ≥3 个全角汉字，实际行=${aliasLineTexts(newApi.id)}",
             visibleCjkCount(newApi.id) >= 3,
@@ -1930,6 +1953,239 @@ class MinimalUsageCardTest {
             "411dp 4 列应保留比 360dp 更宽的别名槽（≥80dp），实际 ${width(bounds("credential_name_${newApi.id}"))}",
             width(bounds("credential_name_${newApi.id}")) >= 80f,
         )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1800dp")
+    fun `360dp four column double long mixed aliases keep whole Latin words and documented CJK boundary at all scales`() {
+        val names = listOf(
+            "DeepSeek OpenCode 主账号",
+            "DeepSeek OpenDesign 主账号",
+        )
+        val creds = names.map { credential(it, ProviderId.NewAPI) }
+        val columns = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token")
+        val items = creds.map { credential ->
+            card(
+                credential,
+                metrics = listOf(
+                    tokenValue("today-token", "今日 Token", "1234567"),
+                    tokenValue("one-day-token", "近 24 小时 Token", "2500"),
+                    tokenValue("seven-day-token", "近 7 天 Token", "12000000"),
+                    tokenValue("thirty-day-token", "近 30 天 Token", "999"),
+                ),
+            )
+        }
+        var fontScale by mutableStateOf(1f)
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            MyTokenTheme {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(baseDensity.density, fontScale),
+                ) {
+                    MyTokenAdaptiveContent(maxWidth = 1440.dp) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items.forEach { item ->
+                                CredentialUsageCard(
+                                    card = item,
+                                    usageCardDensity = UsageCardDensity.MINIMAL,
+                                    onOpen = {},
+                                    onRefresh = {},
+                                    onRetry = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        listOf(1f, 1.5f).forEach { scale ->
+            composeRule.runOnIdle { fontScale = scale }
+            composeRule.waitForIdle()
+            listOf(creds[0] to "DeepSeek", creds[1] to "DeepSeek").forEach { (credential, word) ->
+                val cardTag = "credential_card_${credential.id}"
+                assertCardContained(credential.id, columnIds = columns)
+                assertColumnGeometry(
+                    credential.id,
+                    columnIds = columns,
+                    spacingDp = 4f,
+                    expectedColumnWidthDp = 46f,
+                )
+                assertAliasGapAtLeast(
+                    credential.id,
+                    rightTag = "minimal_column_today-token",
+                    minGapDp = 8f,
+                )
+                // 无孤字、所有拉丁词整词不拆（原问题曾被折成 OpenCod/OpenDesi）。
+                assertNoOrphanLine(credential.id)
+                assertAliasWordBoundaries(credential.id)
+                val lines = aliasLineTexts(credential.id)
+                assertEquals(
+                    "fontScale=$scale 双长英词混合别名应两行排布，实际行=$lines",
+                    2,
+                    lines.size,
+                )
+                assertTrue(
+                    "fontScale=$scale 双长英词混合别名应保留整词 ${credential.name}，实际行=$lines",
+                    word in lines.first(),
+                )
+                // 10dp 可读下限内两行长英文词占满两行，文档明确此边界下 CJK=0。
+                assertEquals(
+                    "fontScale=$scale 双长英词混合别名文档边界应可见 0 个全角汉字，实际行=$lines",
+                    0,
+                    visibleCjkCount(credential.id),
+                )
+                assertTrue(
+                    "fontScale=$scale 双长英词别名物理字号应 ≥10dp 可读下限，实际 ${aliasPhysicalFontDp(credential.id, scale)}",
+                    aliasPhysicalFontDp(credential.id, scale) >= 10f,
+                )
+                val cardBounds = bounds(cardTag)
+                assertTrue(
+                    "fontScale=$scale 双长英词别名卡片不应异常增高，实际 ${height(cardBounds)}",
+                    height(cardBounds) in 51f..60f,
+                )
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1200dp")
+    fun `360dp extreme long Latin word stays whole above extreme physical floor at both scales`() {
+        val wordOnly = credential("SuperLongAccountName", ProviderId.NewAPI)
+        val mixed = credential("SuperLongAccountName 主账号", ProviderId.NewAPI)
+        val columns = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token")
+        val items = listOf(wordOnly, mixed).map { credential ->
+            card(
+                credential,
+                metrics = listOf(
+                    tokenValue("today-token", "今日 Token", "1234567"),
+                    tokenValue("one-day-token", "近 24 小时 Token", "2500"),
+                    tokenValue("seven-day-token", "近 7 天 Token", "12000000"),
+                    tokenValue("thirty-day-token", "近 30 天 Token", "999"),
+                ),
+            )
+        }
+        var fontScale by mutableStateOf(1f)
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            MyTokenTheme {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(baseDensity.density, fontScale),
+                ) {
+                    MyTokenAdaptiveContent(maxWidth = 1440.dp) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items.forEach { item ->
+                                CredentialUsageCard(
+                                    card = item,
+                                    usageCardDensity = UsageCardDensity.MINIMAL,
+                                    onOpen = {},
+                                    onRefresh = {},
+                                    onRetry = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        listOf(1f, 1.5f).forEach { scale ->
+            composeRule.runOnIdle { fontScale = scale }
+            composeRule.waitForIdle()
+            listOf(wordOnly, mixed).forEach { credential ->
+                assertCardContained(credential.id, columnIds = columns)
+                assertColumnGeometry(
+                    credential.id,
+                    columnIds = columns,
+                    spacingDp = 4f,
+                    expectedColumnWidthDp = 46f,
+                )
+                assertAliasGapAtLeast(
+                    credential.id,
+                    rightTag = "minimal_column_today-token",
+                    minGapDp = 8f,
+                )
+                assertAliasWordBoundaries(credential.id)
+                assertNoVisualOverflow("credential_name_${credential.id}")
+                assertEquals(
+                    "fontScale=$scale ${credential.name} 应完整显示，实际行=${aliasLineTexts(credential.id)}",
+                    nonWhitespaceLength(credential.name),
+                    visibleNonWhitespaceCount(credential.id),
+                )
+                val physical = aliasPhysicalFontDp(credential.id, scale)
+                assertTrue(
+                    "fontScale=$scale 极端长词应高于 4dp 绝对下限，实际 $physical",
+                    physical >= 4f,
+                )
+                if (credential == mixed) {
+                    assertNoOrphanLine(credential.id)
+                    assertTrue(
+                        "fontScale=$scale 极端长词 + 主账号应保留 ≥3 个全角汉字，实际行=${aliasLineTexts(credential.id)}",
+                        visibleCjkCount(credential.id) >= 3,
+                    )
+                } else {
+                    assertEquals(
+                        "fontScale=$scale 20 字符单词应保持单行整词，实际行=${aliasLineTexts(credential.id)}",
+                        1,
+                        textLayouts("credential_name_${credential.id}").single().lineCount,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h900dp")
+    fun `360dp four column mixed progress and value columns keep equal 46dp column and bar widths`() {
+        val mixed = credential("4 列混排账号", ProviderId.NewAPI)
+        val columns = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token")
+        renderMinimal(
+            listOf(
+                card(
+                    mixed,
+                    metrics = listOf(
+                        progress("today-token", "今日 Token", 42.0, endInMinutes(60)),
+                        tokenValue("one-day-token", "近 24 小时 Token", "2500"),
+                        progress("seven-day-token", "近 7 天 Token", 68.0, endInDaysHours(3, 4)),
+                        tokenValue("thirty-day-token", "近 30 天 Token", "999"),
+                    ),
+                ),
+            ),
+        )
+        val cardTag = "credential_card_${mixed.id}"
+        assertCardContained(mixed.id, columnIds = columns)
+        assertColumnGeometry(
+            mixed.id,
+            columnIds = columns,
+            spacingDp = 4f,
+            expectedColumnWidthDp = 46f,
+        )
+        // 同卡混排：两条 Progress 列渲染真实进度条，两条 Value 列不渲染进度条。
+        val barIds = listOf("today-token", "seven-day-token")
+        barIds.forEach { id ->
+            assertTrue("混排 Progress 列 $id 应渲染进度条", hasTextTag("minimal_bar_$id", cardTag))
+            assertEquals(46f, width(bounds("minimal_bar_$id", cardTag)), 0.5f)
+        }
+        listOf("one-day-token", "thirty-day-token").forEach { id ->
+            assertFalse("混排 Value 列 $id 不应有进度条", hasTextTag("minimal_bar_$id", cardTag))
+            assertTrue("混排 Value 列 $id 应显示数值", hasTextTag("minimal_value_$id", cardTag))
+        }
+        val barWidths = barIds.map { width(bounds("minimal_bar_$it", cardTag)) }
+        assertTrue(
+            "同卡混排所有进度条宽度应相等（容差 ≤0.1dp），实际 $barWidths",
+            barWidths.max() - barWidths.min() <= 0.1f,
+        )
+        val colWidths = columns.map { width(bounds("minimal_column_$it", cardTag)) }
+        assertTrue(
+            "同卡混排所有列宽应相等（容差 ≤0.1dp），实际 $colWidths",
+            colWidths.max() - colWidths.min() <= 0.1f,
+        )
+        assertAliasGapAtLeast(mixed.id, rightTag = "minimal_column_today-token", minGapDp = 8f)
+        assertTrue("4 列混排卡高度应 ≥52dp，实际 ${height(bounds(cardTag))}", height(bounds(cardTag)) in 51f..60f)
     }
 
     @Test

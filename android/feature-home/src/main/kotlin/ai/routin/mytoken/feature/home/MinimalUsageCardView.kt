@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import java.time.Instant
 
@@ -110,6 +111,12 @@ internal object MinimalUsageCardMetrics {
      * 常用长英文词（DeepSeek / OpenCode / OpenDesign）与混合名在 ≥10dp 仍整词完整。
      */
     const val aliasMinPhysicalFontDp = 10f
+
+    /**
+     * 极端长拉丁词（≥16 字符）为保持整词不拆行的绝对字号下限（物理 dp）。
+     * 正常别名不低于 [aliasMinPhysicalFontDp]；仅整词连 10dp 都放不下时允许降到该下限。
+     */
+    const val aliasExtremeMinPhysicalFontDp = 4f
     const val aliasMinLineChars = 3
     const val aliasMinPureChineseChars = 6
     const val aliasMinMixedChineseChars = 3
@@ -797,8 +804,9 @@ private fun Char.isFullWidthCjk(): Boolean = code in 0x3400..0x9FFF
 /**
  * 别名两行排版所需的最小单行宽度：
  * - 最长英文 / 数字单词必须完整放在一行内，不拆词；
- * - 中文按全角字计，混合名每行至少 [aliasMinMixedChineseChars] 个；纯中文每行至少
- *   [aliasMinLineChars] 个（两行合计 [aliasMinPureChineseChars] 字）。
+ * - 中文按全角字预留行宽：混合名两行合计目标至少 [aliasMinMixedChineseChars] 个全角汉字，
+ *   纯中文两行合计目标至少 [aliasMinPureChineseChars] 个；单行按最多 [aliasMinLineChars]
+ *   个全角字的宽度预留，两行容量覆盖上述目标。
  */
 private fun TextMeasurer.minimalAliasMinWidthPx(
     name: String,
@@ -825,13 +833,15 @@ private fun TextMeasurer.minimalAliasMinWidthPx(
 
 /**
  * 别名自适应字号：
- * 1. 初始字号保证最长英文单词和每行最小中文宽度都放得下（绝不拆词、不溢出）；
- * 2. 以两行排版仿真，只有同时满足以下条件才提前停止：
- *    - 全文完整显示；或
- *    - 所有拉丁单词整词可见、无孤字行，且中文可见数达到目标
- *      （混合名 ≥3 个全角汉字，纯中文 ≥6 个）；
- * 3. 否则逐步缩小字号，可读下限为物理 [MinimalUsageCardMetrics.aliasMinPhysicalFontDp] dp，
- *    但若可用槽位连一个最长单词都放不下，会继续缩到能整词放下为止。
+ * 1. 初始字号按最长英文词与最小中文行宽估算，并预留 2% 宽度余量；字距随 ratio 缩放；
+ * 2. 以两行 Ellipsis 排版仿真（与真实 Text 一致），优先缩小到全文完整显示；
+ * 3. 物理可读下限为 [MinimalUsageCardMetrics.aliasMinPhysicalFontDp] dp（10dp）：
+ *    下限处仍放不下全文时，接受“所有拉丁单词整词可见 + 无孤字 + 中文达目标”
+ *    （混合名 ≥3 个全角汉字，纯中文 ≥6 个）；
+ * 4. 仅当单个最长英文词在 10dp 下限仍放不下时，允许继续缩到极端下限
+ *    [MinimalUsageCardMetrics.aliasExtremeMinPhysicalFontDp] dp（4dp）保整词不拆；
+ * 5. 若物理下限内确实无法同时满足（如两个长英文词占满两行），在不拆词/无孤字
+ *    前提下取可见汉字最多、其次字号最大的兜底方案（文档有边界说明）。
  * 行内换行策略来自 [MyTokenType.minimalAlias] 的 `LineBreak.Heading`（平衡换行）。
  */
 private fun TextMeasurer.fittedAliasStyle(
@@ -842,26 +852,30 @@ private fun TextMeasurer.fittedAliasStyle(
 ): TextStyle {
     if (name.isEmpty() || availablePx <= 0) return baseStyle
     val minLineWidthPx = minimalAliasMinWidthPx(name, baseStyle, density)
-    val maxRatio = if (minLineWidthPx > availablePx) {
-        (availablePx * 0.98f) / minLineWidthPx.toFloat()
-    } else {
-        1f
-    }
-    // 字号上限同时受“最长单词不拆行”约束，避免可读下限反过来把单词挤出槽位。
     val longestWordWidthPx = MinimalAliasWordRegex.findAll(name)
         .maxOfOrNull { singleLineWidth(it.value, baseStyle) }
         ?: 0
-    val wordFitRatio = if (longestWordWidthPx > availablePx) {
-        (availablePx * 0.98f) / longestWordWidthPx.toFloat()
+    // 始终留 2% 宽度余量：TextMeasurer 估计与 Compose 实际排版在临界宽度上可能差 1px，
+    // 避免“估计刚好放下、实际末字被省略/拆行”。
+    fun safeRatio(widthPx: Int): Float = if (widthPx > 0) {
+        ((availablePx * 0.98f) / widthPx.toFloat()).coerceAtMost(1f)
     } else {
         1f
     }
+    val maxRatio = safeRatio(minLineWidthPx)
+    val wordFitRatio = safeRatio(longestWordWidthPx)
     val fontScale = density.fontScale.coerceAtLeast(0.1f)
+    val basePhysicalFontDp = baseStyle.fontSize.value * fontScale
     val readableFloorRatio = (MinimalUsageCardMetrics.aliasMinPhysicalFontDp /
-        (baseStyle.fontSize.value * fontScale)).coerceAtLeast(0.1f)
+        basePhysicalFontDp).coerceAtLeast(0.05f)
+    val extremeFloorRatio = (MinimalUsageCardMetrics.aliasExtremeMinPhysicalFontDp /
+        basePhysicalFontDp).coerceAtLeast(0.05f).coerceAtMost(readableFloorRatio)
+    // 仅当单个最长英文词在 10dp 可读下限处仍放不下时，才允许继续缩到极端下限（4dp）保整词；
+    // 普通混合名（含多个长英文词）始终在 10dp 下限内取“整词 + 最多可见汉字”的结果。
+    val wordForcesBelowReadableFloor = wordFitRatio < readableFloorRatio - 0.0001f
+    val hardFloorRatio = if (wordForcesBelowReadableFloor) extremeFloorRatio else readableFloorRatio
     val upperRatio = minOf(1f, maxRatio, wordFitRatio)
-    val minRatio = minOf(readableFloorRatio, upperRatio).coerceAtLeast(0.1f)
-    var ratio = upperRatio.coerceAtLeast(minRatio)
+    var ratio = upperRatio.coerceAtLeast(hardFloorRatio)
     var style = aliasStyleAt(baseStyle, ratio)
 
     val words = MinimalAliasWordRegex.findAll(name).map { it.value }.toList()
@@ -871,14 +885,18 @@ private fun TextMeasurer.fittedAliasStyle(
     } else {
         minOf(MinimalUsageCardMetrics.aliasMinPureChineseChars, cjkCount)
     }
-    var bestStyle: TextStyle? = null
-    var bestRatio = -1f
+    // 兜底：在“整词不拆 + 无孤字”硬约束内优先可见汉字最多，其次取更大字号。
+    var fallbackStyle: TextStyle? = null
+    var fallbackCjk = -1
+    var fallbackRatio = -1f
 
-    repeat(24) {
+    repeat(48) {
+        // 与真实 Text 一样使用 Ellipsis 测量：Clip 在超宽时仍会把整行报告为可见，
+        // 导致误判“完整显示”而停在临界字号（实际首屏末字被省略或拆行）。
         val layout = measure(
             text = AnnotatedString(name),
             style = style,
-            overflow = TextOverflow.Clip,
+            overflow = TextOverflow.Ellipsis,
             softWrap = true,
             maxLines = 2,
             constraints = Constraints(maxWidth = availablePx),
@@ -895,36 +913,51 @@ private fun TextMeasurer.fittedAliasStyle(
         }
         val fullyVisible = lastLine >= 0 &&
             layout.lineCount <= 2 &&
-            layout.getLineEnd(lastLine, visibleEnd = false) >= name.length
+            !layout.isLineEllipsized(lastLine) &&
+            layout.getLineEnd(lastLine, visibleEnd = true) >= name.length
         val visibleCjk = visibleLines.sumOf { line -> line.count { it.isFullWidthCjk() } }
         val allWordsVisible = words.all { word -> visibleLines.any { it.contains(word) } }
         val orphanFree = visibleLines.size <= 1 || visibleLines.all { line ->
             line.count { !it.isWhitespace() } >= 2
         }
-        if (allWordsVisible && orphanFree && ratio > bestRatio) {
-            bestStyle = style
-            bestRatio = ratio
+        if (allWordsVisible && orphanFree) {
+            if (visibleCjk > fallbackCjk || (visibleCjk == fallbackCjk && ratio > fallbackRatio)) {
+                fallbackStyle = style
+                fallbackCjk = visibleCjk
+                fallbackRatio = ratio
+            }
+            // 优先通过小幅缩字争取全文完整显示（保留既有短名/混合名观感）。
+            if (fullyVisible) return style
+            // 物理可读下限（10dp，或长词强制下的极端下限）处仍放不下全文时，
+            // 接受“整词完整 + 无孤字 + 达到中文目标”。
+            if (visibleCjk >= targetCjk && ratio <= readableFloorRatio + 0.0001f) return style
         }
-        val atFloor = ratio <= minRatio + 0.0001f
-        val meetsMinimum = visibleCjk >= targetCjk && allWordsVisible && orphanFree
-        // 优先尝试通过小幅缩字把名字完整放下；只有缩到可读下限仍放不下时，
-        // 才接受“整词完整 + 中文达到目标字数”的最低可读结果。
-        if ((fullyVisible && orphanFree) || (meetsMinimum && atFloor)) {
-            return style
-        }
-        val nextRatio = (ratio * 0.94f).coerceAtLeast(minRatio)
-        if (nextRatio >= ratio - 0.0001f) return bestStyle ?: style
+        val atHardFloor = ratio <= hardFloorRatio + 0.0001f
+        if (atHardFloor) return fallbackStyle ?: style
+        val nextRatio = (ratio * 0.94f).coerceAtLeast(hardFloorRatio)
+        if (nextRatio >= ratio - 0.0001f) return fallbackStyle ?: style
         ratio = nextRatio
         style = aliasStyleAt(baseStyle, ratio)
     }
-    return bestStyle ?: style
+    return fallbackStyle ?: style
 }
 
 private fun aliasStyleAt(base: TextStyle, ratio: Float): TextStyle {
     if (ratio >= 0.999f) return base
     val fontSize = (base.fontSize.value * ratio).coerceAtLeast(1f)
     val lineHeight = (base.lineHeight.value * ratio).coerceAtLeast(fontSize * 1.12f)
-    return base.copy(fontSize = fontSize.sp, lineHeight = lineHeight.sp)
+    // 字距也必须随 ratio 缩放：否则长单词的固定 0.1sp 字距不缩小，
+    // 会让用于估算的单词宽度偏小，实际排版在临界处把末字挤出槽位或拆词。
+    val letterSpacing = if (base.letterSpacing.isSpecified) {
+        (base.letterSpacing.value * ratio).sp
+    } else {
+        base.letterSpacing
+    }
+    return base.copy(
+        fontSize = fontSize.sp,
+        lineHeight = lineHeight.sp,
+        letterSpacing = letterSpacing,
+    )
 }
 
 private data class MinimalBalanceLayout(
