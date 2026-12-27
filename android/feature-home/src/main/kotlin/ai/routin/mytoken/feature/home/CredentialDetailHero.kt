@@ -19,6 +19,7 @@ import ai.routin.mytoken.domain.model.ProviderId
 import ai.routin.mytoken.domain.model.UsageMetric
 import ai.routin.mytoken.domain.model.UsageMetricPresentation
 import ai.routin.mytoken.domain.model.UsageMetricUnit
+import ai.routin.mytoken.domain.usage.RefreshStatus
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -176,6 +177,18 @@ internal fun DetailHero(card: CredentialCardUi, nextRefreshAt: Instant? = null) 
                         tone = usageCardStatusTone(health),
                     )
                 }
+            }
+
+            val failureReason = card.nonBlankErrorMessage()
+            if (card.status == RefreshStatus.Failed && failureReason != null) {
+                // 极简卡移除独立失败弹窗后，具体失败原因在详情页始终可见：
+                // 有快照时也不被 statusText 覆盖；无快照时同样有位置展示。
+                Text(
+                    text = "失败原因：$failureReason",
+                    modifier = Modifier.testTag("detail_failure_reason"),
+                    style = MyTokenType.caption,
+                    color = colors.criticalText,
+                )
             }
 
             when {
@@ -554,6 +567,9 @@ private fun DetailWindowRow(metric: UsageMetric) {
     }
 }
 
+private fun CredentialCardUi.nonBlankErrorMessage(): String? =
+    error?.message?.takeIf { it.isNotBlank() }
+
 /** 套餐与订阅事实网格；Command Code 的额度构成与累计请求也在此保留。 */
 @Composable
 internal fun DetailFactsSection(card: CredentialCardUi) {
@@ -561,6 +577,7 @@ internal fun DetailFactsSection(card: CredentialCardUi) {
     val snapshot = card.snapshot ?: return
     val metrics = snapshot.metrics
     val byId = metrics.associateBy(UsageMetric::id)
+    val failureReason = card.nonBlankErrorMessage()
 
     MyTokenSection(
         title = "套餐与订阅",
@@ -582,7 +599,14 @@ internal fun DetailFactsSection(card: CredentialCardUi) {
                         else -> usageType(snapshot.usageKind)
                     },
                 ),
-                FactGridRow("状态", snapshot.statusText ?: subscriptionStatus(card, snapshot.status)),
+                FactGridRow(
+                    "状态",
+                    if (card.status == RefreshStatus.Failed) {
+                        failureReason ?: snapshot.statusText ?: subscriptionStatus(card, snapshot.status)
+                    } else {
+                        snapshot.statusText ?: subscriptionStatus(card, snapshot.status)
+                    },
+                ),
                 FactGridRow("计费", snapshot.billingMode ?: "-"),
                 FactGridRow("开始", snapshot.subscriptionStartAt?.let(::formatFullTime) ?: "-"),
                 FactGridRow("结束", snapshot.subscriptionEndAt?.let(::formatFullTime) ?: "-"),

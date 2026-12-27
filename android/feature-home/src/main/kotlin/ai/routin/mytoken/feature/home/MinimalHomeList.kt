@@ -69,9 +69,15 @@ internal fun MinimalHomeListPage(
     autoScrollHotZonePx: Float,
     autoScrollMaxSpeedPxPerSec: Float,
     onOpenCredential: (UUID) -> Unit,
+    onRefreshCredential: (UUID) -> Unit,
     onManageCredentials: () -> Unit,
     onReorderCredentials: (fromIndex: Int, toIndex: Int) -> Unit,
-    cardItem: @Composable (CredentialCardUi, UsageCardDensity, (() -> Unit)?) -> Unit,
+    cardItem: @Composable (
+        CredentialCardUi,
+        UsageCardDensity,
+        (() -> Unit)?,
+        (() -> Unit)?,
+    ) -> Unit,
 ) {
     val dragState = remember { HomeDragState() }
     val haptic = LocalHapticFeedback.current
@@ -86,6 +92,7 @@ internal fun MinimalHomeListPage(
     val latestCardById by rememberUpdatedState(cardById)
     val latestOnReorder by rememberUpdatedState(onReorderCredentials)
     val latestOnOpen by rememberUpdatedState(onOpenCredential)
+    val latestOnRefresh by rememberUpdatedState(onRefreshCredential)
     // 槽位边界只在按下命中卡片与定位浮层起点时使用；布局不重排。
     val boundsById = remember { mutableMapOf<String, Rect>() }
     val hostBounds = remember { mutableStateOf(Rect.Zero) }
@@ -299,6 +306,11 @@ internal fun MinimalHomeListPage(
                         {
                             if (!dragState.consumeSuppressedClick(cardIdString)) {
                                 latestOnOpen(cardId)
+                            }
+                        },
+                        {
+                            if (!dragState.consumeSuppressedClick(cardIdString)) {
+                                latestOnRefresh(cardId)
                             }
                         },
                     )

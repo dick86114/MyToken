@@ -1,6 +1,7 @@
 package ai.routin.mytoken.core.ui
 
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.sp
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -47,6 +48,25 @@ class MyTokenTypographyTest {
         assertEquals(18.sp, MyTokenType.detailRemaining.fontSize)
         assertEquals(24.sp, MyTokenType.detailRemaining.lineHeight)
         assertEquals(18.sp, MyTokenType.numericValue.fontSize)
+    }
+
+    @Test
+    fun `minimal redesign tokens match approved scale`() {
+        assertEquals(13.5.sp, MyTokenType.minimalAlias.fontSize)
+        assertEquals(16.sp, MyTokenType.minimalAlias.lineHeight)
+        assertEquals(FontWeight.SemiBold, MyTokenType.minimalAlias.fontWeight)
+        assertEquals(LineBreak.Heading, MyTokenType.minimalAlias.lineBreak)
+        assertEquals(10.sp, MyTokenType.minimalColumnLabel.fontSize)
+        assertEquals(12.sp, MyTokenType.minimalColumnLabel.lineHeight)
+        assertEquals(FontWeight.SemiBold, MyTokenType.minimalColumnLabel.fontWeight)
+        assertEquals(9.sp, MyTokenType.minimalColumnReset.fontSize)
+        assertEquals(12.sp, MyTokenType.minimalColumnReset.lineHeight)
+        assertEquals(15.5.sp, MyTokenType.minimalBalanceAmount.fontSize)
+        assertEquals(19.sp, MyTokenType.minimalBalanceAmount.lineHeight)
+        assertEquals(FontWeight.Bold, MyTokenType.minimalBalanceAmount.fontWeight)
+        assertEquals(10.sp, MyTokenType.minimalBalanceComposition.fontSize)
+        assertEquals(13.sp, MyTokenType.minimalBalanceComposition.lineHeight)
+        assertEquals("tnum", MyTokenType.minimalBalanceAmount.fontFeatureSettings)
     }
 
     @Test

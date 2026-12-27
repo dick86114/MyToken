@@ -95,17 +95,24 @@ class CredentialDetailScreenTest {
         isStale: Boolean = false,
         allowedModels: List<String> = emptyList(),
         groupMultipliers: List<UsageGroupMultiplier> = emptyList(),
+        hasSnapshot: Boolean = true,
+        statusText: String? = null,
     ) = CredentialCardUi(
         credential = credential,
         status = status,
-        snapshot = UsageSnapshot(
-            credentialId = credential.id,
-            fetchedAt = fetchedAt,
-            metrics = metrics,
-            planName = "成长版",
-            allowedModels = allowedModels,
-            groupMultipliers = groupMultipliers,
-        ),
+        snapshot = if (hasSnapshot) {
+            UsageSnapshot(
+                credentialId = credential.id,
+                fetchedAt = fetchedAt,
+                metrics = metrics,
+                planName = "成长版",
+                allowedModels = allowedModels,
+                groupMultipliers = groupMultipliers,
+                statusText = statusText,
+            )
+        } else {
+            null
+        },
         isStale = isStale,
         error = error,
         freshness = Freshness(FreshnessLevel.JUST_NOW, "刚刚更新"),
@@ -168,6 +175,83 @@ class CredentialDetailScreenTest {
                 .isNotEmpty(),
         )
         composeRule.onNodeWithTag("detail_refresh_now", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun failedDetailShowsSpecificErrorReasonWithSnapshotStatusAndWithoutSnapshot() {
+        var hasSnapshot by mutableStateOf(true)
+        composeRule.setContent {
+            MyTokenTheme {
+                CredentialDetailScreen(
+                    card = card(
+                        status = RefreshStatus.Failed,
+                        error = AppError.Authentication("凭证无效"),
+                        isStale = true,
+                        hasSnapshot = hasSnapshot,
+                        // 以前有快照且 statusText 非空时会把具体错误原因挤掉；
+                        // 无论有/无快照，失败原因都必须可见。
+                        statusText = "服务正常",
+                    ),
+                    onBack = {},
+                    onRefresh = {},
+                    onEdit = {},
+                    onDelete = {},
+                )
+            }
+        }
+        fun assertReasonVisible() {
+            composeRule.onNodeWithTag("detail_failure_reason", useUnmergedTree = true)
+                .assertExists()
+                .assertTextEquals("失败原因：凭证无效")
+            assertTrue(
+                "失败原因文本应实际展示：${hasSnapshot}",
+                composeRule.onAllNodesWithText("失败原因：凭证无效", useUnmergedTree = true)
+                    .fetchSemanticsNodes().isNotEmpty(),
+            )
+        }
+        assertReasonVisible()
+        if (hasSnapshot) {
+            assertTrue(
+                "有快照时套餐状态也应优先展示错误原因",
+                composeRule.onAllNodesWithText("凭证无效", substring = true, useUnmergedTree = true)
+                    .fetchSemanticsNodes().size >= 2,
+            )
+        }
+
+        composeRule.runOnIdle { hasSnapshot = false }
+        composeRule.waitForIdle()
+        assertReasonVisible()
+        assertTrue(
+            "无快照时仍有位置显示失败原因和暂无用量数据",
+            composeRule.onAllNodesWithText("暂无用量数据", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
+    }
+
+    @Test
+    fun failedDetailTreatsBlankErrorReasonAsMissingInBannerAndFacts() {
+        composeRule.setContent {
+            MyTokenTheme {
+                CredentialDetailScreen(
+                    card = card(
+                        status = RefreshStatus.Failed,
+                        error = AppError.Network("   "),
+                        hasSnapshot = true,
+                        statusText = "服务正常",
+                    ),
+                    onBack = {},
+                    onRefresh = {},
+                    onEdit = {},
+                    onDelete = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("detail_failure_reason", useUnmergedTree = true).assertDoesNotExist()
+        assertTrue(
+            "空白错误原因不应进入事实状态行，应回退到快照状态",
+            composeRule.onAllNodesWithText("服务正常", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
     }
 
     @Test

@@ -328,6 +328,50 @@ class MinimalHomeScreenTest {
     }
 
     @Test
+    fun `long press drag then in place release over logo suppresses refresh`() {
+        val a = card("A")
+        val b = card("B")
+        var cards by mutableStateOf(listOf(a, b))
+        val refreshes = mutableListOf<UUID>()
+        var opened: UUID? = null
+        composeRule.setContent {
+            MyTokenTheme {
+                HomeScreen(
+                    state = HomeUiState(
+                        isLoading = false,
+                        cards = cards,
+                        groups = emptyList(),
+                        credentialCount = cards.size,
+                    ),
+                    usageCardDensity = UsageCardDensity.MINIMAL,
+                    onRefreshAll = {},
+                    onRefreshCredential = { refreshes += it },
+                    onOpenCredential = { opened = it },
+                    onImportFromMac = {},
+                    onAddManually = {},
+                    onReorderCredentials = { from, to ->
+                        cards = cards.toMutableList().apply { add(to, removeAt(from)) }
+                    },
+                )
+            }
+        }
+        composeRule.waitUntil(5_000) { activeExists("home_list_minimal") }
+
+        val logoNode = activeNode("minimal_logo_${a.credential.id}")
+        // 长按起拖后不移动，原地松手仍落在 logo 触控区。
+        logoNode.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(600)
+        logoNode.performTouchInput { up() }
+        composeRule.waitForIdle()
+
+        assertEquals("拖拽起手后原地松手不得误触 logo 刷新", 0, refreshes.size)
+        assertNull("拖拽起手后原地松手不得误进详情", opened)
+        // 抑制只消费一次：之后正常点 logo 仍可刷新。
+        logoNode.performClick()
+        assertEquals(listOf(a.credential.id), refreshes)
+    }
+
+    @Test
     fun `minimal scroll position and order survive switching modes`() {
         val initial = (1..20).map { card("滚动 $it") }
         var cards by mutableStateOf(initial)
@@ -418,7 +462,7 @@ class MinimalHomeScreenTest {
             onRefreshCredential = { refreshed += it },
         )
         composeRule.waitUntil(5_000) { activeExists("home_list_minimal") }
-        activeNode("credential_refresh_${item.credential.id}").performClick()
+        activeNode("minimal_logo_${item.credential.id}").performClick()
         assertEquals(listOf(item.credential.id), refreshed)
         activeNode("credential_card_${item.credential.id}").performClick()
         assertEquals(listOf(item.credential.id), opened)
