@@ -1,5 +1,6 @@
 package ai.routin.mytoken.feature.home
 
+import android.animation.ValueAnimator
 import ai.routin.mytoken.core.ui.MyTokenLayoutMode
 import ai.routin.mytoken.core.ui.MyTokenTheme
 import ai.routin.mytoken.domain.model.Credential
@@ -43,6 +44,7 @@ import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -432,7 +434,7 @@ class MinimalHomeScreenTest {
 
     @Test
     fun `quick reverse swipe between compact and full still settles back`() {
-        // 三页布局下，简洁（1）↔ 完整（2）既有手势行为不变。
+        // 三页布局下，简洁（1）↔ 完整（2）既有手势行为不变；生产路径走 onSelect。
         var density by mutableStateOf(UsageCardDensity.COMPACT)
         composeRule.setContent {
             MyTokenTheme {
@@ -444,13 +446,7 @@ class MinimalHomeScreenTest {
                         credentialCount = 6,
                     ),
                     usageCardDensity = density,
-                    onToggleUsageCardDensity = {
-                        density = when (density) {
-                            UsageCardDensity.COMPACT -> UsageCardDensity.FULL
-                            UsageCardDensity.FULL -> UsageCardDensity.COMPACT
-                            else -> UsageCardDensity.COMPACT
-                        }
-                    },
+                    onSelectUsageCardDensity = { density = it },
                     onRefreshAll = {},
                     onRefreshCredential = {},
                     onOpenCredential = {},
@@ -470,5 +466,157 @@ class MinimalHomeScreenTest {
         }
         composeRule.waitUntil(5_000) { activeExists("home_grid_2_columns") }
         assertEquals(UsageCardDensity.COMPACT, density)
+    }
+
+    @Test
+    fun `legacy toggle only callback is not invoked when settling on minimal`() {
+        var density by mutableStateOf(UsageCardDensity.COMPACT)
+        var toggles = 0
+        composeRule.setContent {
+            MyTokenTheme {
+                HomeScreen(
+                    state = HomeUiState(
+                        isLoading = false,
+                        cards = (1..4).map { card("旧回调 $it") },
+                        groups = emptyList(),
+                        credentialCount = 4,
+                    ),
+                    usageCardDensity = density,
+                    onToggleUsageCardDensity = {
+                        toggles += 1
+                        density = if (density == UsageCardDensity.COMPACT) {
+                            UsageCardDensity.FULL
+                        } else {
+                            UsageCardDensity.COMPACT
+                        }
+                    },
+                    onRefreshAll = {},
+                    onRefreshCredential = {},
+                    onOpenCredential = {},
+                    onImportFromMac = {},
+                    onAddManually = {},
+                )
+            }
+        }
+        composeRule.waitUntil(5_000) { activeExists("home_grid_2_columns") }
+        // 旧 toggle 回调无法表达极简，切到极简时不得误调用 toggle 把状态带回完整。
+        composeRule.onNodeWithTag("usage_density_option_minimal").performClick()
+        composeRule.waitUntil(5_000) { activeExists("home_list_minimal") }
+        composeRule.waitForIdle()
+        assertEquals("极简落页不应调用旧 toggle", 0, toggles)
+        assertEquals(UsageCardDensity.COMPACT, density)
+    }
+
+    @Test
+    fun `motion off minimal to full switch keeps phone header expanded`() {
+        setAnimatorsEnabled(false)
+        val cards = (1..6).map { card("动效 $it") }
+        var density by mutableStateOf(UsageCardDensity.MINIMAL)
+        composeRule.setContent {
+            MyTokenTheme {
+                HomeScreen(
+                    state = HomeUiState(
+                        isLoading = false,
+                        cards = cards,
+                        groups = emptyList(),
+                        credentialCount = cards.size,
+                    ),
+                    usageCardDensity = density,
+                    onSelectUsageCardDensity = { density = it },
+                    onRefreshAll = {},
+                    onRefreshCredential = {},
+                    onOpenCredential = {},
+                    onImportFromMac = {},
+                    onAddManually = {},
+                )
+            }
+        }
+        composeRule.waitUntil(5_000) { activeExists("home_list_minimal") }
+        composeRule.waitForIdle()
+        fun reportExpanded(): Boolean {
+            val nav = composeRule.onNodeWithTag("home_toolbar").getUnclippedBoundsInRoot()
+            val report = composeRule.onNodeWithTag("home_health_report").getUnclippedBoundsInRoot()
+            return report.bottom.value > nav.bottom.value + 20f
+        }
+        assertTrue("初始极简报告应展开", reportExpanded())
+        composeRule.onNodeWithTag("usage_density_option_full").performClick()
+        composeRule.waitUntil(5_000) { density == UsageCardDensity.FULL }
+        composeRule.waitUntil(5_000) { activeExists("home_list_full") }
+        composeRule.waitForIdle()
+        assertTrue("关动画 极简→完整 后头部不应被误收起", reportExpanded())
+        composeRule.onNodeWithTag("usage_density_option_minimal").performClick()
+        composeRule.waitUntil(5_000) { density == UsageCardDensity.MINIMAL }
+        composeRule.waitUntil(5_000) { activeExists("home_list_minimal") }
+        composeRule.waitForIdle()
+        assertTrue("关动画 完整→极简 后头部不应被误收起", reportExpanded())
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h1000dp")
+    fun `motion off minimal to full switch keeps wide header expanded`() {
+        setAnimatorsEnabled(false)
+        val cards = (1..6).map { card("宽屏动效 $it") }
+        var density by mutableStateOf(UsageCardDensity.MINIMAL)
+        composeRule.setContent {
+            MyTokenTheme {
+                HomeScreen(
+                    state = HomeUiState(
+                        isLoading = false,
+                        cards = cards,
+                        groups = emptyList(),
+                        credentialCount = cards.size,
+                    ),
+                    layoutMode = MyTokenLayoutMode.Expanded,
+                    usageCardDensity = density,
+                    onSelectUsageCardDensity = { density = it },
+                    onRefreshAll = {},
+                    onRefreshCredential = {},
+                    onOpenCredential = {},
+                    onImportFromMac = {},
+                    onAddManually = {},
+                )
+            }
+        }
+        composeRule.waitUntil(5_000) { activeExists("home_list_minimal") }
+        composeRule.waitForIdle()
+        fun wideHeaderExpanded(): Boolean {
+            val appBar = composeRule.onNodeWithTag("home_wide_app_bar", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            val header = composeRule.onNodeWithTag("home_wide_collapsing_header", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            return header.bottom.value > appBar.bottom.value + 4f
+        }
+        assertTrue("初始宽屏极简头部应展开", wideHeaderExpanded())
+        composeRule.onNodeWithTag("usage_density_option_full").performClick()
+        composeRule.waitUntil(5_000) { density == UsageCardDensity.FULL }
+        composeRule.waitUntil(5_000) { activeExists("home_grid_2_columns") }
+        composeRule.waitForIdle()
+        assertTrue("关动画 宽屏极简→完整 后头部不应被误收起", wideHeaderExpanded())
+        composeRule.onNodeWithTag("usage_density_option_minimal").performClick()
+        composeRule.waitUntil(5_000) { density == UsageCardDensity.MINIMAL }
+        composeRule.waitUntil(5_000) { activeExists("home_list_minimal") }
+        composeRule.waitForIdle()
+        assertTrue("关动画 宽屏完整→极简 后头部不应被误收起", wideHeaderExpanded())
+    }
+
+    private fun setAnimatorsEnabled(enabled: Boolean) {
+        try {
+            val method = ValueAnimator::class.java.getDeclaredMethod(
+                "setDurationScale",
+                Float::class.javaPrimitiveType,
+            )
+            method.isAccessible = true
+            method.invoke(null, if (enabled) 1f else 0f)
+        } catch (_: Throwable) {
+            val field = ValueAnimator::class.java.getDeclaredField("sDurationScale")
+            field.isAccessible = true
+            field.setFloat(null, if (enabled) 1f else 0f)
+        }
+        assertEquals(enabled, ValueAnimator.areAnimatorsEnabled())
+    }
+
+    @After
+    fun restoreAnimators() {
+        setAnimatorsEnabled(true)
     }
 }

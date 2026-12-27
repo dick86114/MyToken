@@ -65,11 +65,18 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 private class FakeUriHandler : UriHandler {
     val opened = mutableListOf<String>()
     override fun openUri(uri: String) {
         opened += uri
+    }
+}
+
+private class ThrowingUriHandler : UriHandler {
+    override fun openUri(uri: String) {
+        throw IllegalStateException("no browser")
     }
 }
 
@@ -217,7 +224,7 @@ class MinimalUsageCardTest {
             assertTrue("文本 $tag 至少应有一行", layout.lineCount >= 1)
             val lastLine = layout.lineCount - 1
             assertEquals(
-                "文本 $tag 应完整排版，不应被截断/省略",
+                "文本 $tag 应完整排版，不应被截断/省略（text=$text layoutW=${layout.size.width} lineEnd=${layout.getLineEnd(lastLine)} lineW=${layout.getLineRight(lastLine) - layout.getLineLeft(lastLine)}）",
                 text.length,
                 layout.getLineEnd(lastLine),
             )
@@ -252,6 +259,39 @@ class MinimalUsageCardTest {
             }.isSuccess
         }
 
+    /** 统计别名文本实际可见字符数（省略号前的可见内容；跨行累加）。 */
+    private fun visibleCharCount(cardId: UUID, cardTag: String = "credential_card_$cardId"): Int {
+        val tag = "credential_name_$cardId"
+        val layouts = textLayouts(tag, cardTag)
+        assertTrue("别名 $tag 应有唯一文本布局", layouts.size == 1)
+        val layout = layouts.single()
+        var visible = 0
+        for (line in 0 until layout.lineCount) {
+            val start = layout.getLineStart(line)
+            val end = layout.getLineEnd(line, visibleEnd = true)
+            visible += (end - start).coerceAtLeast(0)
+        }
+        return visible
+    }
+
+    private fun assertAliasInsideCard(
+        cardId: UUID,
+        cardTag: String = "credential_card_$cardId",
+        columnIds: List<String>,
+    ) {
+        val card = bounds(cardTag)
+        val nameTag = "credential_name_$cardId"
+        val name = bounds(nameTag, cardTag)
+        assertInside(name, card, "别名 $nameTag")
+        if (columnIds.isNotEmpty()) {
+            val firstColumn = bounds("minimal_column_${columnIds.first()}", cardTag)
+            assertTrue(
+                "别名 $nameTag 不应压到用量列：${name.right} vs ${firstColumn.left}",
+                name.right.value <= firstColumn.left.value + 0.5f,
+            )
+        }
+    }
+
     private fun assertSingleLineContained(
         cardId: UUID,
         cardTag: String = "credential_card_$cardId",
@@ -260,6 +300,7 @@ class MinimalUsageCardTest {
         val cardBounds = bounds(cardTag)
         val rootBounds = composeRule.onRoot().getUnclippedBoundsInRoot()
         assertInside(cardBounds, rootBounds, "极简卡 $cardTag")
+        assertAliasInsideCard(cardId, cardTag, columnIds)
         val columnBounds = columnIds.map { id ->
             val tag = "minimal_column_$id"
             assertTrue("列 $tag 应存在", hasTextTag(tag, cardTag))
@@ -406,6 +447,17 @@ class MinimalUsageCardTest {
             composeRule.onAllNodesWithContentDescription("5h 68%", substring = true, useUnmergedTree = true)
                 .fetchSemanticsNodes().size,
         )
+        // 合并语义只保留卡片总述：子展示文本/单位内容描述不能重复进入合并节点。
+        val mergedCard = composeRule.onNodeWithTag(cardTag).fetchSemanticsNode()
+        val mergedTexts = if (mergedCard.config.contains(SemanticsProperties.Text)) {
+            mergedCard.config[SemanticsProperties.Text]
+        } else {
+            emptyList()
+        }
+        assertTrue("合并节点不应携带重复子文本：$mergedTexts", mergedTexts.isEmpty())
+        val mergedDescriptions = mergedCard.config[SemanticsProperties.ContentDescription]
+        assertEquals("合并节点只应有卡片总述一条描述", 1, mergedDescriptions.size)
+        assertTrue(mergedDescriptions.single().contains("5h 68%"))
         // logo 与刷新带独立无障碍描述；点击 logo 打开默认控制台且不触发进入详情。
         composeRule.onNodeWithTag("minimal_logo_${credential.id}")
             .assertContentDescriptionContains("打开 智谱 GLM 官网")
@@ -421,9 +473,11 @@ class MinimalUsageCardTest {
         val uriHandler = FakeUriHandler()
         val custom = credential("GLM 自定义", ProviderId.Glm, website = "https://custom.example.com/console")
         val noDestination = credential("自建 New API", ProviderId.NewAPI)
+        val invalidWebsite = credential("非法官网", ProviderId.Glm, website = "javascript:alert(1)")
         val cards = listOf(
             card(custom, listOf(balance("10.00"))),
             card(noDestination, listOf(balance("10.00"))),
+            card(invalidWebsite, listOf(balance("10.00"))),
         )
         var openedId: UUID? = null
         var refreshedId: UUID? = null
@@ -447,11 +501,36 @@ class MinimalUsageCardTest {
                 .fetchSemanticsNodes().size,
         )
 
+        // 非 http/https 或 host 为空的官网同样不可点，也不回退默认控制台。
+        val invalidLogo = composeRule.onNodeWithTag("minimal_logo_${invalidWebsite.id}", useUnmergedTree = true)
+        invalidLogo.assertHasNoClickAction()
+        val invalidLogoNode = invalidLogo.fetchSemanticsNode()
+        val invalidLogoDescriptions = if (invalidLogoNode.config.contains(SemanticsProperties.ContentDescription)) {
+            invalidLogoNode.config[SemanticsProperties.ContentDescription]
+        } else {
+            emptyList()
+        }
+        assertTrue(
+            "非法官网不应出现打开官网描述：$invalidLogoDescriptions",
+            invalidLogoDescriptions.none { it.contains("打开") },
+        )
+
         // 卡片其余区域进入详情；刷新按钮触发单卡刷新。
         composeRule.onNodeWithTag("credential_card_${custom.id}").performClick()
         assertEquals(custom.id, openedId)
         composeRule.onNodeWithTag("credential_refresh_${custom.id}").performClick()
         assertEquals(custom.id, refreshedId)
+    }
+
+    @Test
+    fun `logo open failure shows a toast instead of crashing`() {
+        val credential = credential("GLM 官网失败", ProviderId.Glm)
+        renderMinimal(
+            listOf(card(credential, listOf(balance("10.00")))),
+            uriHandler = ThrowingUriHandler(),
+        )
+        composeRule.onNodeWithTag("minimal_logo_${credential.id}").performClick()
+        assertEquals("无法打开浏览器", ShadowToast.getTextOfLatestToast())
     }
 
     @Test
@@ -486,10 +565,104 @@ class MinimalUsageCardTest {
         composeRule.onNodeWithTag("credential_refresh_${credential.id}")
             .assertContentDescriptionContains("刷新 加载中")
             .assertIsNotEnabled()
+            .performClick()
         composeRule.onNodeWithTag("credential_refresh_icon_${credential.id}", useUnmergedTree = true)
             .assertExists()
         val cardBounds = bounds("credential_card_${credential.id}")
         assertTrue("骨架单行高度应约 48dp，实际 ${height(cardBounds)}", height(cardBounds) in 44f..52f)
+        assertEquals("加载中刷新按钮不应触发回调", 0, refreshes)
+    }
+
+    @Test
+    fun `empty ready card shows no data text and talkback description`() {
+        val credential = credential("空态账号", ProviderId.Glm)
+        val item = card(
+            credential,
+            metrics = emptyList(),
+            status = RefreshStatus.Ready,
+            hasSnapshot = false,
+        )
+        renderMinimal(listOf(item))
+        composeRule.onNodeWithTag("minimal_status_text", useUnmergedTree = true)
+            .assertTextEquals("暂无用量数据")
+        composeRule.onNodeWithTag("credential_card_${credential.id}")
+            .assertContentDescriptionContains("空态账号，智谱 GLM，暂无用量数据", substring = true)
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithContentDescription("正常", substring = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().size,
+        )
+        val mergedCard = composeRule.onNodeWithTag("credential_card_${credential.id}").fetchSemanticsNode()
+        val mergedTexts = if (mergedCard.config.contains(SemanticsProperties.Text)) {
+            mergedCard.config[SemanticsProperties.Text]
+        } else {
+            emptyList()
+        }
+        assertTrue("空态合并节点不应重复子文本：$mergedTexts", mergedTexts.isEmpty())
+    }
+
+    @Test
+    fun `missing values render dash and no data in talkback description`() {
+        val valueNull = credential("NewAPI 空值", ProviderId.NewAPI)
+        val progressNull = credential("GLM 空进度", ProviderId.Glm)
+        renderMinimal(
+            listOf(
+                card(
+                    valueNull,
+                    metrics = listOf(
+                        UsageMetric(
+                            id = "today-token",
+                            label = "今日 Token",
+                            value = null,
+                            unit = UsageMetricUnit.Token,
+                            presentation = UsageMetricPresentation.Value,
+                            semantic = UsageMetricSemantic.Value,
+                            healthState = UsageMetricHealthState.Normal,
+                        ),
+                    ),
+                ),
+                card(
+                    progressNull,
+                    metrics = listOf(
+                        UsageMetric(
+                            id = "five-hour",
+                            label = "5 小时用量",
+                            used = null,
+                            limit = BigDecimal(100),
+                            remaining = null,
+                            unit = UsageMetricUnit.Token,
+                            presentation = UsageMetricPresentation.Progress,
+                            semantic = UsageMetricSemantic.UsedQuota,
+                            healthState = UsageMetricHealthState.Normal,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        composeRule.onNodeWithTag("minimal_value_today-token", useUnmergedTree = true)
+            .assertTextEquals("-")
+        composeRule.onNodeWithTag("credential_card_${valueNull.id}")
+            .assertContentDescriptionContains("今日 暂无数据", substring = true)
+        composeRule.onNodeWithTag("credential_card_${progressNull.id}")
+            .assertContentDescriptionContains("5h 暂无数据", substring = true)
+    }
+
+    @Test
+    fun `disabled credential disables refresh without calling callback`() {
+        val credential = credential("停用账号", ProviderId.Glm).copy(isEnabled = false)
+        var refreshes = 0
+        renderMinimal(
+            listOf(
+                card(
+                    credential,
+                    listOf(progress("five-hour", "5 小时用量", 20.0, endInMinutes(60))),
+                ),
+            ),
+            onRefresh = { refreshes += 1 },
+        )
+        composeRule.onNodeWithTag("credential_refresh_${credential.id}")
+            .assertIsNotEnabled()
+            .performClick()
         assertEquals(0, refreshes)
     }
 
@@ -613,11 +786,11 @@ class MinimalUsageCardTest {
         assertTrue("余额型卡高度应约 48dp，实际 ${height(deepSeekBounds)}", height(deepSeekBounds) in 44f..52f)
         // 余额型不渲染进度列。
         composeRule.onNodeWithTag("minimal_usage_columns", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onAllNodesWithTag("minimal_balance_row", useUnmergedTree = true).fetchSemanticsNodes()
-            .forEachIndexed { index, _ ->
-                // 每个余额卡各一张：数量等于 3 张余额卡。
-                assertTrue(index < 3)
-            }
+        assertEquals(
+            3,
+            composeRule.onAllNodesWithTag("minimal_balance_row", useUnmergedTree = true)
+                .fetchSemanticsNodes().size,
+        )
         composeRule.onAllNodesWithTag("minimal_balance_amount", useUnmergedTree = true).onFirst()
             .assertTextEquals("¥12.40")
         composeRule.onAllNodesWithTag("minimal_balance_composition", useUnmergedTree = true).onFirst()
@@ -632,6 +805,18 @@ class MinimalUsageCardTest {
             .assertContentDescriptionContains("余额 3,800 积分", substring = true)
         composeRule.onNodeWithTag("credential_card_${deepSeek.id}")
             .assertContentDescriptionContains("余额 ¥12.40，构成 充值 ¥10.00，赠金 ¥2.40", substring = true)
+        // Grsai 合并节点只保留总述里的精确「3,800 积分」，不重复合并可见「3.8k 积分」。
+        val grsaiMerged = composeRule.onNodeWithTag("credential_card_${grsai.id}").fetchSemanticsNode()
+        val grsaiTexts = if (grsaiMerged.config.contains(SemanticsProperties.Text)) {
+            grsaiMerged.config[SemanticsProperties.Text]
+        } else {
+            emptyList()
+        }
+        assertTrue("Grsai 合并节点不应含可见子文本：$grsaiTexts", grsaiTexts.isEmpty())
+        val grsaiDescriptions = grsaiMerged.config[SemanticsProperties.ContentDescription]
+        assertEquals("Grsai 合并节点只应有一条总述", 1, grsaiDescriptions.size)
+        assertTrue(grsaiDescriptions.single().contains("余额 3,800 积分"))
+        assertFalse(grsaiDescriptions.single().contains("3.8k 积分"))
     }
 
     @Test
@@ -697,6 +882,59 @@ class MinimalUsageCardTest {
     }
 
     @Test
+    @Config(qualifiers = "w411dp-h900dp")
+    fun `411dp alias remains readable instead of truncating to two or three chars`() {
+        val glm = credential("GLM 主账号", ProviderId.Glm)
+        val openDesign = credential("OpenDesign 主账号", ProviderId.OpenDesign)
+        val volcengine = credential("火山方舟主账号", ProviderId.Volcengine)
+        renderMinimal(
+            listOf(
+                card(
+                    glm,
+                    listOf(
+                        progress("five-hour", "5 小时用量", 68.0, endInMinutes(2 * 60 + 13)),
+                        progress("weekly", "每周用量", 12.0, endInDaysHours(4, 2)),
+                    ),
+                ),
+                card(
+                    openDesign,
+                    listOf(
+                        progress("five-hour", "5 小时用量", 2.0, endInMinutes(1 * 60 + 58)),
+                        progress("weekly", "每周用量", 7.0, endInDaysHours(6, 11)),
+                        balance("1.20", currency = "USD"),
+                    ),
+                ),
+                card(
+                    volcengine,
+                    listOf(
+                        progress("fiveHour", "近 5 小时", 45.0, endInMinutes(60)),
+                        progress("weekly", "周", 60.0, endInDaysHours(2, 0)),
+                        progress("monthly", "月", 30.0, endInDaysHours(18, 0)),
+                    ),
+                ),
+            ),
+        )
+        assertSingleLineContained(glm.id, columnIds = listOf("five-hour", "weekly"))
+        assertSingleLineContained(openDesign.id, columnIds = listOf("five-hour", "weekly"))
+        assertSingleLineContained(volcengine.id, columnIds = listOf("fiveHour", "weekly", "monthly"))
+        listOf(glm, openDesign, volcengine).forEach { credential ->
+            val visible = visibleCharCount(credential.id)
+            val expected = minOf(8, credential.name.length)
+            assertTrue(
+                "411dp 别名 ${credential.name} 可见字符 $visible 应 ≥$expected",
+                visible >= expected,
+            )
+            assertTrue(
+                "411dp 别名 ${credential.name} 不应被截到 3 字符以内",
+                visible > 3,
+            )
+        }
+        // GLM 主账号 7 字符短别名应完整可见；OpenDesign 长别名至少 8 字符可读。
+        assertEquals(glm.name.length, visibleCharCount(glm.id))
+        assertTrue(visibleCharCount(openDesign.id) >= 8)
+    }
+
+    @Test
     @Config(qualifiers = "w360dp-h1200dp")
     fun `360dp narrow screen keeps columns inside card without overlap or clipping`() {
         val glm = credential("GLM 主账号", ProviderId.Glm)
@@ -755,6 +993,14 @@ class MinimalUsageCardTest {
         assertSingleLineContained(volcengine.id, columnIds = listOf("fiveHour", "weekly", "monthly"))
         assertSingleLineContained(newApi.id, columnIds = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token"))
         assertSingleLineContained(openDesign.id, columnIds = listOf("five-hour", "weekly"))
+        // 窄屏别名至少可读 6 个字符，不被截到 2–3 字符。
+        listOf(glm, volcengine, newApi, openDesign).forEach { credential ->
+            val visible = visibleCharCount(credential.id)
+            assertTrue(
+                "360dp 别名 ${credential.name} 可见字符 $visible 应 ≥6",
+                visible >= 6,
+            )
+        }
 
         val miniMaxCard = bounds("credential_card_${miniMax.id}")
         assertTrue("窄屏别名不挤出卡片", bounds("credential_name_${miniMax.id}").right.value <= miniMaxCard.right.value + 1f)
@@ -847,11 +1093,27 @@ class MinimalUsageCardTest {
             assertInside(bounds("minimal_balance_composition"), miniMaxCard, "fontScale=$scale 余额构成")
             assertNoVisualOverflow("minimal_balance_amount")
             assertNoVisualOverflow("minimal_balance_composition")
-            // 别名允许省略号收尾，但不得越过卡片边界。
+            // 别名至少可读 6 个字符、允许两行/省略号收尾，但不得越过卡片边界。
             assertTrue(
                 "fontScale=$scale 别名不应挤出卡片",
                 bounds("credential_name_${miniMax.id}").right.value <= miniMaxCard.right.value + 1f,
             )
+            listOf(glm, volcengine, newApi, miniMax).forEach { credential ->
+                val visible = visibleCharCount(credential.id)
+                assertTrue(
+                    "fontScale=$scale 别名 ${credential.name} 可见字符 $visible 应 ≥6",
+                    visible >= 6,
+                )
+                assertAliasInsideCard(
+                    credential.id,
+                    columnIds = when (credential.id) {
+                        glm.id -> listOf("five-hour", "weekly")
+                        volcengine.id -> listOf("fiveHour", "weekly", "monthly")
+                        newApi.id -> listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token")
+                        else -> emptyList()
+                    },
+                )
+            }
             // 触控目标在放大字体下仍达标。
             assertTrue(width(bounds("minimal_logo_${glm.id}")) >= 40f)
             assertTrue(width(bounds("credential_refresh_${glm.id}")) >= 40f)

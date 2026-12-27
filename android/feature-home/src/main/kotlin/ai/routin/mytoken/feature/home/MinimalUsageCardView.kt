@@ -1,5 +1,6 @@
 package ai.routin.mytoken.feature.home
 
+import android.widget.Toast
 import ai.routin.mytoken.core.ui.MyTokenMotion
 import ai.routin.mytoken.core.ui.MyTokenSurface
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
@@ -45,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -53,6 +55,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextMeasurer
@@ -75,9 +78,8 @@ internal object MinimalUsageCardMetrics {
     val refreshButtonWidth = 40.dp
     val avatarSize = 24.dp
     val avatarShapeRadius = 7.dp
-    val nameWeight = 1f
-    val usageWeight = 3.5f
     val columnSpacing = 6.dp
+    val columnSpacingDense = 3.dp
     val columnTopSpacing = 2.dp
     val columnStackGap = 1.dp
     val columnTopMinHeight = 14.dp
@@ -88,6 +90,14 @@ internal object MinimalUsageCardMetrics {
     val failureBadgeSize = 13.dp
     val refreshIconSize = 16.dp
     val refreshSpinnerSize = 12.dp
+    val aliasHorizontalPadding = 2.dp
+    val usageStartPadding = 2.dp
+
+    /** 别名至少保留约 6 个可见字符（必要时两行合计），避免被截到 2–3 字符。 */
+    const val minAliasChars = 6
+
+    /** 别名最多占可用文字宽度的 34%，其余让给用量列（短别名仍完整显示）。 */
+    const val aliasMaxShare = 0.34f
 }
 
 /** 极简卡字体统一来自 core-ui 的 [MyTokenType] token，不在 feature 内联字号。 */
@@ -120,10 +130,24 @@ internal fun MinimalUsageCard(
         now = now,
     )
     val providerName = ProviderCatalog.displayName(card.credential.providerId)
+    val isEmptyWindows = content is MinimalCardContent.Windows &&
+        content.columns.isEmpty() &&
+        content.trailingBalance == null
+    // 极简空态：Ready 且无快照/无指标时显示「暂无用量数据」而不是「正常」。
+    val statusText = if (isEmptyWindows && health == UsageCardHealth.Normal) {
+        "暂无用量数据"
+    } else {
+        usageCardStatusText(health)
+    }
+    val emptyVisualText = when {
+        !isEmptyWindows -> statusText
+        health == UsageCardHealth.Normal || card.snapshot != null -> "暂无用量数据"
+        else -> statusText
+    }
     val description = MinimalUsageCardPresentation.cardDescription(
         name = card.credential.name,
         providerName = providerName,
-        statusText = usageCardStatusText(health),
+        statusText = statusText,
         content = content,
     )
     val press = if (flat) {
@@ -151,59 +175,98 @@ internal fun MinimalUsageCard(
         },
         shape = RoundedCornerShape(MyTokenVisualPolicy.outerRadiusDp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = MinimalUsageCardMetrics.cardMinHeight)
-                .padding(horizontal = MinimalUsageCardMetrics.cardHorizontalPadding),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MinimalLogoButton(
-                card = card,
-                providerName = providerName,
-                hasFailure = hasFailure,
-                onShowFailure = onShowFailure,
-            )
-            Text(
-                text = card.credential.name,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val layoutDensity = LocalDensity.current
+            val measurer = rememberTextMeasurer()
+            val aliasStyle = remember {
+                MyTokenType.label.copy(fontWeight = FontWeight(650))
+            }
+            val alias = card.credential.name
+            val aliasFullWidthPx = remember(alias, aliasStyle, measurer) {
+                measurer.singleLineWidth(alias, aliasStyle)
+            }
+            // 两行布局时每行至少容纳一半可见字符（+ 省略号），合计保证至少 6 字符可读。
+            val aliasMinLineChars = (MinimalUsageCardMetrics.minAliasChars + 1) / 2
+            val aliasMinPerLinePx = remember(alias, aliasStyle, measurer) {
+                val codePoints = alias.codePointCount(0, alias.length)
+                if (codePoints <= aliasMinLineChars) {
+                    aliasFullWidthPx
+                } else {
+                    val end = alias.offsetByCodePoints(0, aliasMinLineChars)
+                    measurer.singleLineWidth(alias.substring(0, end) + "…", aliasStyle)
+                }
+            }
+            val aliasPadPx = with(layoutDensity) {
+                MinimalUsageCardMetrics.aliasHorizontalPadding.roundToPx()
+            } * 2
+            val fixedPx = with(layoutDensity) {
+                MinimalUsageCardMetrics.logoButtonWidth.roundToPx() +
+                    MinimalUsageCardMetrics.refreshButtonWidth.roundToPx() +
+                    MinimalUsageCardMetrics.cardHorizontalPadding.roundToPx() * 2 +
+                    MinimalUsageCardMetrics.usageStartPadding.roundToPx() +
+                    aliasPadPx
+            }
+            val availableAliasPx = (constraints.maxWidth - fixedPx).coerceAtLeast(0)
+            val aliasSharePx = (availableAliasPx * MinimalUsageCardMetrics.aliasMaxShare).toInt()
+            // 别名在 40% 份额内尽量多展示，必要时允许两行；窄屏/大字体优先保住 6 字符可读下限。
+            val aliasTextTargetPx = minOf(
+                aliasFullWidthPx,
+                maxOf(aliasMinPerLinePx, aliasSharePx),
+            ).coerceAtMost(availableAliasPx)
+            val aliasWidth = with(layoutDensity) {
+                (aliasTextTargetPx + aliasPadPx).toDp()
+            }
+            Row(
                 modifier = Modifier
-                    .weight(MinimalUsageCardMetrics.nameWeight)
-                    .padding(horizontal = 2.dp)
-                    .testTag("credential_name_${card.credential.id}"),
-                style = MyTokenType.label,
-                fontWeight = FontWeight(650),
-                color = colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            MinimalRefreshButton(
-                card = card,
-                health = health,
-                onRefresh = onRefresh,
-            )
-            Box(
-                modifier = Modifier
-                    .weight(MinimalUsageCardMetrics.usageWeight)
-                    .padding(start = 2.dp),
-                contentAlignment = Alignment.CenterStart,
+                    .fillMaxWidth()
+                    .heightIn(min = MinimalUsageCardMetrics.cardMinHeight)
+                    .padding(horizontal = MinimalUsageCardMetrics.cardHorizontalPadding),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                when {
-                    showsSkeleton -> MinimalSkeleton()
-                    content is MinimalCardContent.Balance -> MinimalBalanceRow(content.balance)
-                    content is MinimalCardContent.Windows &&
-                        content.columns.isEmpty() &&
-                        content.trailingBalance == null -> MinimalStatusText(
-                            text = if (card.snapshot != null) {
-                                "暂无用量数据"
-                            } else {
-                                usageCardStatusText(health)
-                            },
-                        )
-
-                    content is MinimalCardContent.Windows -> MinimalWindowColumnsRow(
-                        columns = content.columns,
-                        trailingBalance = content.trailingBalance,
+                MinimalLogoButton(
+                    card = card,
+                    providerName = providerName,
+                    hasFailure = hasFailure,
+                    onShowFailure = onShowFailure,
+                )
+                Box(
+                    modifier = Modifier
+                        .width(aliasWidth)
+                        .clearAndSetSemantics { },
+                ) {
+                    Text(
+                        text = alias,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = MinimalUsageCardMetrics.aliasHorizontalPadding)
+                            .testTag("credential_name_${card.credential.id}"),
+                        style = aliasStyle,
+                        color = colors.ink,
+                        // 别名至少 6 字符可读（必要时两行），超出两行才省略，卡片高度自适应。
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                }
+                MinimalRefreshButton(
+                    card = card,
+                    health = health,
+                    onRefresh = onRefresh,
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = MinimalUsageCardMetrics.usageStartPadding),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    when {
+                        showsSkeleton -> MinimalSkeleton()
+                        content is MinimalCardContent.Balance -> MinimalBalanceRow(content.balance)
+                        isEmptyWindows -> MinimalStatusText(text = emptyVisualText)
+                        content is MinimalCardContent.Windows -> MinimalWindowColumnsRow(
+                            columns = content.columns,
+                            trailingBalance = content.trailingBalance,
+                        )
+                    }
                 }
             }
         }
@@ -218,6 +281,7 @@ private fun MinimalLogoButton(
     onShowFailure: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     val credential = card.credential
     val action = MinimalUsageCardPresentation.logoAction(hasFailure, credential)
     val avatar = @Composable {
@@ -254,7 +318,9 @@ private fun MinimalLogoButton(
         is MinimalLogoAction.OpenUrl -> baseModifier
             .semantics { contentDescription = "打开 $providerName 官网" }
             .clickable(role = Role.Button) {
-                runCatching { uriHandler.openUri(action.url) }
+                runCatching { uriHandler.openUri(action.url) }.onFailure {
+                    Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
+                }
             }
 
         MinimalLogoAction.Disabled -> baseModifier
@@ -364,14 +430,16 @@ private fun MinimalSkeleton() {
 
 @Composable
 private fun MinimalStatusText(text: String) {
-    Text(
-        text = text,
-        modifier = Modifier.testTag("minimal_status_text"),
-        style = MyTokenType.caption,
-        color = MyTokenThemeTokens.colors.muted,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+    Box(modifier = Modifier.clearAndSetSemantics { }) {
+        Text(
+            text = text,
+            modifier = Modifier.testTag("minimal_status_text"),
+            style = MyTokenType.caption,
+            color = MyTokenThemeTokens.colors.muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable
@@ -379,12 +447,18 @@ private fun MinimalWindowColumnsRow(
     columns: List<MinimalColumn>,
     trailingBalance: MinimalTrailingBalance?,
 ) {
+    val columnSpacing = if (columns.size >= 4) {
+        MinimalUsageCardMetrics.columnSpacingDense
+    } else {
+        MinimalUsageCardMetrics.columnSpacing
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("minimal_usage_columns"),
+            // 展示文本已汇总进卡片总述；清除子语义避免 TalkBack 重复朗读。
+            .clearAndSetSemantics { testTag = "minimal_usage_columns" },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MinimalUsageCardMetrics.columnSpacing),
+        horizontalArrangement = Arrangement.spacedBy(columnSpacing),
     ) {
         columns.forEach { column ->
             MinimalWindowColumn(
@@ -615,7 +689,8 @@ private fun MinimalBalanceRow(balance: MinimalBalance) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("minimal_balance_row"),
+            // 余额大字与构成已进入卡片总述，清除子语义避免重复朗读。
+            .clearAndSetSemantics { testTag = "minimal_balance_row" },
     ) {
         val availablePx = constraints.maxWidth
         val gapPx = with(LocalDensity.current) {

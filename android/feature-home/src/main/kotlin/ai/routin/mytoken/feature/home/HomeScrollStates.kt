@@ -105,6 +105,24 @@ internal fun homeGridTag(mode: HomeScrollMode, columns: Int): String = when (mod
     else -> "home_grid_${columns}_columns"
 }
 
+/**
+ * 目标列表落页后头部应保持的收起量：
+ * - 首卡已布局：按首卡负位移还原滚动量；
+ * - 列表已有可见项但首卡不可见：已滚过首卡，头部完全收起；
+ * - 目标页列表尚未布局（visibleItemsInfo 为空）：保持展开，避免关动画直跳非相邻档时
+ *   头部被误判为完全收起、列表顶部却仍留出空白。
+ */
+internal fun collapseTargetForVisibleItems(
+    maxPx: Float,
+    firstCardOffset: Int?,
+    hasVisibleItems: Boolean,
+): Float = when {
+    maxPx <= 0f -> 0f
+    firstCardOffset != null -> (-firstCardOffset).toFloat().coerceIn(0f, maxPx)
+    hasVisibleItems -> maxPx
+    else -> 0f
+}
+
 /** 报告风险项定位：滚动到目标卡片并把卡片中心对准屏幕中心（含固定头部偏移）。 */
 internal suspend fun locateCard(
     states: HomeScrollStates,

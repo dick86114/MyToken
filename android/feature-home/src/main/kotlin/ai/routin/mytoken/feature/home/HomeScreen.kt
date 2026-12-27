@@ -434,11 +434,16 @@ fun HomeScreen(
     val latestToggleDensity by rememberUpdatedState(onToggleUsageCardDensity)
     val latestSelectDensity by rememberUpdatedState(onSelectUsageCardDensity)
 
-    // 三档分段：优先走直接选择回调；旧调用方只提供 toggle 时保留二段兼容语义。
+    // 三档分段：优先走直接选择回调；旧调用方只提供 toggle 时仅在简洁/完整间互切兜底，
+    // 极简不触发 toggle，避免完整 → 极简误切回简洁。
     fun commitDensity(settled: UsageCardDensity) {
         if (settled == latestDensity) return
         val select = latestSelectDensity
-        if (select != null) select(settled) else latestToggleDensity()
+        if (select != null) {
+            select(settled)
+        } else if (legacyToggleAllowed(latestDensity, settled)) {
+            latestToggleDensity()
+        }
     }
 
     fun activeScrollableState(): ScrollableState = when (activeScrollMode()) {
@@ -453,7 +458,14 @@ fun HomeScreen(
     fun collapseTargetFromList(density: UsageCardDensity = usageCardDensity): Float {
         val max = headerHeightPx.toFloat()
         if (max <= 0f) return 0f
-        val firstCardOffset = when (homeScrollMode(density, screenWidthDp)) {
+        val mode = homeScrollMode(density, screenWidthDp)
+        val visible = when (mode) {
+            HomeScrollMode.MinimalList -> homeScrollStates.minimal.layoutInfo.visibleItemsInfo
+            HomeScrollMode.FullList -> homeScrollStates.full.layoutInfo.visibleItemsInfo
+            HomeScrollMode.FullWideGrid -> homeScrollStates.fullWide.layoutInfo.visibleItemsInfo
+            HomeScrollMode.CompactGrid -> homeScrollStates.compact.layoutInfo.visibleItemsInfo
+        }
+        val firstCardOffset = when (mode) {
             HomeScrollMode.MinimalList ->
                 homeScrollStates.minimal.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == 0 }?.offset
@@ -467,11 +479,7 @@ fun HomeScreen(
                 homeScrollStates.compact.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == 0 }?.offset?.y
         }
-        return if (firstCardOffset == null) {
-            max
-        } else {
-            (-firstCardOffset).toFloat().coerceIn(0f, max)
-        }
+        return collapseTargetForVisibleItems(max, firstCardOffset, visible.isNotEmpty())
     }
 
     val headerHeightDp = with(density) { headerHeightPx.toDp() }

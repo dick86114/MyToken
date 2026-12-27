@@ -8,6 +8,7 @@ import ai.routin.mytoken.domain.model.UsageMetricHealthState
 import ai.routin.mytoken.domain.model.UsageMetricPresentation
 import ai.routin.mytoken.domain.model.UsageMetricUnit
 import java.math.BigDecimal
+import java.net.URI
 import java.time.Duration
 import java.time.Instant
 import kotlin.math.max
@@ -172,32 +173,38 @@ internal object MinimalUsageCardPresentation {
 
     private fun twoDigit(value: Long): String = if (value < 10) "0$value" else "$value"
 
-    /** 数值列文案；余额/币种沿用紧凑格式，未知单位（如「积分」）保留单位。 */
+    /** 数值列文案；余额/币种沿用紧凑格式，未知单位（如「积分」）保留单位，空值统一读作「-」。 */
     fun valueText(metric: UsageMetric, context: String? = null): String = when (metric.presentation) {
         UsageMetricPresentation.Balance,
-        -> currencyTextWithUnit(metric.value, metric.currencyCode, context)
+        -> if (metric.value == null) "-" else currencyTextWithUnit(metric.value, metric.currencyCode, context)
 
         UsageMetricPresentation.Progress -> ""
         UsageMetricPresentation.Status -> statusValueText(metric)
-        UsageMetricPresentation.Value -> when (metric.unit) {
-            UsageMetricUnit.Currency ->
-                currencyTextWithUnit(metric.value, metric.currencyCode, context)
+        UsageMetricPresentation.Value -> if (metric.value == null) {
+            "-"
+        } else {
+            when (metric.unit) {
+                UsageMetricUnit.Currency ->
+                    currencyTextWithUnit(metric.value, metric.currencyCode, context)
 
-            UsageMetricUnit.Token -> formatCompact(metric.value)
-            UsageMetricUnit.Request -> "${formatCompact(metric.value)}次"
-            UsageMetricUnit.Boolean_,
-            UsageMetricUnit.Text,
-            -> formatDecimal(metric.value)
+                UsageMetricUnit.Token -> formatCompact(metric.value)
+                UsageMetricUnit.Request -> "${formatCompact(metric.value)}次"
+                UsageMetricUnit.Boolean_,
+                UsageMetricUnit.Text,
+                -> formatDecimal(metric.value)
+            }
         }
     }
 
-    /** 无障碍完整值：进度读百分比，未知单位保留精确千分位与单位。 */
+    /** 无障碍完整值：进度读百分比，未知单位保留精确千分位与单位，空值读作「-」。 */
     fun exactValueText(metric: UsageMetric, context: String? = null): String =
         when (metric.presentation) {
             UsageMetricPresentation.Progress -> formatPercent(progressPercent(metric))
             UsageMetricPresentation.Balance,
             UsageMetricPresentation.Value,
-            -> if (metric.unit == UsageMetricUnit.Currency) {
+            -> if (metric.value == null) {
+                "-"
+            } else if (metric.unit == UsageMetricUnit.Currency) {
                 formatCurrencyExact(metric.value, metric.currencyCode, context)
             } else {
                 valueText(metric, context)
@@ -246,13 +253,27 @@ internal object MinimalUsageCardPresentation {
         return if (code.isEmpty()) compact else "$compact $code"
     }
 
-    /** logo 目标：凭证自定义官网优先，空回退供应商默认控制台，均无则 null。 */
+    /**
+     * logo 目标：凭证自定义官网优先（仅接受合法 http/https 且 host 非空），
+     * 空值回退供应商默认控制台（均为合法 https）；自定义值非法或均无则 null（不可点）。
+     */
     fun logoDestination(credential: Credential): String? {
         val website = credential.metadata[CredentialMetadataKey.WebsiteURL]
             ?.trim()
             .orEmpty()
-        if (website.isNotEmpty()) return website
-        return ProviderCatalog.defaultConsoleUrl(credential.providerId)
+        val candidate = if (website.isNotEmpty()) {
+            website
+        } else {
+            ProviderCatalog.defaultConsoleUrl(credential.providerId)
+        }
+        return candidate?.trim()?.takeIf(::isValidWebUrl)
+    }
+
+    /** 仅接受 http/https 且 host 非空的 URL，拒绝 javascript:/相对路径/无 host 值。 */
+    fun isValidWebUrl(value: String): Boolean {
+        val uri = runCatching { URI(value.trim()) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        return (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
     }
 
     /** 失败态优先：出错时点击 logo 仍打开刷新失败详情。 */
@@ -274,7 +295,11 @@ internal object MinimalUsageCardPresentation {
             return if (column.resetText != null) "$base，${column.resetText}" else base
         }
         val value = exactValueText(column.metric, column.title)
-        return if (value.isNotBlank()) "${column.title} $value" else column.title
+        return when {
+            value.isBlank() -> "${column.title} 暂无数据"
+            value == "-" -> "${column.title} 暂无数据"
+            else -> "${column.title} $value"
+        }
     }
 
     /** TalkBack 卡片总述：别名（及供应商）、状态、各指标周期与百分比/数值、余额与构成。 */
@@ -302,10 +327,15 @@ internal object MinimalUsageCardPresentation {
             }
 
             is MinimalCardContent.Windows -> {
-                content.columns.forEach { column ->
-                    parts += columnAccessibilityLabel(column)
+                if (content.columns.isEmpty() && content.trailingBalance == null) {
+                    // 空态也必须进入总述，避免只读出「正常」而让人误以为有数据。
+                    if (parts.none { it == "暂无用量数据" }) parts += "暂无用量数据"
+                } else {
+                    content.columns.forEach { column ->
+                        parts += columnAccessibilityLabel(column)
+                    }
+                    content.trailingBalance?.let { parts += "余额 ${it.exactAmountText}" }
                 }
-                content.trailingBalance?.let { parts += "余额 ${it.exactAmountText}" }
             }
         }
         return parts.filter { it.isNotBlank() }.joinToString("，")

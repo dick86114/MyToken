@@ -130,7 +130,7 @@ import kotlinx.coroutines.launch
 /**
  * 大屏：左侧供应商轨 + 手机同款左右分页卡片区 + 报告收合 + 右侧详情浮层。
  *
- * 卡片区复用手机竖屏的简洁 / 完整两页、密度开关联动与滚动收合；
+ * 卡片区复用手机竖屏的极简 / 简洁 / 完整三页、密度开关联动与滚动收合；
  * 详情改为悬浮抽屉，首页不缩放、不缩窄。
  */
 @Composable
@@ -223,11 +223,16 @@ internal fun WideHomeScreen(
     val latestDensity by rememberUpdatedState(usageCardDensity)
     val latestToggleDensity by rememberUpdatedState(onToggleUsageCardDensity)
     val latestSelectDensity by rememberUpdatedState(onSelectUsageCardDensity)
-    // 三档分段：优先直接选择；旧调用方仅提供 toggle 时维持二段兼容语义。
+    // 三档分段：优先直接选择；旧调用方仅提供 toggle 时只在简洁/完整间互切兜底，
+    // 极简不触发 toggle，避免完整 → 极简误切回简洁。
     fun commitDensity(settled: UsageCardDensity) {
         if (settled == latestDensity) return
         val select = latestSelectDensity
-        if (select != null) select(settled) else latestToggleDensity()
+        if (select != null) {
+            select(settled)
+        } else if (legacyToggleAllowed(latestDensity, settled)) {
+            latestToggleDensity()
+        }
     }
     // 收起后的一行短票与手机竖屏导航摘要同口径：报告包含全部凭证。
     val reportFindings = remember(allCards) { homeReportFindings(allCards) }
@@ -302,7 +307,14 @@ internal fun WideHomeScreen(
     fun collapseTargetFromList(cardDensity: UsageCardDensity = pageDensity(pagerState.currentPage)): Float {
         val max = headerHeightPx.toFloat()
         if (max <= 0f) return 0f
-        val firstCardOffset = when (scrollModeFor(cardDensity)) {
+        val mode = scrollModeFor(cardDensity)
+        val visible = when (mode) {
+            HomeScrollMode.MinimalList -> homeScrollStates.minimal.layoutInfo.visibleItemsInfo
+            HomeScrollMode.CompactGrid -> homeScrollStates.compact.layoutInfo.visibleItemsInfo
+            HomeScrollMode.FullWideGrid -> homeScrollStates.fullWide.layoutInfo.visibleItemsInfo
+            HomeScrollMode.FullList -> homeScrollStates.full.layoutInfo.visibleItemsInfo
+        }
+        val firstCardOffset = when (mode) {
             HomeScrollMode.MinimalList ->
                 homeScrollStates.minimal.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == 0 }?.offset
@@ -316,11 +328,7 @@ internal fun WideHomeScreen(
                 homeScrollStates.full.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == 0 }?.offset
         }
-        return if (firstCardOffset == null) {
-            max
-        } else {
-            (-firstCardOffset).toFloat().coerceIn(0f, max)
-        }
+        return collapseTargetForVisibleItems(max, firstCardOffset, visible.isNotEmpty())
     }
 
     // 报告/控制条是可收合的覆盖层；卡片列表原生滚动，头部只跟随位移。
@@ -363,7 +371,7 @@ internal fun WideHomeScreen(
         }
     }
 
-    // 两页各自保留滚动位置；落页后把头部对齐到新页，并持久化密度。
+    // 三页各自保留滚动位置；落页后把头部对齐到新页，并持久化密度。
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()

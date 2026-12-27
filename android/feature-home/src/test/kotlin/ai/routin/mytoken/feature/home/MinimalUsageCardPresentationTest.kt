@@ -118,6 +118,9 @@ class MinimalUsageCardPresentationTest {
             metadata = emptyMap(),
             metrics = listOf(
                 progress("zcode-mcp", "MCP 调用量", 34),
+                // GLM 适配器与 macOS compactSpec 均只有 5h/周（无「月」窗口），
+                // 即使上游误报 monthly 也不应擅自扩列，保持与 macOS 一致的两列。
+                progress("monthly", "月", 20),
                 fiveHour,
                 weekly,
             ),
@@ -426,6 +429,114 @@ class MinimalUsageCardPresentationTest {
         assertEquals(
             MinimalLogoAction.FailureDetails,
             MinimalUsageCardPresentation.logoAction(hasError = true, credential = custom),
+        )
+    }
+
+    @Test
+    fun `logo destination rejects non-http or hostless website urls`() {
+        val id = UUID.randomUUID()
+        fun credential(provider: ProviderId, website: String) = Credential(
+            id = id,
+            providerId = provider,
+            credentialKind = CredentialKind.ApiKey,
+            name = "测试",
+            metadata = mapOf(CredentialMetadataKey.WebsiteURL to website),
+        )
+        listOf(
+            "javascript:alert(1)",
+            "ftp://example.com/console",
+            "https://",
+            "not a url",
+            "//example.com",
+            "http://",
+        ).forEach { bad ->
+            val credential = credential(ProviderId.Glm, bad)
+            assertNull("非法官网 $bad 应不可点", MinimalUsageCardPresentation.logoDestination(credential))
+            assertEquals(
+                "非法官网 $bad 应禁用 Logo 点击",
+                MinimalLogoAction.Disabled,
+                MinimalUsageCardPresentation.logoAction(hasError = false, credential = credential),
+            )
+        }
+        // 合法 http / https 均接受，端口与路径保留。
+        assertEquals(
+            "https://example.com:8443/console",
+            MinimalUsageCardPresentation.logoDestination(
+                credential(ProviderId.Glm, "https://example.com:8443/console"),
+            ),
+        )
+        assertEquals(
+            "http://192.168.1.2:3000",
+            MinimalUsageCardPresentation.logoDestination(
+                credential(ProviderId.NewAPI, "http://192.168.1.2:3000"),
+            ),
+        )
+    }
+
+    @Test
+    fun `missing metric values read dash and empty card description mentions no data`() {
+        val missingProgress = UsageMetric(
+            id = "five-hour",
+            label = "5 小时用量",
+            used = null,
+            limit = BigDecimal(100),
+            remaining = null,
+            unit = UsageMetricUnit.Token,
+            presentation = UsageMetricPresentation.Progress,
+            semantic = UsageMetricSemantic.UsedQuota,
+            healthState = UsageMetricHealthState.Normal,
+        )
+        val progressContent = MinimalUsageCardPresentation.content(
+            providerId = ProviderId.Glm,
+            metadata = emptyMap(),
+            metrics = listOf(missingProgress),
+            now = now,
+        ) as MinimalCardContent.Windows
+        assertEquals("5h 暂无数据", MinimalUsageCardPresentation.columnAccessibilityLabel(progressContent.columns.single()))
+        assertNull(progressContent.columns.single().resetText)
+
+        val missingValue = UsageMetric(
+            id = "today-token",
+            label = "今日 Token",
+            value = null,
+            unit = UsageMetricUnit.Token,
+            presentation = UsageMetricPresentation.Value,
+            semantic = UsageMetricSemantic.Value,
+            healthState = UsageMetricHealthState.Normal,
+        )
+        val valueContent = MinimalUsageCardPresentation.content(
+            providerId = ProviderId.NewAPI,
+            metadata = emptyMap(),
+            metrics = listOf(missingValue),
+            now = now,
+        ) as MinimalCardContent.Windows
+        assertEquals("-", valueContent.columns.single().valueText)
+        assertEquals("今日 暂无数据", MinimalUsageCardPresentation.columnAccessibilityLabel(valueContent.columns.single()))
+
+        val empty = MinimalUsageCardPresentation.content(
+            providerId = ProviderId.Glm,
+            metadata = emptyMap(),
+            metrics = emptyList(),
+            now = now,
+        )
+        assertEquals(
+            "空态账号，智谱 GLM，暂无用量数据",
+            MinimalUsageCardPresentation.cardDescription(
+                name = "空态账号",
+                providerName = "智谱 GLM",
+                statusText = "暂无用量数据",
+                content = empty,
+            ),
+        )
+        // 若调用方仍传「正常」，空态总述也会补入「暂无用量数据」。
+        assertEquals(
+            "空态账号，智谱 GLM，正常，暂无用量数据",
+            MinimalUsageCardPresentation.cardDescription(
+                name = "空态账号",
+                providerName = "智谱 GLM",
+                statusText = "正常",
+                content = empty,
+            ),
         )
     }
 

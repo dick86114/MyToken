@@ -13,7 +13,7 @@ internal enum class WideReportOrientation { Horizontal, Vertical }
  *
  * 详情抽屉与设置页共用同一套宽度规则：窗口宽度的 88%，上限 420dp。
  *
- * 卡片宽度以手机竖屏两档卡片为基准（简洁 176dp / 完整 360dp），
+ * 卡片宽度以手机竖屏简洁/完整两档卡片为基准（简洁 176dp / 完整 360dp），
  * 只允许最多 12% 的拉伸来铺满行，避免大屏卡片被拉得过宽。
  */
 internal object WideHomeSpec {

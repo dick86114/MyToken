@@ -109,3 +109,12 @@ internal fun usageCardDensityForPage(page: Int): UsageCardDensity = when (page) 
     1 -> UsageCardDensity.COMPACT
     else -> UsageCardDensity.FULL
 }
+
+/**
+ * 旧二段 onToggle 回调只在简洁/完整之间互切时触发；极简无法用二段 toggle 表达，
+ * 完整 → 极简若仍调用会误切回简洁，故极简侧一律不触发 toggle。
+ */
+internal fun legacyToggleAllowed(current: UsageCardDensity, target: UsageCardDensity): Boolean =
+    current != target &&
+        current != UsageCardDensity.MINIMAL &&
+        target != UsageCardDensity.MINIMAL
