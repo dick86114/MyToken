@@ -489,7 +489,7 @@ final class UsageCardDragReorderSourceTests: XCTestCase {
         XCTAssertTrue(environment.contains("controller.moving(.popover, id: id, toIndex: toIndex)"))
     }
 
-    func test拖拽期间禁用滚动并屏蔽悬停按钮显隐() throws {
+    func test拖拽期间禁用滚动并屏蔽悬停反馈() throws {
         let popover = try TestSourceReader.read([
             "RoutinUsage", "Views", "UsagePopoverView.swift"
         ])

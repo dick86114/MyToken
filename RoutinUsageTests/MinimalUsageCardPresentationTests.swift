@@ -152,6 +152,17 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             accuracy: 0.01
         )
         XCTAssertEqual(MinimalUsageCardMetrics.barHeight, 5)
+        // logo 透明热区 ≥24pt，外扩由负 padding 抵消，视觉头像尺寸与布局仍为 18pt。
+        XCTAssertGreaterThanOrEqual(MinimalUsageCardMetrics.logoHitTargetSize, 24)
+        XCTAssertLessThanOrEqual(MinimalUsageCardMetrics.logoHitTargetSize, 28)
+        XCTAssertEqual(MinimalUsageCardMetrics.avatarSize, 18, accuracy: 0.01)
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.logoHitTargetSize
+                - MinimalUsageCardMetrics.logoHitExpansion * 2,
+            MinimalUsageCardMetrics.avatarSize,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(MinimalUsageCardMetrics.logoHitExpansion, 3, accuracy: 0.01)
 
         // 右侧距卡片边 12–14pt，不顶右边框；所有列固定等宽（52–56pt）且列距一致。
         XCTAssertGreaterThanOrEqual(MinimalUsageCardMetrics.cardHorizontalPadding, 12)
@@ -190,6 +201,26 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertTrue(source.contains("contentRow\n                .layoutPriority(1)"))
         XCTAssertTrue(source.contains(
             ".padding(.horizontal, MinimalUsageCardMetrics.cardHorizontalPadding)"
+        ))
+        // 透明热区 24pt 与负 padding 抵消同时存在，头像视觉仍调用 18pt 尺寸。
+        XCTAssertTrue(source.contains("private var logoHitContent: some View"))
+        XCTAssertTrue(source.contains(
+            "width: MinimalUsageCardMetrics.logoHitTargetSize"
+        ))
+        XCTAssertTrue(source.contains(
+            "height: MinimalUsageCardMetrics.logoHitTargetSize"
+        ))
+        XCTAssertTrue(source.contains(".contentShape(Rectangle())"))
+        XCTAssertTrue(source.contains(
+            ".padding(-MinimalUsageCardMetrics.logoHitExpansion)"
+        ))
+        let logoHit = try XCTUnwrap(
+            source.range(of: "private var logoHitContent: some View")
+        )
+        let logoHitSlice = source[logoHit.lowerBound...]
+        XCTAssertTrue(logoHitSlice.contains("logoAvatar"))
+        XCTAssertTrue(source.contains(
+            "size: MinimalUsageCardMetrics.avatarSize"
         ))
         // 不再使用定宽名称列或头部总宽来对齐用量列，别名按可用宽度自然占用。
         XCTAssertFalse(source.contains("nameWidth"))

@@ -541,8 +541,8 @@ final class UsageCardDragCoordinator {
     }
 }
 
-/// 拖拽期间覆盖列表的透明悬停屏障：阻止各卡片的 `.onHover`（如极简模式悬停刷新按钮）
-/// 在指针经过时显隐，不拦截已进入拖拽的手势。
+/// 拖拽期间覆盖列表的透明悬停屏障：阻止卡片内的 `.onHover`（如极简模式 logo 的点击刷新
+/// 手型光标/悬停提示、官网链接悬停）在指针经过时触发，不拦截已进入拖拽的手势。
 struct UsageCardDragHoverShield: View {
     var body: some View {
         Rectangle()
@@ -555,7 +555,7 @@ struct UsageCardDragHoverShield: View {
 
 /// 三档密度卡片共用的拖拽排序修饰器：
 /// 长按 ≈0.28s 抬起 → 竖向拖动计算目标索引并让位其他卡片 → 松手提交；
-/// 可按实际渲染高度测量卡片，并在拖拽期间禁用悬停按钮显隐。
+/// 可按实际渲染高度测量卡片；拖拽期间由 `UsageCardDragHoverShield` 拦截悬停反馈。
 struct UsageCardDragReorderModifier: ViewModifier {
     let id: UUID
     let index: Int

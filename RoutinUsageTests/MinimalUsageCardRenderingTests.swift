@@ -107,6 +107,41 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
     }
 
     @MainActor
+    func test极简logo视觉尺寸保持18pt而透明热区不小于24pt() throws {
+        XCTAssertGreaterThanOrEqual(MinimalUsageCardMetrics.logoHitTargetSize, 24)
+        XCTAssertLessThanOrEqual(MinimalUsageCardMetrics.logoHitTargetSize, 28)
+        XCTAssertEqual(MinimalUsageCardMetrics.avatarSize, 18, accuracy: 0.01)
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.logoHitTargetSize
+                - MinimalUsageCardMetrics.logoHitExpansion * 2,
+            MinimalUsageCardMetrics.avatarSize,
+            accuracy: 0.01
+        )
+
+        let state = makeState(name: "GLM", providerID: .glm, metrics: glmMetrics())
+        let image = try renderCard(state: state, colorScheme: .dark)
+        let bounds = try brightPixelBounds(
+            in: image,
+            xRange: Int(8 * scale)..<Int(33 * scale),
+            yRange: Int(4 * scale)..<Int(28 * scale)
+        )
+        let visualWidthPt = CGFloat(bounds.maxX - bounds.minX + 1) / scale
+        let visualHeightPt = CGFloat(bounds.maxY - bounds.minY + 1) / scale
+        XCTAssertEqual(visualWidthPt, 18, accuracy: 1.5, "logo 视觉宽度应保持 18pt")
+        XCTAssertEqual(visualHeightPt, 18, accuracy: 1.5, "logo 视觉高度应保持 18pt")
+        XCTAssertEqual(CGFloat(bounds.minX) / scale, 12, accuracy: 1.5, "logo 左缘应保持 12pt 内边距")
+        XCTAssertEqual(
+            CGFloat(bounds.minY) / scale,
+            7,
+            accuracy: 1.5,
+            "logo 垂直位置应保持居中"
+        )
+        print(
+            "MINIMAL_RENDER_METRIC logoVisual=(\(bounds.minX)..\(bounds.maxX),\(bounds.minY)..\(bounds.maxY)) visualPt=\(visualWidthPt)x\(visualHeightPt) hitPt=\(MinimalUsageCardMetrics.logoHitTargetSize)"
+        )
+    }
+
+    @MainActor
     func test极简渲染截图与元数据输出() throws {
         guard let reportDirectory = ProcessInfo.processInfo.environment["MYTOKEN_MINIMAL_SCREENSHOT_DIR"],
               !reportDirectory.isEmpty else {
@@ -246,6 +281,30 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         }
         XCTAssertGreaterThan(rightmost, 0, "应能识别余额内容像素")
         return CGFloat(rightmost)
+    }
+
+    private func brightPixelBounds(
+        in bitmap: NSBitmapImageRep,
+        xRange: Range<Int>,
+        yRange: Range<Int>
+    ) throws -> (minX: Int, maxX: Int, minY: Int, maxY: Int) {
+        var minX = Int.max
+        var maxX = -1
+        var minY = Int.max
+        var maxY = -1
+        for y in yRange {
+            for x in xRange {
+                let color = rgb(bitmap, x: x, y: y)
+                let brightness = max(color.0, max(color.1, color.2))
+                guard brightness > 0.78 else { continue }
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        XCTAssertGreaterThanOrEqual(maxX, 0, "应能识别 logo 亮色像素")
+        return (minX, maxX, minY, maxY)
     }
 
     private func rgb(_ bitmap: NSBitmapImageRep, x: Int, y: Int) -> (CGFloat, CGFloat, CGFloat) {

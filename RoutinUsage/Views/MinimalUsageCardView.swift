@@ -8,6 +8,9 @@ enum MinimalUsageCardMetrics {
     static let cardContentHeight: CGFloat = 20
     static let headerSpacing: CGFloat = 5
     static let avatarSize: CGFloat = 18
+    /// logo 点击/悬停透明热区边长（≥24pt）；负 padding 抵消外扩，视觉头像与布局尺寸保持 18pt。
+    static let logoHitTargetSize: CGFloat = 24
+    static var logoHitExpansion: CGFloat { (logoHitTargetSize - avatarSize) / 2 }
     /// 刷新中 logo 外圈环形进度的尺寸：以 overlay 方式绘制，不参与布局、不撑开卡片。
     static let logoSpinnerSize: CGFloat = 24
     static let logoSpinnerLineWidth: CGFloat = 1.6
@@ -403,14 +406,20 @@ struct MinimalUsageCardView: View {
         }
     }
 
-    @ViewBuilder
     private var logoButton: some View {
+        logoButtonContent
+            // 热区外扩 3pt 到 24×24pt，负 padding 抵消外扩后的布局尺寸，头像视觉仍 18pt 且列位不变。
+            .padding(-MinimalUsageCardMetrics.logoHitExpansion)
+    }
+
+    @ViewBuilder
+    private var logoButtonContent: some View {
         switch logoAction {
         case .failureDetails:
             Button {
                 showsFailureDetails = true
             } label: {
-                logoAvatar
+                logoHitContent
             }
             .buttonStyle(.plain)
             .pointingHandCursorOnHover()
@@ -427,17 +436,27 @@ struct MinimalUsageCardView: View {
             .accessibilityLabel(logoAccessibilityLabel)
         case .refresh:
             Button(action: refreshCredential) {
-                logoAvatar
+                logoHitContent
             }
             .buttonStyle(.plain)
             .pointingHandCursorOnHover()
             .help(logoHelpText)
             .accessibilityLabel(logoAccessibilityLabel)
         case .disabled:
-            logoAvatar
+            logoHitContent
                 .help(logoHelpText)
                 .accessibilityLabel(logoAccessibilityLabel)
         }
+    }
+
+    /// 透明 24×24pt 热区，内部 18×18pt 头像居中；热区不改变头像视觉尺寸。
+    private var logoHitContent: some View {
+        logoAvatar
+            .frame(
+                width: MinimalUsageCardMetrics.logoHitTargetSize,
+                height: MinimalUsageCardMetrics.logoHitTargetSize
+            )
+            .contentShape(Rectangle())
     }
 
     private var logoAvatar: some View {
@@ -455,12 +474,6 @@ struct MinimalUsageCardView: View {
                 MinimalLogoRefreshRing()
             }
         }
-        .contentShape(
-            RoundedRectangle(
-                cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button),
-                style: .continuous
-            )
-        )
     }
 
     private var failureBadge: some View {
