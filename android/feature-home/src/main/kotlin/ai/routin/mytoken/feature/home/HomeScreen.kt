@@ -158,6 +158,8 @@ fun HomeScreen(
     layoutMode: MyTokenLayoutMode = MyTokenLayoutMode.Compact,
     usageCardDensity: UsageCardDensity = UsageCardDensity.FULL,
     onToggleUsageCardDensity: () -> Unit = {},
+    /** 三档直接选择（极简/简洁/完整）；未提供时沿用旧的二段 toggle 回调。 */
+    onSelectUsageCardDensity: ((UsageCardDensity) -> Unit)? = null,
     homeScrollStates: HomeScrollStates = rememberHomeScrollStates(),
     globalAlertThresholds: AlertThresholds = AlertThresholds.DEFAULT,
     alertThresholdOverrides: Map<UUID, AlertThresholds> = emptyMap(),
@@ -260,6 +262,7 @@ fun HomeScreen(
             },
             usageCardDensity = usageCardDensity,
             onToggleUsageCardDensity = onToggleUsageCardDensity,
+            onSelectUsageCardDensity = onSelectUsageCardDensity,
             layoutMode = layoutMode,
             selectedDetailId = wideDetailId,
             onSelectDetail = { wideDetailId = it },
@@ -317,16 +320,12 @@ fun HomeScreen(
 
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val pagerState = rememberPagerState(
-        initialPage = if (usageCardDensity == UsageCardDensity.COMPACT) 0 else 1,
-        pageCount = { 2 },
+        initialPage = usageCardDensity.pageIndex(),
+        pageCount = { 3 },
     )
 
     fun activeScrollMode(): HomeScrollMode {
-        val pageDensity = if (pagerState.currentPage == 0) {
-            UsageCardDensity.COMPACT
-        } else {
-            UsageCardDensity.FULL
-        }
+        val pageDensity = usageCardDensityForPage(pagerState.currentPage)
         return homeScrollMode(pageDensity, screenWidthDp)
     }
 
@@ -334,6 +333,12 @@ fun HomeScreen(
     fun activePageFirstCardFullyVisible(): Boolean {
         val visibleHeaderBottom = (headerHeightPx - collapsedPx).coerceAtLeast(0f)
         return when (activeScrollMode()) {
+            HomeScrollMode.MinimalList -> {
+                val info = homeScrollStates.minimal.layoutInfo
+                info.visibleItemsInfo.firstOrNull { it.index == 0 }
+                    ?.let { it.offset + info.beforeContentPadding >= visibleHeaderBottom } ?: false
+            }
+
             HomeScrollMode.CompactGrid -> {
                 val info = homeScrollStates.compact.layoutInfo
                 info.visibleItemsInfo.firstOrNull { it.index == 0 }
@@ -355,6 +360,7 @@ fun HomeScreen(
     }
 
     fun activePageCanScrollBackward(): Boolean = when (activeScrollMode()) {
+        HomeScrollMode.MinimalList -> homeScrollStates.minimal.canScrollBackward
         HomeScrollMode.CompactGrid -> homeScrollStates.compact.canScrollBackward
         HomeScrollMode.FullWideGrid -> homeScrollStates.fullWide.canScrollBackward
         HomeScrollMode.FullList -> homeScrollStates.full.canScrollBackward
@@ -426,8 +432,22 @@ fun HomeScreen(
     val fontScale = density.fontScale
     val latestDensity by rememberUpdatedState(usageCardDensity)
     val latestToggleDensity by rememberUpdatedState(onToggleUsageCardDensity)
+    val latestSelectDensity by rememberUpdatedState(onSelectUsageCardDensity)
+
+    // 三档分段：优先走直接选择回调；旧调用方只提供 toggle 时仅在简洁/完整间互切兜底，
+    // 极简不触发 toggle，避免完整 → 极简误切回简洁。
+    fun commitDensity(settled: UsageCardDensity) {
+        if (settled == latestDensity) return
+        val select = latestSelectDensity
+        if (select != null) {
+            select(settled)
+        } else if (legacyToggleAllowed(latestDensity, settled)) {
+            latestToggleDensity()
+        }
+    }
 
     fun activeScrollableState(): ScrollableState = when (activeScrollMode()) {
+        HomeScrollMode.MinimalList -> homeScrollStates.minimal
         HomeScrollMode.CompactGrid -> homeScrollStates.compact
         HomeScrollMode.FullWideGrid -> homeScrollStates.fullWide
         HomeScrollMode.FullList -> homeScrollStates.full
@@ -438,7 +458,17 @@ fun HomeScreen(
     fun collapseTargetFromList(density: UsageCardDensity = usageCardDensity): Float {
         val max = headerHeightPx.toFloat()
         if (max <= 0f) return 0f
-        val firstCardOffset = when (homeScrollMode(density, screenWidthDp)) {
+        val mode = homeScrollMode(density, screenWidthDp)
+        val visible = when (mode) {
+            HomeScrollMode.MinimalList -> homeScrollStates.minimal.layoutInfo.visibleItemsInfo
+            HomeScrollMode.FullList -> homeScrollStates.full.layoutInfo.visibleItemsInfo
+            HomeScrollMode.FullWideGrid -> homeScrollStates.fullWide.layoutInfo.visibleItemsInfo
+            HomeScrollMode.CompactGrid -> homeScrollStates.compact.layoutInfo.visibleItemsInfo
+        }
+        val firstCardOffset = when (mode) {
+            HomeScrollMode.MinimalList ->
+                homeScrollStates.minimal.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == 0 }?.offset
             HomeScrollMode.FullList ->
                 homeScrollStates.full.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == 0 }?.offset
@@ -449,11 +479,7 @@ fun HomeScreen(
                 homeScrollStates.compact.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == 0 }?.offset?.y
         }
-        return if (firstCardOffset == null) {
-            max
-        } else {
-            (-firstCardOffset).toFloat().coerceIn(0f, max)
-        }
+        return collapseTargetForVisibleItems(max, firstCardOffset, visible.isNotEmpty())
     }
 
     val headerHeightDp = with(density) { headerHeightPx.toDp() }
@@ -499,11 +525,10 @@ fun HomeScreen(
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
-                val settled =
-                    if (page == 0) UsageCardDensity.COMPACT else UsageCardDensity.FULL
-                // 两页各自保留滚动位置；切页后头部必须对齐新页，而不是沿用上一页的收起量。
+                val settled = usageCardDensityForPage(page)
+                // 三页各自保留滚动位置；切页后头部必须对齐新页，而不是沿用上一页的收起量。
                 collapsedPx = collapseTargetFromList(settled)
-                if (settled != latestDensity) latestToggleDensity()
+                commitDensity(settled)
             }
     }
 
@@ -521,7 +546,7 @@ fun HomeScreen(
     // 用户已经滑过分页后跳过，避免与快速反滑或延迟落库的旧回调打架。
     LaunchedEffect(usageCardDensity) {
         if (pagerHasUserInput) return@LaunchedEffect
-        val target = if (usageCardDensity == UsageCardDensity.COMPACT) 0 else 1
+        val target = usageCardDensity.pageIndex()
         if (pagerState.settledPage != target || pagerState.targetPage != target) {
             if (motionEnabled) pagerState.animateScrollToPage(target) else pagerState.scrollToPage(target)
         }
@@ -668,6 +693,10 @@ fun HomeScreen(
         val isScrolled by remember(pageMode) {
             derivedStateOf {
                 when (pageMode) {
+                    HomeScrollMode.MinimalList ->
+                        homeScrollStates.minimal.firstVisibleItemIndex > 0 ||
+                            homeScrollStates.minimal.firstVisibleItemScrollOffset > 0
+
                     HomeScrollMode.FullList ->
                         homeScrollStates.full.firstVisibleItemIndex > 0 ||
                             homeScrollStates.full.firstVisibleItemScrollOffset > 0
@@ -684,7 +713,11 @@ fun HomeScreen(
         }
 
         val contentPadding = PaddingValues(top = headerHeightDp + 2.dp, bottom = 12.dp)
-        val spacing = if (pageDensity.isCompact()) 8.dp else 12.dp
+        val spacing = when {
+            pageDensity.isMinimal() -> 6.dp
+            pageDensity.isCompact() -> 8.dp
+            else -> 12.dp
+        }
 
         val autoScrollHotZonePx = with(density) { 72.dp.toPx() }
         val autoScrollMaxSpeedPxPerSec = with(density) { 1000.dp.toPx() }
@@ -1021,6 +1054,33 @@ fun HomeScreen(
 
         Box(modifier = Modifier.fillMaxSize()) {
             when (pageMode) {
+                    // 极简模式固定单列单行列表，宽屏也不铺成多列瀑布流。
+                    HomeScrollMode.MinimalList -> {
+                        MinimalHomeListPage(
+                            cards = visibleCards,
+                            allCards = state.cards,
+                            listState = homeScrollStates.minimal,
+                            pageDensity = pageDensity,
+                            pageTag = pageTag,
+                            contentPadding = contentPadding,
+                            spacing = spacing,
+                            headerHeightPx = headerHeightPx,
+                            collapsedPx = collapsedPx,
+                            pullOffsetPx = pullOffsetPx,
+                            pageAreaBounds = pageAreaBounds.value,
+                            overlay = fullListOverlay,
+                            motionEnabled = motionEnabled,
+                            autoScrollHotZonePx = autoScrollHotZonePx,
+                            autoScrollMaxSpeedPxPerSec = autoScrollMaxSpeedPxPerSec,
+                            onOpenCredential = onOpenCredential,
+                            onManageCredentials = onManageCredentials,
+                            onReorderCredentials = onReorderCredentials,
+                            cardItem = { card, cardDensity, onOpen ->
+                                cardItem(card, cardDensity, onOpen)
+                            },
+                        )
+                    }
+
                     // 手机完整模式是单列列表，按行槽位上下拖拽排序；两个瀑布流模式
                     // 共用 gridPage 的 2D 探针拖拽排序。
                     HomeScrollMode.FullList -> {
@@ -1375,7 +1435,7 @@ fun HomeScreen(
                     ) {
                         HorizontalPager(
                             state = pagerState,
-                            // 两种密度都提前组合并测量，首次滑动不会像“重新加载”一页。
+                            // 三档密度中相邻页提前组合并测量，首次滑动不会像“重新加载”一页。
                             beyondViewportPageCount = 1,
                             modifier = Modifier
                                 .fillMaxSize()
@@ -1383,12 +1443,8 @@ fun HomeScreen(
                                 .testTag("home_pager"),
                             key = { page -> page },
                         ) { page ->
-                            val pageDensity = if (page == 0) {
-                                UsageCardDensity.COMPACT
-                            } else {
-                                UsageCardDensity.FULL
-                            }
-                            // 两页都提前组合；静止时只有当前页进入无障碍树和测试语义树。
+                            val pageDensity = usageCardDensityForPage(page)
+                            // 提前组合的页面中；静止时只有当前页进入无障碍树和测试语义树。
                             val pageActive = pagerState.isScrollInProgress || pagerState.settledPage == page
                             val pageSemantics = if (pageActive) {
                                 Modifier.testTag("home_page_active")
@@ -1564,9 +1620,8 @@ fun HomeScreen(
                                     density = usageCardDensity,
                                     // 点击只驱动分页动画；落页后再持久化模式，
                                     // 避免选中态先跳变造成整块闪烁。
-                                    onToggleDensity = {
-                                        val targetPage =
-                                            if (pagerState.currentPage == 0) 1 else 0
+                                    onSelectDensity = { targetDensity ->
+                                        val targetPage = targetDensity.pageIndex()
                                         scope.launch {
                                             if (motionEnabled) {
                                                 pagerState.animateScrollToPage(targetPage)
@@ -1577,7 +1632,7 @@ fun HomeScreen(
                                     },
                                     densityProgress = {
                                         (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-                                            .coerceIn(0f, 1f)
+                                            .coerceIn(0f, 2f)
                                     },
                                 )
                             }
@@ -1787,7 +1842,7 @@ internal fun EmptyState(
  */
 
 /** Full layout bounds in root coordinates, not clipped by scrolling viewports. */
-private fun unclippedBoundsInRoot(coordinates: androidx.compose.ui.layout.LayoutCoordinates): Rect {
+internal fun unclippedBoundsInRoot(coordinates: androidx.compose.ui.layout.LayoutCoordinates): Rect {
     val position = coordinates.positionInRoot()
     val width = coordinates.size.width.toFloat()
     val height = coordinates.size.height.toFloat()
@@ -1799,7 +1854,7 @@ private fun unclippedBoundsInRoot(coordinates: androidx.compose.ui.layout.Layout
     )
 }
 
-private class HomeDragGestureCallbacks(
+internal class HomeDragGestureCallbacks(
     val onStartAt: (rootX: Float, rootY: Float) -> Boolean,
     val onMove: (dx: Float, dy: Float) -> Unit,
     val onEnd: () -> Unit,
@@ -1813,7 +1868,7 @@ private class HomeDragGestureCallbacks(
  * can claim it, and so layout changes (live reorders, auto-scrolling) never
  * alter the gesture coordinate space.
  */
-private suspend fun PointerInputScope.detectHomeDragAfterLongPress(
+internal suspend fun PointerInputScope.detectHomeDragAfterLongPress(
     hostOrigin: () -> Offset,
     callbacks: () -> HomeDragGestureCallbacks,
 ) {
@@ -1880,7 +1935,7 @@ private suspend fun AwaitPointerEventScope.awaitHomeLongPressOrCancel(
  * semantics node for the card, while the overlay keeps drawing when
  * LazyColumn recycles the item's off-screen slot during auto-scroll.
  */
-private class FullListDragOverlayState {
+internal class FullListDragOverlayState {
     var card: CredentialCardUi? by mutableStateOf(null)
     var density: UsageCardDensity by mutableStateOf(UsageCardDensity.FULL)
     var originX: Float by mutableFloatStateOf(0f)

@@ -13,7 +13,7 @@ internal enum class WideReportOrientation { Horizontal, Vertical }
  *
  * 详情抽屉与设置页共用同一套宽度规则：窗口宽度的 88%，上限 420dp。
  *
- * 卡片宽度以手机竖屏两档卡片为基准（简洁 176dp / 完整 360dp），
+ * 卡片宽度以手机竖屏简洁/完整两档卡片为基准（简洁 176dp / 完整 360dp），
  * 只允许最多 12% 的拉伸来铺满行，避免大屏卡片被拉得过宽。
  */
 internal object WideHomeSpec {
@@ -43,11 +43,15 @@ internal object WideHomeSpec {
      */
     val reportControlsHeight = headerBarHeight
 
-    /** 密度开关轨道宽度；收合报告条在右侧为它预留同样的空间。 */
-    val densitySwitchWidth = 74.dp
+    /** 三段式密度开关（极简/简洁/完整）轨道宽度：2 + 34*3 + 2*2 + 2 = 110dp。 */
+    val densitySwitchWidth = 110.dp
 
     /** 密度开关轨道高度；收合报告胶囊与其同高，默认圆角取高度的一半。 */
     val densitySwitchHeight = 32.dp
+
+    /** 极简单列列表在宽屏/平板上的限宽，保持单行卡可读性。 */
+    val minimalListMaxWidth = 720.dp
+    val minimalCardSpacing = 6.dp
 
     /** 收合后的报告胶囊高度：与右侧密度开关完全一致。 */
     val collapsedTicketHeight = densitySwitchHeight

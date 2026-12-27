@@ -49,6 +49,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -127,7 +130,7 @@ import kotlinx.coroutines.launch
 /**
  * 大屏：左侧供应商轨 + 手机同款左右分页卡片区 + 报告收合 + 右侧详情浮层。
  *
- * 卡片区复用手机竖屏的简洁 / 完整两页、密度开关联动与滚动收合；
+ * 卡片区复用手机竖屏的极简 / 简洁 / 完整三页、密度开关联动与滚动收合；
  * 详情改为悬浮抽屉，首页不缩放、不缩窄。
  */
 @Composable
@@ -141,6 +144,7 @@ internal fun WideHomeScreen(
     onSelectProvider: (ProviderId?) -> Unit,
     usageCardDensity: UsageCardDensity,
     onToggleUsageCardDensity: () -> Unit,
+    onSelectUsageCardDensity: ((UsageCardDensity) -> Unit)? = null,
     layoutMode: MyTokenLayoutMode,
     selectedDetailId: UUID?,
     onSelectDetail: (UUID?) -> Unit,
@@ -193,8 +197,8 @@ internal fun WideHomeScreen(
     val headerBarHeight = WideHomeSpec.headerBarHeight
 
     val pagerState = rememberPagerState(
-        initialPage = if (usageCardDensity == UsageCardDensity.COMPACT) 0 else 1,
-        pageCount = { 2 },
+        initialPage = usageCardDensity.pageIndex(),
+        pageCount = { 3 },
     )
     var pagerHasUserInput by remember { mutableStateOf(false) }
     var headerHeightPx by remember { mutableIntStateOf(0) }
@@ -218,6 +222,18 @@ internal fun WideHomeScreen(
     val chromeVisible = !state.isLoading && allCards.isNotEmpty()
     val latestDensity by rememberUpdatedState(usageCardDensity)
     val latestToggleDensity by rememberUpdatedState(onToggleUsageCardDensity)
+    val latestSelectDensity by rememberUpdatedState(onSelectUsageCardDensity)
+    // 三档分段：优先直接选择；旧调用方仅提供 toggle 时只在简洁/完整间互切兜底，
+    // 极简不触发 toggle，避免完整 → 极简误切回简洁。
+    fun commitDensity(settled: UsageCardDensity) {
+        if (settled == latestDensity) return
+        val select = latestSelectDensity
+        if (select != null) {
+            select(settled)
+        } else if (legacyToggleAllowed(latestDensity, settled)) {
+            latestToggleDensity()
+        }
+    }
     // 收起后的一行短票与手机竖屏导航摘要同口径：报告包含全部凭证。
     val reportFindings = remember(allCards) { homeReportFindings(allCards) }
     val collapsedHeadline = if (reportFindings.isEmpty()) allCards.size else reportFindings.size
@@ -235,15 +251,18 @@ internal fun WideHomeScreen(
     }
     val syncLabel = state.lastUpdatedText ?: "刚刚同步"
 
-    fun pageDensity(page: Int): UsageCardDensity =
-        if (page == 0) UsageCardDensity.COMPACT else UsageCardDensity.FULL
+    fun pageDensity(page: Int): UsageCardDensity = usageCardDensityForPage(page)
 
-    fun scrollModeFor(cardDensity: UsageCardDensity): HomeScrollMode =
-        if (cardDensity.isCompact()) HomeScrollMode.CompactGrid else HomeScrollMode.FullWideGrid
+    fun scrollModeFor(cardDensity: UsageCardDensity): HomeScrollMode = when {
+        cardDensity.isMinimal() -> HomeScrollMode.MinimalList
+        cardDensity.isCompact() -> HomeScrollMode.CompactGrid
+        else -> HomeScrollMode.FullWideGrid
+    }
 
     fun activeScrollMode(): HomeScrollMode = scrollModeFor(pageDensity(pagerState.currentPage))
 
     fun activeScrollableState(): ScrollableState = when (activeScrollMode()) {
+        HomeScrollMode.MinimalList -> homeScrollStates.minimal
         HomeScrollMode.CompactGrid -> homeScrollStates.compact
         HomeScrollMode.FullWideGrid -> homeScrollStates.fullWide
         HomeScrollMode.FullList -> homeScrollStates.full
@@ -252,6 +271,12 @@ internal fun WideHomeScreen(
     fun activePageFirstCardFullyVisible(): Boolean {
         val visibleHeaderBottom = (headerHeightPx - collapsedPx).coerceAtLeast(0f)
         return when (activeScrollMode()) {
+            HomeScrollMode.MinimalList -> {
+                val info = homeScrollStates.minimal.layoutInfo
+                info.visibleItemsInfo.firstOrNull { it.index == 0 }
+                    ?.let { it.offset + info.beforeContentPadding >= visibleHeaderBottom } ?: false
+            }
+
             HomeScrollMode.CompactGrid -> {
                 val info = homeScrollStates.compact.layoutInfo
                 info.visibleItemsInfo.firstOrNull { it.index == 0 }
@@ -273,6 +298,7 @@ internal fun WideHomeScreen(
     }
 
     fun activePageCanScrollBackward(): Boolean = when (activeScrollMode()) {
+        HomeScrollMode.MinimalList -> homeScrollStates.minimal.canScrollBackward
         HomeScrollMode.CompactGrid -> homeScrollStates.compact.canScrollBackward
         HomeScrollMode.FullWideGrid -> homeScrollStates.fullWide.canScrollBackward
         HomeScrollMode.FullList -> homeScrollStates.full.canScrollBackward
@@ -281,7 +307,17 @@ internal fun WideHomeScreen(
     fun collapseTargetFromList(cardDensity: UsageCardDensity = pageDensity(pagerState.currentPage)): Float {
         val max = headerHeightPx.toFloat()
         if (max <= 0f) return 0f
-        val firstCardOffset = when (scrollModeFor(cardDensity)) {
+        val mode = scrollModeFor(cardDensity)
+        val visible = when (mode) {
+            HomeScrollMode.MinimalList -> homeScrollStates.minimal.layoutInfo.visibleItemsInfo
+            HomeScrollMode.CompactGrid -> homeScrollStates.compact.layoutInfo.visibleItemsInfo
+            HomeScrollMode.FullWideGrid -> homeScrollStates.fullWide.layoutInfo.visibleItemsInfo
+            HomeScrollMode.FullList -> homeScrollStates.full.layoutInfo.visibleItemsInfo
+        }
+        val firstCardOffset = when (mode) {
+            HomeScrollMode.MinimalList ->
+                homeScrollStates.minimal.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == 0 }?.offset
             HomeScrollMode.CompactGrid ->
                 homeScrollStates.compact.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == 0 }?.offset?.y
@@ -292,11 +328,7 @@ internal fun WideHomeScreen(
                 homeScrollStates.full.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == 0 }?.offset
         }
-        return if (firstCardOffset == null) {
-            max
-        } else {
-            (-firstCardOffset).toFloat().coerceIn(0f, max)
-        }
+        return collapseTargetForVisibleItems(max, firstCardOffset, visible.isNotEmpty())
     }
 
     // 报告/控制条是可收合的覆盖层；卡片列表原生滚动，头部只跟随位移。
@@ -339,14 +371,14 @@ internal fun WideHomeScreen(
         }
     }
 
-    // 两页各自保留滚动位置；落页后把头部对齐到新页，并持久化密度。
+    // 三页各自保留滚动位置；落页后把头部对齐到新页，并持久化密度。
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
                 val settled = pageDensity(page)
                 collapsedPx = collapseTargetFromList(settled)
-                if (settled != latestDensity) latestToggleDensity()
+                commitDensity(settled)
             }
     }
     LaunchedEffect(pagerState) {
@@ -358,7 +390,7 @@ internal fun WideHomeScreen(
     }
     LaunchedEffect(usageCardDensity) {
         if (pagerHasUserInput) return@LaunchedEffect
-        val target = if (usageCardDensity == UsageCardDensity.COMPACT) 0 else 1
+        val target = usageCardDensity.pageIndex()
         if (pagerState.settledPage != target) {
             if (motionEnabled) {
                 pagerState.animateScrollToPage(
@@ -391,6 +423,10 @@ internal fun WideHomeScreen(
         derivedStateOf {
             collapseProgress() > 0.5f &&
                 when (scrollModeFor(pageDensity(pagerState.currentPage))) {
+                    HomeScrollMode.MinimalList ->
+                        homeScrollStates.minimal.firstVisibleItemIndex > 0 ||
+                            homeScrollStates.minimal.firstVisibleItemScrollOffset > 0
+
                     HomeScrollMode.CompactGrid ->
                         homeScrollStates.compact.firstVisibleItemIndex > 0 ||
                             homeScrollStates.compact.firstVisibleItemScrollOffset > 0
@@ -465,8 +501,8 @@ internal fun WideHomeScreen(
         }
     }
 
-    fun toggleDensity() {
-        val target = if (pagerState.currentPage == 0) 1 else 0
+    fun selectDensity(targetDensity: UsageCardDensity) {
+        val target = targetDensity.pageIndex()
         scope.launch {
             if (motionEnabled) {
                 // 固定时长的 tween 比默认弹簧尾段更短，减少模式切换的耗时帧。
@@ -484,7 +520,7 @@ internal fun WideHomeScreen(
     }
 
     val densityProgress: () -> Float = {
-        (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+        (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 2f)
     }
 
     fun locateNow(id: UUID) {
@@ -662,7 +698,7 @@ internal fun WideHomeScreen(
                             }
                             HorizontalPager(
                                 state = pagerState,
-                                // 两页都提前组合并测量：切换密度时只做图层位移动画，
+                                // 三档密度的相邻页提前组合并测量：切换密度时只做图层位移动画，
                                 // 不会在按钮按下时才开始组合另一页的卡片。
                                 beyondViewportPageCount = 1,
                                 modifier = Modifier
@@ -687,10 +723,10 @@ internal fun WideHomeScreen(
                                 Box(modifier = Modifier.fillMaxSize().then(pageSemantics)) {
                                     WideCardsPage(
                                         density = pageDensity,
-                                        columns = if (pageDensity.isCompact()) {
-                                            compactColumns
-                                        } else {
-                                            fullColumns
+                                        columns = when {
+                                            pageDensity.isMinimal() -> 1
+                                            pageDensity.isCompact() -> compactColumns
+                                            else -> fullColumns
                                         },
                                         cards = visibleCards,
                                         layoutMode = layoutMode,
@@ -792,7 +828,7 @@ internal fun WideHomeScreen(
                                         orientation = reportOrientation,
                                         onLocate = ::requestLocate,
                                         density = usageCardDensity,
-                                        onToggleDensity = ::toggleDensity,
+                                        onSelectDensity = ::selectDensity,
                                         densityProgress = densityProgress,
                                         showDensitySwitch = !pinnedDensityVisible,
                                     )
@@ -865,7 +901,7 @@ internal fun WideHomeScreen(
                 ) {
                     DensityModeSwitch(
                         density = usageCardDensity,
-                        onToggle = ::toggleDensity,
+                        onSelect = ::selectDensity,
                         progress = densityProgress,
                         trackTestTag = "usage_density_toggle_pinned",
                     )
@@ -945,15 +981,62 @@ private fun WideCardsPage(
     onManageCredentials: () -> Unit,
 ) {
     val colors = MyTokenThemeTokens.colors
-    val compact = density.isCompact()
-    val spacing = if (compact) WideHomeSpec.compactCardSpacing else WideHomeSpec.fullCardSpacing
-    val mode = if (compact) HomeScrollMode.CompactGrid else HomeScrollMode.FullWideGrid
+    val spacing = when {
+        density.isMinimal() -> WideHomeSpec.minimalCardSpacing
+        density.isCompact() -> WideHomeSpec.compactCardSpacing
+        else -> WideHomeSpec.fullCardSpacing
+    }
+    val mode = when {
+        density.isMinimal() -> HomeScrollMode.MinimalList
+        density.isCompact() -> HomeScrollMode.CompactGrid
+        else -> HomeScrollMode.FullWideGrid
+    }
     val contentPadding = PaddingValues(
         top = headerHeightDp + 2.dp,
         bottom = 12.dp + bottomInset,
     )
     Box(modifier = Modifier.fillMaxSize()) {
         when (mode) {
+            // 极简单列单行列表：宽屏/平板保持单列限宽居中，不铺成多列瀑布流。
+            HomeScrollMode.MinimalList -> Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                LazyColumn(
+                    state = scrollStates.minimal,
+                    modifier = Modifier
+                        .widthIn(max = WideHomeSpec.minimalListMaxWidth)
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .testTag(homeGridTag(mode, 1)),
+                    contentPadding = contentPadding,
+                    verticalArrangement = Arrangement.spacedBy(spacing),
+                ) {
+                    itemsIndexed(
+                        items = cards,
+                        key = { _, card -> card.credential.id },
+                        contentType = { _, _ -> "credential-usage-card" },
+                    ) { _, card ->
+                        CredentialUsageCard(
+                            card = card,
+                            metricColumns = 2,
+                            layoutMode = layoutMode,
+                            usageCardDensity = density,
+                            selected = selectedDetailId == card.credential.id,
+                            highlightSignal =
+                                if (highlightedCredentialId == card.credential.id) flashTick else 0,
+                            flat = true,
+                            onOpen = { onOpenCard(card.credential.id) },
+                            onRefresh = { onRefreshCard(card.credential.id) },
+                            onRetry = { onRetryCard(card.credential.id) },
+                        )
+                    }
+                    item(key = "credential_end", contentType = "credential-end") {
+                        CredentialEndActions(onManage = onManageCredentials)
+                    }
+                }
+            }
+
             HomeScrollMode.CompactGrid -> LazyVerticalStaggeredGrid(
                 state = scrollStates.compact,
                 columns = StaggeredGridCells.Fixed(columns),
@@ -1048,7 +1131,7 @@ private fun WideReportHeader(
     orientation: WideReportOrientation,
     onLocate: (UUID) -> Unit,
     density: UsageCardDensity,
-    onToggleDensity: () -> Unit,
+    onSelectDensity: (UsageCardDensity) -> Unit,
     densityProgress: () -> Float,
     showDensitySwitch: Boolean,
 ) {
@@ -1072,7 +1155,7 @@ private fun WideReportHeader(
             if (showDensitySwitch) {
                 DensityModeSwitch(
                     density = density,
-                    onToggle = onToggleDensity,
+                    onSelect = onSelectDensity,
                     progress = densityProgress,
                 )
             }

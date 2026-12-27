@@ -18,4 +18,24 @@ object ProviderCatalog {
 
     @DrawableRes
     fun logoRes(providerId: ProviderId): Int = ProviderLogos.logoRes(providerId)
+
+    /**
+     * 供应商默认控制台地址（极简卡点击 logo 的兜底目标），与 macOS
+     * `ProviderID.defaultConsoleURL` 保持同表；New API 为自建服务，无默认地址，
+     * 只使用凭证自己配置的官网地址。
+     */
+    fun defaultConsoleUrl(providerId: ProviderId): String? = when (providerId) {
+        ProviderId.Routin -> "https://routin.ai/dashboard"
+        ProviderId.DeepSeek -> "https://platform.deepseek.com"
+        ProviderId.Glm -> "https://open.bigmodel.cn"
+        ProviderId.Volcengine -> "https://console.volcengine.com/ark"
+        ProviderId.NewAPI -> null
+        ProviderId.CommandCode -> "https://commandcode.ai"
+        ProviderId.Xiaomi -> "https://platform.xiaomimimo.com"
+        ProviderId.OpenCode -> "https://opencode.ai/console"
+        ProviderId.StepFun -> "https://platform.stepfun.com"
+        ProviderId.MiniMax -> "https://platform.minimax.cn"
+        ProviderId.OpenDesign -> "https://open-design.ai"
+        ProviderId.Grsai -> "https://grsai.com"
+    }
 }

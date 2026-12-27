@@ -615,7 +615,8 @@ class HomeScreenTest {
         )
         val toggleBounds = composeRule.onNodeWithTag("usage_density_toggle", useUnmergedTree = true)
             .getUnclippedBoundsInRoot()
-        assertEquals("密度切换器宽 74dp", 74f, (toggleBounds.right - toggleBounds.left).value, 1f)
+        // 三段式（极简/简洁/完整）轨道：2 + 34*3 + 2*2 + 2 = 110dp。
+        assertEquals("密度切换器宽 110dp", 110f, (toggleBounds.right - toggleBounds.left).value, 1f)
         assertEquals("密度切换器高 32dp", 32f, (toggleBounds.bottom - toggleBounds.top).value, 1f)
         listOf("usage_density_option_compact", "usage_density_option_full").forEach { tag ->
             val bounds = composeRule.onNodeWithTag(tag, useUnmergedTree = true)
@@ -1555,7 +1556,7 @@ class HomeScreenTest {
             (toggleBounds.left + toggleBounds.right) / 2f >
                 (rootBounds.left + rootBounds.right) / 2f,
         )
-        assertEquals("密度滑块宽度按设计稿 74dp", 74f, toggleBounds.right.value - toggleBounds.left.value, 1.5f)
+        assertEquals("三段式密度滑块宽度 110dp", 110f, toggleBounds.right.value - toggleBounds.left.value, 1.5f)
         assertEquals("密度滑块高度按设计稿 32dp", 32f, toggleBounds.bottom.value - toggleBounds.top.value, 1.5f)
     }
 
@@ -2457,8 +2458,9 @@ class HomeScreenTest {
         }
 
         composeRule.onNodeWithTag("home_grid_6_columns").assertExists()
-        composeRule.onNodeWithText("5 小时", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("周", useUnmergedTree = true).assertIsDisplayed()
+        // 三页预组合后，非活动页（极简页也含「周」列标题）在未合并树中仍可见，取当前活动页节点。
+        activeText("5 小时").assertIsDisplayed()
+        activeText("周").assertIsDisplayed()
         val cardBounds = activeNode("credential_card_${credential.id}")
             .getUnclippedBoundsInRoot()
         val rootBounds = composeRule.onRoot().getUnclippedBoundsInRoot()

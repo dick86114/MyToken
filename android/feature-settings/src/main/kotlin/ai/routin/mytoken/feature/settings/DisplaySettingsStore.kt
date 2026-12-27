@@ -50,9 +50,12 @@ private val Context.displaySettingsDataStore: DataStore<Preferences> by preferen
     name = "mytoken_display_settings"
 )
 
-class DataStoreDisplaySettingsStore(private val context: Context) : DisplaySettingsStore {
+class DataStoreDisplaySettingsStore(
+    private val context: Context,
+    private val dataStore: DataStore<Preferences> = context.displaySettingsDataStore,
+) : DisplaySettingsStore {
 
-    override val settings: Flow<DisplaySettings> = context.displaySettingsDataStore.data.map { prefs ->
+    override val settings: Flow<DisplaySettings> = dataStore.data.map { prefs ->
         DisplaySettings(
             themeMode = prefs[THEME_MODE]?.let { stored ->
                 AppThemeMode.entries.firstOrNull { it.name == stored }
@@ -102,7 +105,7 @@ class DataStoreDisplaySettingsStore(private val context: Context) : DisplaySetti
         edit { it[SHOW_RESET_TIME] = enabled }
 
     private suspend fun edit(transform: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
-        context.displaySettingsDataStore.edit(transform)
+        dataStore.edit(transform)
     }
 
     private companion object {

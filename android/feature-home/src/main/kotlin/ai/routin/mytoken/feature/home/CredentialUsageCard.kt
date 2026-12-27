@@ -141,6 +141,29 @@ fun CredentialUsageCard(
         Modifier
     }
 
+    // 极简第三档：单行卡走独立视图，完整/简洁路径保持原样零改动。
+    if (usageCardDensity.isMinimal()) {
+        MinimalUsageCard(
+            card = card,
+            onOpen = onOpen,
+            onRefresh = onRefresh,
+            onShowFailure = { showsFailureDetails = true },
+            modifier = modifier.then(locateBounceModifier),
+            flat = flat,
+        )
+        if (showsFailureDetails) {
+            RefreshFailureDialog(
+                card = card,
+                onDismiss = { showsFailureDetails = false },
+                onRetry = {
+                    showsFailureDetails = false
+                    onRetry()
+                },
+            )
+        }
+        return
+    }
+
     val metrics = card.snapshot?.metrics.orEmpty()
     val primaryMetric = metrics.firstOrNull()
     val primaryText = when {

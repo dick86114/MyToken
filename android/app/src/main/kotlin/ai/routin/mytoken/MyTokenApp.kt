@@ -2,7 +2,6 @@ package ai.routin.mytoken
 
 import ai.routin.mytoken.core.alerts.AlertThresholds
 import ai.routin.mytoken.domain.model.Credential
-import ai.routin.mytoken.domain.model.UsageCardDensity
 import ai.routin.mytoken.feature.credentials.CredentialEditorScreen
 import ai.routin.mytoken.feature.credentials.CredentialEditorViewModel
 import ai.routin.mytoken.feature.credentials.CredentialListScreen
@@ -435,14 +434,8 @@ fun MyTokenApp(
                     state = homeState,
                     layoutMode = layoutMode,
                     usageCardDensity = usageCardDensity,
-                    onToggleUsageCardDensity = {
-                        homeViewModel.setUsageCardDensity(
-                            if (usageCardDensity == UsageCardDensity.COMPACT) {
-                                UsageCardDensity.FULL
-                            } else {
-                                UsageCardDensity.COMPACT
-                            }
-                        )
+                    onSelectUsageCardDensity = { density ->
+                        homeViewModel.setUsageCardDensity(density)
                     },
                     onRefreshAll = {
                         homeViewModel.refreshAll(settingsState.refresh.retryOnFailure)
