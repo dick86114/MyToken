@@ -546,13 +546,54 @@ class MinimalUsageCardPresentationTest {
             now = now,
         )
         assertEquals(
-            "DeepSeek，更新失败，余额 ¥12.40，构成 充值 ¥10.00，赠金 ¥2.40，点 logo 刷新",
+            "DeepSeek，更新失败，余额 ¥12.40，构成 充值 ¥10.00，赠金 ¥2.40，点 logo 重试",
             MinimalUsageCardPresentation.cardDescription(
                 name = "DeepSeek",
                 providerName = "DeepSeek",
                 statusText = "更新失败",
                 content = balanceContent,
             ),
+        )
+    }
+
+    @Test
+    fun `card description logo hint follows disabled loading and retry states`() {
+        val content = MinimalUsageCardPresentation.content(
+            providerId = ProviderId.Glm,
+            metadata = emptyMap(),
+            metrics = listOf(
+                progress("five-hour", "5 小时用量", 68, now.plusSeconds(3600)),
+            ),
+            now = now,
+        )
+        assertEquals(
+            "停用账号，智谱 GLM，正常，5h 68%，剩 1h，logo 已停用",
+            MinimalUsageCardPresentation.cardDescription(
+                name = "停用账号",
+                providerName = "智谱 GLM",
+                statusText = "正常",
+                content = content,
+                logoHint = "logo 已停用",
+            ),
+        )
+        assertEquals(
+            "加载账号，智谱 GLM，刷新中，5h 68%，剩 1h，正在刷新，请稍候",
+            MinimalUsageCardPresentation.cardDescription(
+                name = "加载账号",
+                providerName = "智谱 GLM",
+                statusText = "刷新中",
+                content = content,
+                logoHint = "正在刷新，请稍候",
+            ),
+        )
+        assertFalse(
+            MinimalUsageCardPresentation.cardDescription(
+                name = "加载账号",
+                providerName = "智谱 GLM",
+                statusText = "刷新中",
+                content = content,
+                logoHint = "正在刷新，请稍候",
+            ).contains("点 logo 刷新"),
         )
     }
 }

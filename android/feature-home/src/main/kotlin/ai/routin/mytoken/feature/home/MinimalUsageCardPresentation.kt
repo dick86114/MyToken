@@ -267,6 +267,7 @@ internal object MinimalUsageCardPresentation {
         providerName: String,
         statusText: String,
         content: MinimalCardContent,
+        logoHint: String? = null,
     ): String {
         val heading = if (providerName.isNotBlank() && providerName != name) {
             "$name，$providerName"
@@ -296,7 +297,15 @@ internal object MinimalUsageCardPresentation {
                 }
             }
         }
-        parts += "点 logo 刷新"
+        // logo 子节点仍会读出自身状态；总述按卡片状态给出对应提示，
+        // 停用态 / 加载态不再无条件提示「点 logo 刷新」。
+        val effectiveLogoHint = logoHint ?: when (statusText) {
+            "刷新中" -> "正在刷新，请稍候"
+            "已停用" -> "logo 已停用"
+            "更新失败" -> "点 logo 重试"
+            else -> "点 logo 刷新"
+        }
+        parts += effectiveLogoHint
         return parts.filter { it.isNotBlank() }.joinToString("，")
     }
 }

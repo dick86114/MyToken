@@ -229,6 +229,32 @@ class CredentialDetailScreenTest {
     }
 
     @Test
+    fun failedDetailTreatsBlankErrorReasonAsMissingInBannerAndFacts() {
+        composeRule.setContent {
+            MyTokenTheme {
+                CredentialDetailScreen(
+                    card = card(
+                        status = RefreshStatus.Failed,
+                        error = AppError.Network("   "),
+                        hasSnapshot = true,
+                        statusText = "服务正常",
+                    ),
+                    onBack = {},
+                    onRefresh = {},
+                    onEdit = {},
+                    onDelete = {},
+                )
+            }
+        }
+        composeRule.onNodeWithTag("detail_failure_reason", useUnmergedTree = true).assertDoesNotExist()
+        assertTrue(
+            "空白错误原因不应进入事实状态行，应回退到快照状态",
+            composeRule.onAllNodesWithText("服务正常", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
+    }
+
+    @Test
     fun balanceDetailShowsCompositionWithoutWindowsSection() {
         val balanceCard = card(
             credential = credential(ProviderId.DeepSeek),

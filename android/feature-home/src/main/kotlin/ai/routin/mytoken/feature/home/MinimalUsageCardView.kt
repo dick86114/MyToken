@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -68,8 +69,8 @@ internal object MinimalUsageCardMetrics {
     /**
      * logo 触控区从卡片行起点开始占 44×52dp，内部头像与环形进度整体右移 2dp：
      * 视觉左内边距 = 2dp 偏移 + (44 - 24) / 2 = 12dp；头像视觉右缘到别名起点正好 8dp。
-     * 这样既保留 44dp 触控宽度，也让窄屏 4 列（52dp 等长条 + 4dp 密列距）仍给别名留出
-     * 可读宽度，而不是把左区挤到卡片边缘。
+     * 这样既保留 44dp 触控宽度，配合 4 列窄屏 46dp 等宽列 + 4dp 密列距，别名槽仍保留
+     * 66dp 可读宽度，而不是把左区挤到卡片边缘。
      */
     val cardStartPadding = 0.dp
     val cardEndPadding = 14.dp
@@ -85,8 +86,13 @@ internal object MinimalUsageCardMetrics {
     val columnWidth = 52.dp
     val columnSpacing = 10.dp
 
-    /** 仅 4 列（New API）在 360dp 窄屏启用，避免把两行别名压到 2–3 个字符；2/3 列始终 10dp。 */
+    /**
+     * 仅 4 列（New API）在窄屏启用：列距收紧到 4dp，列宽按可用宽度在 46–52dp 间等长自适应
+     * （360dp 时 4 列均 46dp，为别名留出 66dp 槽；411dp/宽屏仍 52dp）。2/3 列始终 52dp/10dp。
+     */
     val columnSpacingDense = 4.dp
+    val columnWidthDenseNarrow = 46.dp
+    val denseAliasMinSlot = 66.dp
     val columnHeadMinHeight = 12.dp
     val columnHeadGap = 2.dp
     val columnHeadStackGap = 1.dp
@@ -99,9 +105,14 @@ internal object MinimalUsageCardMetrics {
     val balanceGap = 6.dp
     val balanceStackGap = 1.dp
 
-    /** 别名在极窄 4 列 / 大字体下的字号下限（物理 dp），保证两行仍可读 6 个全角字符。 */
-    const val aliasMinPhysicalFontDp = 12f
+    /**
+     * 别名在极窄 4 列 / 大字体下的可读字号下限（物理 dp）：4 列 360dp 配合 46dp 列宽/66dp 槽，
+     * 常用长英文词（DeepSeek / OpenCode / OpenDesign）与混合名在 ≥10dp 仍整词完整。
+     */
+    const val aliasMinPhysicalFontDp = 10f
     const val aliasMinLineChars = 3
+    const val aliasMinPureChineseChars = 6
+    const val aliasMinMixedChineseChars = 3
 
     /** 倒计时单行收缩下限（sp，按系统缩放前）；大字体下优先换行而非隐藏。 */
     const val columnResetMinFontSp = 6f
@@ -112,10 +123,21 @@ internal object MinimalUsageCardMetrics {
 
 /** 极简卡字体统一来自 core-ui 的 [MyTokenType] token，不在 feature 内联字号。 */
 
+private fun logoSummaryHint(
+    isEnabled: Boolean,
+    status: RefreshStatus,
+    hasFailure: Boolean,
+): String? = when {
+    !isEnabled || status == RefreshStatus.Disabled -> "logo 已停用"
+    status == RefreshStatus.Loading -> "正在刷新，请稍候"
+    hasFailure || status == RefreshStatus.Failed -> "点 logo 重试"
+    else -> "点 logo 刷新"
+}
+
 /**
  * 极简单行卡（第三档密度，按 2026-12-27 确认样式稿改版）：
  * 一行从左到右 = 供应商 logo（点击刷新，刷新中环形进度 / 失败红点重试）→ 两行别名 →
- * 右对齐用量区（周期列 52dp 等长 12 段刻度条，或余额大字 + 构成）。
+ * 右对齐用量区（周期列 52dp 等长 12 段刻度条，360dp 4 列为 46dp，或余额大字 + 构成）。
  * 不显示独立刷新按钮、状态圆点与百分比数字；聚合型行尾余额已移除。
  */
 @Composable
@@ -156,6 +178,11 @@ internal fun MinimalUsageCard(
         providerName = providerName,
         statusText = statusText,
         content = content,
+        logoHint = logoSummaryHint(
+            isEnabled = card.credential.isEnabled,
+            status = card.status,
+            hasFailure = hasFailure,
+        ),
     )
     val press = if (flat) {
         Modifier
@@ -189,12 +216,42 @@ internal fun MinimalUsageCard(
                     MinimalUsageCardMetrics.cardStartPadding.roundToPx() +
                         MinimalUsageCardMetrics.cardEndPadding.roundToPx()
                 }
-            val isDenseColumns = content is MinimalCardContent.Windows &&
-                content.columns.size >= 4
+            val denseColumnCount = if (
+                content is MinimalCardContent.Windows && content.columns.size >= 4
+            ) {
+                content.columns.size
+            } else {
+                0
+            }
+            val isDenseColumns = denseColumnCount >= 4
             val rightGap = if (isDenseColumns) {
                 MinimalUsageCardMetrics.leftRightGapDense
             } else {
                 MinimalUsageCardMetrics.leftRightGap
+            }
+            val windowColumnWidth = if (isDenseColumns) {
+                val columnCount = denseColumnCount
+                val columnSpacingPx = with(density) {
+                    MinimalUsageCardMetrics.columnSpacingDense.roundToPx() * (columnCount - 1)
+                }
+                val minSlotPx = with(density) {
+                    MinimalUsageCardMetrics.denseAliasMinSlot.roundToPx()
+                }
+                val logoPx = with(density) {
+                    MinimalUsageCardMetrics.logoButtonWidth.roundToPx()
+                }
+                val gapPx = with(density) { rightGap.roundToPx() }
+                val maxColumnPx = with(density) {
+                    MinimalUsageCardMetrics.columnWidth.roundToPx()
+                }
+                val minColumnPx = with(density) {
+                    MinimalUsageCardMetrics.columnWidthDenseNarrow.roundToPx()
+                }
+                val usableForColumns = contentWidthPx - gapPx - logoPx - minSlotPx - columnSpacingPx
+                val computed = (usableForColumns / columnCount).coerceIn(minColumnPx, maxColumnPx)
+                with(density) { computed.toDp() }
+            } else {
+                MinimalUsageCardMetrics.columnWidth
             }
             val balanceLayout = if (!showsSkeleton && content is MinimalCardContent.Balance) {
                 val measurer = rememberTextMeasurer()
@@ -269,6 +326,7 @@ internal fun MinimalUsageCard(
                     isEmptyWindows -> MinimalStatusText(text = emptyVisualText)
                     content is MinimalCardContent.Windows -> MinimalWindowColumnsRow(
                         columns = content.columns,
+                        columnWidth = windowColumnWidth,
                     )
                 }
             }
@@ -455,6 +513,7 @@ private fun MinimalStatusText(text: String) {
 @Composable
 private fun MinimalWindowColumnsRow(
     columns: List<MinimalColumn>,
+    columnWidth: Dp,
 ) {
     val spacing = if (columns.size >= 4) {
         MinimalUsageCardMetrics.columnSpacingDense
@@ -476,7 +535,7 @@ private fun MinimalWindowColumnsRow(
             MinimalWindowColumn(
                 column = column,
                 stackedHead = stackedHeads,
-                modifier = Modifier.width(MinimalUsageCardMetrics.columnWidth),
+                modifier = Modifier.width(columnWidth),
             )
         }
     }
@@ -662,7 +721,7 @@ private fun MinimalColumnHead(column: MinimalColumn, stacked: Boolean) {
             }
             val fittedLabelStyle = scaledTextStyle(labelStyle, scale)
             val fittedResetStyle = scaledTextStyle(resetStyle, scale)
-            // 用 Box 两端对齐而不是 Row 权重：两个 Text 都拿到完整的 52dp 约束，
+            // 用 Box 两端对齐而不是 Row 权重：两个 Text 都拿到完整列宽约束，
             // 缩放后的标签 + 倒计时不会因 Row 逐项扣减剩余宽度而被裁切。
             Box(
                 modifier = Modifier
@@ -736,8 +795,10 @@ private val MinimalAliasWordRegex = Regex("[A-Za-z0-9]+(?:[._'-][A-Za-z0-9]+)*")
 private fun Char.isFullWidthCjk(): Boolean = code in 0x3400..0x9FFF
 
 /**
- * 别名单行至少需要的宽度：英文 / 数字单词不可拆，中文按全角字至少留出
- * [MinimalUsageCardMetrics.aliasMinLineChars] 个字的宽度（两行即可读 ≥6 个全角字）。
+ * 别名两行排版所需的最小单行宽度：
+ * - 最长英文 / 数字单词必须完整放在一行内，不拆词；
+ * - 中文按全角字计，混合名每行至少 [aliasMinMixedChineseChars] 个；纯中文每行至少
+ *   [aliasMinLineChars] 个（两行合计 [aliasMinPureChineseChars] 字）。
  */
 private fun TextMeasurer.minimalAliasMinWidthPx(
     name: String,
@@ -745,9 +806,14 @@ private fun TextMeasurer.minimalAliasMinWidthPx(
     density: Density,
 ): Int {
     val cjkCount = name.count { it.isFullWidthCjk() }
-    val cjkChars = minOf(MinimalUsageCardMetrics.aliasMinLineChars, cjkCount)
-    val cjkWidth = if (cjkChars > 0) {
-        singleLineWidth("国".repeat(cjkChars), style)
+    val hasLatin = MinimalAliasWordRegex.containsMatchIn(name)
+    val targetPerLine = if (hasLatin) {
+        minOf(MinimalUsageCardMetrics.aliasMinMixedChineseChars, cjkCount)
+    } else {
+        minOf(MinimalUsageCardMetrics.aliasMinLineChars, cjkCount)
+    }
+    val cjkWidth = if (targetPerLine > 0) {
+        singleLineWidth("国".repeat(targetPerLine), style)
     } else {
         0
     }
@@ -759,9 +825,13 @@ private fun TextMeasurer.minimalAliasMinWidthPx(
 
 /**
  * 别名自适应字号：
- * 1. 先满足按词换行与每行最少全角字数（4 列 + 360dp + 大字体时收紧到约正常字号）；
- * 2. 再以最多两行排版仿真，必要时小幅缩小（物理字号保底 12dp），
- *    保证大字体下不拆英文单词、不把别名截成 2–5 字。
+ * 1. 初始字号保证最长英文单词和每行最小中文宽度都放得下（绝不拆词、不溢出）；
+ * 2. 以两行排版仿真，只有同时满足以下条件才提前停止：
+ *    - 全文完整显示；或
+ *    - 所有拉丁单词整词可见、无孤字行，且中文可见数达到目标
+ *      （混合名 ≥3 个全角汉字，纯中文 ≥6 个）；
+ * 3. 否则逐步缩小字号，可读下限为物理 [MinimalUsageCardMetrics.aliasMinPhysicalFontDp] dp，
+ *    但若可用槽位连一个最长单词都放不下，会继续缩到能整词放下为止。
  * 行内换行策略来自 [MyTokenType.minimalAlias] 的 `LineBreak.Heading`（平衡换行）。
  */
 private fun TextMeasurer.fittedAliasStyle(
@@ -772,24 +842,39 @@ private fun TextMeasurer.fittedAliasStyle(
 ): TextStyle {
     if (name.isEmpty() || availablePx <= 0) return baseStyle
     val minLineWidthPx = minimalAliasMinWidthPx(name, baseStyle, density)
-    val naturalMinLineWidthPx = singleLineWidth("国".repeat(MinimalUsageCardMetrics.aliasMinLineChars), baseStyle)
     val maxRatio = if (minLineWidthPx > availablePx) {
         (availablePx * 0.98f) / minLineWidthPx.toFloat()
     } else {
         1f
     }
-    val fontScale = density.fontScale.coerceAtLeast(0.1f)
-    val minRatio = (MinimalUsageCardMetrics.aliasMinPhysicalFontDp /
-        (baseStyle.fontSize.value * fontScale)).coerceAtLeast(0.1f)
-    var ratio = maxRatio.coerceAtMost(1f).coerceAtLeast(minRatio)
-    var style = aliasStyleAt(baseStyle, ratio)
-    val extremelyNarrow = availablePx < naturalMinLineWidthPx
-    val targetVisibleChars = if (extremelyNarrow) {
-        minOf(MinimalUsageCardMetrics.aliasMinLineChars * 2, name.length)
+    // 字号上限同时受“最长单词不拆行”约束，避免可读下限反过来把单词挤出槽位。
+    val longestWordWidthPx = MinimalAliasWordRegex.findAll(name)
+        .maxOfOrNull { singleLineWidth(it.value, baseStyle) }
+        ?: 0
+    val wordFitRatio = if (longestWordWidthPx > availablePx) {
+        (availablePx * 0.98f) / longestWordWidthPx.toFloat()
     } else {
-        name.length
+        1f
     }
-    repeat(6) {
+    val fontScale = density.fontScale.coerceAtLeast(0.1f)
+    val readableFloorRatio = (MinimalUsageCardMetrics.aliasMinPhysicalFontDp /
+        (baseStyle.fontSize.value * fontScale)).coerceAtLeast(0.1f)
+    val upperRatio = minOf(1f, maxRatio, wordFitRatio)
+    val minRatio = minOf(readableFloorRatio, upperRatio).coerceAtLeast(0.1f)
+    var ratio = upperRatio.coerceAtLeast(minRatio)
+    var style = aliasStyleAt(baseStyle, ratio)
+
+    val words = MinimalAliasWordRegex.findAll(name).map { it.value }.toList()
+    val cjkCount = name.count { it.isFullWidthCjk() }
+    val targetCjk = if (words.isNotEmpty()) {
+        minOf(MinimalUsageCardMetrics.aliasMinMixedChineseChars, cjkCount)
+    } else {
+        minOf(MinimalUsageCardMetrics.aliasMinPureChineseChars, cjkCount)
+    }
+    var bestStyle: TextStyle? = null
+    var bestRatio = -1f
+
+    repeat(24) {
         val layout = measure(
             text = AnnotatedString(name),
             style = style,
@@ -799,27 +884,40 @@ private fun TextMeasurer.fittedAliasStyle(
             constraints = Constraints(maxWidth = availablePx),
         )
         val lastLine = layout.lineCount - 1
-        val visibleChars = if (lastLine >= 0) {
-            (0..lastLine).sumOf { line ->
+        val visibleLines = if (lastLine >= 0) {
+            (0..lastLine).map { line ->
                 val start = layout.getLineStart(line)
                 val end = layout.getLineEnd(line, visibleEnd = true)
-                (end - start).coerceAtLeast(0)
+                if (end > start) name.substring(start, end) else ""
             }
         } else {
-            0
+            emptyList()
         }
         val fullyVisible = lastLine >= 0 &&
             layout.lineCount <= 2 &&
             layout.getLineEnd(lastLine, visibleEnd = false) >= name.length
-        if (fullyVisible || visibleChars >= targetVisibleChars || ratio <= minRatio + 0.0001f) {
+        val visibleCjk = visibleLines.sumOf { line -> line.count { it.isFullWidthCjk() } }
+        val allWordsVisible = words.all { word -> visibleLines.any { it.contains(word) } }
+        val orphanFree = visibleLines.size <= 1 || visibleLines.all { line ->
+            line.count { !it.isWhitespace() } >= 2
+        }
+        if (allWordsVisible && orphanFree && ratio > bestRatio) {
+            bestStyle = style
+            bestRatio = ratio
+        }
+        val atFloor = ratio <= minRatio + 0.0001f
+        val meetsMinimum = visibleCjk >= targetCjk && allWordsVisible && orphanFree
+        // 优先尝试通过小幅缩字把名字完整放下；只有缩到可读下限仍放不下时，
+        // 才接受“整词完整 + 中文达到目标字数”的最低可读结果。
+        if ((fullyVisible && orphanFree) || (meetsMinimum && atFloor)) {
             return style
         }
         val nextRatio = (ratio * 0.94f).coerceAtLeast(minRatio)
-        if (nextRatio >= ratio - 0.0001f) return style
+        if (nextRatio >= ratio - 0.0001f) return bestStyle ?: style
         ratio = nextRatio
         style = aliasStyleAt(baseStyle, ratio)
     }
-    return style
+    return bestStyle ?: style
 }
 
 private fun aliasStyleAt(base: TextStyle, ratio: Float): TextStyle {
@@ -837,7 +935,7 @@ private data class MinimalBalanceLayout(
 /**
  * 余额区宽度决策：右侧取内容固有宽度而非固定比例权重，优先让别名单行；
  * 若单行余额让别名低于可读下限，则改为金额在上、构成在下（必要时按上限折行），
- * 把空间让给别名。窗格列宽（52dp）与 4dp 密列距始终保持不变。
+ * 把空间让给别名。2/3 列列宽 52dp 与 4 列密列距始终不变（4 列窄屏列宽见上方自适应规则）。
  */
 private fun planBalanceLayout(
     amountWidthPx: Int,
