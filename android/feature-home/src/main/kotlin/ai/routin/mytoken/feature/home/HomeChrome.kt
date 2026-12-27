@@ -414,7 +414,7 @@ internal fun HomeProviderToolbar(
     allTotal: Int,
     onSelect: (ProviderId?) -> Unit,
     density: UsageCardDensity,
-    onToggleDensity: () -> Unit,
+    onSelectDensity: (UsageCardDensity) -> Unit,
     densityProgress: () -> Float,
     modifier: Modifier = Modifier,
 ) {
@@ -435,7 +435,7 @@ internal fun HomeProviderToolbar(
         )
         DensityModeSwitch(
             density = density,
-            onToggle = onToggleDensity,
+            onSelect = onSelectDensity,
             progress = densityProgress,
         )
     }
@@ -738,12 +738,12 @@ private fun SelectedCheck(modifier: Modifier = Modifier) {
 /** 密度切换在手机/横屏报告右侧是横条，在大屏报告右上角默认竖排。 */
 internal enum class DensitySwitchOrientation { Horizontal, Vertical }
 
-/** 设计稿 §5：32dp 轨道 + 34×28dp 按钮，选中块随分页进度滑动。 */
+/** 三段式密度切换：极简、简洁、完整（极简最左），沿用 32dp 轨道 + 34×28dp 按钮。 */
 private object DensitySwitchSpec {
     val trackWidth = WideHomeSpec.densitySwitchWidth
     val trackHeight = WideHomeSpec.densitySwitchHeight
     val verticalTrackWidth = 32.dp
-    val verticalTrackHeight = 74.dp
+    val verticalTrackHeight = 110.dp
     val trackRadius = 16.dp
     val padding = 2.dp
     val gap = 2.dp
@@ -755,16 +755,28 @@ private object DensitySwitchSpec {
     val iconSize = 13.dp
 }
 
+private data class DensityOption(
+    val density: UsageCardDensity,
+    val testTag: String,
+    val label: String,
+)
+
+/** 顺序按 macOS v3：极简、简洁、完整。 */
+private val DensityOptions = listOf(
+    DensityOption(UsageCardDensity.MINIMAL, "usage_density_option_minimal", "极简模式"),
+    DensityOption(UsageCardDensity.COMPACT, "usage_density_option_compact", "简洁模式"),
+    DensityOption(UsageCardDensity.FULL, "usage_density_option_full", "完整模式"),
+)
+
 @Composable
 internal fun DensityModeSwitch(
     density: UsageCardDensity,
-    onToggle: () -> Unit,
+    onSelect: (UsageCardDensity) -> Unit,
     progress: () -> Float,
     modifier: Modifier = Modifier,
     orientation: DensitySwitchOrientation = DensitySwitchOrientation.Horizontal,
     trackTestTag: String = "usage_density_toggle",
 ) {
-    val compact = density.isCompact()
     val colors = MyTokenThemeTokens.colors
     val palette = MyTokenThemeTokens.palette
     val vertical = orientation == DensitySwitchOrientation.Vertical
@@ -823,7 +835,7 @@ internal fun DensityModeSwitch(
                 .height(itemHeight)
                 // 只用 draw 阶段位移，拖动分页时不会整块重新布局而闪动。
                 .graphicsLayer {
-                    val p = progress().coerceIn(0f, 1f)
+                    val p = progress().coerceIn(0f, (DensityOptions.size - 1).toFloat())
                     if (vertical) translationY = itemTravelPx * p else translationX = itemTravelPx * p
                 }
                 .clip(RoundedCornerShape(DensitySwitchSpec.itemRadius))
@@ -839,22 +851,18 @@ internal fun DensityModeSwitch(
                     .selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(DensitySwitchSpec.gap),
             ) {
-                DensityIconOption(
-                    compact = true,
-                    selected = compact,
-                    selectedInk = selectedInk,
-                    testTag = "usage_density_option_compact",
-                    onClick = { if (!compact) onToggle() },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
-                DensityIconOption(
-                    compact = false,
-                    selected = !compact,
-                    selectedInk = selectedInk,
-                    testTag = "usage_density_option_full",
-                    onClick = { if (compact) onToggle() },
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                )
+                DensityOptions.forEach { option ->
+                    val selected = density == option.density
+                    DensityIconOption(
+                        density = option.density,
+                        selected = selected,
+                        selectedInk = selectedInk,
+                        testTag = option.testTag,
+                        label = option.label,
+                        onClick = { if (!selected) onSelect(option.density) },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
+                }
             }
         } else {
             Row(
@@ -864,22 +872,18 @@ internal fun DensityModeSwitch(
                     .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(DensitySwitchSpec.gap),
             ) {
-                DensityIconOption(
-                    compact = true,
-                    selected = compact,
-                    selectedInk = selectedInk,
-                    testTag = "usage_density_option_compact",
-                    onClick = { if (!compact) onToggle() },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-                DensityIconOption(
-                    compact = false,
-                    selected = !compact,
-                    selectedInk = selectedInk,
-                    testTag = "usage_density_option_full",
-                    onClick = { if (compact) onToggle() },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
+                DensityOptions.forEach { option ->
+                    val selected = density == option.density
+                    DensityIconOption(
+                        density = option.density,
+                        selected = selected,
+                        selectedInk = selectedInk,
+                        testTag = option.testTag,
+                        label = option.label,
+                        onClick = { if (!selected) onSelect(option.density) },
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
             }
         }
     }
@@ -887,10 +891,11 @@ internal fun DensityModeSwitch(
 
 @Composable
 private fun DensityIconOption(
-    compact: Boolean,
+    density: UsageCardDensity,
     selected: Boolean,
     selectedInk: Color,
     testTag: String,
+    label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -903,7 +908,7 @@ private fun DensityIconOption(
                 onClick = onClick,
             )
             .semantics {
-                contentDescription = if (compact) "简洁模式" else "完整模式"
+                contentDescription = label
                 stateDescription = if (selected) "已选" else "未选"
             }
             .testTag(testTag),
@@ -911,7 +916,7 @@ private fun DensityIconOption(
     ) {
         // 分页过程中滑块已跟手；图标直接使用当前选中态，禁止加载动画。
         DensityGlyph(
-            compact = compact,
+            density = density,
             tint = if (selected) selectedInk else colors.muted,
             emphasized = selected,
         )
@@ -919,12 +924,12 @@ private fun DensityIconOption(
 }
 
 /**
- * SF Symbol 风格的密度图标：简洁为 `app.grid.2x2`，完整为 `rectangle.grid.1x2`。
- * 统一 24×24 几何缩放到 13dp；选中时线宽略增。
+ * SF Symbol 风格的密度图标：极简为压扁的单行矩形，简洁为 `app.grid.2x2`，
+ * 完整为 `rectangle.grid.1x2`。统一 24×24 几何缩放到 13dp；选中时线宽略增。
  */
 @Composable
 private fun DensityGlyph(
-    compact: Boolean,
+    density: UsageCardDensity,
     tint: Color,
     emphasized: Boolean,
     modifier: Modifier = Modifier,
@@ -933,33 +938,54 @@ private fun DensityGlyph(
         val scale = size.width / 24f
         val stroke = Stroke(width = (if (emphasized) 1.9f else 1.7f) * scale)
         val radius = CornerRadius(2.2f * scale)
-        if (compact) {
-            val cell = 7.2f * scale
-            listOf(3.5f, 13.3f).forEach { x ->
-                listOf(3.5f, 13.3f).forEach { y ->
-                    drawRoundRect(
-                        color = tint,
-                        topLeft = Offset(x * scale, y * scale),
-                        size = Size(cell, cell),
-                        cornerRadius = radius,
-                        style = stroke,
-                    )
+        when (density) {
+            UsageCardDensity.MINIMAL -> {
+                // 极简：垂直压扁的单行矩形 + 中心分隔，呼应单行卡。
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(3.5f * scale, 7.5f * scale),
+                    size = Size(17f * scale, 9f * scale),
+                    cornerRadius = CornerRadius(2.2f * scale),
+                    style = stroke,
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(6f * scale, 12f * scale),
+                    end = Offset(18f * scale, 12f * scale),
+                    strokeWidth = stroke.width,
+                )
+            }
+
+            UsageCardDensity.COMPACT -> {
+                val cell = 7.2f * scale
+                listOf(3.5f, 13.3f).forEach { x ->
+                    listOf(3.5f, 13.3f).forEach { y ->
+                        drawRoundRect(
+                            color = tint,
+                            topLeft = Offset(x * scale, y * scale),
+                            size = Size(cell, cell),
+                            cornerRadius = radius,
+                            style = stroke,
+                        )
+                    }
                 }
             }
-        } else {
-            drawRoundRect(
-                color = tint,
-                topLeft = Offset(3.5f * scale, 3.5f * scale),
-                size = Size(17f * scale, 17f * scale),
-                cornerRadius = CornerRadius(2.6f * scale),
-                style = stroke,
-            )
-            drawLine(
-                color = tint,
-                start = Offset(3.5f * scale, 12f * scale),
-                end = Offset(20.5f * scale, 12f * scale),
-                strokeWidth = stroke.width,
-            )
+
+            UsageCardDensity.FULL -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(3.5f * scale, 3.5f * scale),
+                    size = Size(17f * scale, 17f * scale),
+                    cornerRadius = CornerRadius(2.6f * scale),
+                    style = stroke,
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(3.5f * scale, 12f * scale),
+                    end = Offset(20.5f * scale, 12f * scale),
+                    strokeWidth = stroke.width,
+                )
+            }
         }
     }
 }

@@ -31,6 +31,57 @@ object MyTokenType {
         fontFeatureSettings = "tnum",
     )
 
+    /** 极简模式周期列标签（5h / 周 / 月 / 加油…）。 */
+    val minimalColumnLabel = TextStyle(
+        fontSize = 10.5.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.sp,
+    )
+
+    /** 极简模式重置倒计时。 */
+    val minimalColumnReset = TextStyle(
+        fontSize = 9.5.sp,
+        lineHeight = 13.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
+    )
+
+    /** 极简模式数值列（积分 / 今日 token 等）。 */
+    val minimalColumnValue = TextStyle(
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
+    )
+
+    /** 极简模式余额大字。 */
+    val minimalBalanceAmount = TextStyle(
+        fontSize = 17.sp,
+        lineHeight = 21.sp,
+        fontWeight = FontWeight(750),
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum",
+    )
+
+    /** 极简模式余额构成小字。 */
+    val minimalBalanceComposition = TextStyle(
+        fontSize = 10.5.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.Normal,
+        letterSpacing = 0.sp,
+    )
+
+    /** 极简模式失败角标感叹号。 */
+    val minimalFailureBadge = TextStyle(
+        fontSize = 9.sp,
+        lineHeight = 9.sp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = 0.sp,
+    )
+
     /** 页面标题。 */
     val title = TextStyle(
         fontSize = 22.sp,

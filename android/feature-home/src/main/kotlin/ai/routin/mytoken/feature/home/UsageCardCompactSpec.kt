@@ -76,7 +76,36 @@ internal object UsageCardCompactSpec {
         }
         return ordered
     }
+
+    /**
+     * 极简/简洁卡是否展示重置倒计时行；小米套餐的总量没有可读的重置时间，
+     * 与 macOS `UsageCardDensityPolicy.compactSpec.showsResetTime` 保持一致。
+     */
+    fun showsResetTime(
+        providerId: ProviderId,
+        metadata: Map<CredentialMetadataKey, String>,
+    ): Boolean = when (providerId) {
+        ProviderId.Xiaomi ->
+            metadata[CredentialMetadataKey.UsageKind] != "plan"
+
+        else -> true
+    }
 }
 
 /** 密度切换时给排序测试和 UI 共用的最小入口。 */
 internal fun UsageCardDensity.isCompact(): Boolean = this == UsageCardDensity.COMPACT
+
+internal fun UsageCardDensity.isMinimal(): Boolean = this == UsageCardDensity.MINIMAL
+
+/** 分页顺序：极简（0）→ 简洁（1）→ 完整（2），与分段控件一致。 */
+internal fun UsageCardDensity.pageIndex(): Int = when (this) {
+    UsageCardDensity.MINIMAL -> 0
+    UsageCardDensity.COMPACT -> 1
+    UsageCardDensity.FULL -> 2
+}
+
+internal fun usageCardDensityForPage(page: Int): UsageCardDensity = when (page) {
+    0 -> UsageCardDensity.MINIMAL
+    1 -> UsageCardDensity.COMPACT
+    else -> UsageCardDensity.FULL
+}

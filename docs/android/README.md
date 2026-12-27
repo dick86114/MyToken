@@ -193,6 +193,20 @@ receiver、action、旧组件 id 与 `credential_<id>` 旧配置键，桌面已�
   叠卡片底色，琥珀主题下呈暗金），与卡片环形/十二格未点亮刻度同色；图标按底色
   明暗自动取黑/白，六套主题下都保持对比：
   [切换器选中色](screenshots/density-switch-color.png)。
+- 首页显示密度新增第三档「极简模式」（`UsageCardDensity.MINIMAL`）：顶部两段
+  开关改为三段「极简 / 简洁 / 完整」（极简最左，触控区与 `110dp` 轨道沿用原
+  视觉语言并同步 TalkBack 选中描述）。极简卡单行约 `48dp`：Logo（失败徽章优先
+  弹刷新失败详情，否则点击打开 `websiteURL` → 供应商默认控制台官网，均无则不可
+  点）→ 别名 → 常驻紧凑刷新 → 用量列；周期列上方为周期标签（5h/周/月/加油…）
+  与右侧重置倒计时，下方为 `5dp` 圆角短横条，不显示百分比数字，健康度沿用
+  绿/橙/红语义色；余额型显示大字与现金/赠金构成（复用
+  `CompactBalanceCompositionPolicy`），聚合型余额收在行尾；指标清单复用
+  `UsageCardCompactSpec`，积分类保留可见「积分」单位。极简列表为单列（宽屏
+  限宽 `720dp` 居中），手机端支持长按拖拽排序并复用既有持久化；360dp 窄屏与
+  `fontScale` 1.3–1.5 下倒计时/数值自适应收缩或降级排列，不截断、不重叠。
+  旧「简洁/完整」存储值保持兼容，全新安装默认仍为简洁，既有升级用户保持完整。
+  新增 `MinimalUsageCardPresentationTest`、`MinimalUsageCardTest`、
+  `MinimalHomeScreenTest` 与 `MinimalModePreferenceTest` 覆盖。
 - 每张卡第一行右上角常驻刷新按钮，图标右对齐到卡片内容右缘（48dp 触控热区
   内 TopEnd 对齐，图标 15dp、顶部仅 2dp 内边距），不会落到副标题行；图标即状态
   色：异常红、告警琥珀、其余常规；不再显示状态圆点。状态正常时不再显示「正常」
