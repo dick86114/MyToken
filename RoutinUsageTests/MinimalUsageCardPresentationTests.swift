@@ -136,7 +136,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertEqual(UsageCardDensity.density(atDisplayIndex: target), .compact)
     }
 
-    func test极简单行布局度量满足32pt与跨卡对齐约束() throws {
+    func test极简单行布局度量满足32pt与右对齐等长列约束() throws {
         XCTAssertEqual(MinimalUsageCardMetrics.cardHeight, 32, accuracy: 0.01)
         XCTAssertEqual(
             MinimalUsageCardMetrics.cardContentHeight
@@ -152,59 +152,64 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             accuracy: 0.01
         )
         XCTAssertEqual(MinimalUsageCardMetrics.barHeight, 5)
+
+        // 右侧距卡片边 12–14pt，不顶右边框；所有列固定等宽（52–56pt）且列距一致。
+        XCTAssertGreaterThanOrEqual(MinimalUsageCardMetrics.cardHorizontalPadding, 12)
+        XCTAssertLessThanOrEqual(MinimalUsageCardMetrics.cardHorizontalPadding, 14)
+        XCTAssertEqual(MinimalUsageCardMetrics.cardHorizontalPadding, 12, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(MinimalUsageCardMetrics.columnWidth, 52)
+        XCTAssertLessThanOrEqual(MinimalUsageCardMetrics.columnWidth, 56)
+        XCTAssertEqual(MinimalUsageCardMetrics.columnWidth, 54, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.columnSpacing, 10, accuracy: 0.01)
         XCTAssertEqual(
-            MinimalUsageCardMetrics.headerWidth,
-            MinimalUsageCardMetrics.avatarSize
-                + MinimalUsageCardMetrics.nameWidth
-                + MinimalUsageCardMetrics.actionSize
-                + MinimalUsageCardMetrics.headerSpacing * 2,
+            MinimalUsageCardMetrics.usageAreaWidth(2),
+            2 * MinimalUsageCardMetrics.columnWidth + MinimalUsageCardMetrics.columnSpacing,
             accuracy: 0.01
         )
-        XCTAssertEqual(MinimalUsageCardMetrics.headerWidth, 108, accuracy: 0.01)
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.usageAreaWidth(3),
+            3 * MinimalUsageCardMetrics.columnWidth
+                + 2 * MinimalUsageCardMetrics.columnSpacing,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(0), 0, accuracy: 0.01)
 
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "MinimalUsageCardView.swift"
         ])
-        // 头部与用量内容在同一水平行、垂直居中。
+        // 左侧 logo + 别名占剩余宽度，右侧用量区以固定宽度整体右对齐。
         XCTAssertTrue(source.contains(
             "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing)"
         ))
-        XCTAssertTrue(source.contains("header\n            contentRow"))
-        // v4：名称列与头部定宽，跨卡用量列左边缘对齐。
         XCTAssertTrue(source.contains(
-            ".frame(width: MinimalUsageCardMetrics.nameWidth, alignment: .leading)"
+            "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerSpacing)"
         ))
         XCTAssertTrue(source.contains(
-            ".frame(width: MinimalUsageCardMetrics.headerWidth, height: MinimalUsageCardMetrics.cardContentHeight)"
+            ".frame(maxWidth: .infinity, alignment: .leading)"
         ))
-        // v4：头部顺序为 logo → 别名 → 悬停刷新按钮，无状态圆点、无右侧双按钮槽位。
-        let headerStart = try XCTUnwrap(
-            source.range(of: "private var header: some View")
-        ).lowerBound
-        let headerEnd = try XCTUnwrap(
-            source.range(of: "private var refreshButton: some View")
-        ).lowerBound
-        let headerSlice = source[headerStart..<headerEnd]
-        let logoIndex = try XCTUnwrap(headerSlice.range(of: "logoButton")).lowerBound
-        let nameIndex = try XCTUnwrap(
-            headerSlice.range(of: "Text(state.configuration.displayName)")
-        ).lowerBound
-        let refreshIndex = try XCTUnwrap(
-            headerSlice.range(of: "refreshButton")
-        ).lowerBound
-        XCTAssertTrue(logoIndex < nameIndex)
-        XCTAssertTrue(nameIndex < refreshIndex)
-        XCTAssertFalse(headerSlice.contains("Spacer"))
-        XCTAssertFalse(source.contains("statusDot"))
-        XCTAssertFalse(source.contains("statusDotSize"))
-        XCTAssertFalse(source.contains("actionSlotWidth"))
-        // 列等宽、垂直居中，聚合型余额固定宽度收在行尾。
+        XCTAssertTrue(source.contains("contentRow\n                .layoutPriority(1)"))
+        XCTAssertTrue(source.contains(
+            ".padding(.horizontal, MinimalUsageCardMetrics.cardHorizontalPadding)"
+        ))
+        // 不再使用定宽名称列或头部总宽来对齐用量列，别名按可用宽度自然占用。
+        XCTAssertFalse(source.contains("nameWidth"))
+        XCTAssertFalse(source.contains("headerWidth"))
+        XCTAssertFalse(source.contains(
+            ".frame(width: MinimalUsageCardMetrics.nameWidth"
+        ))
+        // 每列固定等宽，列内进度条随列宽等长；列行本身按固定内容宽度贴右。
+        XCTAssertTrue(source.contains(
+            ".frame(width: MinimalUsageCardMetrics.columnWidth, alignment: .leading)"
+        ))
         XCTAssertTrue(source.contains(
             "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.columnSpacing)"
         ))
-        XCTAssertTrue(source.contains(".frame(maxWidth: .infinity, alignment: .leading)"))
-        XCTAssertTrue(source.contains(".fixedSize(horizontal: true, vertical: false)"))
-        XCTAssertFalse(source.contains(".padding(.top, 13)"))
+        XCTAssertTrue(source.contains(
+            ".fixedSize(horizontal: true, vertical: false)"
+        ))
+        XCTAssertFalse(source.contains(".frame(maxWidth: .infinity, alignment: .leading)\n    }"))
+        XCTAssertFalse(source.contains("statusDot"))
+        XCTAssertFalse(source.contains("statusDotSize"))
         // 列内：上方小字行「周期左 · 重置右」，下方 5pt 进度条。
         XCTAssertTrue(source.contains("Spacer(minLength: 1)"))
         XCTAssertTrue(source.contains("height: MinimalUsageCardMetrics.barHeight"))
@@ -219,6 +224,12 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             progressSlice.range(of: "UsageMetricProgressBar(")
         ).lowerBound
         XCTAssertTrue(resetIndex < barIndex)
+        // 余额型行同样跟随右侧用量区右对齐，不强制左对齐铺满。
+        let balanceRow = try XCTUnwrap(
+            source.range(of: "struct MinimalBalanceRow: View")
+        )
+        let balanceSlice = source[balanceRow.lowerBound...]
+        XCTAssertFalse(balanceSlice.contains("frame(maxWidth: .infinity, alignment: .leading)"))
     }
 
     func test极简CommandCode在窗口指标存在时展示三列且缺失时退回月度() {
@@ -248,13 +259,12 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             metrics: [creditProgress, fiveHour, weekly],
             now: now
         )
-        guard case let .windows(fullColumns, fullTrailing) = full else {
+        guard case let .windows(fullColumns) = full else {
             return XCTFail("CommandCode 带窗口指标时应展示三列")
         }
         XCTAssertEqual(fullColumns.map(\.id), ["five-hour", "weekly", "credit-progress"])
         XCTAssertEqual(fullColumns.map(\.title), ["5h", "周", "月"])
         XCTAssertEqual(fullColumns[0].resetText, "剩 2h")
-        XCTAssertNil(fullTrailing)
 
         let monthlyOnly = MinimalUsageCardPresentation.content(
             providerID: .commandCode,
@@ -262,7 +272,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             metrics: [creditProgress],
             now: now
         )
-        guard case let .windows(monthColumns, _) = monthlyOnly else {
+        guard case let .windows(monthColumns) = monthlyOnly else {
             return XCTFail("无窗口指标时应退回月度列")
         }
         XCTAssertEqual(monthColumns.map(\.id), ["credit-progress"])
@@ -293,14 +303,13 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             ],
             now: now
         )
-        guard case let .windows(glmColumns, glmTrailing) = glm else {
+        guard case let .windows(glmColumns) = glm else {
             return XCTFail("GLM 应渲染为窗口列")
         }
         XCTAssertEqual(glmColumns.map(\.id), ["five-hour", "weekly"])
         XCTAssertEqual(glmColumns.map(\.title), ["5h", "周"])
         XCTAssertEqual(glmColumns[0].resetText, "剩 2h13m")
         XCTAssertEqual(glmColumns[1].resetText, "剩 4d02h")
-        XCTAssertNil(glmTrailing)
 
         let volcengine = MinimalUsageCardPresentation.content(
             providerID: .volcengine,
@@ -312,7 +321,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             ],
             now: now
         )
-        guard case let .windows(volcColumns, _) = volcengine else {
+        guard case let .windows(volcColumns) = volcengine else {
             return XCTFail("火山三窗口应渲染为三列")
         }
         XCTAssertEqual(volcColumns.map(\.title), ["5h", "周", "月"])
@@ -346,7 +355,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             ],
             now: now
         )
-        guard case let .windows(stepColumns, _) = stepfun else {
+        guard case let .windows(stepColumns) = stepfun else {
             return XCTFail("阶跃套餐应渲染为窗口列")
         }
         XCTAssertEqual(stepColumns.map(\.id), ["plan-total", "bonus-bonus"])
@@ -368,7 +377,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             ],
             now: now
         )
-        guard case let .windows(xiaomiColumns, _) = xiaomi else {
+        guard case let .windows(xiaomiColumns) = xiaomi else {
             return XCTFail("小米套餐应渲染为单列")
         }
         XCTAssertEqual(xiaomiColumns.map(\.title), ["月"])
@@ -380,7 +389,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             metrics: [progressMetric(id: "five-hour", label: "5 小时用量", percent: 10, windowEnd: nil)],
             now: now
         )
-        guard case let .windows(glmNoEndColumns, _) = noWindowEnd else {
+        guard case let .windows(glmNoEndColumns) = noWindowEnd else {
             return XCTFail("窗口列仍应存在")
         }
         XCTAssertNil(glmNoEndColumns[0].resetText)
@@ -439,6 +448,14 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         }
         XCTAssertEqual(deepseekBalance.amountText, "¥12.40")
         XCTAssertEqual(deepseekBalance.compositionText, "充值 ¥10.00 / 赠金 ¥2.40")
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.accessibilityLabel(
+                displayName: "DeepSeek",
+                hasSnapshot: true,
+                content: deepseek
+            ),
+            "DeepSeek，余额 ¥12.40，充值 ¥10.00 / 赠金 ¥2.40"
+        )
 
         let minimax = MinimalUsageCardPresentation.content(
             providerID: .minimax,
@@ -475,7 +492,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertEqual(minimaxBalance.compositionText, "现金 ¥100.00 / 代金券 ¥28.40")
     }
 
-    func test极简聚合型窗口列后带余额小字且未开通回退余额行() {
+    func test极简聚合型窗口列不渲染余额且未开通回退余额行() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let balance = NormalizedUsageMetric(
             id: "balance",
@@ -507,14 +524,34 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             ],
             now: now
         )
-        guard case let .windows(openColumns, trailing) = aggregate else {
+        guard case let .windows(openColumns) = aggregate else {
             return XCTFail("OpenDesign 聚合型应渲染窗口列")
         }
+        XCTAssertEqual(openColumns.map(\.id), ["five-hour", "weekly"])
         XCTAssertEqual(openColumns.map(\.title), ["5h", "周"])
-        XCTAssertEqual(trailing?.amountText, "$1.20")
-        XCTAssertEqual(trailing?.id, "balance")
         XCTAssertEqual(openColumns[0].resetText, "剩 1h58m")
         XCTAssertEqual(openColumns[1].resetText, "剩 6d11h")
+
+        // 聚合型极简卡不渲染行尾余额，无障碍摘要也不含余额。
+        let openLabel = MinimalUsageCardPresentation.accessibilityLabel(
+            displayName: "OpenDesign",
+            hasSnapshot: true,
+            content: aggregate
+        )
+        XCTAssertFalse(openLabel.contains("余额"))
+        XCTAssertFalse(openLabel.contains("$"))
+        XCTAssertFalse(openLabel.contains("1.20"))
+        XCTAssertTrue(openLabel.contains("5h"))
+        XCTAssertTrue(openLabel.contains("剩 1h58m"))
+        XCTAssertTrue(openLabel.contains("周"))
+        XCTAssertTrue(openLabel.contains("剩 6d11h"))
+
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "MinimalUsageCardView.swift"
+        ])
+        XCTAssertFalse(source.contains("TrailingBalance"))
+        XCTAssertFalse(source.contains("trailingBalance"))
+        XCTAssertFalse(source.contains("trailingBalanceView"))
 
         let fallback = MinimalUsageCardPresentation.content(
             providerID: .opendesign,
@@ -527,6 +564,12 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         }
         XCTAssertEqual(fallbackBalance.amountText, "$1.20")
         XCTAssertNil(fallbackBalance.compositionText)
+        let fallbackLabel = MinimalUsageCardPresentation.accessibilityLabel(
+            displayName: "OpenDesign",
+            hasSnapshot: true,
+            content: fallback
+        )
+        XCTAssertEqual(fallbackLabel, "OpenDesign，余额 $1.20")
     }
 
     func test极简紧凑倒计时格式覆盖小时天与结束态() {
@@ -598,7 +641,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             ],
             now: now
         )
-        guard case let .windows(columns, _) = model else {
+        guard case let .windows(columns) = model else {
             return XCTFail("应渲染为窗口列")
         }
         let column = columns[0]
@@ -607,128 +650,181 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertFalse((column.title + (column.resetText ?? "")).contains("%"))
     }
 
-    func test极简视图悬停显隐操作按钮且不渲染百分比文案() throws {
+    func test极简视图无独立刷新按钮且点击logo刷新不渲染百分比文案() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "MinimalUsageCardView.swift"
         ])
 
         XCTAssertTrue(source.contains("UsageMetricProgressBar("))
         XCTAssertTrue(source.contains("CompactAccountAvatar("))
-        XCTAssertTrue(source.contains(".onHover"))
-        XCTAssertTrue(source.contains(".opacity(isHovered ? 1 : 0)"))
-        XCTAssertTrue(source.contains(".allowsHitTesting(isHovered)"))
-        XCTAssertTrue(source.contains("arrow.clockwise"))
-        // v4：分享/跳转按钮已移除，改为点击供应商 logo 打开官网/控制台。
-        XCTAssertFalse(source.contains("arrow.up.right.square"))
-        XCTAssertFalse(source.contains("onShare"))
-        XCTAssertTrue(source.contains("openURL(url)"))
+        XCTAssertTrue(source.contains("BalanceCompositionPolicy"))
+        // 点击 logo 触发刷新回调；刷新中/停用由 logoAction 返回 disabled 而不渲染可点按钮。
+        XCTAssertTrue(source.contains("Button(action: refreshCredential)"))
+        XCTAssertTrue(source.contains("MinimalUsageCardPresentation.logoAction("))
+        XCTAssertTrue(source.contains("MinimalLogoRefreshRing()"))
+        XCTAssertTrue(source.contains("LogoAction"))
+        XCTAssertTrue(source.contains("case .refresh"))
+        XCTAssertTrue(source.contains("case .failureDetails"))
+        XCTAssertTrue(source.contains("case .disabled"))
+        // hover 手型光标、tooltip 与刷新语义无障碍标签。
         XCTAssertTrue(source.contains("pointingHandCursorOnHover()"))
-        XCTAssertTrue(source.contains(".help(\"打开 \\(providerName) 官网\")"))
-        XCTAssertTrue(source.contains(".accessibilityLabel(\"打开 \\(providerName) 官网\")"))
+        XCTAssertTrue(source.contains(".help(logoHelpText)"))
+        XCTAssertTrue(source.contains(".accessibilityLabel(logoAccessibilityLabel)"))
+        XCTAssertTrue(source.contains("MinimalUsageCardPresentation.logoHelpText("))
+        XCTAssertTrue(source.contains("MinimalUsageCardPresentation.logoAccessibilityLabel("))
+        XCTAssertTrue(source.contains("刷新 \\(displayName)"))
+        // 失败态保留失败徽章、失败详情弹窗与其中重试入口。
         XCTAssertTrue(source.contains("RefreshFailurePopover("))
         XCTAssertTrue(source.contains("查看刷新失败详情"))
         XCTAssertTrue(source.contains("showsFailureDetails = true"))
-        XCTAssertTrue(source.contains("UsageRowPresentation.providerName("))
-        XCTAssertTrue(source.contains("MinimalUsageCardPresentation.logoAction("))
-        XCTAssertTrue(source.contains("BalanceCompositionPolicy"))
-
+        XCTAssertTrue(source.contains("retryCredential()"))
+        let rowSource = try TestSourceReader.read([
+            "RoutinUsage", "Views", "UsageRowView.swift"
+        ])
+        let failurePopover = try XCTUnwrap(
+            rowSource.range(of: "struct RefreshFailurePopover: View")
+        )
+        let popoverSlice = rowSource[failurePopover.lowerBound...]
+        XCTAssertTrue(popoverSlice.contains("Label(\"重试\", systemImage: \"arrow.clockwise\")"))
+        XCTAssertTrue(popoverSlice.contains("Button(action: retry)"))
+        // 独立刷新按钮、悬停占位与旧「点 logo 打开官网/控制台」入口已移除。
+        XCTAssertFalse(source.contains("refreshButton"))
+        XCTAssertFalse(source.contains("MinimalCardActionButton"))
+        XCTAssertFalse(source.contains("arrow.clockwise"))
+        XCTAssertFalse(source.contains("arrow.up.right.square"))
+        XCTAssertFalse(source.contains("onShare"))
+        XCTAssertFalse(source.contains("openURL"))
+        XCTAssertFalse(source.contains("logoDestination"))
+        XCTAssertFalse(source.contains("defaultConsoleURL"))
+        XCTAssertFalse(source.contains("官网"))
+        XCTAssertFalse(source.contains(".opacity(isHovered ? 1 : 0)"))
+        XCTAssertFalse(source.contains(".allowsHitTesting(isHovered)"))
+        XCTAssertFalse(source.contains("isHovered"))
         // 极简卡片只以条长和颜色表达进度，不渲染任何百分比数字。
         XCTAssertFalse(source.contains("displayPercentText"))
         XCTAssertFalse(source.contains("compactPercentText"))
         XCTAssertFalse(source.contains("%"))
     }
 
-    func test极简logo跳转目标解析与失败态优先() {
-        let custom = KeyConfiguration(
-            id: UUID(),
-            name: "GLM 自定义",
-            keySuffix: "",
-            sortOrder: 0,
-            providerID: .glm,
-            credentialKind: .apiKey,
-            metadata: ["websiteURL": "https://custom.example/console"]
-        )
-        let customURL = URL(string: "https://custom.example/console")!
+    func test极简logo点击刷新与失败重试交互() {
+        // 正常态点击 logo = 刷新；刷新中/停用不可重复点击；失败态打开刷新失败详情。
         XCTAssertEqual(
-            MinimalUsageCardPresentation.logoDestination(for: custom),
-            customURL
+            MinimalUsageCardPresentation.logoAction(
+                isEnabled: true,
+                isRefreshing: false,
+                hasError: false
+            ),
+            .refresh
         )
         XCTAssertEqual(
-            MinimalUsageCardPresentation.logoAction(hasError: false, configuration: custom),
-            .open(customURL)
-        )
-
-        let fallback = KeyConfiguration(
-            id: UUID(),
-            name: "GLM",
-            keySuffix: "",
-            sortOrder: 1,
-            providerID: .glm,
-            credentialKind: .apiKey,
-            metadata: [:]
-        )
-        let glmDefault = URL(string: "https://open.bigmodel.cn")!
-        XCTAssertEqual(
-            MinimalUsageCardPresentation.logoDestination(for: fallback),
-            glmDefault
-        )
-        XCTAssertEqual(
-            MinimalUsageCardPresentation.logoAction(hasError: false, configuration: fallback),
-            .open(glmDefault)
-        )
-
-        let blankWebsite = KeyConfiguration(
-            id: UUID(),
-            name: "GLM 空官网",
-            keySuffix: "",
-            sortOrder: 2,
-            providerID: .glm,
-            credentialKind: .apiKey,
-            metadata: ["websiteURL": ""]
-        )
-        XCTAssertEqual(
-            MinimalUsageCardPresentation.logoDestination(for: blankWebsite),
-            glmDefault
-        )
-
-        let commandCode = KeyConfiguration(
-            id: UUID(),
-            name: "CommandCode",
-            keySuffix: "",
-            sortOrder: 3,
-            providerID: .commandCode,
-            credentialKind: .bearerAPIKey,
-            metadata: [:]
-        )
-        let commandCodeURL = URL(string: "https://commandcode.ai")!
-        XCTAssertEqual(
-            MinimalUsageCardPresentation.logoDestination(for: commandCode),
-            commandCodeURL
-        )
-
-        let noDestination = KeyConfiguration(
-            id: UUID(),
-            name: "New API",
-            keySuffix: "",
-            sortOrder: 4,
-            providerID: .newAPI,
-            credentialKind: .bearerAPIKey,
-            metadata: [:]
-        )
-        XCTAssertNil(MinimalUsageCardPresentation.logoDestination(for: noDestination))
-        XCTAssertEqual(
-            MinimalUsageCardPresentation.logoAction(hasError: false, configuration: noDestination),
+            MinimalUsageCardPresentation.logoAction(
+                isEnabled: true,
+                isRefreshing: true,
+                hasError: false
+            ),
             .disabled
         )
-
-        // 失败态优先于官网跳转，即便配置了自定义官网。
         XCTAssertEqual(
-            MinimalUsageCardPresentation.logoAction(hasError: true, configuration: custom),
-            .failureDetails
+            MinimalUsageCardPresentation.logoAction(
+                isEnabled: true,
+                isRefreshing: true,
+                hasError: true
+            ),
+            .disabled
         )
         XCTAssertEqual(
-            MinimalUsageCardPresentation.logoAction(hasError: true, configuration: noDestination),
+            MinimalUsageCardPresentation.logoAction(
+                isEnabled: false,
+                isRefreshing: false,
+                hasError: false
+            ),
+            .disabled
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAction(
+                isEnabled: true,
+                isRefreshing: false,
+                hasError: true
+            ),
             .failureDetails
+        )
+
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAccessibilityLabel(
+                displayName: "GLM",
+                isEnabled: true,
+                isRefreshing: false,
+                hasError: false
+            ),
+            "刷新 GLM"
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAccessibilityLabel(
+                displayName: "GLM",
+                isEnabled: true,
+                isRefreshing: true,
+                hasError: false
+            ),
+            "正在刷新 GLM"
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAccessibilityLabel(
+                displayName: "GLM",
+                isEnabled: true,
+                isRefreshing: false,
+                hasError: true
+            ),
+            "查看刷新失败详情"
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoAccessibilityLabel(
+                displayName: "GLM",
+                isEnabled: false,
+                isRefreshing: false,
+                hasError: false
+            ),
+            "刷新 GLM，已停用"
+        )
+
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoHelpText(
+                displayName: "GLM",
+                isEnabled: true,
+                isRefreshing: false,
+                hasError: false,
+                failureTooltip: "网络连接失败"
+            ),
+            "刷新 GLM"
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoHelpText(
+                displayName: "GLM",
+                isEnabled: true,
+                isRefreshing: true,
+                hasError: false,
+                failureTooltip: "网络连接失败"
+            ),
+            "正在刷新 GLM"
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoHelpText(
+                displayName: "GLM",
+                isEnabled: true,
+                isRefreshing: false,
+                hasError: true,
+                failureTooltip: "网络连接失败"
+            ),
+            "网络连接失败"
+        )
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.logoHelpText(
+                displayName: "GLM",
+                isEnabled: false,
+                isRefreshing: false,
+                hasError: false,
+                failureTooltip: "网络连接失败"
+            ),
+            "刷新 GLM，已停用"
         )
     }
 

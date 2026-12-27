@@ -470,6 +470,14 @@ final class GrsaiUsageProviderTests: XCTestCase {
         XCTAssertTrue(model.amountText.contains("积分"))
         XCTAssertEqual(model.exactAmountText, "3,800 积分")
         XCTAssertNil(model.compositionText)
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.accessibilityLabel(
+                displayName: "Grsai",
+                hasSnapshot: true,
+                content: content
+            ),
+            "Grsai，余额 3,800 积分"
+        )
 
         let configuration = KeyConfiguration(
             id: UUID(),

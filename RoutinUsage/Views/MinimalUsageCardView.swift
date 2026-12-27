@@ -1,21 +1,25 @@
 import SwiftUI
 
 enum MinimalUsageCardMetrics {
-    static let cardHorizontalPadding: CGFloat = 10
+    /// 卡片内容与左右边框的间距；右侧保持 12–14pt，进度条不顶右边框。
+    static let cardHorizontalPadding: CGFloat = 12
     static let cardVerticalPadding: CGFloat = 6
     /// 整卡单行内容高度：13pt 小字行 + 2pt 间距 + 5pt 进度条。
     static let cardContentHeight: CGFloat = 20
     static let headerSpacing: CGFloat = 5
     static let avatarSize: CGFloat = 18
-    /// 名称列定宽，保证不同长度名称的卡片在用量列左边缘跨卡对齐。
-    static let nameWidth: CGFloat = 60
-    static let actionSize: CGFloat = 20
-    /// 头部只保留 logo + 定宽别名 + 单个刷新按钮，宽度收窄，余量交给用量列。
-    static var headerWidth: CGFloat {
-        avatarSize + nameWidth + actionSize + headerSpacing * 2
-    }
+    /// 刷新中 logo 外圈环形进度的尺寸：以 overlay 方式绘制，不参与布局、不撑开卡片。
+    static let logoSpinnerSize: CGFloat = 24
+    static let logoSpinnerLineWidth: CGFloat = 1.6
     static let headerContentSpacing: CGFloat = 10
+    /// 所有周期列的进度条使用同一固定列宽，条长跨卡/跨列一致。
+    static let columnWidth: CGFloat = 54
     static let columnSpacing: CGFloat = 10
+    static let usageAreaWidth: (CGFloat) -> CGFloat = { columnCount in
+        guard columnCount > 0 else { return 0 }
+        return CGFloat(columnCount) * columnWidth
+            + CGFloat(columnCount - 1) * columnSpacing
+    }
     static let columnTopHeight: CGFloat = 13
     static let columnTopSpacing: CGFloat = 2
     static let barHeight: CGFloat = 5
@@ -39,12 +43,6 @@ enum MinimalUsageCardPresentation {
         let resetText: String?
     }
 
-    struct TrailingBalance: Equatable {
-        let id: String
-        let amountText: String
-        let exactAmountText: String
-    }
-
     struct Balance: Equatable {
         let id: String
         let amountText: String
@@ -54,38 +52,52 @@ enum MinimalUsageCardPresentation {
 
     enum Content: Equatable {
         case balance(Balance)
-        case windows(columns: [Column], trailingBalance: TrailingBalance?)
+        /// 极简档只展示周期指标列；聚合型（OpenDesign 等）的行尾余额不再渲染。
+        case windows(columns: [Column])
     }
 
     enum LogoAction: Equatable {
         case failureDetails
-        case open(URL)
+        case refresh
         case disabled
     }
 
-    /// 极简卡 logo 点击目标：优先凭证自定义官网，其次供应商默认控制台；均无则不可点击。
-    static func logoDestination(for configuration: KeyConfiguration) -> URL? {
-        if let websiteURL = configuration.websiteURL {
-            return websiteURL
-        }
-        guard let rawValue = configuration.providerID.defaultConsoleURL,
-              let url = URL(string: rawValue)
-        else {
-            return nil
-        }
-        return url
+    /// 极简卡 logo 即刷新入口：刷新中/停用不可点，失败态打开刷新失败详情，其余点击刷新。
+    static func logoAction(
+        isEnabled: Bool,
+        isRefreshing: Bool,
+        hasError: Bool
+    ) -> LogoAction {
+        if !isEnabled || isRefreshing { return .disabled }
+        if hasError { return .failureDetails }
+        return .refresh
     }
 
-    /// 失败态优先于官网跳转：出错时点击 logo 仍打开刷新失败详情。
-    static func logoAction(
+    /// logo 无障碍语义：正常态为「刷新 <别名>」，刷新中/失败/停用直接写入状态。
+    static func logoAccessibilityLabel(
+        displayName: String,
+        isEnabled: Bool,
+        isRefreshing: Bool,
+        hasError: Bool
+    ) -> String {
+        if !isEnabled { return "刷新 \(displayName)，已停用" }
+        if isRefreshing { return "正在刷新 \(displayName)" }
+        if hasError { return "查看刷新失败详情" }
+        return "刷新 \(displayName)"
+    }
+
+    /// logo 悬停提示：正常态提示刷新，失败态沿用现有失败原因提示。
+    static func logoHelpText(
+        displayName: String,
+        isEnabled: Bool,
+        isRefreshing: Bool,
         hasError: Bool,
-        configuration: KeyConfiguration
-    ) -> LogoAction {
-        if hasError { return .failureDetails }
-        guard let destination = logoDestination(for: configuration) else {
-            return .disabled
-        }
-        return .open(destination)
+        failureTooltip: String
+    ) -> String {
+        if !isEnabled { return "刷新 \(displayName)，已停用" }
+        if isRefreshing { return "正在刷新 \(displayName)" }
+        if hasError { return failureTooltip }
+        return "刷新 \(displayName)"
     }
 
     static func content(
@@ -126,24 +138,46 @@ enum MinimalUsageCardPresentation {
             )
         }
 
-        let trailingMetric = metrics.first { metric in
-            metric.presentation == .balance
-                && !ordered.contains(where: { $0.id == metric.id })
+        return .windows(columns: columns)
+    }
+
+    /// 卡片总述：余额型含余额与构成；周期列只读各列周期/倒计时/数值，聚合型不再朗读余额。
+    static func accessibilityLabel(
+        displayName: String,
+        hasSnapshot: Bool,
+        content: Content
+    ) -> String {
+        guard hasSnapshot else { return displayName }
+        switch content {
+        case let .balance(balance):
+            if let composition = balance.compositionText {
+                return "\(displayName)，余额 \(balance.exactAmountText)，\(composition)"
+            }
+            return "\(displayName)，余额 \(balance.exactAmountText)"
+        case let .windows(columns):
+            let parts = columns.map(columnAccessibilityLabel)
+            return parts.isEmpty
+                ? displayName
+                : "\(displayName)，\(parts.joined(separator: "，"))"
         }
-        let trailingBalance = trailingMetric.map { metric in
-            TrailingBalance(
-                id: metric.id,
-                amountText: UsageFormatter.currencyTextWithUnit(
-                    metric.value,
-                    currencyCode: metric.currencyCode
-                ),
-                exactAmountText: UsageFormatter.exactCurrencyText(
-                    metric.value,
-                    currencyCode: metric.currencyCode
-                )
+    }
+
+    static func columnAccessibilityLabel(_ column: Column) -> String {
+        if let resetText = column.resetText {
+            return "\(column.title)，\(resetText)"
+        }
+        if column.presentation != .progress, column.metric.unit == .currency {
+            let amount = UsageFormatter.exactCurrencyText(
+                column.metric.value,
+                currencyCode: column.metric.currencyCode,
+                context: column.title
             )
+            return "\(column.title)，\(amount)"
         }
-        return .windows(columns: columns, trailingBalance: trailingBalance)
+        if let valueText = column.valueText, !valueText.isEmpty {
+            return "\(column.title)，\(valueText)"
+        }
+        return column.title
     }
 
     static func columnTitle(for metric: NormalizedUsageMetric) -> String {
@@ -279,8 +313,6 @@ enum MinimalUsageCardPresentation {
 
 struct MinimalUsageCardView: View {
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.openURL) private var openURL
-    @State private var isHovered = false
     @State private var showsFailureDetails = false
 
     let state: KeyUsageState
@@ -297,12 +329,51 @@ struct MinimalUsageCardView: View {
         )
     }
 
+    private var logoAction: MinimalUsageCardPresentation.LogoAction {
+        MinimalUsageCardPresentation.logoAction(
+            isEnabled: state.configuration.isEnabled,
+            isRefreshing: state.isRefreshing,
+            hasError: state.error != nil
+        )
+    }
+
+    private var logoAccessibilityLabel: String {
+        MinimalUsageCardPresentation.logoAccessibilityLabel(
+            displayName: state.configuration.displayName,
+            isEnabled: state.configuration.isEnabled,
+            isRefreshing: state.isRefreshing,
+            hasError: state.error != nil
+        )
+    }
+
+    private var logoHelpText: String {
+        MinimalUsageCardPresentation.logoHelpText(
+            displayName: state.configuration.displayName,
+            isEnabled: state.configuration.isEnabled,
+            isRefreshing: state.isRefreshing,
+            hasError: state.error != nil,
+            failureTooltip: UsageFormatter.refreshFailureTooltip(state: state)
+        )
+    }
+
     var body: some View {
-        // v3/v4：头部（logo + 别名 + 悬停刷新按钮）与用量列合并为同一行、垂直居中。
+        // 单行极简卡：左侧 logo（点击刷新）+ 按可用宽度自适应的别名，右侧用量区整体右对齐。
         HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
-            header
+            HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerSpacing) {
+                logoButton
+
+                Text(state.configuration.displayName)
+                    .font(.system(size: MinimalUsageCardMetrics.nameSize, weight: .semibold))
+                    .tracking(-0.01)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             contentRow
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
         }
         .frame(height: MinimalUsageCardMetrics.cardContentHeight)
         .padding(.horizontal, MinimalUsageCardMetrics.cardHorizontalPadding)
@@ -310,10 +381,6 @@ struct MinimalUsageCardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(UsageCardChrome(state: state, isExpired: isSubscriptionExpired))
         .contentShape(Rectangle())
-        .onHover { hovering in
-            isHovered = hovering
-        }
-        .animation(.easeOut(duration: 0.15), value: isHovered)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
     }
@@ -324,14 +391,11 @@ struct MinimalUsageCardView: View {
             switch content {
             case let .balance(balance):
                 MinimalBalanceRow(model: balance)
-            case let .windows(columns, trailingBalance):
-                if columns.isEmpty && trailingBalance == nil {
+            case let .windows(columns):
+                if columns.isEmpty {
                     statusRow
                 } else {
-                    MinimalWindowColumnsRow(
-                        columns: columns,
-                        trailingBalance: trailingBalance
-                    )
+                    MinimalWindowColumnsRow(columns: columns)
                 }
             }
         } else {
@@ -339,78 +403,17 @@ struct MinimalUsageCardView: View {
         }
     }
 
-    private var header: some View {
-        // v4 头部顺序：供应商 logo → 定宽别名 → 刷新按钮（仅悬停显隐，紧跟别名之后）；
-        // 头部定宽收窄后余量留给用量列，多卡之间列左边缘仍保持对齐。
-        HStack(alignment: .center, spacing: 0) {
-            logoButton
-
-            Text(state.configuration.displayName)
-                .font(.system(size: MinimalUsageCardMetrics.nameSize, weight: .semibold))
-                .tracking(-0.01)
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-                .frame(width: MinimalUsageCardMetrics.nameWidth, alignment: .leading)
-                .padding(.leading, MinimalUsageCardMetrics.headerSpacing)
-
-            refreshButton
-                .padding(.leading, MinimalUsageCardMetrics.headerSpacing)
-        }
-        .frame(width: MinimalUsageCardMetrics.headerWidth, height: MinimalUsageCardMetrics.cardContentHeight)
-    }
-
-    private var refreshButton: some View {
-        MinimalCardActionButton(
-            action: refreshCredential,
-            help: "刷新 \(state.configuration.displayName)",
-            disabled: state.isRefreshing || !state.configuration.isEnabled
-        ) {
-            Group {
-                if state.isRefreshing {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10.5, weight: .semibold))
-                }
-            }
-        }
-        .accessibilityLabel("刷新 \(state.configuration.displayName)")
-        .opacity(isHovered ? 1 : 0)
-        .allowsHitTesting(isHovered)
-    }
-
     @ViewBuilder
     private var logoButton: some View {
-        let avatar = CompactAccountAvatar(
-            providerID: state.configuration.providerID,
-            size: MinimalUsageCardMetrics.avatarSize
-        )
-        let providerName = UsageRowPresentation.providerName(
-            for: state.configuration.providerID
-        )
-        let action = MinimalUsageCardPresentation.logoAction(
-            hasError: state.error != nil,
-            configuration: state.configuration
-        )
-
-        switch action {
+        switch logoAction {
         case .failureDetails:
             Button {
                 showsFailureDetails = true
             } label: {
-                avatar
-                    .overlay(alignment: .topTrailing) {
-                        failureBadge
-                    }
-                    .contentShape(
-                        RoundedRectangle(
-                            cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button),
-                            style: .continuous
-                        )
-                    )
+                logoAvatar
             }
             .buttonStyle(.plain)
+            .pointingHandCursorOnHover()
             .popover(isPresented: $showsFailureDetails, arrowEdge: .bottom) {
                 RefreshFailurePopover(
                     state: state,
@@ -420,27 +423,44 @@ struct MinimalUsageCardView: View {
                     }
                 )
             }
-            .help(UsageFormatter.refreshFailureTooltip(state: state))
-            .accessibilityLabel("查看刷新失败详情")
-        case let .open(url):
-            Button {
-                openURL(url)
-            } label: {
-                avatar
-                    .contentShape(
-                        RoundedRectangle(
-                            cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button),
-                            style: .continuous
-                        )
-                    )
+            .help(logoHelpText)
+            .accessibilityLabel(logoAccessibilityLabel)
+        case .refresh:
+            Button(action: refreshCredential) {
+                logoAvatar
             }
             .buttonStyle(.plain)
             .pointingHandCursorOnHover()
-            .help("打开 \(providerName) 官网")
-            .accessibilityLabel("打开 \(providerName) 官网")
+            .help(logoHelpText)
+            .accessibilityLabel(logoAccessibilityLabel)
         case .disabled:
-            avatar
+            logoAvatar
+                .help(logoHelpText)
+                .accessibilityLabel(logoAccessibilityLabel)
         }
+    }
+
+    private var logoAvatar: some View {
+        CompactAccountAvatar(
+            providerID: state.configuration.providerID,
+            size: MinimalUsageCardMetrics.avatarSize
+        )
+        .overlay(alignment: .topTrailing) {
+            if state.error != nil {
+                failureBadge
+            }
+        }
+        .overlay {
+            if state.isRefreshing {
+                MinimalLogoRefreshRing()
+            }
+        }
+        .contentShape(
+            RoundedRectangle(
+                cornerRadius: PopoverVisualPolicy.cornerRadius(for: .button),
+                style: .continuous
+            )
+        )
     }
 
     private var failureBadge: some View {
@@ -465,7 +485,6 @@ struct MinimalUsageCardView: View {
             .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var isSubscriptionExpired: Bool {
@@ -474,109 +493,58 @@ struct MinimalUsageCardView: View {
     }
 
     private var accessibilityLabel: String {
-        let name = state.configuration.displayName
-        guard state.snapshot != nil else { return name }
-        switch content {
-        case let .balance(balance):
-            if let composition = balance.compositionText {
-                return "\(name)，余额 \(balance.exactAmountText)，\(composition)"
-            }
-            return "\(name)，余额 \(balance.exactAmountText)"
-        case let .windows(columns, trailingBalance):
-            var parts = columns.map { column in
-                if let resetText = column.resetText {
-                    return "\(column.title)，\(resetText)"
-                }
-                if column.presentation != .progress, column.metric.unit == .currency {
-                    let amount = UsageFormatter.exactCurrencyText(
-                        column.metric.value,
-                        currencyCode: column.metric.currencyCode,
-                        context: column.title
-                    )
-                    return "\(column.title)，\(amount)"
-                }
-                if let valueText = column.valueText, !valueText.isEmpty {
-                    return "\(column.title)，\(valueText)"
-                }
-                return column.title
-            }
-            if let trailingBalance {
-                parts.append("余额 \(trailingBalance.exactAmountText)")
-            }
-            return parts.isEmpty ? name : "\(name)，\(parts.joined(separator: "，"))"
-        }
+        MinimalUsageCardPresentation.accessibilityLabel(
+            displayName: state.configuration.displayName,
+            hasSnapshot: state.snapshot != nil,
+            content: content
+        )
     }
 }
 
-private struct MinimalCardActionButton<Label: View>: View {
-    var action: () -> Void
-    var help: String
-    var disabled: Bool = false
-    @ViewBuilder var label: () -> Label
-
-    @State private var isHovered = false
+/// 刷新中 logo 外圈的环形进度：作为 overlay 绘制，不改变头像尺寸或卡片高度。
+private struct MinimalLogoRefreshRing: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isSpinning = false
 
     var body: some View {
-        Button(action: action) {
-            label()
-                .foregroundStyle(isHovered ? Color.primary : Color.secondary)
-                .frame(
-                    width: MinimalUsageCardMetrics.actionSize,
-                    height: MinimalUsageCardMetrics.actionSize
+        Circle()
+            .trim(from: 0, to: 0.72)
+            .stroke(
+                CompactPopoverPalette.brand(colorScheme),
+                style: StrokeStyle(
+                    lineWidth: MinimalUsageCardMetrics.logoSpinnerLineWidth,
+                    lineCap: .round
                 )
-                .background {
-                    Circle()
-                        .fill(Color.primary.opacity(isHovered ? 0.08 : 0.001))
+            )
+            .frame(
+                width: MinimalUsageCardMetrics.logoSpinnerSize,
+                height: MinimalUsageCardMetrics.logoSpinnerSize
+            )
+            .rotationEffect(.degrees(isSpinning ? 360 : 0))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                    isSpinning = true
                 }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        .onHover { isHovered = $0 }
-        .help(help)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
 private struct MinimalWindowColumnsRow: View {
     @Environment(\.colorScheme) private var colorScheme
     let columns: [MinimalUsageCardPresentation.Column]
-    let trailingBalance: MinimalUsageCardPresentation.TrailingBalance?
 
     var body: some View {
         HStack(alignment: .center, spacing: MinimalUsageCardMetrics.columnSpacing) {
             ForEach(columns) { column in
                 MinimalWindowColumn(column: column)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            if let trailingBalance {
-                trailingBalanceView(trailingBalance)
             }
         }
         .frame(height: MinimalUsageCardMetrics.cardContentHeight)
-    }
-
-    private func trailingBalanceView(
-        _ balance: MinimalUsageCardPresentation.TrailingBalance
-    ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 3) {
-            Text("余额")
-            Text(balance.amountText)
-                .font(.system(
-                    size: MinimalUsageCardMetrics.resetSize,
-                    weight: .semibold,
-                    design: .monospaced
-                ))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-                .help(balance.exactAmountText)
-        }
-        .font(.system(size: MinimalUsageCardMetrics.resetSize, weight: .medium))
-        .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
-        .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("余额 \(balance.exactAmountText)")
     }
 }
 
@@ -593,7 +561,7 @@ struct MinimalWindowColumn: View {
                 valueColumn
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(width: MinimalUsageCardMetrics.columnWidth, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
     }
@@ -675,21 +643,7 @@ struct MinimalWindowColumn: View {
     }
 
     private var accessibilityLabel: String {
-        if let resetText = column.resetText {
-            return "\(column.title)，\(resetText)"
-        }
-        if column.presentation != .progress, column.metric.unit == .currency {
-            let amount = UsageFormatter.exactCurrencyText(
-                column.metric.value,
-                currencyCode: column.metric.currencyCode,
-                context: column.title
-            )
-            return "\(column.title)，\(amount)"
-        }
-        if let valueText = column.valueText, !valueText.isEmpty {
-            return "\(column.title)，\(valueText)"
-        }
-        return column.title
+        MinimalUsageCardPresentation.columnAccessibilityLabel(column)
     }
 }
 
@@ -719,7 +673,6 @@ struct MinimalBalanceRow: View {
                     .minimumScaleFactor(0.72)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
     }
