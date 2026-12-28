@@ -40,10 +40,13 @@ const tokens: ApiToken[] = [
 
 describe('MCP & API page rendering', () => {
   it('shows the one-time token exactly once with a copy action', () => {
-    const markup = render(<TokenReveal plaintext="mt_onceOnlySecretValue" />)
+    const markup = render(<TokenReveal plaintext="mt_onceOnlySecretValue" endpoint="https://mytoken.example.com/mcp" />)
     expect(markup).toContain('mt_onceOnlySecretValue')
     expect(markup).toContain('仅显示一次')
     expect(markup).toContain('复制')
+    expect(markup).toContain('复制带 Token 的 URL')
+    expect(markup).toContain('MYTOKEN_MCP_QUERY_TOKEN')
+    expect(markup).toContain('代理/访问日志')
     expect(markup.split('mt_onceOnlySecretValue')).toHaveLength(2)
   })
 
@@ -56,6 +59,7 @@ describe('MCP & API page rendering', () => {
         busy={false}
         error={null}
         resetKey={0}
+        endpoint="http://localhost:8080/mcp"
         onCreate={vi.fn(async () => false)}
         onRevoke={vi.fn()}
         onDismissCreated={vi.fn()}
@@ -68,6 +72,30 @@ describe('MCP & API page rendering', () => {
     expect(markup).toContain('名称')
     expect(markup).toContain('限制账户')
     expect(markup).not.toContain('mt_onceOnlySecretValue')
+    expect(markup).not.toContain('复制带 Token 的 URL')
+    expect(markup).not.toContain('MYTOKEN_MCP_QUERY_TOKEN')
+  })
+
+  it('shows the copy-token URL action and warning with the one-time plaintext', () => {
+    const markup = render(
+      <TokenSection
+        tokens={tokens}
+        accounts={[]}
+        created={{ token: { ...tokens[0], scopes: ['mcp'] }, plaintext: 'mt_onceOnlySecretValue' }}
+        busy={false}
+        error={null}
+        resetKey={0}
+        endpoint="https://mytoken.example.com/mcp"
+        onCreate={vi.fn(async () => false)}
+        onRevoke={vi.fn()}
+        onDismissCreated={vi.fn()}
+        now={now}
+      />,
+    )
+    expect(markup).toContain('mt_onceOnlySecretValue')
+    expect(markup).toContain('复制带 Token 的 URL')
+    expect(markup).toContain('MYTOKEN_MCP_QUERY_TOKEN')
+    expect(markup).not.toContain('mt_onceOnlySecretValue?token=')
   })
 
   it('renders the MCP URL and Authorization header snippet', () => {

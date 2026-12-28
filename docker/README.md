@@ -102,6 +102,7 @@ sudo chown -R 65532:65532 data
 | `MYTOKEN_EMBED_REQUIRE_TOKEN` | `false` | 开启后嵌入与徽章接口要求具备 `embed` Scope 的 Token 并按白名单过滤 |
 | `MYTOKEN_EMBED_FORCE_HIDE_BALANCE` | `true` | 开启后服务端强制忽略 `?hideBalance=false`，剥离所有余额与金额文本 |
 | `MYTOKEN_EMBED_FRAME_ANCESTORS` | `'self'` | 嵌入页 `Content-Security-Policy: frame-ancestors` 策略（严格校验禁止注入，最长 512 字节、最多 16 个来源，与 Web 设置常量一致；可在 Web 设置持久化覆盖） |
+| `MYTOKEN_MCP_QUERY_TOKEN` | `false` | 是否允许 `/mcp`（仅 `POST/GET/DELETE /mcp`）在缺少 Bearer 时通过 `?token=mt_...` 回退认证。默认 `false`：任何带 `token` 查询参数的 `/mcp` 请求一律 `401`（不校验、不回显，带有效 Bearer 也不接受）；设为 `true`/`1` 开启后 Bearer 仍优先，header 无效不回退 query。仅建议在 HTTPS 反代后给无法设置请求头的客户端使用：URL 凭证会进入代理/访问日志与浏览器历史，请使用仅含 `mcp` scope 的专用短有效期 Token，并在反代层关闭或脱敏 query 日志（见「反向代理与 HTTPS」） |
 | `MYTOKEN_REFRESH_COOLDOWN_SEC` | `30` | 手动刷新全局/单账户冷却秒数，`0` 表示关闭 |
 | `MYTOKEN_SYNC_WORKERS` | `4` | 采集并发数，范围 `1..8` |
 | `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` | `false` | 是否允许 Adapter 与告警 Webhook/SMTP 访问 RFC1918 / Docker 内网（开发与生产 Compose 默认均为 `false`；本地访问同机/局域网 New API 时显式设为 `true`；无论真假恒定拦截云元数据（含 `192.0.0.0/24`）与链路本地地址）。AI 趋势分析的 LLM 路径恒定放行本机回环、`host.docker.internal` 与 RFC1918 私网（自建 Ollama/局域网模型），同时恒定拦截云元数据/链路本地，不受此变量影响 |
@@ -488,6 +489,15 @@ Adapter、告警 Webhook 与 SMTP 访问内网，同时无论该变量真假，�
 只有上游 New API 等实例确实位于同一内网时，才把 `docker-compose.prod.yml` 中的
 `MYTOKEN_ALLOW_PRIVATE_UPSTREAM` 改为 `true` 并重建容器。
 
+如果开启 `MYTOKEN_MCP_QUERY_TOKEN=true` 允许 `/mcp?token=...`，含 token 的查询串
+可能被反向代理、APM 或边缘网关记录：Nginx 默认 `$request`/`$request_uri` 包含完整
+query，请改用不含 query 的 `$uri` 或自定义 `map` 脱敏 `token` 参数（例如 `log_format`
+只记录 `$request_method $uri $server_protocol`，不要写入 `$args`/`$request_uri`）；
+Caddy 若启用 `log`，请关闭访问日志或过滤 `request.uri` 中的 query/token；Cloudflare、
+WAF、APM 同理。更稳妥的做法是保持默认关闭并继续使用 `Authorization: Bearer`；
+必须使用 URL 时仅限 HTTPS 反代、专用且仅含 `mcp` scope 的短有效期 Token，不要把带
+token 的 URL 放到浏览器地址栏、聊天或工单里。
+
 ### 升级与回滚
 
 修改 `.env` 中的 `MYTOKEN_IMAGE` 版本号，然后执行：
@@ -582,6 +592,12 @@ docker compose -f docker-compose.prod.yml up -d
 - 所有日志经全局 `LogScrubber`：`Authorization`、`Bearer`、`Cookie`、
   `X-Api-Key`、`SecretAccessKey`、URL query token，以及
   `sk-`/`tp-`/`rt-`/`oc-`/`mt_`/`plan-` 前缀均被遮蔽。
+- `/mcp` 的 `?token=` 认证回退默认关闭（`MYTOKEN_MCP_QUERY_TOKEN=true` 才开启，
+  仅 `/mcp` 的 `POST/GET/DELETE` 生效）；开启后 Bearer 仍优先且 header 无效不回退
+  query，服务端提取后移除请求 URL 中的 `token` 参数、为 `/mcp` 响应加
+  `Referrer-Policy: no-referrer`、为 401 加 `WWW-Authenticate: Bearer`，错误响应与
+  应用日志不含 token。URL 凭证仍可能被反代/浏览器历史记录，优先使用 Bearer 与专用
+  `mcp` scope 短有效期 Token；反代访问日志请关闭或脱敏 query。
 - 公开嵌入（`/embed`、`/api/v1/embed/summary`、`/badge/*.svg`）默认关闭（返回
   `404`），高熵分享链接 `/share/{token}` 独立工作；开启嵌入时默认服务端强制
   `hideBalance=true` 并仅通过 CSP `frame-ancestors` 约束嵌入来源。

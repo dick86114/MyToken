@@ -4,13 +4,24 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ApiToken } from '../../api/types'
 import { ThemeProvider } from '../../theme/ThemeProvider'
-import { TokenSection } from './TokenSection'
+import { TokenSection, TokenReveal } from './TokenSection'
 
 let container: HTMLDivElement
 let root: Root
+let writeText: ReturnType<typeof vi.fn>
+let originalClipboard: PropertyDescriptor | undefined
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  writeText = vi.fn(async () => undefined)
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText },
+    configurable: true,
+  })
+  window.localStorage.clear()
+  window.sessionStorage.clear()
+  window.history.replaceState(null, '', '/')
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -19,6 +30,13 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  if (originalClipboard) {
+    Object.defineProperty(navigator, 'clipboard', originalClipboard)
+  } else {
+    Reflect.deleteProperty(navigator, 'clipboard')
+  }
+  window.localStorage.clear()
+  window.sessionStorage.clear()
 })
 
 const now = 1_796_070_000
@@ -48,6 +66,17 @@ const tokens: ApiToken[] = [
   },
 ]
 
+function storageContains(secret: string): boolean {
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index)
+      if (!key) continue
+      if (key.includes(secret) || (storage.getItem(key) ?? '').includes(secret)) return true
+    }
+  }
+  return false
+}
+
 describe('TokenSection revoked folding and account disambiguation', () => {
   it('folds revoked tokens by default and reveals them on toggle', () => {
     act(() => {
@@ -63,6 +92,7 @@ describe('TokenSection revoked folding and account disambiguation', () => {
             busy={false}
             error={null}
             resetKey={0}
+            endpoint="https://mytoken.example.com/mcp"
             onCreate={vi.fn(async () => false)}
             onRevoke={vi.fn()}
             onDismissCreated={vi.fn()}
@@ -114,6 +144,7 @@ describe('TokenSection revoked folding and account disambiguation', () => {
             busy={false}
             error={null}
             resetKey={0}
+            endpoint="https://mytoken.example.com/mcp"
             onCreate={vi.fn(async () => false)}
             onRevoke={vi.fn()}
             onDeleteRevoked={onDeleteRevoked}
@@ -171,5 +202,136 @@ describe('TokenSection revoked folding and account disambiguation', () => {
       confirmClear?.click()
     })
     expect(onClearRevoked).toHaveBeenCalledTimes(1)
+  })
+})
+
+
+describe('TokenReveal copy-URL action', () => {
+  it('copies the token URL with the correct base without persisting the plaintext', async () => {
+    const plaintext = 'mt_once/+secret=value'
+    const endpoint = 'https://token.example.com:8443/base/mcp'
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <TokenReveal plaintext={plaintext} endpoint={endpoint} />
+        </ThemeProvider>,
+      )
+    })
+
+    expect(container.textContent).toContain('复制带 Token 的 URL')
+    expect(container.textContent).toContain('MYTOKEN_MCP_QUERY_TOKEN')
+    expect(container.textContent).toContain('代理/访问日志')
+
+    const button = Array.from(container.querySelectorAll('button')).find((candidate) =>
+      candidate.textContent?.includes('复制带 Token 的 URL'),
+    )
+    expect(button).toBeDefined()
+    await act(async () => {
+      button?.click()
+      await Promise.resolve()
+    })
+
+    expect(writeText).toHaveBeenCalledWith(
+      `${endpoint}?token=${encodeURIComponent(plaintext)}`,
+    )
+    expect(button?.textContent).toContain('已复制')
+    expect(storageContains(plaintext)).toBe(false)
+    expect(window.location.href).not.toContain(plaintext)
+    expect(window.location.search).toBe('')
+    expect(document.title).not.toContain(plaintext)
+  })
+
+  it('reports a copy failure without displaying or leaking the token URL', async () => {
+    writeText.mockRejectedValueOnce(new Error('clipboard denied'))
+    const plaintext = 'mt_failureSecret123'
+    const endpoint = 'https://mytoken.example.com/mcp'
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <TokenReveal plaintext={plaintext} endpoint={endpoint} />
+        </ThemeProvider>,
+      )
+    })
+
+    const button = Array.from(container.querySelectorAll('button')).find((candidate) =>
+      candidate.textContent?.includes('复制带 Token 的 URL'),
+    )
+    expect(button).toBeDefined()
+    await act(async () => {
+      button?.click()
+      await Promise.resolve()
+    })
+
+    expect(button?.textContent).toContain('复制失败')
+    expect(container.textContent).not.toContain(`${endpoint}?token=`)
+    expect(storageContains(plaintext)).toBe(false)
+    expect(window.location.href).not.toContain(plaintext)
+  })
+
+  it('disables the copy-URL action when the token is empty', () => {
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <TokenReveal plaintext="   " endpoint="https://mytoken.example.com/mcp" />
+        </ThemeProvider>,
+      )
+    })
+    const button = Array.from(container.querySelectorAll('button')).find((candidate) =>
+      candidate.textContent?.includes('复制带 Token 的 URL'),
+    ) as HTMLButtonElement | undefined
+    expect(button).toBeDefined()
+    expect(button?.disabled).toBe(true)
+  })
+
+  it('removes the plaintext and copy action after dismissal or remount', () => {
+    const plaintext = 'mt_createdOnceSecret123'
+    const createdToken: ApiToken = {
+      ...tokens[0],
+      id: 'tok-created',
+      name: 'New MCP',
+      prefix: plaintext.slice(0, 11),
+      scopes: ['mcp'],
+      revoked: false,
+    }
+    const renderSection = (created: { token: ApiToken; plaintext: string } | null) => {
+      act(() => {
+        root.render(
+          <ThemeProvider>
+            <TokenSection
+              tokens={[createdToken, ...tokens]}
+              accounts={[]}
+              created={created}
+              busy={false}
+              error={null}
+              resetKey={0}
+              endpoint="https://mytoken.example.com/mcp"
+              onCreate={vi.fn(async () => false)}
+              onRevoke={vi.fn()}
+              onDismissCreated={vi.fn()}
+              now={now}
+            />
+          </ThemeProvider>,
+        )
+      })
+    }
+
+    renderSection({ token: createdToken, plaintext })
+    expect(container.textContent).toContain(plaintext)
+    expect(container.textContent).toContain('复制带 Token 的 URL')
+
+    renderSection(null)
+    expect(container.textContent).not.toContain(plaintext)
+    expect(container.textContent).not.toContain('复制带 Token 的 URL')
+    expect(container.textContent).toContain('mt_createdO…')
+
+    // Simulate closing/reopening the page: a fresh mount only has list data.
+    act(() => root.unmount())
+    root = createRoot(container)
+    container.innerHTML = ''
+    renderSection(null)
+    expect(container.textContent).not.toContain(plaintext)
+    expect(container.textContent).not.toContain('复制带 Token 的 URL')
+    expect(storageContains(plaintext)).toBe(false)
+    expect(window.location.href).not.toContain(plaintext)
   })
 })

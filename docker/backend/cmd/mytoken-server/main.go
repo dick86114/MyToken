@@ -63,6 +63,7 @@ func run() error {
 		"allowPrivateUpstream", cfg.AllowPrivateUpstream,
 		"metricsEnabled", cfg.MetricsEnabled,
 		"metricsPublic", cfg.MetricsPublic,
+		"mcpQueryTokenEnabled", cfg.MCPQueryTokenEnabled,
 	)
 	if cfg.MasterKeyGenerated() {
 		slog.Warn("master key was generated; back it up now. The key value is never written to logs.",
@@ -192,8 +193,9 @@ func run() error {
 			ForceHideBalance: cfg.EmbedForceHideBalance,
 			FrameAncestors:   cfg.EmbedFrameAncestors,
 		},
-		MetricsEnabled: cfg.MetricsEnabled,
-		MetricsPublic:  cfg.MetricsPublic,
+		MetricsEnabled:       cfg.MetricsEnabled,
+		MetricsPublic:        cfg.MetricsPublic,
+		MCPQueryTokenEnabled: cfg.MCPQueryTokenEnabled,
 	})
 	if err != nil {
 		return err

@@ -135,3 +135,18 @@ func TestScrubWriter(t *testing.T) {
 		t.Fatalf("scrub writer leaked: %s", buffer.String())
 	}
 }
+
+func TestScrubberRemovesMCPQueryToken(t *testing.T) {
+	const token = "mt_mcpSecret1234567890"
+	output := Scrub("GET /mcp?token=" + token + "&a=1 failed")
+	if strings.Contains(output, token) {
+		t.Fatalf("scrubbed output still contains the MCP token: %s", output)
+	}
+	if !strings.Contains(output, "?token=[REDACTED]&a=1") {
+		t.Fatalf("query token was not redacted: %s", output)
+	}
+	masked := Scrub("mcp query " + token)
+	if strings.Contains(masked, token) || !strings.Contains(masked, "mt_****7890") {
+		t.Fatalf("standalone MCP token was not masked: %s", masked)
+	}
+}

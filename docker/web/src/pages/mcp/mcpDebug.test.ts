@@ -4,6 +4,7 @@ import {
   MCP_TOOL_NAMES,
   buildMcpConfigSnippet,
   buildMcpEndpoint,
+  buildMcpUrlWithToken,
   buildMcpRequestHeaders,
   buildToolCallRequest,
   parseMcpResponse,
@@ -57,6 +58,27 @@ describe('MCP debugger request construction', () => {
       ok: false,
       error: '参数必须是 JSON 对象',
     })
+  })
+
+  it('builds a copyable /mcp URL with an encoded token and keeps the endpoint base', () => {
+    expect(buildMcpUrlWithToken('https://mytoken.example.com/mcp', 'mt_abc_123')).toBe(
+      'https://mytoken.example.com/mcp?token=mt_abc_123',
+    )
+    expect(buildMcpUrlWithToken('https://mytoken.example.com:8443/base/mcp', '  mt_a+b/c=  ')).toBe(
+      'https://mytoken.example.com:8443/base/mcp?token=mt_a%2Bb%2Fc%3D',
+    )
+    expect(buildMcpUrlWithToken('http://localhost:5173/mcp', 'mt_abc')).toBe(
+      'http://localhost:5173/mcp?token=mt_abc',
+    )
+    expect(buildMcpUrlWithToken('https://mytoken.example.com/mcp?a=1', 'mt_abc')).toBe(
+      'https://mytoken.example.com/mcp?a=1&token=mt_abc',
+    )
+  })
+
+  it('refuses to build a token URL without a token or endpoint', () => {
+    expect(buildMcpUrlWithToken('https://mytoken.example.com/mcp', '')).toBeNull()
+    expect(buildMcpUrlWithToken('https://mytoken.example.com/mcp', '   ')).toBeNull()
+    expect(buildMcpUrlWithToken('   ', 'mt_abc')).toBeNull()
   })
 
   it('builds the copyable client configuration snippet', () => {

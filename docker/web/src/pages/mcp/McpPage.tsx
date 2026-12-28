@@ -151,6 +151,7 @@ export function McpPage() {
               clearingRevoked={clearingRevoked}
               error={error}
               resetKey={resetKey}
+              endpoint={endpoint}
               onCreate={createToken}
               onRevoke={(id) => void revokeToken(id)}
               onDeleteRevoked={(id) => void deleteRevokedToken(id)}

@@ -5,6 +5,7 @@ import { useTheme } from '../../theme/ThemeProvider'
 import { copyText } from '../../utils/clipboard'
 import { formatAccountOptionLabel } from '../../utils/format'
 import { SectionCard } from './Card'
+import { buildMcpUrlWithToken } from './mcpDebug'
 import {
   EXPIRY_OPTIONS,
   SCOPE_LABELS,
@@ -29,17 +30,30 @@ interface AccountOption {
 /** One-time plaintext reveal. The value is never persisted anywhere. */
 export function TokenReveal({
   plaintext,
+  endpoint,
   onDone,
 }: {
   plaintext: string
+  endpoint: string
   onDone?: () => void
 }) {
   const { palette } = useTheme()
   const [copied, setCopied] = useState(false)
+  const [urlCopyState, setUrlCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const canCopyTokenUrl = plaintext.trim().length > 0 && endpoint.trim().length > 0
 
   async function copy() {
     const ok = await copyText(plaintext)
     setCopied(ok)
+  }
+
+  async function copyTokenUrl() {
+    const url = buildMcpUrlWithToken(endpoint, plaintext)
+    if (!url) {
+      setUrlCopyState('failed')
+      return
+    }
+    setUrlCopyState((await copyText(url)) ? 'copied' : 'failed')
   }
 
   return (
@@ -61,7 +75,7 @@ export function TokenReveal({
       >
         {plaintext}
       </div>
-      <div className="mt-2 flex justify-end gap-2">
+      <div className="mt-2 flex flex-wrap justify-end gap-2">
         <button
           type="button"
           onClick={() => void copy()}
@@ -69,6 +83,20 @@ export function TokenReveal({
           style={{ color: palette.ink, background: palette.card }}
         >
           {copied ? '已复制' : '复制'}
+        </button>
+        <button
+          type="button"
+          onClick={() => void copyTokenUrl()}
+          disabled={!canCopyTokenUrl}
+          aria-label="复制带 Token 的 MCP URL"
+          className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-semibold disabled:opacity-45"
+          style={{ color: palette.ink, background: palette.card }}
+        >
+          {urlCopyState === 'copied'
+            ? '已复制'
+            : urlCopyState === 'failed'
+              ? '复制失败'
+              : '复制带 Token 的 URL'}
         </button>
         {onDone ? (
           <button
@@ -81,6 +109,10 @@ export function TokenReveal({
           </button>
         ) : null}
       </div>
+      <p className="mt-2 break-words text-xs leading-relaxed" style={{ color: palette.sub }}>
+        安全提示：URL 内含长期凭证，会进入代理/访问日志与浏览器历史；请优先使用仅含 mcp scope
+        的专用 Token，勿在公开场合分享。需服务端启用 MYTOKEN_MCP_QUERY_TOKEN（默认关闭）。
+      </p>
     </div>
   )
 }
@@ -357,6 +389,7 @@ export function TokenSection({
   clearingRevoked = false,
   error,
   resetKey,
+  endpoint,
   onCreate,
   onRevoke,
   onDeleteRevoked,
@@ -372,6 +405,7 @@ export function TokenSection({
   clearingRevoked?: boolean
   error: string | null
   resetKey: number
+  endpoint: string
   onCreate: (input: CreateTokenInput) => Promise<boolean>
   onRevoke: (id: string) => void
   onDeleteRevoked?: (id: string) => void
@@ -392,7 +426,9 @@ export function TokenSection({
 
   return (
     <SectionCard title="API Token">
-      {created ? <TokenReveal plaintext={created.plaintext} onDone={onDismissCreated} /> : null}
+      {created ? (
+        <TokenReveal plaintext={created.plaintext} endpoint={endpoint} onDone={onDismissCreated} />
+      ) : null}
       {error ? (
         <p className="text-xs" role="alert" style={{ color: 'var(--mt-crit)' }}>
           {error}
