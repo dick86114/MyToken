@@ -169,7 +169,7 @@ struct SupportView: View {
                 )
                 .help("微信扫一扫识别赞赏码")
                 .accessibilityLabel("微信赞赏二维码")
-                .accessibilityHint("使用微信扫一扫识别，或长按保存二维码")
+                .accessibilityHint("使用微信扫一扫识别")
 
             Text("微信扫码赞赏")
                 .font(.system(size: 12.5, weight: .medium))

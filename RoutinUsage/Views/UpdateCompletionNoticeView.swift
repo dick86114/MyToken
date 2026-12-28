@@ -79,6 +79,20 @@ struct UpdateCompletionNoticeView: View {
         )
     }
 
+    /// 打赏入口只属于更新完成后自动弹出的提示窗口；当前版本详情沿用原按钮布局，不显示入口。
+    static func includesDonationEntry(for presentation: UpdateNoticePresentation) -> Bool {
+        presentation == .updateCompleted
+    }
+
+    private var includesDonationEntry: Bool {
+        Self.includesDonationEntry(for: presentation)
+    }
+
+    /// 赞赏弹窗及其对底层卡片的禁用/退出键拦截只在入口存在时生效。
+    private var isDonationPopupPresented: Bool {
+        includesDonationEntry && showsDonation
+    }
+
     private var items: [UpdateReleaseSummaryItem] {
         UpdateReleaseSummaryBuilder.items(from: notice.notes)
     }
@@ -94,10 +108,10 @@ struct UpdateCompletionNoticeView: View {
     var body: some View {
         ZStack {
             noticeCard
-                .disabled(showsDonation)
-                .accessibilityHidden(showsDonation)
+                .disabled(isDonationPopupPresented)
+                .accessibilityHidden(isDonationPopupPresented)
 
-            if showsDonation {
+            if isDonationPopupPresented {
                 DonationPopup(onClose: closeDonationPopup)
                     .transition(reduceMotion ? .identity : .opacity)
                     .zIndex(1)
@@ -110,7 +124,7 @@ struct UpdateCompletionNoticeView: View {
         .onExitCommand(perform: handleExitCommand)
         .animation(
             reduceMotion ? nil : .easeOut(duration: 0.18),
-            value: showsDonation
+            value: isDonationPopupPresented
         )
         .accessibilityElement(children: .contain)
     }
@@ -161,7 +175,7 @@ struct UpdateCompletionNoticeView: View {
     }
 
     private func handleExitCommand() {
-        if showsDonation {
+        if isDonationPopupPresented {
             closeDonationPopup()
         } else {
             onDismiss()
@@ -489,9 +503,10 @@ struct UpdateCompletionNoticeView: View {
                 .controlSize(.large)
                 .accessibilityHint("在 GitHub 打开本次版本的完整发布说明")
 
-                DonationCoffeeButton(action: openDonationPopup, style: .updateCompletion)
-                    .pointingHandCursorOnHover()
-                    .accessibilitySortPriority(1)
+                if includesDonationEntry {
+                    DonationCoffeeButton(action: openDonationPopup, style: .updateCompletion)
+                        .pointingHandCursorOnHover()
+                }
 
                 dismissButton
             }
@@ -507,7 +522,7 @@ struct UpdateCompletionNoticeView: View {
         .pointingHandCursorOnHover()
         .tint(accent)
         .controlSize(.large)
-        if showsDonation {
+        if isDonationPopupPresented {
             button
         } else {
             button.keyboardShortcut(.defaultAction)

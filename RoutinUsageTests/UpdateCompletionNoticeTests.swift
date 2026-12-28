@@ -286,16 +286,20 @@ final class UpdateCompletionNoticeTests: XCTestCase {
         XCTAssertLessThan(fullNotesIndex, donationIndex)
         XCTAssertLessThan(donationIndex, dismissIndex)
         XCTAssertTrue(actions.contains("HStack(spacing: 12)"))
+        XCTAssertTrue(actions.contains("if includesDonationEntry {"))
         XCTAssertTrue(actions.contains(".pointingHandCursorOnHover()"))
-        XCTAssertTrue(actions.contains(".accessibilitySortPriority(1)"))
+
+        // VoiceOver 顺序跟随视觉顺序：不设 sortPriority，按源码顺序读「查看完整更新内容 → 赞赏支持 → 知道了」。
+        XCTAssertFalse(actions.contains("accessibilitySortPriority"))
+        XCTAssertFalse(view.contains("accessibilitySortPriority"))
 
         // 主按钮仍保留回车默认动作，但在赞赏弹窗打开时暂时解除，避免抢快捷键。
         XCTAssertTrue(view.contains("private var dismissButton: some View"))
         XCTAssertTrue(view.contains(".keyboardShortcut(.defaultAction)"))
-        XCTAssertTrue(view.contains("if showsDonation"))
+        XCTAssertTrue(view.contains("if isDonationPopupPresented"))
         XCTAssertTrue(view.contains("DonationPopup(onClose: closeDonationPopup)"))
-        XCTAssertTrue(view.contains(".disabled(showsDonation)"))
-        XCTAssertTrue(view.contains(".accessibilityHidden(showsDonation)"))
+        XCTAssertTrue(view.contains(".disabled(isDonationPopupPresented)"))
+        XCTAssertTrue(view.contains(".accessibilityHidden(isDonationPopupPresented)"))
         XCTAssertTrue(view.contains("private func handleExitCommand()"))
         XCTAssertTrue(view.contains("reduceMotion ? .identity : .opacity"))
         XCTAssertTrue(view.contains("accessibilityReduceMotion"))
@@ -311,6 +315,47 @@ final class UpdateCompletionNoticeTests: XCTestCase {
         XCTAssertTrue(donation.contains(".accessibilityLabel(\"赞赏支持\")"))
         XCTAssertTrue(donation.contains(".accessibilityHint(\"打开微信赞赏二维码\")"))
         XCTAssertTrue(donation.contains(".frame(width: 28, height: 28)"))
+    }
+
+    func test打赏入口仅更新完成presentation启用而当前版本详情不显示() throws {
+        XCTAssertTrue(UpdateCompletionNoticeView.includesDonationEntry(for: .updateCompleted))
+        XCTAssertFalse(UpdateCompletionNoticeView.includesDonationEntry(for: .currentVersion))
+
+        let view = try TestSourceReader.read([
+            "RoutinUsage", "Views", "UpdateCompletionNoticeView.swift"
+        ])
+        XCTAssertTrue(
+            view.contains(
+                "static func includesDonationEntry(for presentation: UpdateNoticePresentation) -> Bool"
+            )
+        )
+        XCTAssertTrue(view.contains("presentation == .updateCompleted"))
+        XCTAssertTrue(view.contains("private var includesDonationEntry: Bool"))
+        XCTAssertTrue(view.contains("private var isDonationPopupPresented: Bool"))
+        XCTAssertTrue(view.contains("includesDonationEntry && showsDonation"))
+
+        // 入口被条件包裹，currentVersion 时操作行只剩「查看完整更新内容」与「知道了」，无额外占位。
+        let actionsStart = try XCTUnwrap(view.range(of: "private var actions: some View"))
+        let actionsEnd = try XCTUnwrap(
+            view.range(of: "private var dismissButton", range: actionsStart.lowerBound..<view.endIndex)
+        )
+        let actions = view[actionsStart.lowerBound..<actionsEnd.lowerBound]
+        let fullNotesIndex = try XCTUnwrap(actions.range(of: "查看完整更新内容")).lowerBound
+        let gateIndex = try XCTUnwrap(actions.range(of: "if includesDonationEntry {")).lowerBound
+        let donationIndex = try XCTUnwrap(actions.range(of: "DonationCoffeeButton(")).lowerBound
+        let dismissIndex = try XCTUnwrap(actions.range(of: "dismissButton")).lowerBound
+        XCTAssertLessThan(fullNotesIndex, gateIndex)
+        XCTAssertLessThan(gateIndex, donationIndex)
+        XCTAssertLessThan(donationIndex, dismissIndex)
+        XCTAssertFalse(actions.contains("Spacer(minLength"))
+        XCTAssertFalse(actions.contains("accessibilitySortPriority"))
+
+        // 覆盖层、辅助树隐藏、Esc 拦截与回车快捷键解除都挂在带入口的弹窗状态上。
+        XCTAssertTrue(view.contains("if isDonationPopupPresented"))
+        XCTAssertTrue(view.contains(".disabled(isDonationPopupPresented)"))
+        XCTAssertTrue(view.contains(".accessibilityHidden(isDonationPopupPresented)"))
+        XCTAssertTrue(view.contains(".keyboardShortcut(.defaultAction)"))
+        XCTAssertTrue(view.contains("private func handleExitCommand()"))
     }
 
     func test更新完成后使用自定义弹窗并传递安装前版本() throws {

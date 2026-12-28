@@ -521,7 +521,7 @@ final class DonationSupportTests: XCTestCase {
         XCTAssertFalse(popover.contains("showsDonation"))
         XCTAssertFalse(popover.contains("DonationPopup"))
         XCTAssertTrue(notice.contains("@State private var showsDonation = false"))
-        XCTAssertTrue(notice.contains("if showsDonation"))
+        XCTAssertTrue(notice.contains("if isDonationPopupPresented"))
         XCTAssertTrue(notice.contains("DonationPopup(onClose: closeDonationPopup)"))
         XCTAssertTrue(notice.contains("showsDonation = true"))
         XCTAssertTrue(notice.contains("showsDonation = false"))

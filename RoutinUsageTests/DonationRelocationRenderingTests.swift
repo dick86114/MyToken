@@ -48,19 +48,7 @@ final class DonationRelocationRenderingTests: XCTestCase {
 
     @MainActor
     func test更新完成弹窗渲染含深棕打赏入口并位于主按钮左侧() throws {
-        let notice = UpdateCompletionNotice(
-            version: "6.7.0",
-            previousVersion: "6.6.5",
-            notes: """
-            ## macOS
-            ### 新增
-            - 支持页与更新完成弹窗打赏入口
-            ### 优化
-            - 精简菜单栏弹窗工具栏
-            """,
-            releaseURL: URL(string: "https://github.com/dick86114/MyToken/releases/tag/v6.7.0")!,
-            publishedAt: nil
-        )
+        let notice = makeNotice()
         let size = UpdateCompletionNoticeView.windowSize(for: notice)
         XCTAssertEqual(size.width, UpdateNoticeStyle.cardWidth + UpdateNoticeStyle.outerInset * 2, accuracy: 0.01)
 
@@ -68,6 +56,7 @@ final class DonationRelocationRenderingTests: XCTestCase {
             let schemeName = colorScheme == .dark ? "dark" : "light"
             let rep = try renderUpdateCompletion(
                 notice: notice,
+                presentation: .updateCompleted,
                 colorScheme: colorScheme,
                 size: size
             )
@@ -75,50 +64,44 @@ final class DonationRelocationRenderingTests: XCTestCase {
             XCTAssertEqual(rep.pixelsWide, Int(size.width * scale))
             XCTAssertEqual(rep.pixelsHigh, Int(size.height * scale))
 
-            // 底部操作行里只应有打赏入口呈深棕色；定位其包围盒用于断言位置与可读性。
-            let width = rep.pixelsWide
-            let height = rep.pixelsHigh
-            let rowStart = Int(Double(height) * 0.68)
-            let rowEnd = Int(Double(height) * 0.98)
-            var bounds = PixelBoundsAccumulator()
-
-            for y in stride(from: rowStart, to: rowEnd, by: 1) {
-                for x in stride(from: 0, to: width, by: 1) {
-                    guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                          color.alphaComponent > 0.5
-                    else { continue }
-                    let red = color.redComponent
-                    let green = color.greenComponent
-                    let blue = color.blueComponent
-                    // 图标慢呼吸最低不透明度约 0.55，与浅/深卡片底混合后仍保持明显的红多蓝少暖棕倾向。
-                    let isBrown = red > green
-                        && green > blue
-                        && red < 0.85
-                        && (red - blue) > 0.05
-                        && (green - blue) > 0.01
-                    if isBrown {
-                        bounds.add(x: x, y: y)
-                    }
-                }
-            }
-
+            // 底部操作行里只应有打赏入口呈深棕色；定位其包围盒并与主按钮蓝色包围盒比较左右关系。
             let box = try XCTUnwrap(
-                bounds.result(),
+                brownPixelBounds(in: rep),
                 "\(schemeName) 更新完成弹窗操作行应渲染出深棕咖啡入口像素"
+            )
+            let accentBox = try XCTUnwrap(
+                accentButtonBounds(in: rep, pixelScale: pixelScale),
+                "\(schemeName) 更新完成弹窗应渲染右下角主按钮"
             )
             let contentRight = size.width - UpdateNoticeStyle.outerInset - UpdateNoticeStyle.contentHorizontalInset
             let maxXPt = CGFloat(box.maxX) / pixelScale
             let minXPt = CGFloat(box.minX) / pixelScale
             let centerX = CGFloat(box.minX + box.maxX) / 2 / pixelScale
             let centerY = CGFloat(box.minY + box.maxY) / 2 / pixelScale
+            let accentMinXPt = CGFloat(accentBox.minX) / pixelScale
+            let accentMaxXPt = CGFloat(accentBox.maxX) / pixelScale
             XCTAssertGreaterThan(
                 Double(box.count) / Double(pixelScale * pixelScale),
                 40,
                 "\(schemeName) 深棕咖啡图标应有足够可见像素"
             )
-            XCTAssertLessThanOrEqual(maxXPt, contentRight - 56, "\(schemeName) 打赏入口应位于右下角主按钮左侧")
-            XCTAssertGreaterThan(centerY, size.height * 0.72, "\(schemeName) 打赏入口应与底部操作行垂直居中对齐")
+            XCTAssertLessThanOrEqual(
+                maxXPt,
+                accentMinXPt - 4,
+                "\(schemeName) 打赏入口应位于右下角主按钮左侧并保留间距"
+            )
+            XCTAssertGreaterThanOrEqual(
+                accentMaxXPt,
+                contentRight - 10,
+                "\(schemeName) 主按钮应仍贴内容右缘"
+            )
             XCTAssertGreaterThan(centerX, size.width * 0.6, "\(schemeName) 打赏入口应靠近右下角操作行")
+            XCTAssertGreaterThan(centerY, size.height * 0.72, "\(schemeName) 打赏入口应与底部操作行垂直居中对齐")
+            XCTAssertGreaterThanOrEqual(
+                Double(accentBox.count) / Double(pixelScale * pixelScale),
+                200,
+                "\(schemeName) 主按钮应有足够可见像素"
+            )
 
             let token = colorScheme == .dark
                 ? DonationAppearance.updateNoticeIconDark
@@ -135,6 +118,7 @@ final class DonationRelocationRenderingTests: XCTestCase {
                     + " brownPixels=\(box.count)"
                     + " brownBoxPt=[\(String(format: "%.1f", minXPt)),\(String(format: "%.1f", CGFloat(box.minY) / pixelScale))]-[\(String(format: "%.1f", maxXPt)),\(String(format: "%.1f", CGFloat(box.maxY) / pixelScale))]"
                     + " centerPt=(\(String(format: "%.1f", centerX)),\(String(format: "%.1f", centerY)))"
+                    + " primaryBoxPt=[\(String(format: "%.1f", accentMinXPt)),\(String(format: "%.1f", CGFloat(accentBox.minY) / pixelScale))]-[\(String(format: "%.1f", accentMaxXPt)),\(String(format: "%.1f", CGFloat(accentBox.maxY) / pixelScale))]"
                     + " contentRightPt=\(String(format: "%.1f", contentRight))"
                     + " windowPt=\(Int(size.width))x\(Int(size.height))"
                     + " contrast=\(String(format: "%.2f", contrast))"
@@ -145,6 +129,75 @@ final class DonationRelocationRenderingTests: XCTestCase {
                 fileName: colorScheme == .dark
                     ? "update-completion-dark.png"
                     : "update-completion-light.png"
+            )
+        }
+    }
+
+    @MainActor
+    func test当前版本详情渲染不显示打赏入口且主按钮保持右对齐() throws {
+        let notice = makeNotice()
+        let size = UpdateCompletionNoticeView.windowSize(for: notice)
+        let contentRight = size.width - UpdateNoticeStyle.outerInset - UpdateNoticeStyle.contentHorizontalInset
+
+        for colorScheme in [ColorScheme.light, .dark] {
+            let schemeName = colorScheme == .dark ? "dark" : "light"
+            let rep = try renderUpdateCompletion(
+                notice: notice,
+                presentation: .currentVersion,
+                colorScheme: colorScheme,
+                size: size
+            )
+            let pixelScale = CGFloat(rep.pixelsWide) / size.width
+            XCTAssertEqual(rep.pixelsWide, Int(size.width * scale))
+            XCTAssertEqual(rep.pixelsHigh, Int(size.height * scale))
+
+            // 当前版本详情不渲染打赏入口：操作行无深棕像素。
+            let brown = brownPixelBounds(in: rep)
+            XCTAssertNil(brown, "\(schemeName) 当前版本详情操作行不应出现深棕打赏入口像素")
+
+            // 主按钮仍贴内容右缘，且与更新完成提示中的主按钮位置/尺寸一致（无移除入口后的空洞）。
+            let accentBox = try XCTUnwrap(
+                accentButtonBounds(in: rep, pixelScale: pixelScale),
+                "\(schemeName) 当前版本详情应渲染右下角主按钮"
+            )
+            let accentMinXPt = CGFloat(accentBox.minX) / pixelScale
+            let accentMaxXPt = CGFloat(accentBox.maxX) / pixelScale
+            XCTAssertGreaterThanOrEqual(accentMaxXPt, contentRight - 10, "\(schemeName) 主按钮应仍贴内容右缘")
+            XCTAssertGreaterThanOrEqual(accentMinXPt, contentRight - 120, "\(schemeName) 主按钮不应被无用留白推离右下角")
+            XCTAssertGreaterThanOrEqual(
+                Double(accentBox.count) / Double(pixelScale * pixelScale),
+                200,
+                "\(schemeName) 主按钮应有足够可见像素"
+            )
+
+            let updateCompletedRep = try renderUpdateCompletion(
+                notice: notice,
+                presentation: .updateCompleted,
+                colorScheme: colorScheme,
+                size: size
+            )
+            let updateAccentBox = try XCTUnwrap(
+                accentButtonBounds(in: updateCompletedRep, pixelScale: pixelScale)
+            )
+            XCTAssertEqual(accentBox.minX, updateAccentBox.minX, "\(schemeName) 主按钮左缘应与更新完成弹窗一致")
+            XCTAssertEqual(accentBox.maxX, updateAccentBox.maxX, "\(schemeName) 主按钮右缘应与更新完成弹窗一致")
+            XCTAssertEqual(accentBox.minY, updateAccentBox.minY, "\(schemeName) 主按钮顶缘应与更新完成弹窗一致")
+            XCTAssertEqual(accentBox.maxY, updateAccentBox.maxY, "\(schemeName) 主按钮底缘应与更新完成弹窗一致")
+
+            print(
+                "DONATION_RELOCATION_METRIC currentVersion scheme=\(schemeName)"
+                    + " pixels=\(rep.pixelsWide)x\(rep.pixelsHigh)"
+                    + " brownPixels=0"
+                    + " primaryBoxPt=[\(String(format: "%.1f", accentMinXPt)),\(String(format: "%.1f", CGFloat(accentBox.minY) / pixelScale))]-[\(String(format: "%.1f", accentMaxXPt)),\(String(format: "%.1f", CGFloat(accentBox.maxY) / pixelScale))]"
+                    + " contentRightPt=\(String(format: "%.1f", contentRight))"
+                    + " windowPt=\(Int(size.width))x\(Int(size.height))"
+            )
+
+            try writeScreenshot(
+                rep: rep,
+                fileName: colorScheme == .dark
+                    ? "current-version-dark.png"
+                    : "current-version-light.png"
             )
         }
     }
@@ -163,98 +216,185 @@ final class DonationRelocationRenderingTests: XCTestCase {
             let rep = try snapshot(SupportView(), size: pageSize, colorScheme: colorScheme)
             let pixelScale = CGFloat(rep.pixelsWide) / pageSize.width
             XCTAssertGreaterThanOrEqual(pixelScale, 1)
-
+            let areaScale = Double(pixelScale * pixelScale)
             let width = rep.pixelsWide
             let height = rep.pixelsHigh
-            let centerX = width / 2
-            let halfWidth = Int(160 * pixelScale)
+            let pageCenterX = Double(pageSize.width / 2)
+
+            func colorAt(_ x: Int, _ y: Int) -> NSColor? {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      color.alphaComponent > 0.5
+                else { return nil }
+                return color
+            }
+            func luminance(_ color: NSColor) -> Double {
+                Self.relativeLuminance(
+                    red: Double(color.redComponent),
+                    green: Double(color.greenComponent),
+                    blue: Double(color.blueComponent)
+                )
+            }
+
+            // 顶部 104pt 标志：只在圆内采样，深色外观不再被深色页面背景污染爱心计数。
+            let badgeCenterX = pageCenterX
+            let badgeCenterY = Double(
+                SettingsDesign.pageTopPadding + SupportPageDesign.badgeSize / 2
+            )
+            let badgeRadius = Double(SupportPageDesign.badgeSize / 2 - 2)
+            let badgeFillLuminance = WCAGContrast.relativeLuminance(palette.badgeFill)
+            let badgeHeartLuminance = WCAGContrast.relativeLuminance(palette.badgeHeart)
+            let badgeFillIsLighter = badgeFillLuminance > badgeHeartLuminance
+            let badgeMidLuminance = (badgeFillLuminance + badgeHeartLuminance) / 2
             var badgeFillPixels = 0
             var badgeHeartPixels = 0
+            let badgeStartY = Int(((badgeCenterY - badgeRadius) * Double(pixelScale)).rounded(.down))
+            let badgeEndY = Int(((badgeCenterY + badgeRadius) * Double(pixelScale)).rounded(.up))
+            let badgeStartX = Int(((badgeCenterX - badgeRadius) * Double(pixelScale)).rounded(.down))
+            let badgeEndX = Int(((badgeCenterX + badgeRadius) * Double(pixelScale)).rounded(.up))
+            for y in stride(from: badgeStartY, through: badgeEndY, by: 1) {
+                let yPt = Double(y) / Double(pixelScale)
+                for x in stride(from: badgeStartX, through: badgeEndX, by: 1) {
+                    let xPt = Double(x) / Double(pixelScale)
+                    guard (xPt - badgeCenterX) * (xPt - badgeCenterX)
+                        + (yPt - badgeCenterY) * (yPt - badgeCenterY)
+                        <= badgeRadius * badgeRadius,
+                        let color = colorAt(x, y)
+                    else { continue }
+                    let value = luminance(color)
+                    if abs(value - badgeHeartLuminance) < 0.06 {
+                        badgeHeartPixels += 1
+                    } else if (badgeFillIsLighter
+                        ? value > badgeMidLuminance
+                        : value < badgeMidLuminance) {
+                        badgeFillPixels += 1
+                    }
+                }
+            }
+
+            // 二维码：先定位白卡矩形（约 220×220pt），再只在白卡矩形内统计深色模块与白底。
+            let qrSearchHalfWidth = Double(
+                SupportPageDesign.qrSize / 2 + SupportPageDesign.qrPadding + 40
+            )
+            let qrSearchTop = 220.0
+            let qrSearchBottom = 500.0
+            var qrWhiteBounds = PixelBoundsAccumulator()
+            let qrXStart = Int(((pageCenterX - qrSearchHalfWidth) * Double(pixelScale)).rounded(.down))
+            let qrXEnd = Int(((pageCenterX + qrSearchHalfWidth) * Double(pixelScale)).rounded(.up))
+            let qrYStart = Int((qrSearchTop * Double(pixelScale)).rounded(.down))
+            let qrYEnd = Int((qrSearchBottom * Double(pixelScale)).rounded(.up))
+            for y in stride(from: qrYStart, through: qrYEnd, by: 1) {
+                for x in stride(from: qrXStart, through: qrXEnd, by: 1) {
+                    guard let color = colorAt(x, y),
+                          min(color.redComponent, color.greenComponent, color.blueComponent) >= 0.98
+                    else { continue }
+                    qrWhiteBounds.add(x: x, y: y)
+                }
+            }
+            let qrCardBox = try XCTUnwrap(
+                qrWhiteBounds.result(),
+                "\(schemeName) 中间应渲染白底二维码卡片"
+            )
+            let qrCardWidthPt = Double(qrCardBox.width) / Double(pixelScale)
+            let qrCardHeightPt = Double(qrCardBox.height) / Double(pixelScale)
+            let qrCardCenterX = Double(qrCardBox.minX + qrCardBox.maxX) / 2 / Double(pixelScale)
+            let expectedQRCardSize = Double(
+                SupportPageDesign.qrSize + SupportPageDesign.qrPadding * 2
+            )
+            XCTAssertEqual(qrCardWidthPt, expectedQRCardSize, accuracy: 4, "\(schemeName) 二维码白卡宽度应约 220pt")
+            XCTAssertEqual(qrCardHeightPt, expectedQRCardSize, accuracy: 4, "\(schemeName) 二维码白卡高度应约 220pt")
+            XCTAssertEqual(qrCardCenterX, pageCenterX, accuracy: 2.5, "\(schemeName) 二维码白卡应水平居中")
+
             var qrDarkPixels = 0
             var qrBrightPixels = 0
+            for y in qrCardBox.minY...qrCardBox.maxY {
+                for x in qrCardBox.minX...qrCardBox.maxX {
+                    guard let color = colorAt(x, y) else { continue }
+                    let value = luminance(color)
+                    if value < 0.25 {
+                        qrDarkPixels += 1
+                    } else if value > 0.95 {
+                        qrBrightPixels += 1
+                    }
+                }
+            }
+
+            // 点星卡片：只统计卡片区域内的黄色圆底与金色星形。
             var yellowPixels = 0
             var goldPixels = 0
-            var footerInkPixels = 0
+            let starStartY = Int((520 * Double(pixelScale)).rounded(.down))
+            let starEndY = Int((690 * Double(pixelScale)).rounded(.up))
+            for y in stride(from: starStartY, through: min(starEndY, height - 1), by: 1) {
+                for x in stride(from: 0, to: width, by: 1) {
+                    guard let color = colorAt(x, y) else { continue }
+                    let red = Double(color.redComponent)
+                    let green = Double(color.greenComponent)
+                    let blue = Double(color.blueComponent)
+                    if red > 0.85, green > 0.68, blue < 0.58 {
+                        yellowPixels += 1
+                    }
+                    if red > 0.45, red < 0.78, green > 0.28, green < 0.58, blue < 0.18 {
+                        goldPixels += 1
+                    }
+                }
+            }
 
-            let badgeLuminance = WCAGContrast.relativeLuminance(palette.badgeFill)
-            let heartLuminance = WCAGContrast.relativeLuminance(palette.badgeHeart)
+            // 页脚：只在页脚行内按亮度区间分别统计文字与黑色/浅色爱心。
             let footerHeartLuminance = WCAGContrast.relativeLuminance(palette.footerHeart)
-            let darkInk = colorScheme == .dark
-
-            for y in stride(from: 0, to: height, by: 1) {
-                let yPt = Double(y) / Double(pixelScale)
-                let scansStarCard = yPt >= 500 && yPt <= 700
-                let xStart = scansStarCard ? 0 : max(0, centerX - halfWidth)
-                let xEnd = scansStarCard ? width : min(width, centerX + halfWidth)
-                for x in stride(from: xStart, to: xEnd, by: 1) {
-                    guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                    let red = color.redComponent
-                    let green = color.greenComponent
-                    let blue = color.blueComponent
-                    let luminance = 0.2126 * Self.linear(red) + 0.7152 * Self.linear(green) + 0.0722 * Self.linear(blue)
-
-                    if yPt >= 15, yPt <= 140 {
-                        if abs(luminance - badgeLuminance) < 0.06 {
-                            badgeFillPixels += 1
-                        }
-                        if abs(luminance - heartLuminance) < 0.06 {
-                            badgeHeartPixels += 1
-                        }
-                    }
-
-                    if yPt >= 240, yPt <= 520 {
-                        if luminance < 0.22 {
-                            qrDarkPixels += 1
-                        }
-                        if luminance > 0.85 {
-                            qrBrightPixels += 1
-                        }
-                    }
-
-                    if yPt >= 520, yPt <= 690 {
-                        if red > 0.85, green > 0.68, blue < 0.58 {
-                            yellowPixels += 1
-                        }
-                        if red > 0.45, red < 0.78, green > 0.28, green < 0.58, blue < 0.18 {
-                            goldPixels += 1
-                        }
-                    }
-
-                    if yPt >= 640, yPt <= 780 {
-                        if darkInk {
-                            if luminance > 0.55 {
-                                footerInkPixels += 1
-                            }
-                        } else if luminance < 0.35 {
-                            footerInkPixels += 1
-                        }
+            let pageBackgroundLuminance = WCAGContrast.relativeLuminance(palette.pageBackground)
+            let footerTextLower = min(footerHeartLuminance, pageBackgroundLuminance) + 0.06
+            let footerTextUpper = max(footerHeartLuminance, pageBackgroundLuminance) - 0.06
+            var footerTextPixels = 0
+            var footerHeartPixels = 0
+            let footerStartY = Int((688 * Double(pixelScale)).rounded(.down))
+            let footerEndY = Int((714 * Double(pixelScale)).rounded(.up))
+            let footerHalfWidth = 160.0 * Double(pixelScale)
+            let footerXStart = Int((Double(rep.pixelsWide) / 2 - footerHalfWidth).rounded(.down))
+            let footerXEnd = Int((Double(rep.pixelsWide) / 2 + footerHalfWidth).rounded(.up))
+            for y in stride(from: footerStartY, to: min(footerEndY, height), by: 1) {
+                for x in stride(from: max(0, footerXStart), to: min(width, footerXEnd), by: 1) {
+                    guard let color = colorAt(x, y) else { continue }
+                    let value = luminance(color)
+                    if abs(value - footerHeartLuminance) < 0.06 {
+                        footerHeartPixels += 1
+                    } else if value > footerTextLower, value < footerTextUpper {
+                        footerTextPixels += 1
                     }
                 }
             }
 
             // 按实际像素倍率归一化，兼容 1x / 2x 屏幕的 CI runner。
-            let areaScale = Double(pixelScale * pixelScale)
-            XCTAssertGreaterThan(Double(badgeFillPixels) / areaScale, 1000, "\(schemeName) 顶部应渲染圆形标志底")
-            XCTAssertGreaterThan(Double(badgeHeartPixels) / areaScale, 500, "\(schemeName) 顶部应渲染爱心图标")
-            XCTAssertGreaterThan(Double(qrDarkPixels) / areaScale, 1500, "\(schemeName) 中间应渲染二维码深色模块")
-            XCTAssertGreaterThan(Double(qrBrightPixels) / areaScale, 1500, "\(schemeName) 中间应渲染二维码白色静区/卡片")
+            XCTAssertGreaterThan(Double(badgeFillPixels) / areaScale, 3000, "\(schemeName) 顶部标志圆内应渲染底色")
+            XCTAssertGreaterThan(Double(badgeHeartPixels) / areaScale, 600, "\(schemeName) 顶部标志圆内应渲染爱心图标")
+            XCTAssertGreaterThan(Double(qrDarkPixels) / areaScale, 3000, "\(schemeName) 二维码白卡内应渲染深色模块")
+            XCTAssertGreaterThan(Double(qrBrightPixels) / areaScale, 3000, "\(schemeName) 二维码白卡内应渲染白色静区/卡片")
             XCTAssertGreaterThan(Double(yellowPixels) / areaScale, 800, "\(schemeName) 点星卡片应渲染黄色圆底")
             XCTAssertGreaterThan(Double(goldPixels) / areaScale, 100, "\(schemeName) 点星卡片应渲染金色五角星")
-            XCTAssertGreaterThan(Double(footerInkPixels) / areaScale, 20, "\(schemeName) 页脚应渲染文字与爱心")
+            XCTAssertGreaterThan(Double(footerTextPixels) / areaScale, 250, "\(schemeName) 页脚应渲染文字")
+            XCTAssertGreaterThan(Double(footerHeartPixels) / areaScale, 40, "\(schemeName) 页脚应渲染爱心")
 
+            let badgeContrast = WCAGContrast.ratio(palette.badgeHeart, over: palette.badgeFill)
             let footerContrast = WCAGContrast.ratio(palette.footerHeart, over: palette.pageBackground)
+            XCTAssertGreaterThanOrEqual(badgeContrast, 4.5)
             XCTAssertGreaterThanOrEqual(footerContrast, 3)
             print(
                 "DONATION_RELOCATION_METRIC support scheme=\(schemeName)"
                     + " pixels=\(rep.pixelsWide)x\(rep.pixelsHigh)"
+                    + " badgeCircleRadiusPt=\(badgeRadius)"
                     + " badgeFillPixels=\(badgeFillPixels)"
                     + " badgeHeartPixels=\(badgeHeartPixels)"
+                    + " badgeFillLuminance=\(String(format: "%.3f", badgeFillLuminance))"
+                    + " badgeHeartLuminance=\(String(format: "%.3f", badgeHeartLuminance))"
+                    + " qrCardBoxPt=[\(String(format: "%.1f", Double(qrCardBox.minX) / Double(pixelScale))),\(String(format: "%.1f", Double(qrCardBox.minY) / Double(pixelScale)))]-["
+                    + "\(String(format: "%.1f", Double(qrCardBox.maxX) / Double(pixelScale))),\(String(format: "%.1f", Double(qrCardBox.maxY) / Double(pixelScale)))]"
+                    + " qrCardSizePt=\(String(format: "%.1f", qrCardWidthPt))x\(String(format: "%.1f", qrCardHeightPt))"
                     + " qrDarkPixels=\(qrDarkPixels)"
                     + " qrBrightPixels=\(qrBrightPixels)"
                     + " yellowPixels=\(yellowPixels)"
                     + " goldPixels=\(goldPixels)"
-                    + " footerInkPixels=\(footerInkPixels)"
-                    + " footerHeartLuminance=\(String(format: "%.2f", footerHeartLuminance))"
+                    + " footerTextPixels=\(footerTextPixels)"
+                    + " footerHeartPixels=\(footerHeartPixels)"
+                    + " footerHeartLuminance=\(String(format: "%.3f", footerHeartLuminance))"
+                    + " footerTextRange=\(String(format: "%.2f", footerTextLower))..\(String(format: "%.2f", footerTextUpper))"
             )
 
             try writeScreenshot(
@@ -314,14 +454,32 @@ final class DonationRelocationRenderingTests: XCTestCase {
 
     // MARK: - Rendering helpers
 
+    private func makeNotice() -> UpdateCompletionNotice {
+        UpdateCompletionNotice(
+            version: "6.7.0",
+            previousVersion: "6.6.5",
+            notes: """
+            ## macOS
+            ### 新增
+            - 支持页与更新完成弹窗打赏入口
+            ### 优化
+            - 精简菜单栏弹窗工具栏
+            """,
+            releaseURL: URL(string: "https://github.com/dick86114/MyToken/releases/tag/v6.7.0")!,
+            publishedAt: nil
+        )
+    }
+
     @MainActor
     private func renderUpdateCompletion(
         notice: UpdateCompletionNotice,
+        presentation: UpdateNoticePresentation,
         colorScheme: ColorScheme,
         size: NSSize
     ) throws -> NSBitmapImageRep {
         let view = UpdateCompletionNoticeView(
             notice: notice,
+            presentation: presentation,
             surfaceStyle: .offscreenSnapshot,
             onOpenFullNotes: {},
             onDismiss: {}
@@ -338,6 +496,58 @@ final class DonationRelocationRenderingTests: XCTestCase {
         renderer.proposedSize = ProposedViewSize(width: size.width, height: size.height)
         let cgImage = try XCTUnwrap(renderer.cgImage)
         return NSBitmapImageRep(cgImage: cgImage)
+    }
+
+    private func brownPixelBounds(in rep: NSBitmapImageRep) -> RelocationPixelBounds? {
+        let rowStart = Int(Double(rep.pixelsHigh) * 0.68)
+        let rowEnd = Int(Double(rep.pixelsHigh) * 0.98)
+        var bounds = PixelBoundsAccumulator()
+        for y in stride(from: rowStart, to: rowEnd, by: 1) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: 1) {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      color.alphaComponent > 0.5
+                else { continue }
+                let red = color.redComponent
+                let green = color.greenComponent
+                let blue = color.blueComponent
+                // 图标慢呼吸最低不透明度约 0.55，与浅/深卡片底混合后仍保持明显的红多蓝少暖棕倾向。
+                let isBrown = red > green
+                    && green > blue
+                    && red < 0.85
+                    && (red - blue) > 0.05
+                    && (green - blue) > 0.01
+                if isBrown {
+                    bounds.add(x: x, y: y)
+                }
+            }
+        }
+        return bounds.result()
+    }
+
+    private func accentButtonBounds(
+        in rep: NSBitmapImageRep,
+        pixelScale: CGFloat
+    ) -> RelocationPixelBounds? {
+        let rowStart = Int(Double(rep.pixelsHigh) * 0.68)
+        let rowEnd = Int(Double(rep.pixelsHigh) * 0.98)
+        var bounds = PixelBoundsAccumulator()
+        for y in stride(from: rowStart, to: rowEnd, by: 1) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: 1) {
+                guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      color.alphaComponent > 0.5
+                else { continue }
+                let red = color.redComponent
+                let green = color.greenComponent
+                let blue = color.blueComponent
+                if blue > 0.7,
+                   blue > red + 0.2,
+                   green > red + 0.05,
+                   green < blue {
+                    bounds.add(x: x, y: y)
+                }
+            }
+        }
+        return bounds.result()
     }
 
     /// 离屏快照：AppKit 图层快照能完整栅格化滚动视图与设置页真实布局，适合截取支持页。
@@ -386,6 +596,10 @@ final class DonationRelocationRenderingTests: XCTestCase {
         channel <= 0.03928
             ? channel / 12.92
             : pow((channel + 0.055) / 1.055, 2.4)
+    }
+
+    private static func relativeLuminance(red: Double, green: Double, blue: Double) -> Double {
+        0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
     }
 }
 
