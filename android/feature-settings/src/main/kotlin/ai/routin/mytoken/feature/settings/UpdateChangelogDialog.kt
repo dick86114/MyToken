@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -122,13 +123,16 @@ fun UpdateChangelogDialog(
         ),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // 更新日志层：赞赏层打开时仅作为压暗背景保留，语义清空且被上层 scrim 拦截点击。
+            // 更新日志层：赞赏层打开时仅作为压暗背景保留，语义清空、禁止 Compose 焦点进入，
+            // 并由上层全屏 scrim 拦截触摸。
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
                         if (donationVisible) {
-                            Modifier.clearAndSetSemantics {}
+                            Modifier
+                                .clearAndSetSemantics {}
+                                .focusProperties { canFocus = false }
                         } else {
                             Modifier
                         }
@@ -136,7 +140,8 @@ fun UpdateChangelogDialog(
             ) {
                 DialogScrim(
                     testTag = "update_changelog_scrim",
-                    onClick = { if (donationVisible) onCloseDonation() else onDismiss() },
+                    onClick = onDismiss,
+                    enabled = !donationVisible,
                 )
                 Box(
                     modifier = Modifier
@@ -151,6 +156,7 @@ fun UpdateChangelogDialog(
                         content = content,
                         onOpenDonation = onOpenDonation,
                         onDismiss = onDismiss,
+                        interactive = !donationVisible,
                         modifier = Modifier.graphicsLayer {
                             alpha = if (donationVisible) 0.16f else 1f
                         },
@@ -182,19 +188,23 @@ fun UpdateChangelogDialog(
 }
 
 @Composable
-private fun DialogScrim(testTag: String, onClick: () -> Unit) {
+private fun DialogScrim(testTag: String, onClick: () -> Unit, enabled: Boolean = true) {
     val interactionSource = remember { MutableInteractionSource() }
+    val baseModifier = Modifier
+        .fillMaxSize()
+        .clearAndSetSemantics {
+            this[SemanticsProperties.TestTag] = testTag
+        }
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
+        modifier = if (enabled) {
+            baseModifier.clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
             )
-            .clearAndSetSemantics {
-                this[SemanticsProperties.TestTag] = testTag
-            },
+        } else {
+            baseModifier.focusProperties { canFocus = false }
+        },
     )
 }
 
@@ -215,6 +225,7 @@ private fun UpdateChangelogCard(
     onOpenDonation: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    interactive: Boolean = true,
 ) {
     MyTokenSurface(
         modifier = modifier
@@ -255,14 +266,23 @@ private fun UpdateChangelogCard(
                 DonationEntryButton(
                     onClick = onOpenDonation,
                     modifier = Modifier.testTag("update_changelog_donation"),
+                    enabled = interactive,
                 )
                 MyTokenButton(
                     text = UPDATE_CHANGELOG_DISMISS,
                     onClick = onDismiss,
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("update_changelog_dismiss"),
+                        .testTag("update_changelog_dismiss")
+                        .then(
+                            if (interactive) {
+                                Modifier
+                            } else {
+                                Modifier.focusProperties { canFocus = false }
+                            }
+                        ),
                     tone = MyTokenButtonTone.Primary,
+                    enabled = interactive,
                 )
             }
         }

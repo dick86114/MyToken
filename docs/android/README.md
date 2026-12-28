@@ -413,6 +413,14 @@ stable 通道的可用更新说明（设置页与首页更新弹窗）继续来�
 `releaseNotesCacheV2`，升级后忽略并清理旧的 `releaseNotesCache` 缓存，首次进入设置页
 不会复用旧 GitHub 历史缓存。
 
+下载阶段沿用 512 MiB 大小上限与 SHA-256 强制校验；重定向白名单只允许 HTTPS 同源跳转或
+GitHub 官方域名（`github.com` / `*.github.com` / `*.githubusercontent.com`），拒绝明文
+降级与第三方主机；国内分发源安装包 URL 不会被改写。
+
+设置页「更新设置」保留可选的 GitHub 令牌配置，并固定说明「更新优先走阿里云分发源，
+失败自动回退 GitHub 官方直连」，不再提供 CDN 镜像选项或镜像源选择。旧版本持久化的
+`updateMirrorBase` 不再被读取，升级后首次读取偏好时自动清理。
+
 ### 更新后更新日志弹窗与内置日志
 
 Android 升级后首次启动会在首页展示当前版本的更新日志弹窗（标题「已更新到 vX」、副标题
@@ -439,7 +447,7 @@ Android 升级后首次启动会在首页展示当前版本的更新日志弹窗
   生成 asset 随本次构建打包但不入库。`.github/workflows/android-ci.yml` 增加脚本单元测试步骤。
 - **发布说明格式**：推荐 `- 新增：…`、`- 修复：…`、`- 优化：…`（同时支持 `## 新增` / `## 修复` /
   `## 优化` / `## 其他` 分节、`新增：/修复：/优化：` 等行内前缀、无类别关键词推断）；双端共用说明
-  含 `## Android` 分节时只展示 Android 区；HTML、表格、引用、代码块安全压平，不执行 HTML/脚本。
+  含 `## Android` 分节时只展示 Android 区；HTML、表格、引用、代码块安全压平，不执行 HTML/脚本（`<script>`/`<style>` 整块与 HTML 注释会先剥离）。解析上限为最多 20 个版本条目、50 条日志、单条 500 字（超长以「…」截断且不切断 emoji 代理对）、输入 64,000 字符/500 行；非法数字实体（含代理区码点）不会被解码。
 - **赞赏弹窗**：复用 macOS `DonationQRCode` 813×813 原图（`core-ui/src/main/res/drawable-nodpi/donation_qr_code.png`，
   由 `R.drawable.donation_qr_code` 显式引用，release R8/shrinkResources 下保留），白底卡 208dp
   （188dp QR + 10dp 静区）始终白底。文案按主人最新原话（顶部说明句
@@ -448,16 +456,8 @@ Android 升级后首次启动会在首页展示当前版本的更新日志弹窗
   「在 GitHub 为 MyToken 点星」、白卡文案与全宽「关闭」）。内容区可滚动，小屏/大字体/横屏下关闭
   按钮固定可达。
 - **调试**：仅 debuggable 包支持 `adb shell am start -n ai.routin.mytoken.debug/ai.routin.mytoken.LauncherOriginal --ez debugForceChangelog true`
-  强制展示当前版本内置日志（不写基线），或 `--ez debugSuppressChangelog true` 隐藏；release 包忽略。
+  强制展示当前版本内置日志（不写基线），或 `--ez debugSuppressChangelog true` 隐藏；冷启动与运行中通过 `onNewIntent` 再次传入均可生效（切换调试开关会重建更新日志判定状态）；release 包忽略。
   （`MainActivity` 不导出，需通过导出的 launcher alias 启动并传入 extras。）
-
-下载阶段沿用 512 MiB 大小上限与 SHA-256 强制校验；重定向白名单只允许 HTTPS 同源跳转或
-GitHub 官方域名（`github.com` / `*.github.com` / `*.githubusercontent.com`），拒绝明文
-降级与第三方主机；国内分发源安装包 URL 不会被改写。
-
-设置页「更新设置」保留可选的 GitHub 令牌配置，并固定说明「更新优先走阿里云分发源，
-失败自动回退 GitHub 官方直连」，不再提供 CDN 镜像选项或镜像源选择。旧版本持久化的
-`updateMirrorBase` 不再被读取，升级后首次读取偏好时自动清理。
 
 ## 匿名使用统计
 

@@ -49,6 +49,11 @@ object UpdateChangelogParser {
 
     const val SCHEMA_VERSION = 1
     const val MAX_ENTRIES = 20
+    const val MAX_ITEMS = 50
+    const val MAX_ITEM_LENGTH = 500
+    const val MAX_NOTES_LENGTH = 64_000
+    const val MAX_LINES = 500
+    private const val ELLIPSIS = "…"
 
     fun parseDocument(json: String?): UpdateChangelogDocument? {
         if (json.isNullOrBlank()) return null
@@ -59,6 +64,7 @@ object UpdateChangelogParser {
             val entriesArray: JSONArray = root.optJSONArray("entries") ?: return null
             val entries = buildList {
                 for (index in 0 until entriesArray.length()) {
+                    if (size >= MAX_ENTRIES) break
                     parseEntry(entriesArray.optJSONObject(index))?.let(::add)
                 }
             }
@@ -77,7 +83,7 @@ object UpdateChangelogParser {
         val name = (obj.opt("versionName") as? String)?.trim().orEmpty()
         if (name.isEmpty()) return null
         val notes = when (val raw = obj.opt("notes")) {
-            is String -> raw
+            is String -> boundedText(raw)
             null, JSONObject.NULL -> ""
             else -> return null
         }
@@ -148,8 +154,9 @@ object UpdateChangelogParser {
                 sectionCategory = headingCategory
                 continue
             }
+            if (result.size >= MAX_ITEMS) break
             val split = splitCategoryPrefix(content)
-            val text = split?.text ?: content
+            val text = truncateSafely(split?.text ?: content)
             if (text.isEmpty()) continue
             val category = split?.category ?: sectionCategory ?: inferredCategory(text)
             result += UpdateChangelogItem(category = category, text = text)
@@ -160,10 +167,13 @@ object UpdateChangelogParser {
     private data class RawLine(val text: String, val isHeading: Boolean)
 
     private fun extractLines(notes: String): List<RawLine> {
-        val flattened = flattenHtml(notes)
+        val flattened = flattenHtml(boundedText(notes))
         val lines = mutableListOf<RawLine>()
         var inCodeBlock = false
+        var processedLines = 0
         for (rawLine in flattened.split('\n')) {
+            if (processedLines >= MAX_LINES) break
+            processedLines += 1
             val trimmed = rawLine.trim()
             if (trimmed.startsWith("```")) {
                 inCodeBlock = !inCodeBlock
@@ -211,7 +221,10 @@ object UpdateChangelogParser {
 
     private fun flattenHtml(notes: String): String {
         var text = notes.replace("\r\n", "\n").replace('\r', '\n')
-        if (text.contains('<')) {
+        if (text.contains("<")) {
+            text = text.replace(HTML_COMMENT_REGEX, "")
+            text = text.replace(SCRIPT_BLOCK_REGEX, "")
+            text = text.replace(STYLE_BLOCK_REGEX, "")
             text = text.replace(BR_TAG_REGEX, "\n")
             text = text.replace(LIST_ITEM_OPEN_TAG_REGEX, "\n- ")
             text = text.replace(LIST_ITEM_CLOSE_TAG_REGEX, "\n")
@@ -243,14 +256,62 @@ object UpdateChangelogParser {
             .replace("&gt;", ">")
             .replace("&amp;", "&")
         result = NUMERIC_DEC_ENTITY_REGEX.replace(result) { match ->
-            match.groupValues[1].toIntOrNull()?.takeIf { it in 0..0x10FFFF }
+            match.groupValues[1].toIntOrNull()
+                ?.takeIf(::isValidCodePoint)
                 ?.let { String(Character.toChars(it)) } ?: match.value
         }
         result = NUMERIC_HEX_ENTITY_REGEX.replace(result) { match ->
-            match.groupValues[1].toIntOrNull(16)?.takeIf { it in 0..0x10FFFF }
+            match.groupValues[1].toIntOrNull(16)
+                ?.takeIf(::isValidCodePoint)
                 ?.let { String(Character.toChars(it)) } ?: match.value
         }
         return result
+    }
+
+    private fun isValidCodePoint(codePoint: Int): Boolean =
+        codePoint in 0..0x10FFFF && codePoint !in 0xD800..0xDFFF
+
+    /**
+     * 先按 UTF-16 安全上限截断原始说明，再移除输入中可能存在的孤立代理项，
+     * 防止超长或畸形输入放大内存/CPU 或向 UI 输出非法字符。
+     */
+    private fun boundedText(text: String): String {
+        if (text.length <= MAX_NOTES_LENGTH) return sanitizeSurrogates(text)
+        var end = MAX_NOTES_LENGTH
+        if (Character.isHighSurrogate(text[end - 1])) end -= 1
+        return sanitizeSurrogates(text.substring(0, end))
+    }
+
+    private fun sanitizeSurrogates(text: String): String {
+        if (text.none { Character.isSurrogate(it) }) return text
+        val result = StringBuilder(text.length)
+        var index = 0
+        while (index < text.length) {
+            val current = text[index]
+            if (Character.isHighSurrogate(current) &&
+                index + 1 < text.length &&
+                Character.isLowSurrogate(text[index + 1])
+            ) {
+                result.append(current).append(text[index + 1])
+                index += 2
+            } else if (Character.isSurrogate(current)) {
+                // 丢弃无法配对的孤立代理项。
+                index += 1
+            } else {
+                result.append(current)
+                index += 1
+            }
+        }
+        return result.toString()
+    }
+
+    /** 单条日志超长时截断并追加省略号，截断点不会切开代理对。 */
+    private fun truncateSafely(text: String): String {
+        val sanitized = sanitizeSurrogates(text)
+        if (sanitized.length <= MAX_ITEM_LENGTH) return sanitized
+        var end = (MAX_ITEM_LENGTH - ELLIPSIS.length).coerceAtLeast(0)
+        if (end > 0 && Character.isHighSurrogate(sanitized[end - 1])) end -= 1
+        return sanitized.substring(0, end).trimEnd() + ELLIPSIS
     }
 
     private fun trimEmphasis(text: String): String =
@@ -372,6 +433,9 @@ object UpdateChangelogParser {
     private val IMAGE_REGEX = Regex("""!\[([^\]]*)]\([^)]*\)""")
     private val LINK_REGEX = Regex("""\[([^\]]+)]\([^)]*\)""")
     private val TABLE_SEPARATOR_REGEX = Regex("""^:?-{2,}:?$""")
+    private val HTML_COMMENT_REGEX = Regex("""(?is)<!--.*?(?:-->|$)""")
+    private val SCRIPT_BLOCK_REGEX = Regex("""(?is)<script\b[^>]*>.*?(?:</script\s*>|$)""")
+    private val STYLE_BLOCK_REGEX = Regex("""(?is)<style\b[^>]*>.*?(?:</style\s*>|$)""")
     private val BR_TAG_REGEX = Regex("""(?i)<br\s*/?>""")
     private val LIST_ITEM_OPEN_TAG_REGEX = Regex("""(?i)<li[^>]*>""")
     private val LIST_ITEM_CLOSE_TAG_REGEX = Regex("""(?i)</li\s*>""")

@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -53,6 +54,7 @@ fun DonationEntryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     contentDescription: String = DONATION_ENTRY_CONTENT_DESCRIPTION,
+    enabled: Boolean = true,
 ) {
     val colors = MyTokenThemeTokens.colors
     val interactionSource = remember { MutableInteractionSource() }
@@ -63,7 +65,15 @@ fun DonationEntryButton(
             .clip(CircleShape)
             .background(colors.canvas)
             .border(1.dp, colors.line, CircleShape)
+            .then(
+                if (enabled) {
+                    Modifier
+                } else {
+                    Modifier.focusProperties { canFocus = false }
+                }
+            )
             .combinedClickable(
+                enabled = enabled,
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,

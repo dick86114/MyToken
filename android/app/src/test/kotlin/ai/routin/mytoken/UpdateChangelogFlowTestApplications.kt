@@ -13,6 +13,7 @@ import ai.routin.mytoken.feature.settings.UpdateChangelogRepository
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -165,5 +166,18 @@ class SameVersionChangelogFlowTestApplication : ChangelogFlowTestApplicationBase
 
     override suspend fun seedPreferences() {
         seedLastLaunched(code = 6604L, name = "6.6.4")
+    }
+}
+
+/** 同版本重启且已处理匿名统计引导：用于验证 warm 状态 onNewIntent 的调试开关。 */
+class WarmDebugChangelogFlowTestApplication : ChangelogFlowTestApplicationBase() {
+    override val versionInfo = AppVersionInfo("6.6.4", 6604L, isFreshInstall = false)
+
+    override suspend fun seedPreferences() {
+        seedLastLaunched(code = 6604L, name = "6.6.4")
+        testDataStore.edit {
+            it[booleanPreferencesKey("usageAnalyticsPromptShown")] = true
+            it[booleanPreferencesKey("usageAnalyticsPromptDeclined")] = true
+        }
     }
 }

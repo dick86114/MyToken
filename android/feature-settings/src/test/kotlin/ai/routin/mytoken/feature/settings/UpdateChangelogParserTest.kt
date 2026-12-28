@@ -1,6 +1,7 @@
 package ai.routin.mytoken.feature.settings
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -268,10 +269,26 @@ class UpdateChangelogParserTest {
     }
 
     @Test
-    fun parseItemsHandlesEmptyAndVeryLongNotesWithoutCrashing() {
-        assertTrue(UpdateChangelogParser.parseItems(null).isEmpty())
-        assertTrue(UpdateChangelogParser.parseItems("").isEmpty())
-        assertTrue(UpdateChangelogParser.parseItems("\n \r\n").isEmpty())
+    fun parseDocumentCapsEntriesAtMaxEntries() {
+        val entriesJson = (1..25).joinToString(",") { index ->
+            """{"versionName": "6.6.${index}", "versionCode": ${6000 + index}, "notes": "- 新增：第 $index 条"}"""
+        }
+        val document = UpdateChangelogParser.parseDocument(
+            """{"schemaVersion": 1, "entries": [$entriesJson]}"""
+        )
+        assertNotNull(document)
+        requireNotNull(document)
+        assertEquals(UpdateChangelogParser.MAX_ENTRIES, document.entries.size)
+        assertEquals(
+            (1..UpdateChangelogParser.MAX_ENTRIES).map { index -> 6000L + index },
+            document.entries.map { it.versionCode },
+        )
+        assertEquals("6.6.1", document.entries.first().versionName)
+        assertEquals("6.6.20", document.entries.last().versionName)
+    }
+
+    @Test
+    fun parseItemsTruncatesOverlongTextSafelyWithoutUnpairedSurrogates() {
         val longLine = "修复" + "很长的内容".repeat(5_000)
         val longNotes = buildString {
             append("- 新增：首条\n")
@@ -283,6 +300,83 @@ class UpdateChangelogParserTest {
         assertEquals(2, items.size)
         assertEquals("首条", items[0].text)
         assertEquals(UpdateChangelogCategory.Fixed, items[1].category)
-        assertTrue(items[1].text.length > 10_000)
+        assertTrue(items[1].text.length <= UpdateChangelogParser.MAX_ITEM_LENGTH)
+        assertTrue(items[1].text.endsWith("…"))
+        assertFalse(hasUnpairedSurrogate(items[1].text))
+
+        // 断点落在 emoji 代理对中间时也不能切出孤立代理。
+        val emojiLine = "- 新增：" + "😀".repeat(300)
+        val emojiItem = UpdateChangelogParser.parseItems(emojiLine).single()
+        assertTrue(emojiItem.text.length <= UpdateChangelogParser.MAX_ITEM_LENGTH)
+        assertTrue(emojiItem.text.endsWith("…"))
+        assertFalse(hasUnpairedSurrogate(emojiItem.text))
+        assertTrue(emojiItem.text.dropLast(1).isNotEmpty())
+
+        // 输入中已有孤立代理时被安全丢弃，不输出非法字符。
+        val malformed = UpdateChangelogParser.parseItems("- 修复：\uD800坏字符\uDC00")
+        assertEquals(1, malformed.size)
+        assertFalse(hasUnpairedSurrogate(malformed[0].text))
+        assertEquals("坏字符", malformed[0].text)
+
+        // 条目数量与行数同样受限，防止超长输入放大渲染成本。
+        val manyItems = (1..80).joinToString("\n") { index -> "- 新增：条目 $index" }
+        val capped = UpdateChangelogParser.parseItems(manyItems)
+        assertEquals(UpdateChangelogParser.MAX_ITEMS, capped.size)
+        assertEquals("条目 1", capped.first().text)
+        assertEquals("条目 50", capped.last().text)
+    }
+
+    @Test
+    fun parseItemsStripsScriptStyleCommentsAndRejectsSurrogateEntities() {
+        val notes = """
+            <script type="text/javascript">
+            - 新增：不应出现的脚本
+            </script>
+            <!-- 多行注释
+            - 修复：不应出现的注释 -->
+            <STYLE>
+            .hidden { color: red; }
+            </STYLE>
+            <h2>新增</h2>
+            <ul>
+              <li>保留正文 &amp; &#x1F60A;</li>
+              <li>非法实体 &#xD800; &#55296; &#xDFFF; &#x110000;</li>
+            </ul>
+        """.trimIndent()
+        val items = UpdateChangelogParser.parseItems(notes)
+        assertEquals(
+            listOf(
+                UpdateChangelogCategory.Added to "保留正文 & 😊",
+                UpdateChangelogCategory.Added to "非法实体 &#xD800; &#55296; &#xDFFF; &#x110000;",
+            ),
+            items.map { it.category to it.text },
+        )
+        val joined = items.joinToString("") { it.text }
+        assertFalse(joined.contains("不应出现"))
+        assertFalse(joined.contains("color: red"))
+        assertFalse(hasUnpairedSurrogate(joined))
+    }
+
+    @Test
+    fun parseItemsHandlesEmptyNotes() {
+        assertTrue(UpdateChangelogParser.parseItems(null).isEmpty())
+        assertTrue(UpdateChangelogParser.parseItems("").isEmpty())
+        assertTrue(UpdateChangelogParser.parseItems("\n \r\n").isEmpty())
+    }
+
+    private fun hasUnpairedSurrogate(text: String): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val current = text[index]
+            if (Character.isHighSurrogate(current)) {
+                if (index + 1 >= text.length || !Character.isLowSurrogate(text[index + 1])) return true
+                index += 2
+            } else if (Character.isLowSurrogate(current)) {
+                return true
+            } else {
+                index += 1
+            }
+        }
+        return false
     }
 }

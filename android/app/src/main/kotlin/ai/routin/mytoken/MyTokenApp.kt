@@ -241,7 +241,10 @@ fun MyTokenApp(
         },
     )
     // 更新后更新日志弹窗同样由真正的 ViewModel 跨配置变化保留：重建不重放、不再 claim。
+    // debug 标志进入 key：warm 状态下 onNewIntent 切换调试开关时重建判定实例并立即生效；
+    // release 包两个标志恒为 false，key 保持稳定，行为与普通 ViewModel 一致。
     val updateChangelogViewModel: UpdateChangelogPromptViewModel = viewModel(
+        key = "UpdateChangelogPromptViewModel:$debugForceChangelog:$debugSuppressChangelog",
         factory = remember(graph, versionInfo, debugForceChangelog, debugSuppressChangelog) {
             viewModelFactory {
                 initializer {
@@ -334,7 +337,7 @@ fun MyTokenApp(
         drawerSide == null &&
         homeSheet == null &&
         openCredentialId == null
-    LaunchedEffect(baseHostReady) {
+    LaunchedEffect(baseHostReady, updateChangelogViewModel) {
         if (baseHostReady) {
             updateChangelogViewModel.onHostReady()
         }

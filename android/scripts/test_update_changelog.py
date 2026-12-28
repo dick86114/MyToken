@@ -222,7 +222,17 @@ class UpdateChangelogScriptTest(unittest.TestCase):
         published = document["entries"][0]["publishedAt"]
         self.assertRegex(published, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
-        for raw in ["", "   ", "2026-12-28\nT00:00:00Z"]:
+        for raw in [
+            "",
+            "   ",
+            "2026-12-28\nT00:00:00Z",
+            "not-a-date",
+            "2026-12-28",
+            "2026-12-28T00:00:00",
+            "2026-13-01T00:00:00Z",
+            "2026-12-28T25:00:00Z",
+            "2026-12-28T00:00:00+99:99",
+        ]:
             with self.subTest(raw=raw), self.assertRaises(
                 update_changelog_module.ChangelogError
             ):
@@ -230,6 +240,14 @@ class UpdateChangelogScriptTest(unittest.TestCase):
 
         self.run_update(published_at=" 2026-12-29T08:00:00Z ")
         self.assertEqual("2026-12-29T08:00:00Z", self.read_output()["entries"][0]["publishedAt"])
+        self.run_update(published_at="2026-12-29T08:00:00+08:00")
+        self.assertEqual(
+            "2026-12-29T08:00:00+08:00", self.read_output()["entries"][0]["publishedAt"]
+        )
+        self.run_update(published_at="2026-12-29T08:00:00.123Z")
+        self.assertEqual(
+            "2026-12-29T08:00:00.123Z", self.read_output()["entries"][0]["publishedAt"]
+        )
 
     def test_existing_entry_without_published_at_is_preserved(self) -> None:
         existing = {
@@ -260,6 +278,97 @@ class UpdateChangelogScriptTest(unittest.TestCase):
         ):
             with self.assertRaises(OSError):
                 self.run_update(notes="- 修复：不应写入")
+        self.assertEqual(original, self.output.read_bytes())
+        self.assert_no_temp_files()
+
+    def test_truncation_dropping_new_version_is_rejected_and_original_untouched(self) -> None:
+        existing = {
+            "schemaVersion": 1,
+            "entries": [
+                {
+                    "versionName": f"9.0.{index}",
+                    "versionCode": 7000 + index,
+                    "publishedAt": FIXED_TIME,
+                    "notes": f"- 更新：更高版本 {index}",
+                }
+                for index in range(20)
+            ],
+        }
+        self.output.parent.mkdir(parents=True, exist_ok=True)
+        self.output.write_text(json.dumps(existing, ensure_ascii=False), encoding="utf-8")
+        original = self.output.read_bytes()
+
+        # 写入低 versionCode 时会在 20 条截断中被挤掉：必须报错而不是发出无日志版本。
+        with self.assertRaises(update_changelog_module.ChangelogError) as raised:
+            self.run_update(version="6.6.5", code=6605, max_entries=20)
+        self.assertIn("6.6.5", str(raised.exception))
+        self.assertEqual(original, self.output.read_bytes())
+        self.assert_no_temp_files()
+
+        self.write_notes("- 新增：低版本日志")
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = update_changelog_module.main(
+                [
+                    "--version",
+                    "6.6.5",
+                    "--version-code",
+                    "6605",
+                    "--notes-file",
+                    str(self.notes),
+                    "--output",
+                    str(self.output),
+                    "--published-at",
+                    FIXED_TIME,
+                ]
+            )
+        self.assertEqual(2, code)
+        self.assertIn("不在结果中", stderr.getvalue())
+        self.assertEqual(original, self.output.read_bytes())
+
+    def test_main_reports_os_errors_clearly_with_nonzero_exit(self) -> None:
+        self.write_notes("- 新增：命令行")
+        args = [
+            "--version",
+            "6.6.5",
+            "--version-code",
+            "6605",
+            "--notes-file",
+            str(self.notes),
+            "--output",
+            str(self.output),
+            "--published-at",
+            FIXED_TIME,
+        ]
+
+        # 模拟磁盘满：临时文件创建失败。
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(
+            update_changelog_module.tempfile,
+            "mkstemp",
+            side_effect=OSError("No space left on device"),
+        ):
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = update_changelog_module.main(args)
+        self.assertEqual(2, code)
+        self.assertIn("写入更新日志失败", stderr.getvalue())
+        self.assertIn("No space left on device", stderr.getvalue())
+        self.assertFalse(self.output.exists())
+
+        # 模拟只读目录/重命名失败：保留原文件、临时文件清理、非零退出。
+        self.run_update()
+        original = self.output.read_bytes()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(
+            update_changelog_module.os,
+            "replace",
+            side_effect=OSError("Read-only file system"),
+        ):
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = update_changelog_module.main(args)
+        self.assertEqual(2, code)
+        self.assertIn("写入更新日志失败", stderr.getvalue())
+        self.assertIn("Read-only file system", stderr.getvalue())
         self.assertEqual(original, self.output.read_bytes())
         self.assert_no_temp_files()
 
@@ -301,6 +410,27 @@ class UpdateChangelogScriptTest(unittest.TestCase):
             )
         self.assertEqual(2, code)
         self.assertIn("versionName", stderr.getvalue())
+        self.assertEqual(1, len(self.read_output()["entries"]))
+
+        # 非法 --published-at 也返回 2 且不改动文件。
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = update_changelog_module.main(
+                [
+                    "--version",
+                    "6.6.5",
+                    "--version-code",
+                    "6605",
+                    "--notes-file",
+                    str(self.notes),
+                    "--output",
+                    str(self.output),
+                    "--published-at",
+                    "2026-12-28T00:00:00",
+                ]
+            )
+        self.assertEqual(2, code)
+        self.assertIn("published-at", stderr.getvalue())
         self.assertEqual(1, len(self.read_output()["entries"]))
 
         # argparse 对缺失必填参数返回 2。

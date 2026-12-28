@@ -25,6 +25,9 @@ SCHEMA_VERSION = 1
 DEFAULT_MAX_ENTRIES = 20
 MAX_VERSION_CODE = 2_100_000_000
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+ISO8601_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$"
+)
 
 
 class ChangelogError(Exception):
@@ -95,6 +98,16 @@ def resolve_published_at(raw: str | None) -> str:
     value = raw.strip()
     if not value or "\n" in value or "\r" in value:
         raise ChangelogError(f"--published-at 不能为空或包含换行: {raw!r}")
+    if not ISO8601_RE.match(value):
+        raise ChangelogError(
+            f"--published-at 必须是带时区的 ISO-8601 时间（如 2026-12-28T00:00:00Z）: {raw!r}"
+        )
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    except ValueError as exc:
+        raise ChangelogError(f"--published-at 不是合法的 ISO-8601 时间: {raw!r} ({exc})") from exc
+    if parsed.tzinfo is None:
+        raise ChangelogError(f"--published-at 必须包含时区: {raw!r}")
     return value
 
 
@@ -176,9 +189,18 @@ def build_document(
         }
     )
     kept.sort(key=lambda entry: (-entry["versionCode"], entry["versionName"]))
+    entries = kept[:max_entries]
+    if not any(
+        entry["versionCode"] == version_code and entry["versionName"] == version_name
+        for entry in entries
+    ):
+        raise ChangelogError(
+            f"截断到 {max_entries} 条后当前版本 {version_name} / {version_code} 不在结果中，"
+            f"拒绝生成缺少当前版本日志的更新日志（已有更高 versionCode 条目过多）"
+        )
     return {
         "schemaVersion": SCHEMA_VERSION,
-        "entries": kept[:max_entries],
+        "entries": entries,
     }
 
 
@@ -245,6 +267,12 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ChangelogError as exc:
         print(f"update_changelog.py: error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(
+            f"update_changelog.py: error: 写入更新日志失败（请检查输出目录权限或磁盘空间）: {exc}",
+            file=sys.stderr,
+        )
         return 2
     print(
         f"已写入 {args.output}：{len(document['entries'])} 条（当前版本 "

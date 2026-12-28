@@ -71,14 +71,7 @@ class MainActivity : ComponentActivity() {
             NotificationManagerCompat.from(this).areNotificationsEnabled()
         val graph = (application as MyTokenApplication).graph
         graph.appUpdateController.checkForUpdatesOnLaunch()
-        pendingCredentialId.value = parseCredentialId(intent)
-        debugForceUpdate.value = readDebugForceUpdate(intent)
-        debugSuppressUpdate.value = readDebugSuppressUpdate(intent)
-        debugForceChangelog.value = readDebugForceChangelog(intent)
-        debugSuppressChangelog.value = readDebugSuppressChangelog(intent)
-        debugThemeMode.value = readDebugThemeMode(intent)
-        debugThemeFamily.value = readDebugThemeFamily(intent)
-        debugDecoration.value = readDebugDecoration(intent)
+        applyIntent(intent)
         val versionInfo = graph.appVersionInfo
         val appVersion = versionInfo.versionName
         setContent {
@@ -128,6 +121,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        applyIntent(intent)
+    }
+
+    /**
+     * 解析 Intent 中的凭证深链与调试外观/更新日志开关；onCreate 与 onNewIntent 共用，
+     * 保证已启动（warm）状态下收到新 Intent 时调试开关立即生效。
+     */
+    internal fun applyIntent(intent: Intent?) {
         pendingCredentialId.value = parseCredentialId(intent)
         debugForceUpdate.value = readDebugForceUpdate(intent)
         debugSuppressUpdate.value = readDebugSuppressUpdate(intent)

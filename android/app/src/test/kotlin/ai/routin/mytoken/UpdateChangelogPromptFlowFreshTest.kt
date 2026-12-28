@@ -108,3 +108,84 @@ class UpdateChangelogPromptFlowSameVersionTest {
         assertFalse(prefs.usageAnalyticsPromptDeclined)
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(
+    sdk = [34],
+    qualifiers = "w400dp-h1100dp",
+    application = WarmDebugChangelogFlowTestApplication::class,
+)
+class UpdateChangelogPromptFlowWarmDebugTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<MainActivity>()
+
+    private val testApplication: WarmDebugChangelogFlowTestApplication
+        get() = ApplicationProvider.getApplicationContext<Context>() as WarmDebugChangelogFlowTestApplication
+
+    private val updateChangelogStore get() = testApplication.testUpdateChangelogStore
+    private val fakeRepository get() = testApplication.fakeUpdateChangelogRepository
+
+    private fun awaitTag(tag: String) {
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun awaitTagGone(tag: String) {
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    private fun assertTagAbsent(tag: String) {
+        assertEquals(0, composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().size)
+    }
+
+    private fun sendWarmDebugIntent(force: Boolean, suppress: Boolean) {
+        val intent = android.content.Intent(composeRule.activity, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_DEBUG_FORCE_CHANGELOG, force)
+            putExtra(MainActivity.EXTRA_DEBUG_SUPPRESS_CHANGELOG, suppress)
+        }
+        // Robolectric 的 ActivityScenario 在直接触发 Activity.onNewIntent/setIntent 后 teardown
+        // 会卡住，这里调用 onNewIntent 共用的 applyIntent 来验证 warm 状态下的开关生效链路。
+        composeRule.activity.applyIntent(intent)
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun warmOnNewIntentDebugFlagsTakeEffectWithoutColdRestart() {
+        composeRule.waitUntil(5_000) { updateChangelogStore.claimCalls.get() >= 1 }
+        assertTagAbsent("update_changelog_dialog")
+        assertTagAbsent("usage_analytics_prompt")
+        assertEquals(1, updateChangelogStore.claimCalls.get())
+        assertEquals(0, fakeRepository.loadCalls.get())
+
+        val debuggable =
+            (composeRule.activity.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (debuggable) {
+            // 运行中通过 onNewIntent 传 debugForceChangelog：立即展示当前版本内置日志，不写基线。
+            sendWarmDebugIntent(force = true, suppress = false)
+            awaitTag("update_changelog_dialog")
+            composeRule.onNodeWithText("已更新到 v6.6.4").assertIsDisplayed()
+            composeRule.onNodeWithText("更新日志").assertIsDisplayed()
+            assertEquals(1, fakeRepository.loadCalls.get())
+            assertEquals(1, updateChangelogStore.claimCalls.get())
+
+            // 再传 debugSuppressChangelog：弹窗立即隐藏，仍然不写基线。
+            sendWarmDebugIntent(force = false, suppress = true)
+            awaitTagGone("update_changelog_dialog")
+            assertEquals(1, fakeRepository.loadCalls.get())
+            assertEquals(1, updateChangelogStore.claimCalls.get())
+        } else {
+            // release 构建不可 debuggable：同样必须忽略 warm 调试 extras，不加载日志、不弹窗。
+            sendWarmDebugIntent(force = true, suppress = false)
+            assertTagAbsent("update_changelog_dialog")
+            assertEquals(0, fakeRepository.loadCalls.get())
+            assertEquals(1, updateChangelogStore.claimCalls.get())
+            sendWarmDebugIntent(force = false, suppress = true)
+            assertTagAbsent("update_changelog_dialog")
+            assertEquals(0, fakeRepository.loadCalls.get())
+        }
+    }
+}
