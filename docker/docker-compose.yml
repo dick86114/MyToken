@@ -31,6 +31,12 @@ services:
       # same-origin write guard (e.g. chrome-extension://<extension-id>).
       # Empty rejects every extension origin like any other cross-origin caller.
       MYTOKEN_EXTENSION_ORIGINS: "${MYTOKEN_EXTENSION_ORIGINS:-}"
+      # Allow /mcp (?token=) fallback auth when Bearer is absent (default false:
+      # any /mcp request with ?token= is rejected 401). Bearer still wins and an
+      # invalid header never falls back. Prefer Bearer; URL tokens enter proxy
+      # access logs and browser history, so use a dedicated short-lived mcp-only
+      # token and redact/disable query logging in your reverse proxy.
+      MYTOKEN_MCP_QUERY_TOKEN: "${MYTOKEN_MCP_QUERY_TOKEN:-false}"
       # Public /embed and /badge endpoints stay closed by default (/share/{token} unaffected).
       MYTOKEN_EMBED_ENABLED: "${MYTOKEN_EMBED_ENABLED:-false}"
       MYTOKEN_EMBED_REQUIRE_TOKEN: "${MYTOKEN_EMBED_REQUIRE_TOKEN:-false}"

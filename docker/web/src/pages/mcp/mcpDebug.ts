@@ -13,6 +13,19 @@ export function buildMcpEndpoint(origin: string): string {
   return `${origin.replace(/\/+$/, '')}/mcp`
 }
 
+/**
+ * Builds the copyable /mcp URL with the token in the query string. The token is
+ * trimmed and percent-encoded; an empty token or endpoint yields null so the
+ * caller can disable the action. Nothing is persisted here.
+ */
+export function buildMcpUrlWithToken(endpoint: string, token: string): string | null {
+  const trimmedToken = token.trim()
+  const base = endpoint.trim()
+  if (!trimmedToken || !base) return null
+  const separator = base.includes('?') ? '&' : '?'
+  return `${base}${separator}token=${encodeURIComponent(trimmedToken)}`
+}
+
 export function buildMcpRequestHeaders(
   token: string,
   sessionId?: string,

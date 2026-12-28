@@ -35,6 +35,12 @@ services:
       # same-origin write guard (e.g. chrome-extension://<extension-id>).
       # Empty rejects every extension origin like any other cross-origin caller.
       MYTOKEN_EXTENSION_ORIGINS: "${MYTOKEN_EXTENSION_ORIGINS:-}"
+      # 是否允许 /mcp（POST/GET/DELETE）在缺少 Bearer 时用 ?token= 回退认证；
+      # 默认 false：任何带 token 查询参数的 /mcp 请求一律 401（不校验/不回显）。
+      # 开启后 Bearer 仍优先且 header 无效不回退。仅建议 HTTPS 反代后给无法设置
+      # 请求头的客户端使用；URL 凭证会进入反代访问日志与浏览器历史，请用仅含
+      # mcp scope 的专用短有效期 Token，并在反代层关闭或脱敏 query 访问日志。
+      MYTOKEN_MCP_QUERY_TOKEN: "${MYTOKEN_MCP_QUERY_TOKEN:-false}"
       # 公开 /embed 与 /badge 安全策略默认关闭（不影响自带高熵令牌的 /share/{token}）
       MYTOKEN_EMBED_ENABLED: "${MYTOKEN_EMBED_ENABLED:-false}"
       MYTOKEN_EMBED_REQUIRE_TOKEN: "${MYTOKEN_EMBED_REQUIRE_TOKEN:-false}"

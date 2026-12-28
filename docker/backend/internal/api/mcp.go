@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -173,20 +174,51 @@ func (s *mcpSessionStore) delete(id string) bool {
 	return ok
 }
 
-// requireMCPToken guards /mcp. Only Bearer mt_ tokens with the mcp scope are
-// accepted; the admin session cookie is deliberately not valid here because MCP
-// clients authenticate with a header.
+// requireMCPToken guards /mcp. Bearer mt_ tokens with the mcp scope are the
+// primary credential; the admin session cookie is deliberately not valid here
+// because MCP clients authenticate with a header. When MYTOKEN_MCP_QUERY_TOKEN
+// is enabled, ?token= is accepted as a fallback only when Authorization: Bearer
+// is absent or empty; a non-empty Bearer value always wins and an invalid
+// header never falls back to the query token.
 func (s *Server) requireMCPToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := bearerToken(r)
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		var token string
+		if !s.mcpQueryTokenEnabled {
+			// Detect the token query parameter from the raw query so malformed
+			// escapes, semicolon segments, encoded keys and case variants are
+			// rejected before any query value is read or validated.
+			if mcpQueryHasTokenKey(r.URL.RawQuery) {
+				writeMCPUnauthorized(w, "unauthorized", "query token authentication is disabled; use Authorization: Bearer")
+				return
+			}
+			token = bearerToken(r)
+		} else {
+			rawValue, hasValue, cleanedQuery, queryHasToken := parseMCPRawQueryToken(r.URL.RawQuery)
+			token = bearerToken(r)
+			if queryHasToken {
+				if token == "" && hasValue {
+					if decoded, err := url.QueryUnescape(rawValue); err == nil {
+						token = strings.TrimSpace(decoded)
+					} else {
+						// Keep malformed values non-empty so they fail token
+						// validation as invalid_token instead of looking absent.
+						token = strings.TrimSpace(rawValue)
+					}
+				}
+				// Never pass the query token downstream to handlers or future logs.
+				r.URL.RawQuery = cleanedQuery
+				r.RequestURI = r.URL.RequestURI()
+			}
+		}
 		if token == "" {
-			writeAPIError(w, http.StatusUnauthorized, "unauthorized", "bearer token with mcp scope required")
+			writeMCPUnauthorized(w, "unauthorized", "bearer token with mcp scope required")
 			return
 		}
 		principal, err := s.auth.AuthenticateToken(r.Context(), token)
 		if err != nil {
 			slog.Warn("mcp token rejected", "error", mtcrypto.Scrub(err.Error()))
-			writeAPIError(w, http.StatusUnauthorized, "invalid_token", "token is invalid, revoked or expired")
+			writeMCPUnauthorized(w, "invalid_token", "token is invalid, revoked or expired")
 			return
 		}
 		if !principal.HasScope(ScopeMCP) {
@@ -195,6 +227,68 @@ func (s *Server) requireMCPToken(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(withTokenPrincipal(r.Context(), principal)))
 	})
+}
+
+func writeMCPUnauthorized(w http.ResponseWriter, code, message string) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	writeAPIError(w, http.StatusUnauthorized, code, message)
+}
+
+// mcpQuerySegmentToken splits one raw query segment and reports whether its key
+// names the token parameter case-insensitively. The key decode is best-effort:
+// malformed escapes fall back to the raw key so they cannot hide a token key.
+func mcpQuerySegmentToken(part string) (rawValue string, hasValue, ok bool) {
+	rawKey, rawValue, hasValue := strings.Cut(part, "=")
+	key, err := url.QueryUnescape(rawKey)
+	if err != nil {
+		key = rawKey
+	}
+	return rawValue, hasValue, strings.EqualFold(key, "token")
+}
+
+// mcpQueryHasTokenKey scans the raw query for any token parameter without
+// reading or decoding its value.
+func mcpQueryHasTokenKey(rawQuery string) bool {
+	if rawQuery == "" {
+		return false
+	}
+	for _, part := range strings.Split(rawQuery, "&") {
+		if part == "" {
+			continue
+		}
+		if _, _, ok := mcpQuerySegmentToken(part); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// parseMCPRawQueryToken finds the first token query segment (fault-tolerant key
+// decode, case-insensitive, bare segments allowed) and returns its raw value
+// plus the raw query with every token segment removed. Other segments,
+// including malformed ones, are preserved verbatim.
+func parseMCPRawQueryToken(rawQuery string) (value string, hasValue bool, cleaned string, present bool) {
+	if rawQuery == "" {
+		return "", false, "", false
+	}
+	parts := strings.Split(rawQuery, "&")
+	kept := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		rawValue, segmentHasValue, ok := mcpQuerySegmentToken(part)
+		if ok {
+			if !present {
+				present = true
+				value = rawValue
+				hasValue = segmentHasValue
+			}
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return value, hasValue, strings.Join(kept, "&"), present
 }
 
 func (s *Server) handleMCPPost(w http.ResponseWriter, r *http.Request) {

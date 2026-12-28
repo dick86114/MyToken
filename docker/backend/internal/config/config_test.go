@@ -274,3 +274,44 @@ func TestLoadEmbedCookieAndResetFlags(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadMCPQueryTokenFlag(t *testing.T) {
+	base := map[string]string{
+		"MYTOKEN_DATA_DIR":   t.TempDir(),
+		"MYTOKEN_MASTER_KEY": testKeyHex(),
+	}
+	cfg, err := LoadFrom(envMap(base))
+	if err != nil {
+		t.Fatalf("LoadFrom defaults: %v", err)
+	}
+	if cfg.MCPQueryTokenEnabled {
+		t.Fatal("MCPQueryTokenEnabled must default to false")
+	}
+
+	for _, value := range []string{"true", "1"} {
+		base["MYTOKEN_MCP_QUERY_TOKEN"] = value
+		cfg, err = LoadFrom(envMap(base))
+		if err != nil {
+			t.Fatalf("LoadFrom MYTOKEN_MCP_QUERY_TOKEN=%s: %v", value, err)
+		}
+		if !cfg.MCPQueryTokenEnabled {
+			t.Fatalf("MCPQueryTokenEnabled = false for %q, want true", value)
+		}
+	}
+
+	for _, value := range []string{"false", "0", ""} {
+		base["MYTOKEN_MCP_QUERY_TOKEN"] = value
+		cfg, err = LoadFrom(envMap(base))
+		if err != nil {
+			t.Fatalf("LoadFrom MYTOKEN_MCP_QUERY_TOKEN=%s: %v", value, err)
+		}
+		if cfg.MCPQueryTokenEnabled {
+			t.Fatalf("MCPQueryTokenEnabled = true for %q, want false", value)
+		}
+	}
+
+	base["MYTOKEN_MCP_QUERY_TOKEN"] = "sometimes"
+	if _, err := LoadFrom(envMap(base)); err == nil {
+		t.Fatal("expected an error for an invalid MYTOKEN_MCP_QUERY_TOKEN")
+	}
+}

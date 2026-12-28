@@ -60,6 +60,10 @@ type Deps struct {
 	// for trusted internal networks. Both default to false.
 	MetricsEnabled bool
 	MetricsPublic  bool
+	// MCPQueryTokenEnabled allows /mcp to authenticate via ?token= when the
+	// Authorization Bearer header is absent. Default false rejects any /mcp
+	// request carrying a token query parameter with 401 before validation.
+	MCPQueryTokenEnabled bool
 	// Version identifies the running binary build for diagnostics.
 	Version string
 	// UpdateChecker queries the published Docker Hub tags. When nil, the version
@@ -105,6 +109,7 @@ type Server struct {
 	now                  func() time.Time
 	metricsEnabled       bool
 	metricsPublic        bool
+	mcpQueryTokenEnabled bool
 	version              string
 	updateChecker        *updatecheck.Checker
 	allowPrivateUpstream bool
@@ -251,6 +256,7 @@ func New(deps Deps) (*Server, error) {
 		now:                  deps.Now,
 		metricsEnabled:       deps.MetricsEnabled,
 		metricsPublic:        deps.MetricsPublic,
+		mcpQueryTokenEnabled: deps.MCPQueryTokenEnabled,
 		version:              version,
 		updateChecker:        deps.UpdateChecker,
 		allowPrivateUpstream: deps.AllowPrivateUpstream,

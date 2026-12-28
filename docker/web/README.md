@@ -66,7 +66,15 @@ update. All requests use the same-origin session cookie
 `/pages/mcp` contains:
 
 - Token list and creation (scopes, expiry, optional account allowlist) plus the
-  one-time plaintext reveal and revoke action.
+  one-time plaintext reveal, revoke action, and a secondary "复制带 Token 的 URL"
+  button available only while the one-time plaintext is visible. The copied URL
+  is built from the current MCP endpoint (`window.location.origin` + `/mcp`) and
+  shows a short security hint (URL credentials enter proxy logs/browser history;
+  use a dedicated `mcp`-only token and enable `MYTOKEN_MCP_QUERY_TOKEN` on the
+  server, default off). The plaintext URL is never written to storage, history
+  or the address bar; MCP client configuration files and system clipboards /
+  Universal Clipboard can still retain a token-bearing URL, so revoke the token
+  when finished.
 - A copyable MCP client snippet for `POST /mcp` with the `Authorization` header,
   and the REST endpoint/scope table.
 - An online tool debugger that sends one JSON-RPC `tools/call` with the pasted

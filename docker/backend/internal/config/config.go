@@ -39,19 +39,23 @@ const (
 
 // Config is the fully resolved runtime configuration.
 type Config struct {
-	DataDir               string
-	Port                  int
-	MasterKey             []byte
-	MasterKeySource       string // env | file | generated
-	MasterKeyPath         string
-	AdminPassword         string
-	ForceResetPassword    bool
-	RefreshCooldown       time.Duration
-	SyncWorkers           int
-	AllowPrivateUpstream  bool
-	LANAllowLoopback      bool
-	MetricsEnabled        bool
-	MetricsPublic         bool
+	DataDir              string
+	Port                 int
+	MasterKey            []byte
+	MasterKeySource      string // env | file | generated
+	MasterKeyPath        string
+	AdminPassword        string
+	ForceResetPassword   bool
+	RefreshCooldown      time.Duration
+	SyncWorkers          int
+	AllowPrivateUpstream bool
+	LANAllowLoopback     bool
+	MetricsEnabled       bool
+	MetricsPublic        bool
+	// MCPQueryTokenEnabled allows /mcp to authenticate via ?token= when
+	// Authorization: Bearer is absent. Default false: any /mcp request that
+	// carries a token query parameter is rejected with 401 before validation.
+	MCPQueryTokenEnabled  bool
 	EmbedEnabled          bool
 	EmbedRequireToken     bool
 	EmbedForceHideBalance bool
@@ -121,6 +125,10 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 	metricsPublic, err := boolEnv(getenv, "MYTOKEN_METRICS_PUBLIC", false)
+	if err != nil {
+		return nil, err
+	}
+	mcpQueryTokenEnabled, err := boolEnv(getenv, "MYTOKEN_MCP_QUERY_TOKEN", false)
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +218,7 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 		LANAllowLoopback:      lanAllowLoopback,
 		MetricsEnabled:        metricsEnabled,
 		MetricsPublic:         metricsPublic,
+		MCPQueryTokenEnabled:  mcpQueryTokenEnabled,
 		EmbedEnabled:          embedEnabled,
 		EmbedRequireToken:     embedRequireToken,
 		EmbedForceHideBalance: embedForceHideBalance,

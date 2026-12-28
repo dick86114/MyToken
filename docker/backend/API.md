@@ -125,7 +125,14 @@ Workspace roles are ordered `viewer < member < admin < owner`:
 `GET /api/v1/events` accepts `?token=mt_...` because `EventSource` cannot set
 headers; `/embed`, `/api/v1/embed/summary` and `/badge/*.svg` also accept
 `Authorization: Bearer mt_...` or `?token=mt_...` when token enforcement is
-enabled. Do not put tokens in URLs anywhere else.
+enabled; `/mcp` accepts `?token=mt_...` only when `MYTOKEN_MCP_QUERY_TOKEN=true`
+(default: disabled, and any `/mcp` request carrying `?token=` is rejected with
+`401`). Do not put tokens in URLs anywhere else. URL tokens can be recorded by
+reverse proxies, APM, browser history and shared links: prefer the Bearer header
+whenever possible, use `?token=` only over HTTPS through a trusted reverse
+proxy, use a dedicated short-lived token with only the minimum required scopes
+(for MCP, the `mcp` scope), and disable or redact `token` query parameters in
+proxy access logs.
 
 Failed login lockout is tracked **per username + client IP**: 5 consecutive
 failures lock that combination for 5 minutes (`429 locked` with `Retry-After`),
@@ -1401,8 +1408,48 @@ mytoken_cache_hits_total{source="metrics"} 7
 
 `/mcp` implements MCP Streamable HTTP: JSON-RPC 2.0 over `POST`, an optional
 server-to-client SSE stream over `GET`, and session termination over `DELETE`.
-A Bearer token with the `mcp` scope is mandatory (the admin cookie is not
-accepted). `trigger_refresh` additionally requires the `refresh` scope.
+A Bearer token with the `mcp` scope is the primary credential (the admin cookie
+is not accepted). `trigger_refresh` additionally requires the `refresh` scope.
+
+### Authentication
+
+`Authorization: Bearer mt_...` is always accepted and takes precedence. When
+`MYTOKEN_MCP_QUERY_TOKEN=true` (default `false`), `/mcp` also accepts
+`?token=mt_...` as a fallback for clients that cannot set headers:
+
+- A non-empty `Authorization: Bearer` value always wins. An invalid Bearer
+  header returns `401 invalid_token` and never falls back to a valid query
+  token; the query token is read only when the Bearer header is absent or empty.
+- The query token is trimmed and validated with the same rules as Bearer: it
+  must be a valid, unrevoked, unexpired `mt_` token carrying the `mcp` scope
+  (`trigger_refresh` also requires `refresh`; workspace isolation and
+  `allowedCredentialIds` allowlists apply unchanged). Missing/blank query token →
+  `401 unauthorized`; non-`mt_`, unknown, revoked or expired →
+  `401 invalid_token`; valid token without `mcp` scope → `403
+  insufficient_scope`. Error bodies never echo the token, and the server removes
+  the `token` parameter from the request URL (keeping other query parameters)
+  before invoking the handler. This removal protects only downstream handlers
+  and application-side logs; reverse proxies, APM traces, browser history and
+  clipboard tools may still observe the original URL.
+- With the switch off, any `/mcp` request carrying a `token` query parameter is
+  rejected with `401 unauthorized` before reading or validating the value, even
+  when a valid Bearer header is also present. Requests without a query token
+  keep the exact existing Bearer behavior.
+- Every MCP HTTP request, including `GET /mcp` SSE streams and `DELETE /mcp`,
+  must carry its credential. A session created by a query-token `initialize` is
+  bound to that token: later requests may use the same token via Bearer or query;
+  a different token still returns `404 session_not_found`.
+- `/mcp` responses include `Referrer-Policy: no-referrer`; `401` responses
+  include `WWW-Authenticate: Bearer`.
+- Security: a URL token is a long-lived credential that can enter reverse-proxy
+  access logs, APM traces, browser history and shared link previews. Use
+  `?token=` only behind an HTTPS reverse proxy, only for clients that cannot
+  send headers, with a dedicated token carrying only the `mcp` scope (short
+  expiry and an account allowlist where possible); do not paste token URLs into
+  chats, tickets or browser bookmarks; disable or redact `token` query logging
+  in Nginx/Caddy/APM. MCP client configuration files and system clipboards /
+  Universal Clipboard can also retain a token-bearing URL; revoke the token
+  when finished. Bearer remains the recommended configuration.
 
 ### Transport and sessions
 
@@ -1444,11 +1491,18 @@ curl -sS -H "Authorization: Bearer $MYTOKEN_MCP_TOKEN" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
        "params":{"name":"get_usage_summary","arguments":{"provider":"glm"}}}' \
   http://localhost:8080/mcp
+
+# Query-token fallback (requires MYTOKEN_MCP_QUERY_TOKEN=true and HTTPS in production).
+curl -sS -D - -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' \
+  "https://<host>/mcp?token=$MYTOKEN_MCP_TOKEN"
 ```
 
 Client configuration is the URL `http://<host>:8080/mcp` plus
 `Authorization: Bearer mt_...` where the token has `mcp` (and `refresh` for
-`trigger_refresh`) scopes.
+`trigger_refresh`) scopes. Clients that cannot configure headers may instead use
+`https://<host>/mcp?token=mt_...` when `MYTOKEN_MCP_QUERY_TOKEN=true`; that URL
+with its query must be sent on every request (including `GET` SSE and `DELETE`).
 
 ### Tools
 
