@@ -10,6 +10,7 @@ export type IconName =
   | 'more'
   | 'migration'
   | 'settings'
+  | 'heart'
   | 'refresh'
   | 'close'
   | 'check'
@@ -181,6 +182,14 @@ function renderPath(name: IconName, active = false): ReactNode {
           />
           <path d="M10 2.6v2.1M10 15.3v2.1M2.6 10h2.1M15.3 10h2.1M4.8 4.8l1.5 1.5M13.7 13.7l1.5 1.5M15.2 4.8l-1.5 1.5M6.3 13.7l-1.5 1.5" />
         </>
+      )
+    case 'heart':
+      return (
+        <path
+          d="M17.5 6.875c0-2.071-1.749-3.75-3.907-3.75-1.613 0-2.997.938-3.593 2.277-.596-1.339-1.981-2.277-3.594-2.277C4.249 3.125 2.5 4.804 2.5 6.875c0 6.017 7.5 10 7.5 10s7.5-3.983 7.5-10Z"
+          fill={activeFill}
+          fillOpacity={activeOpacity}
+        />
       )
     case 'refresh':
       return (

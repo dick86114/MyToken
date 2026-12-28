@@ -63,6 +63,8 @@ describe('SettingsPage (#2 remove card density & #6 background material)', () =>
       expect(container.textContent).toContain(label)
     }
     expect(container.textContent).toContain('默认')
+    expect(container.textContent).not.toContain('帮助 MyToken 继续成长')
+    expect(container.textContent).not.toContain('微信扫码赞赏')
     expect(container.textContent).toContain('网页嵌入范围：仅限本站')
     expect(container.textContent).not.toContain('CSP frame-ancestors')
     expect(container.textContent).not.toContain("'self'")

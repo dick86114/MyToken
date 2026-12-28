@@ -106,4 +106,31 @@ describe('Sidebar navigation groups', () => {
     expect(aside?.textContent).toContain('选型指南')
     expect(aside?.textContent).toContain('监控与洞察')
   })
+
+  it('adds 支持 as the last desktop navigation entry after 系统设置', async () => {
+    const system = NAV_GROUPS.find((group) => group.id === 'system')
+    expect(system?.items.map((item) => item.route)).toEqual([
+      'alerts',
+      'migration',
+      'settings',
+      'support',
+    ])
+    const support = ALL_NAV_ITEMS[ALL_NAV_ITEMS.length - 1]
+    expect(support).toMatchObject({
+      label: '支持',
+      shortLabel: '支持',
+      icon: 'heart',
+      route: 'support',
+    })
+    expect(support.description).toBe('')
+    expect(navItemForRoute('support').label).toBe('支持')
+
+    await act(async () => {
+      root.render(<SidebarHarness />)
+    })
+    const aside = container.querySelector('aside[aria-label="桌面侧边栏"]')
+    const entries = Array.from(aside?.querySelectorAll('nav button') ?? [])
+    expect(entries[entries.length - 1]?.textContent?.trim()).toBe('支持')
+    expect(entries[entries.length - 2]?.textContent?.trim()).toBe('系统设置')
+  })
 })

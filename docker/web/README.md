@@ -91,6 +91,27 @@ Summary account fields consumed by the UI: `id`, `name`, `providerId`,
 and `allowedModels` are used when present. Timestamps may be ISO strings or
 Unix seconds; `0` means "never fetched" and renders as `—`.
 
+## Support page
+
+The desktop sidebar, tablet top nav, and mobile 「更多」 sheet all list 「支持」
+last, after 「系统设置」, and route it to its own `#/support` page (kept separate
+from `#/settings`). The page mirrors the macOS settings Support page: the
+black-circle white-heart badge (inverted in dark mode), 「帮助 MyToken 继续成长」,
+the summary paragraph, a white static WeChat donation QR card, the GitHub star
+card, and the 「谢谢你的到来。♥」 footer.
+
+- The QR image is an unmodified byte-for-byte copy of the macOS
+  `RoutinUsage/Assets.xcassets/DonationQRCode.imageset/donation-qr-code.png`
+  (813×813) stored at `public/donation-qr-code.png`. It renders at 200 px on
+  an always-white card with 10 px padding (plus the image's own quiet zone) so
+  it stays scannable in both light and dark modes.
+- The page is static: it makes no API calls, uses no payment SDK or analytics,
+  and requests nothing beyond the same-origin QR image. The GitHub button is
+  the only external link and opens `https://github.com/dick86114/MyToken` in a
+  new tab with `rel="noopener noreferrer"`.
+- Colors come from the `--mt-support-*` light/dark tokens in `src/index.css`
+  (ported from macOS `SupportPageDesign`).
+
 ## Structure
 
 - `src/theme/palettes.ts` — seven light/dark palettes copied from the locked UI
@@ -99,10 +120,11 @@ Unix seconds; `0` means "never fetched" and renders as `—`.
   exported for tests.
 - `src/components/AccountCard.tsx`, `InspectorPanel.tsx` — full/compact cards and
   the 300 px inspector / mobile drawer.
-- `src/pages` — dashboard, migration & backup, settings, login/init.
+- `src/pages` — dashboard, migration & backup, settings, support, login/init.
 - `src/api` — typed client, tolerant normalizer, mock fixtures.
 - `public` — `manifest.webmanifest`, `sw.js` (static shell only; `/api` and SSE
-  are never cached), icons.
+  are never cached), icons, `donation-qr-code.png` (unmodified macOS
+  `DonationQRCode`).
 
 ## Security notes
 

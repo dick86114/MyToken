@@ -9,12 +9,21 @@ import {
 describe('useHashRoute route table', () => {
   it('includes the guide route', () => {
     expect(ROUTES).toContain('guide')
+    expect(ROUTES).toContain('support')
+    expect(ROUTES[ROUTES.length - 1]).toBe('support')
   })
 
   it('maps #/guide (with or without query/trailing slash) to guide', () => {
     expect(routeFromHash('#/guide')).toBe('guide')
     expect(routeFromHash('#/guide?foo=bar')).toBe('guide')
     expect(routeFromHash('#guide')).toBe('guide')
+  })
+
+  it('maps #/support to the dedicated support route', () => {
+    expect(routeFromHash('#/support')).toBe('support')
+    expect(routeFromHash('#/support?from=nav')).toBe('support')
+    expect(routeFromHash('#support')).toBe('support')
+    expect(routeHref('support')).toBe('#/support')
   })
 
   it('keeps existing routes and falls back to dashboard for unknown hashes', () => {

@@ -62,6 +62,12 @@ const MORE_ITEMS: MobileTabItem[] = [
     route: 'settings',
     description: '7 套主题、改密与脱敏诊断日志',
   },
+  {
+    label: '支持',
+    shortLabel: '支持',
+    icon: 'heart',
+    route: 'support',
+  },
 ]
 
 export function MobileNav() {

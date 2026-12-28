@@ -10,6 +10,7 @@ export const ROUTES = [
   'embed',
   'migration',
   'settings',
+  'support',
 ] as const
 export type Route = (typeof ROUTES)[number]
 
@@ -23,6 +24,7 @@ export function routeFromHash(hash: string): Route {
   if (cleaned === 'embed') return 'embed'
   if (cleaned === 'migration') return 'migration'
   if (cleaned === 'settings') return 'settings'
+  if (cleaned === 'support') return 'support'
   return 'dashboard'
 }
 
