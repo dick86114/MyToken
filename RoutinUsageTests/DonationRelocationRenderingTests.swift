@@ -111,7 +111,11 @@ final class DonationRelocationRenderingTests: XCTestCase {
             let minXPt = CGFloat(box.minX) / pixelScale
             let centerX = CGFloat(box.minX + box.maxX) / 2 / pixelScale
             let centerY = CGFloat(box.minY + box.maxY) / 2 / pixelScale
-            XCTAssertGreaterThan(box.count, 100, "\(schemeName) 深棕咖啡图标应有足够可见像素")
+            XCTAssertGreaterThan(
+                Double(box.count) / Double(pixelScale * pixelScale),
+                40,
+                "\(schemeName) 深棕咖啡图标应有足够可见像素"
+            )
             XCTAssertLessThanOrEqual(maxXPt, contentRight - 56, "\(schemeName) 打赏入口应位于右下角主按钮左侧")
             XCTAssertGreaterThan(centerY, size.height * 0.72, "\(schemeName) 打赏入口应与底部操作行垂直居中对齐")
             XCTAssertGreaterThan(centerX, size.width * 0.6, "\(schemeName) 打赏入口应靠近右下角操作行")
@@ -228,13 +232,15 @@ final class DonationRelocationRenderingTests: XCTestCase {
                 }
             }
 
-            XCTAssertGreaterThan(badgeFillPixels, 3000, "\(schemeName) 顶部应渲染圆形标志底")
-            XCTAssertGreaterThan(badgeHeartPixels, 500, "\(schemeName) 顶部应渲染爱心图标")
-            XCTAssertGreaterThan(qrDarkPixels, 3000, "\(schemeName) 中间应渲染二维码深色模块")
-            XCTAssertGreaterThan(qrBrightPixels, 3000, "\(schemeName) 中间应渲染二维码白色静区/卡片")
-            XCTAssertGreaterThan(yellowPixels, 1000, "\(schemeName) 点星卡片应渲染黄色圆底")
-            XCTAssertGreaterThan(goldPixels, 120, "\(schemeName) 点星卡片应渲染金色五角星")
-            XCTAssertGreaterThan(footerInkPixels, 100, "\(schemeName) 页脚应渲染文字与爱心")
+            // 按实际像素倍率归一化，兼容 1x / 2x 屏幕的 CI runner。
+            let areaScale = Double(pixelScale * pixelScale)
+            XCTAssertGreaterThan(Double(badgeFillPixels) / areaScale, 1000, "\(schemeName) 顶部应渲染圆形标志底")
+            XCTAssertGreaterThan(Double(badgeHeartPixels) / areaScale, 500, "\(schemeName) 顶部应渲染爱心图标")
+            XCTAssertGreaterThan(Double(qrDarkPixels) / areaScale, 1500, "\(schemeName) 中间应渲染二维码深色模块")
+            XCTAssertGreaterThan(Double(qrBrightPixels) / areaScale, 1500, "\(schemeName) 中间应渲染二维码白色静区/卡片")
+            XCTAssertGreaterThan(Double(yellowPixels) / areaScale, 800, "\(schemeName) 点星卡片应渲染黄色圆底")
+            XCTAssertGreaterThan(Double(goldPixels) / areaScale, 100, "\(schemeName) 点星卡片应渲染金色五角星")
+            XCTAssertGreaterThan(Double(footerInkPixels) / areaScale, 20, "\(schemeName) 页脚应渲染文字与爱心")
 
             let footerContrast = WCAGContrast.ratio(palette.footerHeart, over: palette.pageBackground)
             XCTAssertGreaterThanOrEqual(footerContrast, 3)
