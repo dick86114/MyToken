@@ -133,7 +133,7 @@ struct SupportView: View {
     }
 
     private var summary: some View {
-        Text("MyToken 依然免费，在本地运行，没有广告，也不追踪使用情况。如果它帮到了你，欢迎扫码赞赏支持它的开发。")
+        Text("MyToken完全免费，在本地运行，没有广告。如果它帮到了你，欢迎扫码赞赏支持它的开发。")
             .font(.system(size: 14.5))
             .foregroundStyle(palette.body.color)
             .multilineTextAlignment(.center)
@@ -198,7 +198,7 @@ struct SupportView: View {
                 )
                 .accessibilityHidden(true)
 
-                Text("我们从不期待经济支持。在 GitHub 点一颗星能让更多人发现 MyToken，也会切实帮助它继续发展。")
+                Text("在 GitHub 点一颗星能让更多人发现MyToken，也会切实帮助它继续发展。")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.title.color)
                     .lineSpacing(4)
