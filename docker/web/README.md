@@ -78,6 +78,19 @@ update. All requests use the same-origin session cookie
 Unit tests cover the token form validation, request construction, response
 parsing, clipboard fallback and the one-time token rendering.
 
+Phase 1 does not expose a next-refresh timestamp, so the bottom "下次同步"
+countdown shows `—` against the real backend and is populated in mock/preview
+data. The manual refresh button uses the 30 s cooldown response instead.
+
+Summary account fields consumed by the UI: `id`, `name`, `providerId`,
+`kind` (`periodic` / `balance` / `tokenPack`; the card form `progress` /
+`balance` / `valueGrid` is inferred from the metrics), `healthStatus`,
+`planName`, `statusText`, `keySuffix` (rendered as `****9f2a`), `metadata`,
+`metrics[]`, `balance`, `fetchedAt`, `subscriptionEndAt`. Optional fields
+`subtitle`, `keyMasked`, `refreshIntervalSec`, `cooldownUntil`, `uptime24h`
+and `allowedModels` are used when present. Timestamps may be ISO strings or
+Unix seconds; `0` means "never fetched" and renders as `—`.
+
 ## Support page
 
 The desktop sidebar, tablet top nav, and mobile 「更多」 sheet all list 「支持」
@@ -92,25 +105,12 @@ card, and the 「谢谢你的到来。♥」 footer.
   (813×813) stored at `public/donation-qr-code.png`. It renders at 200 px on
   an always-white card with 10 px padding (plus the image's own quiet zone) so
   it stays scannable in both light and dark modes.
-- The page is static: no payment SDK, no network requests, no analytics. The
-  GitHub button is the only external link and opens
-  `https://github.com/dick86114/MyToken` in a new tab with
-  `rel="noopener noreferrer"`.
+- The page is static: it makes no API calls, uses no payment SDK or analytics,
+  and requests nothing beyond the same-origin QR image. The GitHub button is
+  the only external link and opens `https://github.com/dick86114/MyToken` in a
+  new tab with `rel="noopener noreferrer"`.
 - Colors come from the `--mt-support-*` light/dark tokens in `src/index.css`
   (ported from macOS `SupportPageDesign`).
-
-Phase 1 does not expose a next-refresh timestamp, so the bottom "下次同步"
-countdown shows `—` against the real backend and is populated in mock/preview
-data. The manual refresh button uses the 30 s cooldown response instead.
-
-Summary account fields consumed by the UI: `id`, `name`, `providerId`,
-`kind` (`periodic` / `balance` / `tokenPack`; the card form `progress` /
-`balance` / `valueGrid` is inferred from the metrics), `healthStatus`,
-`planName`, `statusText`, `keySuffix` (rendered as `****9f2a`), `metadata`,
-`metrics[]`, `balance`, `fetchedAt`, `subscriptionEndAt`. Optional fields
-`subtitle`, `keyMasked`, `refreshIntervalSec`, `cooldownUntil`, `uptime24h`
-and `allowedModels` are used when present. Timestamps may be ISO strings or
-Unix seconds; `0` means "never fetched" and renders as `—`.
 
 ## Structure
 

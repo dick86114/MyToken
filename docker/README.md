@@ -560,7 +560,7 @@ docker compose -f docker-compose.prod.yml up -d
   （新标签打开 `https://github.com/dick86114/MyToken`，`rel="noopener noreferrer"`）。
   二维码原图取自 macOS `RoutinUsage/Assets.xcassets/DonationQRCode.imageset/`
   并原样复制到 `docker/web/public/donation-qr-code.png`；纯静态展示，不接支付 SDK、
-  不发起网络请求、不埋点；
+  不调用 API、不埋点，除同源二维码图片外不发起其它请求；
 - 真实采集调度器：全局 `1..8` Worker（默认 4）、单凭证 singleflight、定时采集
   ±10% jitter、按凭证 `refreshIntervalSec` 覆盖、429 尊重 `Retry-After` 或
   2m→5m→15m→30m 指数退避并保留上次成功快照、401/403 立即 `autoPaused`；
