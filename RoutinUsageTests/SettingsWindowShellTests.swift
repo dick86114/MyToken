@@ -53,14 +53,14 @@ final class SettingsWindowShellTests: XCTestCase {
         XCTAssertTrue(support.contains("Text(\"帮助 MyToken 继续成长\")"))
         XCTAssertTrue(
             support.contains(
-                "MyToken 依然免费，在本地运行，没有广告，也不追踪使用情况。如果它帮到了你，欢迎扫码赞赏支持它的开发。"
+                "MyToken完全免费，在本地运行，没有广告。如果它帮到了你，欢迎扫码赞赏支持它的开发。"
             )
         )
         XCTAssertTrue(support.contains("Image(DonationAppearance.qrAssetName)"))
         XCTAssertTrue(support.contains("微信扫码赞赏"))
         XCTAssertTrue(
             support.contains(
-                "我们从不期待经济支持。在 GitHub 点一颗星能让更多人发现 MyToken，也会切实帮助它继续发展。"
+                "在 GitHub 点一颗星能让更多人发现MyToken，也会切实帮助它继续发展。"
             )
         )
         XCTAssertTrue(support.contains("Image(systemName: \"star.fill\")"))
