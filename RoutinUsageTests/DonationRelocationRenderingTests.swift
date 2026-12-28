@@ -70,7 +70,7 @@ final class DonationRelocationRenderingTests: XCTestCase {
                 "\(schemeName) 更新完成弹窗操作行应渲染出深棕咖啡入口像素"
             )
             let accentBox = try XCTUnwrap(
-                accentButtonBounds(in: rep, pixelScale: pixelScale),
+                actionRowButtonBounds(in: rep, xRangePt: 575...650, pixelScale: pixelScale),
                 "\(schemeName) 更新完成弹窗应渲染右下角主按钮"
             )
             let contentRight = size.width - UpdateNoticeStyle.outerInset - UpdateNoticeStyle.contentHorizontalInset
@@ -157,7 +157,7 @@ final class DonationRelocationRenderingTests: XCTestCase {
 
             // 主按钮仍贴内容右缘，且与更新完成提示中的主按钮位置/尺寸一致（无移除入口后的空洞）。
             let accentBox = try XCTUnwrap(
-                accentButtonBounds(in: rep, pixelScale: pixelScale),
+                actionRowButtonBounds(in: rep, xRangePt: 575...650, pixelScale: pixelScale),
                 "\(schemeName) 当前版本详情应渲染右下角主按钮"
             )
             let accentMinXPt = CGFloat(accentBox.minX) / pixelScale
@@ -177,17 +177,37 @@ final class DonationRelocationRenderingTests: XCTestCase {
                 size: size
             )
             let updateAccentBox = try XCTUnwrap(
-                accentButtonBounds(in: updateCompletedRep, pixelScale: pixelScale)
+                actionRowButtonBounds(
+                    in: updateCompletedRep,
+                    xRangePt: 575...650,
+                    pixelScale: pixelScale
+                )
             )
             XCTAssertEqual(accentBox.minX, updateAccentBox.minX, "\(schemeName) 主按钮左缘应与更新完成弹窗一致")
             XCTAssertEqual(accentBox.maxX, updateAccentBox.maxX, "\(schemeName) 主按钮右缘应与更新完成弹窗一致")
             XCTAssertEqual(accentBox.minY, updateAccentBox.minY, "\(schemeName) 主按钮顶缘应与更新完成弹窗一致")
             XCTAssertEqual(accentBox.maxY, updateAccentBox.maxY, "\(schemeName) 主按钮底缘应与更新完成弹窗一致")
 
+            // 「查看完整更新内容」与主按钮之间保持原 12pt 间距，不能出现被移除入口留下的空洞。
+            let notesTailBox = try XCTUnwrap(
+                actionRowButtonBounds(in: rep, xRangePt: 520...575, pixelScale: pixelScale),
+                "\(schemeName) 当前版本详情应渲染「查看完整更新内容」按钮"
+            )
+            let notesTailMaxXPt = CGFloat(notesTailBox.maxX) / pixelScale
+            let actionGap = accentMinXPt - notesTailMaxXPt
+            XCTAssertGreaterThanOrEqual(actionGap, 8, "\(schemeName) 按钮间距不应小于 8pt")
+            XCTAssertLessThanOrEqual(actionGap, 16, "\(schemeName) 按钮间距不应因移除入口而出现空洞")
+            XCTAssertGreaterThanOrEqual(
+                Double(notesTailBox.count) / Double(pixelScale * pixelScale),
+                100,
+                "\(schemeName) 「查看完整更新内容」按钮应有足够可见像素"
+            )
+
             print(
                 "DONATION_RELOCATION_METRIC currentVersion scheme=\(schemeName)"
                     + " pixels=\(rep.pixelsWide)x\(rep.pixelsHigh)"
                     + " brownPixels=0"
+                    + " actionGapPt=\(String(format: "%.1f", actionGap))"
                     + " primaryBoxPt=[\(String(format: "%.1f", accentMinXPt)),\(String(format: "%.1f", CGFloat(accentBox.minY) / pixelScale))]-[\(String(format: "%.1f", accentMaxXPt)),\(String(format: "%.1f", CGFloat(accentBox.maxY) / pixelScale))]"
                     + " contentRightPt=\(String(format: "%.1f", contentRight))"
                     + " windowPt=\(Int(size.width))x\(Int(size.height))"
@@ -524,25 +544,30 @@ final class DonationRelocationRenderingTests: XCTestCase {
         return bounds.result()
     }
 
-    private func accentButtonBounds(
+    /// 底部操作行按钮包围盒：以同一行左侧空白处（x=300pt）的卡片底色为参照做背景差分，避免依赖特定按钮/强调色渲染。
+    private func actionRowButtonBounds(
         in rep: NSBitmapImageRep,
+        xRangePt: ClosedRange<CGFloat>,
         pixelScale: CGFloat
     ) -> RelocationPixelBounds? {
-        let rowStart = Int(Double(rep.pixelsHigh) * 0.68)
-        let rowEnd = Int(Double(rep.pixelsHigh) * 0.98)
+        let xStart = max(0, Int((xRangePt.lowerBound * pixelScale).rounded(.down)))
+        let xEnd = min(rep.pixelsWide - 1, Int((xRangePt.upperBound * pixelScale).rounded(.up)))
+        let yStart = Int((400 * pixelScale).rounded(.down))
+        let yEnd = min(rep.pixelsHigh - 1, Int((448 * pixelScale).rounded(.up)))
+        let referenceX = min(rep.pixelsWide - 1, max(0, Int((300 * pixelScale).rounded())))
         var bounds = PixelBoundsAccumulator()
-        for y in stride(from: rowStart, to: rowEnd, by: 1) {
-            for x in stride(from: 0, to: rep.pixelsWide, by: 1) {
+        for y in stride(from: yStart, through: yEnd, by: 1) {
+            guard let background = rep.colorAt(x: referenceX, y: y)?.usingColorSpace(.sRGB),
+                  background.alphaComponent > 0.5
+            else { continue }
+            for x in stride(from: xStart, through: xEnd, by: 1) {
                 guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
                       color.alphaComponent > 0.5
                 else { continue }
-                let red = color.redComponent
-                let green = color.greenComponent
-                let blue = color.blueComponent
-                if blue > 0.7,
-                   blue > red + 0.2,
-                   green > red + 0.05,
-                   green < blue {
+                let difference = abs(color.redComponent - background.redComponent)
+                    + abs(color.greenComponent - background.greenComponent)
+                    + abs(color.blueComponent - background.blueComponent)
+                if difference > 0.10 {
                     bounds.add(x: x, y: y)
                 }
             }
