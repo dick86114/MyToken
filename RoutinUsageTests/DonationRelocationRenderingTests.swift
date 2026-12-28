@@ -206,41 +206,12 @@ final class DonationRelocationRenderingTests: XCTestCase {
             XCTAssertEqual(rep.pixelsHigh, Int((size.height * scale).rounded()))
 
             // 当前版本详情不渲染打赏入口：操作行无深棕像素。
-            let brown = brownPixelBounds(in: rep)
-            XCTAssertNil(brown, "\(schemeName) 当前版本详情操作行不应出现深棕打赏入口像素")
-
-            let components = actionRowButtonComponents(in: rep, size: size, pixelScale: pixelScale)
-            XCTAssertEqual(
-                components.count,
-                2,
-                "\(schemeName) 当前版本详情操作行应只有 [查看完整更新内容][知道了] 两个按钮"
-            )
-            guard components.count == 2 else { continue }
-            let fullNotes = components[0]
-            let primary = components[1]
-            let fullNotesMaxXPt = CGFloat(fullNotes.maxX) / pixelScale
-            let primaryMinXPt = CGFloat(primary.minX) / pixelScale
-            let primaryMaxXPt = CGFloat(primary.maxX) / pixelScale
-            let primaryWidthPt = CGFloat(primary.width) / pixelScale
-            let notesWidthPt = CGFloat(fullNotes.width) / pixelScale
-            let gap = primaryMinXPt - fullNotesMaxXPt
-            let gapPixels = primary.minX - fullNotes.maxX - 1
-
-            // 主按钮仍贴内容右缘，两按钮保持约 12pt 间距（1x 抗锯齿下仍 >= 8pt），无移除入口后的空洞。
-            XCTAssertGreaterThanOrEqual(notesWidthPt, 60, "\(schemeName) 查看完整更新内容按钮宽度应正常")
-            XCTAssertGreaterThanOrEqual(primaryWidthPt, 30, "\(schemeName) 主按钮宽度应正常")
-            XCTAssertGreaterThanOrEqual(primaryMaxXPt, contentRight - 6, "\(schemeName) 主按钮应贴内容右缘")
-            XCTAssertLessThanOrEqual(primaryMaxXPt, contentRight + 8, "\(schemeName) 主按钮不应大幅超出内容右缘")
-            // 独立组件计数（2 个）+ 正间距 + 上限 20pt：正常 12.5pt 间距在 1x/2x 均有空白像素列，
-            // 上限可拦截入口移除后遗留占位空洞；0.5–1pt 抗锯齿半像素容差由组件边界与 ≥2pt 下限覆盖。
-            XCTAssertGreaterThanOrEqual(gap, 2, "\(schemeName) 按钮间距不应小于 2pt")
-            XCTAssertLessThanOrEqual(gap, 20, "\(schemeName) 按钮间距不应因移除入口而出现空洞")
-            XCTAssertGreaterThanOrEqual(
-                gapPixels,
-                Int(pixelScale.rounded(.down)),
-                "\(schemeName) 按钮之间应保留空白像素列"
+            XCTAssertNil(
+                brownPixelBounds(in: rep),
+                "\(schemeName) 当前版本详情操作行不应出现深棕打赏入口像素"
             )
 
+            // 先以更新完成弹窗为基准取得 [查看完整更新内容][赞赏支持][知道了] 三个按钮矩形。
             let updateCompletedRep = try renderUpdateCompletion(
                 notice: notice,
                 presentation: .updateCompleted,
@@ -252,31 +223,114 @@ final class DonationRelocationRenderingTests: XCTestCase {
                 size: size,
                 pixelScale: pixelScale
             )
-            let updatePrimary = try XCTUnwrap(updateComponents.last)
-            XCTAssertEqual(updateComponents.count, 3)
+            XCTAssertEqual(updateComponents.count, 3, "\(schemeName) 更新完成弹窗应有三个按钮作为基准")
+            guard updateComponents.count == 3 else { continue }
+            let updateNotes = updateComponents[0]
+            let updatePrimary = updateComponents[2]
+            let updatePrimaryMinXPt = CGFloat(updatePrimary.minX) / pixelScale
+            let updatePrimaryMaxXPt = CGFloat(updatePrimary.maxX) / pixelScale
+            let updatePrimaryWidthPt = CGFloat(updatePrimary.width) / pixelScale
+            XCTAssertGreaterThanOrEqual(
+                updatePrimaryWidthPt,
+                30,
+                "\(schemeName) 基准主按钮宽度应正常"
+            )
+            XCTAssertGreaterThanOrEqual(
+                updatePrimaryMaxXPt,
+                contentRight - 6,
+                "\(schemeName) 基准主按钮应贴内容右缘"
+            )
+            XCTAssertLessThanOrEqual(
+                updatePrimaryMaxXPt,
+                contentRight + 8,
+                "\(schemeName) 基准主按钮不应大幅超出内容右缘"
+            )
+
+            // 当前版本详情只有两个按钮：本地/1x 渲染间隙可见时拆成 2 个组件；
+            // 若原生控件外扩使两按钮背景差分相连则退化为 1 个合并组件，仍严格要求只有 1–2 个。
+            let components = actionRowButtonComponents(in: rep, size: size, pixelScale: pixelScale)
+            XCTAssertTrue(
+                (1...2).contains(components.count),
+                "\(schemeName) 当前版本详情操作行只应渲染 [查看完整更新内容][知道了] 两个按钮，实际 \(components.count) 个"
+            )
+            guard let leftmost = components.first, let rightmost = components.last else { continue }
+
+            // 移除咖啡入口后「查看完整更新内容」应右移 咖啡按钮 28pt + HStack 间距 12pt = 40pt；
+            // 若仍保留占位空洞则右移量为 0 或异常。
+            let notesShiftPt = (CGFloat(leftmost.minX) - CGFloat(updateNotes.minX)) / pixelScale
             XCTAssertEqual(
-                primaryMinXPt,
-                CGFloat(updatePrimary.minX) / pixelScale,
-                accuracy: 3,
-                "\(schemeName) 主按钮左缘应与更新完成弹窗一致"
+                notesShiftPt,
+                40,
+                accuracy: 2.5,
+                "\(schemeName) 查看完整更新内容应右移入口宽度与间距之和（无遗留占位）"
             )
             XCTAssertEqual(
-                primaryMaxXPt,
-                CGFloat(updatePrimary.maxX) / pixelScale,
+                CGFloat(rightmost.maxX) / pixelScale,
+                updatePrimaryMaxXPt,
                 accuracy: 3,
-                "\(schemeName) 主按钮右缘应与更新完成弹窗一致"
+                "\(schemeName) 最右按钮应与更新完成弹窗主按钮同右缘"
             )
-            XCTAssertEqual(
-                CGFloat(primary.minY) / pixelScale,
-                CGFloat(updatePrimary.minY) / pixelScale,
-                accuracy: 3,
-                "\(schemeName) 主按钮顶缘应与更新完成弹窗一致"
+
+            let primaryMinXPt: Double
+            let primaryMaxXPt: Double
+            let gapDescription: String
+            if components.count == 2 {
+                let notes = components[0]
+                let primary = components[1]
+                let gap = (CGFloat(primary.minX) - CGFloat(notes.maxX)) / pixelScale
+                let gapPixels = primary.minX - notes.maxX - 1
+                primaryMinXPt = Double(CGFloat(primary.minX) / pixelScale)
+                primaryMaxXPt = Double(CGFloat(primary.maxX) / pixelScale)
+                // 独立组件计数（2 个）+ 正间距 + 上限 20pt：正常 12.5pt 间距在 1x/2x 均有空白像素列，
+                // 上限可拦截入口移除后遗留占位空洞；半像素抗锯齿由组件边界与 ≥2pt 下限覆盖。
+                XCTAssertGreaterThanOrEqual(gap, 2, "\(schemeName) 按钮间距不应小于 2pt")
+                XCTAssertLessThanOrEqual(gap, 20, "\(schemeName) 按钮间距不应因移除入口而出现空洞")
+                XCTAssertGreaterThanOrEqual(
+                    gapPixels,
+                    Int(pixelScale.rounded(.down)),
+                    "\(schemeName) 按钮之间应保留空白像素列"
+                )
+                XCTAssertEqual(
+                    CGFloat(primary.minX) / pixelScale,
+                    CGFloat(updatePrimary.minX) / pixelScale,
+                    accuracy: 3,
+                    "\(schemeName) 主按钮左缘应与更新完成弹窗一致"
+                )
+                XCTAssertEqual(
+                    CGFloat(primary.maxX) / pixelScale,
+                    CGFloat(updatePrimary.maxX) / pixelScale,
+                    accuracy: 3,
+                    "\(schemeName) 主按钮右缘应与更新完成弹窗一致"
+                )
+                XCTAssertEqual(
+                    CGFloat(primary.minY) / pixelScale,
+                    CGFloat(updatePrimary.minY) / pixelScale,
+                    accuracy: 3,
+                    "\(schemeName) 主按钮顶缘应与更新完成弹窗一致"
+                )
+                XCTAssertEqual(
+                    CGFloat(primary.maxY) / pixelScale,
+                    CGFloat(updatePrimary.maxY) / pixelScale,
+                    accuracy: 3,
+                    "\(schemeName) 主按钮底缘应与更新完成弹窗一致"
+                )
+                gapDescription = String(format: "%.1f", gap) + "/px" + String(gapPixels)
+            } else {
+                primaryMinXPt = updatePrimaryMinXPt
+                primaryMaxXPt = updatePrimaryMaxXPt
+                gapDescription = "merged"
+            }
+
+            // 主按钮矩形内像素应与更新完成弹窗一致（同一渲染环境，仅允许 2% 以内的抗锯齿/底噪差异）。
+            let mismatch = pixelMismatchFraction(
+                rep,
+                updateCompletedRep,
+                rect: updatePrimary
             )
-            XCTAssertEqual(
-                CGFloat(primary.maxY) / pixelScale,
-                CGFloat(updatePrimary.maxY) / pixelScale,
-                accuracy: 3,
-                "\(schemeName) 主按钮底缘应与更新完成弹窗一致"
+            XCTAssertLessThanOrEqual(
+                mismatch,
+                0.02,
+                "\(schemeName) 当前版本详情主按钮区域应与更新完成弹窗一致（实际差异比例 \(mismatch)）"
             )
 
             print(
@@ -284,10 +338,11 @@ final class DonationRelocationRenderingTests: XCTestCase {
                     + " scale=\(scale)"
                     + " pixels=\(rep.pixelsWide)x\(rep.pixelsHigh)"
                     + " brownPixels=0"
-                    + " actionGapPt=\(String(format: "%.1f", gap))"
-                    + " emptyGapPixels=\(gapPixels)"
-                    + " buttonsPt=[\(String(format: "%.1f", CGFloat(fullNotes.minX) / pixelScale))..\(String(format: "%.1f", fullNotesMaxXPt)),"
-                    + "\(String(format: "%.1f", primaryMinXPt))..\(String(format: "%.1f", primaryMaxXPt))]"
+                    + " components=\(components.count)"
+                    + " notesShiftPt=\(String(format: "%.1f", notesShiftPt))"
+                    + " actionGapPt=\(gapDescription)"
+                    + " primaryBoxPt=[\(String(format: "%.1f", primaryMinXPt)),\(String(format: "%.1f", CGFloat(updatePrimary.minY) / pixelScale))]-[\(String(format: "%.1f", primaryMaxXPt)),\(String(format: "%.1f", CGFloat(updatePrimary.maxY) / pixelScale))]"
+                    + " primaryRegionMismatch=\(String(format: "%.4f", mismatch))"
                     + " contentRightPt=\(String(format: "%.1f", contentRight))"
             )
 
@@ -698,6 +753,42 @@ final class DonationRelocationRenderingTests: XCTestCase {
             )
         }
         .sorted { $0.minX < $1.minX }
+    }
+
+    /// 两个同尺寸渲染结果在指定矩形内的像素差异比例（sRGB 通道差之和 > 0.06 视为差异，忽略 ±1–2 的渲染底噪）。
+    private func pixelMismatchFraction(
+        _ lhs: NSBitmapImageRep,
+        _ rhs: NSBitmapImageRep,
+        rect: RelocationPixelBounds
+    ) -> Double {
+        guard lhs.pixelsWide == rhs.pixelsWide, lhs.pixelsHigh == rhs.pixelsHigh else {
+            return 1
+        }
+        let xStart = max(0, rect.minX)
+        let xEnd = min(lhs.pixelsWide - 1, rect.maxX)
+        let yStart = max(0, rect.minY)
+        let yEnd = min(lhs.pixelsHigh - 1, rect.maxY)
+        guard xStart <= xEnd, yStart <= yEnd else { return 1 }
+        var total = 0
+        var mismatches = 0
+        for y in stride(from: yStart, through: yEnd, by: 1) {
+            for x in stride(from: xStart, through: xEnd, by: 1) {
+                total += 1
+                guard let left = lhs.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      let right = rhs.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+                else {
+                    mismatches += 1
+                    continue
+                }
+                let difference = abs(left.redComponent - right.redComponent)
+                    + abs(left.greenComponent - right.greenComponent)
+                    + abs(left.blueComponent - right.blueComponent)
+                if difference > 0.06 {
+                    mismatches += 1
+                }
+            }
+        }
+        return total > 0 ? Double(mismatches) / Double(total) : 0
     }
 
     /// 离屏快照：AppKit 图层快照能完整栅格化滚动视图与设置页真实布局，适合截取支持页。
