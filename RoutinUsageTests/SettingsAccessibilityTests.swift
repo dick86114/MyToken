@@ -7,7 +7,8 @@ final class SettingsAccessibilityTests: XCTestCase {
             "CredentialManagementView",
             "MenuBarManagementView",
             "GeneralSettingsView",
-            "HelpUpdateView"
+            "HelpUpdateView",
+            "SupportView"
         ]
 
         for file in files {

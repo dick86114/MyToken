@@ -33,23 +33,35 @@ enum UpdateNoticeStyle {
     static let contentVerticalInset: CGFloat = 26
 }
 
+/// 更新完成弹窗的卡片表面：实时窗口使用玻璃材质；离屏快照渲染无法栅格化 macOS 26 玻璃时退化为不透明卡片底。
+enum UpdateNoticeSurfaceStyle: Sendable {
+    case glass
+    case offscreenSnapshot
+}
+
 /// 更新完成后的版本说明弹窗：展示本次版本、上一版本和可直接阅读的变更摘要。
 struct UpdateCompletionNoticeView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let notice: UpdateCompletionNotice
     let presentation: UpdateNoticePresentation
+    let surfaceStyle: UpdateNoticeSurfaceStyle
     let onOpenFullNotes: () -> Void
     let onDismiss: () -> Void
+
+    @State private var showsDonation = false
 
     init(
         notice: UpdateCompletionNotice,
         presentation: UpdateNoticePresentation = .updateCompleted,
+        surfaceStyle: UpdateNoticeSurfaceStyle = .glass,
         onOpenFullNotes: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) {
         self.notice = notice
         self.presentation = presentation
+        self.surfaceStyle = surfaceStyle
         self.onOpenFullNotes = onOpenFullNotes
         self.onDismiss = onDismiss
     }
@@ -67,6 +79,20 @@ struct UpdateCompletionNoticeView: View {
         )
     }
 
+    /// 打赏入口只属于更新完成后自动弹出的提示窗口；当前版本详情沿用原按钮布局，不显示入口。
+    static func includesDonationEntry(for presentation: UpdateNoticePresentation) -> Bool {
+        presentation == .updateCompleted
+    }
+
+    private var includesDonationEntry: Bool {
+        Self.includesDonationEntry(for: presentation)
+    }
+
+    /// 赞赏弹窗及其对底层卡片的禁用/退出键拦截只在入口存在时生效。
+    private var isDonationPopupPresented: Bool {
+        includesDonationEntry && showsDonation
+    }
+
     private var items: [UpdateReleaseSummaryItem] {
         UpdateReleaseSummaryBuilder.items(from: notice.notes)
     }
@@ -80,9 +106,36 @@ struct UpdateCompletionNoticeView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            UpdateCompletionDragHandle()
-                .accessibilityHidden(true)
+        ZStack {
+            noticeCard
+                .disabled(isDonationPopupPresented)
+                .accessibilityHidden(isDonationPopupPresented)
+
+            if isDonationPopupPresented {
+                DonationPopup(onClose: closeDonationPopup)
+                    .transition(reduceMotion ? .identity : .opacity)
+                    .zIndex(1)
+            }
+        }
+        .frame(
+            width: UpdateNoticeStyle.cardWidth + UpdateNoticeStyle.outerInset * 2,
+            height: preferredHeight + UpdateNoticeStyle.outerInset * 2
+        )
+        .onExitCommand(perform: handleExitCommand)
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.18),
+            value: isDonationPopupPresented
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var noticeCard: some View {
+        let base = ZStack(alignment: .topLeading) {
+            if surfaceStyle == .glass {
+                UpdateCompletionDragHandle()
+                    .accessibilityHidden(true)
+            }
 
             VStack(alignment: .leading, spacing: 20) {
                 header
@@ -97,15 +150,44 @@ struct UpdateCompletionNoticeView: View {
         .frame(width: UpdateNoticeStyle.cardWidth, height: preferredHeight, alignment: .topLeading)
         .background { cardBackdrop }
         .clipShape(cardShape)
-        .liquidGlassModalSurface(cornerRadius: UpdateNoticeStyle.outerCornerRadius)
-        .overlay { cardBorder }
-        .padding(UpdateNoticeStyle.outerInset)
-        .frame(
-            width: UpdateNoticeStyle.cardWidth + UpdateNoticeStyle.outerInset * 2,
-            height: preferredHeight + UpdateNoticeStyle.outerInset * 2
-        )
-        .onExitCommand(perform: onDismiss)
-        .accessibilityElement(children: .contain)
+
+        if surfaceStyle == .offscreenSnapshot {
+            base
+                .background {
+                    cardShape.fill(CompactPopoverPalette.surface(.modal, colorScheme))
+                }
+                .overlay { cardBorder }
+                .padding(UpdateNoticeStyle.outerInset)
+                .frame(
+                    width: UpdateNoticeStyle.cardWidth + UpdateNoticeStyle.outerInset * 2,
+                    height: preferredHeight + UpdateNoticeStyle.outerInset * 2
+                )
+        } else {
+            base
+                .liquidGlassModalSurface(cornerRadius: UpdateNoticeStyle.outerCornerRadius)
+                .overlay { cardBorder }
+                .padding(UpdateNoticeStyle.outerInset)
+                .frame(
+                    width: UpdateNoticeStyle.cardWidth + UpdateNoticeStyle.outerInset * 2,
+                    height: preferredHeight + UpdateNoticeStyle.outerInset * 2
+                )
+        }
+    }
+
+    private func handleExitCommand() {
+        if isDonationPopupPresented {
+            closeDonationPopup()
+        } else {
+            onDismiss()
+        }
+    }
+
+    private func openDonationPopup() {
+        showsDonation = true
+    }
+
+    private func closeDonationPopup() {
+        showsDonation = false
     }
 
     private var cardShape: RoundedRectangle {
@@ -217,8 +299,10 @@ struct UpdateCompletionNoticeView: View {
         }
         .accessibilityElement(children: .combine)
         .overlay {
-            UpdateCompletionDragHandle()
-                .accessibilityHidden(true)
+            if surfaceStyle == .glass {
+                UpdateCompletionDragHandle()
+                    .accessibilityHidden(true)
+            }
         }
     }
 
@@ -265,8 +349,10 @@ struct UpdateCompletionNoticeView: View {
     private var draggableSpacer: some View {
         Spacer(minLength: 0)
             .overlay {
-                UpdateCompletionDragHandle()
-                    .accessibilityHidden(true)
+                if surfaceStyle == .glass {
+                    UpdateCompletionDragHandle()
+                        .accessibilityHidden(true)
+                }
             }
     }
 
@@ -292,7 +378,7 @@ struct UpdateCompletionNoticeView: View {
                     .padding(1)
             }
             .overlay {
-                if items.count <= 5 {
+                if items.count <= 5, surfaceStyle == .glass {
                     UpdateCompletionDragHandle()
                         .accessibilityHidden(true)
                 }
@@ -328,8 +414,10 @@ struct UpdateCompletionNoticeView: View {
     private var draggableNotesContent: some View {
         notesList
             .overlay {
-                UpdateCompletionDragHandle()
-                    .accessibilityHidden(true)
+                if surfaceStyle == .glass {
+                    UpdateCompletionDragHandle()
+                        .accessibilityHidden(true)
+                }
             }
     }
 
@@ -407,19 +495,56 @@ struct UpdateCompletionNoticeView: View {
             HStack(spacing: 12) {
                 draggableSpacer
 
-                Button("查看完整更新内容", action: onOpenFullNotes)
-                    .liquidGlassButton()
-                    .pointingHandCursorOnHover()
-                    .controlSize(.large)
-                    .accessibilityHint("在 GitHub 打开本次版本的完整发布说明")
+                noticeGlassButton(
+                    Button("查看完整更新内容", action: onOpenFullNotes),
+                    prominent: false
+                )
+                .pointingHandCursorOnHover()
+                .controlSize(.large)
+                .accessibilityHint("在 GitHub 打开本次版本的完整发布说明")
 
-                Button("知道了", action: onDismiss)
-                    .liquidGlassButton(prominent: true)
-                    .pointingHandCursorOnHover()
-                    .tint(accent)
-                    .controlSize(.large)
-                    .keyboardShortcut(.defaultAction)
+                if includesDonationEntry {
+                    DonationCoffeeButton(action: openDonationPopup, style: .updateCompletion)
+                        .pointingHandCursorOnHover()
+                }
+
+                dismissButton
             }
+        }
+    }
+
+    @ViewBuilder
+    private var dismissButton: some View {
+        let button = noticeGlassButton(
+            Button("知道了", action: onDismiss),
+            prominent: true
+        )
+        .pointingHandCursorOnHover()
+        .tint(accent)
+        .controlSize(.large)
+        if isDonationPopupPresented {
+            button
+        } else {
+            button.keyboardShortcut(.defaultAction)
+        }
+    }
+
+    /// 实时窗口沿用玻璃按钮；离屏快照渲染退化系统描边按钮，避免 ImageRenderer 对玻璃样式的占位输出。
+    @ViewBuilder
+    private func noticeGlassButton<Content: View>(
+        _ content: Content,
+        prominent: Bool
+    ) -> some View {
+        if surfaceStyle == .offscreenSnapshot {
+            if prominent {
+                content.buttonStyle(.borderedProminent)
+            } else {
+                content.buttonStyle(.bordered)
+            }
+        } else if prominent {
+            content.liquidGlassButton(prominent: true)
+        } else {
+            content.liquidGlassButton()
         }
     }
 }

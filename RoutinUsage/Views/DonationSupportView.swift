@@ -19,16 +19,55 @@ enum DonationAppearance {
         let closeButtonBorder: ThemeColor
         let scrimOpacity: Double
         let shadowOpacity: Double
+
+        func replacingIcon(
+            icon: ThemeColor,
+            glow: ThemeColor,
+            accent: ThemeColor? = nil
+        ) -> Palette {
+            Palette(
+                card: card,
+                qrCard: qrCard,
+                accent: accent ?? self.accent,
+                icon: icon,
+                iconGlow: glow,
+                title: title,
+                body: body,
+                secondary: secondary,
+                border: border,
+                closeButtonFill: closeButtonFill,
+                closeButtonFillHover: closeButtonFillHover,
+                closeButtonBorder: closeButtonBorder,
+                scrimOpacity: scrimOpacity,
+                shadowOpacity: shadowOpacity
+            )
+        }
     }
 
     static let iconSymbol = "cup.and.saucer.fill"
     static let qrAssetName = "DonationQRCode"
+    /// 更新完成弹窗打赏入口专用的深棕色图标 token：
+    /// 浅色外观用深棕 #5D4037，深色外观用暖棕 #B08968，保证与卡片背景对比度 ≥ 3:1。
+    static let updateNoticeIconLight = ThemeColor(0x5D4037)
+    static let updateNoticeIconDark = ThemeColor(0xB08968)
+    static let updateNoticeGlowLight = ThemeColor(0x6D4C41)
+    static let updateNoticeGlowDark = ThemeColor(0xB08968)
+    /// 对比度校验用的代表性卡片背景：浅色近白、深色近深蓝黑。
+    static let updateNoticeBackgroundLight = ThemeColor(0xF7F8FA)
+    static let updateNoticeBackgroundDark = ThemeColor(0x0F141B)
     /// 咖啡图标慢呼吸周期（秒），落在 2.4–3.2 秒的舒缓区间。
     static let breathingPeriod: Double = 2.8
     static let breathingMinimumOpacity: Double = 0.55
     /// 热气的循环周期（秒），落在 2.4–3.2 秒的舒缓区间。
     static let steamPeriod: Double = 2.6
     static let canvasSize: CGFloat = 28
+
+    /// 更新完成弹窗打赏入口主题：复用赞赏弹窗的卡片/文字 token，仅把图标与悬停强调色换成深棕。
+    static func updateNoticePalette(dark: Bool) -> Palette {
+        let icon = dark ? updateNoticeIconDark : updateNoticeIconLight
+        let glow = dark ? updateNoticeGlowDark : updateNoticeGlowLight
+        return palette(dark: dark).replacingIcon(icon: icon, glow: glow, accent: icon)
+    }
 
     static func palette(dark: Bool) -> Palette {
         if dark {
@@ -68,10 +107,17 @@ enum DonationAppearance {
     }
 }
 
-/// 菜单栏弹窗右上角、模式切换左侧的金色咖啡按钮：
+/// 打赏入口的咖啡按钮：原菜单栏弹窗入口已迁至更新完成弹窗右下角。
 /// 与设置齿轮同尺寸的 28pt 圆形按钮，图标慢呼吸发光；减少动态效果时保持静态。
+/// `.updateCompletion` 样式复用同一套热气动效，但图标与悬停强调改用深棕 token。
 struct DonationCoffeeButton: View {
+    enum Style: Equatable, Sendable {
+        case popover
+        case updateCompletion
+    }
+
     let action: () -> Void
+    var style: Style = .popover
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -82,12 +128,21 @@ struct DonationCoffeeButton: View {
     @State private var isPressed = false
 
     private var usesLiquidGlass: Bool {
-        appDecoration == .liquidGlass && !reduceTransparency
+        style == .popover && appDecoration == .liquidGlass && !reduceTransparency
+    }
+
+    private var resolvedPalette: DonationAppearance.Palette {
+        switch style {
+        case .popover:
+            return DonationAppearance.palette(dark: colorScheme == .dark)
+        case .updateCompletion:
+            return DonationAppearance.updateNoticePalette(dark: colorScheme == .dark)
+        }
     }
 
     var body: some View {
         let band = themeFamily.bandStyle(dark: colorScheme == .dark)
-        let palette = DonationAppearance.palette(dark: colorScheme == .dark)
+        let palette = resolvedPalette
 
         return Button {
             action()
@@ -100,9 +155,11 @@ struct DonationCoffeeButton: View {
                 .overlay {
                     Circle()
                         .strokeBorder(
-                            usesLiquidGlass
-                                ? Color.white.opacity(colorScheme == .dark ? 0.32 : 0.78)
-                                : band.stroke,
+                            style == .updateCompletion
+                                ? palette.accent.color.opacity(colorScheme == .dark ? 0.42 : 0.28)
+                                : (usesLiquidGlass
+                                    ? Color.white.opacity(colorScheme == .dark ? 0.32 : 0.78)
+                                    : band.stroke),
                             lineWidth: 1
                         )
                 }
@@ -127,7 +184,15 @@ struct DonationCoffeeButton: View {
         palette: DonationAppearance.Palette
     ) -> some View {
         let shape = Circle()
-        if usesLiquidGlass {
+        if style == .updateCompletion {
+            shape.fill(
+                isPressed
+                    ? palette.accent.color.opacity(0.24)
+                    : (isHovered
+                        ? palette.accent.color.opacity(0.16)
+                        : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+            )
+        } else if usesLiquidGlass {
             let dark = colorScheme == .dark
             let baseAlpha = PopoverLiquidGlassStyle.pillOpacity(dark: dark)
             let alpha = isPressed ? baseAlpha + 0.14 : (isHovered ? baseAlpha + 0.08 : baseAlpha)

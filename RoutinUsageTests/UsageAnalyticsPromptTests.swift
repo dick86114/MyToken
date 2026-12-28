@@ -301,8 +301,9 @@ final class UsageAnalyticsPromptTests: XCTestCase {
         XCTAssertTrue(popover.contains("onChange(of: isInstallingUpdate)"))
         XCTAssertTrue(popover.contains("onChange(of: selectedUpdate != nil)"))
         XCTAssertFalse(popover.contains("setEnabled(true)"))
-        XCTAssertTrue(popover.contains("isAnalyticsOrDonationOverlayPresented"))
-        XCTAssertTrue(popover.contains(".accessibilityHidden(isAnalyticsOrDonationOverlayPresented)"))
+        XCTAssertTrue(popover.contains("showsAnalyticsPrompt"))
+        XCTAssertTrue(popover.contains(".accessibilityHidden(showsAnalyticsPrompt)"))
+        XCTAssertFalse(popover.contains("isAnalyticsOrDonationOverlayPresented"))
 
         XCTAssertTrue(controller.contains("UsageAnalyticsPreference.promptShownKey"))
         XCTAssertTrue(controller.contains("UsageAnalyticsPreference.promptDecisionKey"))
