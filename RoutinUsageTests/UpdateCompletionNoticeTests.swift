@@ -263,6 +263,56 @@ final class UpdateCompletionNoticeTests: XCTestCase {
         XCTAssertTrue(view.contains("UpdateCompletionNoticeWindowController"))
     }
 
+    func test更新完成弹窗右下角主按钮左侧提供深棕咖啡打赏入口() throws {
+        let view = try TestSourceReader.read([
+            "RoutinUsage", "Views", "UpdateCompletionNoticeView.swift"
+        ])
+        let donation = try TestSourceReader.read([
+            "RoutinUsage", "Views", "DonationSupportView.swift"
+        ])
+
+        let actionsStart = try XCTUnwrap(view.range(of: "private var actions: some View"))
+        let actionsEnd = try XCTUnwrap(
+            view.range(of: "private var dismissButton", range: actionsStart.lowerBound..<view.endIndex)
+        )
+        let actions = view[actionsStart.lowerBound..<actionsEnd.lowerBound]
+        let fullNotesIndex = try XCTUnwrap(actions.range(of: "查看完整更新内容")).lowerBound
+        let donationIndex = try XCTUnwrap(
+            actions.range(of: "DonationCoffeeButton(action: openDonationPopup, style: .updateCompletion)")
+        ).lowerBound
+        let dismissIndex = try XCTUnwrap(actions.range(of: "dismissButton")).lowerBound
+
+        // 操作行保持 [弹性留白][查看完整更新内容][深棕咖啡入口][知道了]，入口紧邻主按钮左侧。
+        XCTAssertLessThan(fullNotesIndex, donationIndex)
+        XCTAssertLessThan(donationIndex, dismissIndex)
+        XCTAssertTrue(actions.contains("HStack(spacing: 12)"))
+        XCTAssertTrue(actions.contains(".pointingHandCursorOnHover()"))
+        XCTAssertTrue(actions.contains(".accessibilitySortPriority(1)"))
+
+        // 主按钮仍保留回车默认动作，但在赞赏弹窗打开时暂时解除，避免抢快捷键。
+        XCTAssertTrue(view.contains("private var dismissButton: some View"))
+        XCTAssertTrue(view.contains(".keyboardShortcut(.defaultAction)"))
+        XCTAssertTrue(view.contains("if showsDonation"))
+        XCTAssertTrue(view.contains("DonationPopup(onClose: closeDonationPopup)"))
+        XCTAssertTrue(view.contains(".disabled(showsDonation)"))
+        XCTAssertTrue(view.contains(".accessibilityHidden(showsDonation)"))
+        XCTAssertTrue(view.contains("private func handleExitCommand()"))
+        XCTAssertTrue(view.contains("reduceMotion ? .identity : .opacity"))
+        XCTAssertTrue(view.contains("accessibilityReduceMotion"))
+
+        // 咖啡入口复用现有冒热气图标与无障碍文案，采用深棕样式。
+        XCTAssertTrue(donation.contains("enum Style: Equatable, Sendable"))
+        XCTAssertTrue(donation.contains("case updateCompletion"))
+        XCTAssertTrue(donation.contains("DonationAppearance.updateNoticePalette(dark: colorScheme == .dark)"))
+        XCTAssertTrue(donation.contains("DonationCoffeeArtwork("))
+        XCTAssertTrue(donation.contains("TimelineView("))
+        XCTAssertTrue(donation.contains("paused: reduceMotion"))
+        XCTAssertTrue(donation.contains(".help(\"请作者喝杯咖啡\")"))
+        XCTAssertTrue(donation.contains(".accessibilityLabel(\"赞赏支持\")"))
+        XCTAssertTrue(donation.contains(".accessibilityHint(\"打开微信赞赏二维码\")"))
+        XCTAssertTrue(donation.contains(".frame(width: 28, height: 28)"))
+    }
+
     func test更新完成后使用自定义弹窗并传递安装前版本() throws {
         let environment = try TestSourceReader.read([
             "RoutinUsage", "App", "AppEnvironment.swift"

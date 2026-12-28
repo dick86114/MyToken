@@ -30,7 +30,6 @@ struct UsagePopoverView: View {
     @State private var selectedUpdate: AppUpdate?
     @State private var showRefreshSuccess = false
     @State private var showsAnalyticsPrompt = false
-    @State private var showsDonation = false
     @State private var isUpdateChipHovered = false
     @State private var isReadyBannerButtonHovered = false
     @State private var isBrandLogoHovered = false
@@ -146,16 +145,13 @@ struct UsagePopoverView: View {
             settings.appTheme,
             material: settings.headerDecoration
         )
-        // 引导/赞赏模态覆盖层展示时，底层主弹窗内容退出辅助树；关闭后自动恢复。
-        .accessibilityHidden(isAnalyticsOrDonationOverlayPresented)
+        // 匿名统计引导覆盖层展示时，底层主弹窗内容退出辅助树；关闭后自动恢复。
+        .accessibilityHidden(showsAnalyticsPrompt)
         .overlay {
             updateReleaseOverlay
         }
         .overlay {
             analyticsPromptOverlay
-        }
-        .overlay {
-            donationOverlay
         }
         .animation(
             reduceMotion ? nil : .easeOut(duration: 0.18),
@@ -165,20 +161,9 @@ struct UsagePopoverView: View {
             reduceMotion ? nil : .easeOut(duration: 0.18),
             value: showsAnalyticsPrompt
         )
-        .animation(
-            reduceMotion ? nil : .easeOut(duration: 0.18),
-            value: showsDonation
-        )
-    }
-
-    private var isAnalyticsOrDonationOverlayPresented: Bool {
-        showsAnalyticsPrompt || showsDonation
     }
 
     private var overlayMinHeight: CGFloat? {
-        if showsDonation {
-            return 520
-        }
         if showsAnalyticsPrompt {
             return 330
         }
@@ -196,17 +181,8 @@ struct UsagePopoverView: View {
         }
     }
 
-    @ViewBuilder
-    private var donationOverlay: some View {
-        if showsDonation {
-            DonationPopup(onClose: closeDonationPopup)
-                .transition(.opacity)
-        }
-    }
-
     private func presentAnalyticsPromptIfNeeded() {
         guard !showsAnalyticsPrompt,
-              !showsDonation,
               let controller = analyticsPromptController,
               controller.presentIfEligible(in: UsageAnalyticsPromptContext(
                   isAnalyticsEnabled: usageAnalyticsEnabled,
@@ -228,14 +204,6 @@ struct UsagePopoverView: View {
     private func declineAnalyticsPrompt() {
         analyticsPromptController?.recordDecision(.declined)
         showsAnalyticsPrompt = false
-    }
-
-    private func closeDonationPopup() {
-        showsDonation = false
-    }
-
-    private func openDonationPopup() {
-        showsDonation = true
     }
 
     /// 已下载待重启提示条：固定在弹窗最顶部，不遮挡工具条与列表。
@@ -414,8 +382,6 @@ private extension UsagePopoverView {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
-                    DonationCoffeeButton(action: openDonationPopup)
-
                     UsageCardDensitySegmentedControl(
                         selection: $settings.usageCardDensity
                     )

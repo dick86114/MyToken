@@ -85,9 +85,18 @@ final class DonationSupportTests: XCTestCase {
         XCTAssertTrue(source.contains("accessibilityHint(\"打开微信赞赏二维码\")"))
 
         // 呼吸动画只存在于独立的图标子视图，且弹窗关闭后随内容释放。
-        XCTAssertTrue(popover.contains("DonationCoffeeButton(action: openDonationPopup)"))
-        XCTAssertTrue(popover.contains("private func openDonationPopup()"))
-        XCTAssertTrue(popover.contains("private func closeDonationPopup()"))
+        let notice = try TestSourceReader.read([
+            "RoutinUsage", "Views", "UpdateCompletionNoticeView.swift"
+        ])
+        XCTAssertFalse(popover.contains("DonationCoffeeButton(action: openDonationPopup)"))
+        XCTAssertFalse(popover.contains("DonationCoffeeButton"))
+        XCTAssertTrue(
+            notice.contains(
+                "DonationCoffeeButton(action: openDonationPopup, style: .updateCompletion)"
+            )
+        )
+        XCTAssertTrue(notice.contains("private func openDonationPopup()"))
+        XCTAssertTrue(notice.contains("private func closeDonationPopup()"))
     }
 
     func test热气周期与相位错开及包络透明度() {
@@ -467,16 +476,13 @@ final class DonationSupportTests: XCTestCase {
         return false
     }
 
-    func test咖啡图标位于模式切换左侧且模式切换与设置按钮顺序不变() throws {
+    func test模式切换与设置按钮顺序不变且工具栏移除打赏入口() throws {
         let popover = try TestSourceReader.read([
             "RoutinUsage", "Views", "UsagePopoverView.swift"
         ])
         let toolbarStart = try XCTUnwrap(popover.range(of: "var toolbar: some View"))
         let toolbar = String(popover[toolbarStart.lowerBound...])
 
-        let donationIndex = try XCTUnwrap(
-            toolbar.range(of: "DonationCoffeeButton(")
-        ).lowerBound
         let densityIndex = try XCTUnwrap(
             toolbar.range(of: "UsageCardDensitySegmentedControl(")
         ).lowerBound
@@ -484,13 +490,27 @@ final class DonationSupportTests: XCTestCase {
             toolbar.range(of: "GlassIconButton(")
         ).lowerBound
 
-        XCTAssertLessThan(donationIndex, densityIndex)
         XCTAssertLessThan(densityIndex, gearIndex)
         XCTAssertTrue(toolbar.contains("keyboardShortcut(\",\")"))
         XCTAssertTrue(toolbar.contains("help: \"设置\""))
+
+        // 菜单栏弹窗工具栏不再包含打赏/咖啡入口，右侧组只保留模式切换与设置齿轮。
+        XCTAssertFalse(toolbar.contains("DonationCoffeeButton"))
+        XCTAssertFalse(toolbar.contains("DonationPopup"))
+        XCTAssertFalse(popover.contains("DonationCoffeeButton"))
+        XCTAssertFalse(popover.contains("DonationPopup"))
+        XCTAssertFalse(popover.contains("showsDonation"))
+        let rightGroupStart = try XCTUnwrap(toolbar.range(of: "HStack(spacing: 6)"))
+        let rightGroup = String(toolbar[rightGroupStart.lowerBound...])
+        XCTAssertTrue(rightGroup.contains("UsageCardDensitySegmentedControl("))
+        XCTAssertTrue(rightGroup.contains("GlassIconButton("))
+        XCTAssertFalse(rightGroup.contains("Donation"))
     }
 
-    func test赞赏弹窗默认关闭点击咖啡图标打开并可关闭() throws {
+    func test更新完成弹窗默认关闭点击咖啡图标打开赞赏弹窗并可关闭() throws {
+        let notice = try TestSourceReader.read([
+            "RoutinUsage", "Views", "UpdateCompletionNoticeView.swift"
+        ])
         let popover = try TestSourceReader.read([
             "RoutinUsage", "Views", "UsagePopoverView.swift"
         ])
@@ -498,11 +518,20 @@ final class DonationSupportTests: XCTestCase {
             "RoutinUsage", "Views", "DonationSupportView.swift"
         ])
 
-        XCTAssertTrue(popover.contains("@State private var showsDonation = false"))
-        XCTAssertTrue(popover.contains("if showsDonation"))
-        XCTAssertTrue(popover.contains("DonationPopup(onClose: closeDonationPopup)"))
-        XCTAssertTrue(popover.contains("showsDonation = true"))
-        XCTAssertTrue(popover.contains("showsDonation = false"))
+        XCTAssertFalse(popover.contains("showsDonation"))
+        XCTAssertFalse(popover.contains("DonationPopup"))
+        XCTAssertTrue(notice.contains("@State private var showsDonation = false"))
+        XCTAssertTrue(notice.contains("if showsDonation"))
+        XCTAssertTrue(notice.contains("DonationPopup(onClose: closeDonationPopup)"))
+        XCTAssertTrue(notice.contains("showsDonation = true"))
+        XCTAssertTrue(notice.contains("showsDonation = false"))
+        XCTAssertTrue(notice.contains("private func openDonationPopup()"))
+        XCTAssertTrue(notice.contains("private func closeDonationPopup()"))
+        XCTAssertTrue(
+            notice.contains(
+                "DonationCoffeeButton(action: openDonationPopup, style: .updateCompletion)"
+            )
+        )
 
         XCTAssertTrue(popup.contains("let onClose: () -> Void"))
         XCTAssertTrue(popup.contains("Button(action: onClose)"))
@@ -547,11 +576,78 @@ final class DonationSupportTests: XCTestCase {
         XCTAssertFalse(source.contains("SKPayment"))
         XCTAssertFalse(source.contains("http://"))
         XCTAssertFalse(source.contains("https://"))
-        XCTAssertTrue(popover.contains("if showsDonation"))
         XCTAssertTrue(popover.contains("showsAnalyticsPrompt"))
-        XCTAssertTrue(popover.contains("isAnalyticsOrDonationOverlayPresented"))
-        XCTAssertTrue(popover.contains(".accessibilityHidden(isAnalyticsOrDonationOverlayPresented)"))
+        XCTAssertTrue(popover.contains(".accessibilityHidden(showsAnalyticsPrompt)"))
+        XCTAssertFalse(popover.contains("showsDonation"))
+        XCTAssertFalse(popover.contains("DonationCoffeeButton"))
+        XCTAssertFalse(popover.contains("DonationPopup"))
         XCTAssertTrue(popover.contains("reduceMotion ? nil : .easeOut(duration: 0.18)"))
+    }
+
+    @MainActor
+    func test更新完成弹窗打赏入口使用深棕token且对比度达标() throws {
+        let light = DonationAppearance.updateNoticePalette(dark: false)
+        let dark = DonationAppearance.updateNoticePalette(dark: true)
+        let goldenLight = DonationAppearance.palette(dark: false)
+        let goldenDark = DonationAppearance.palette(dark: true)
+
+        XCTAssertEqual(light.icon, ThemeColor(0x5D4037))
+        XCTAssertEqual(light.icon, DonationAppearance.updateNoticeIconLight)
+        XCTAssertEqual(dark.icon, DonationAppearance.updateNoticeIconDark)
+        XCTAssertNotEqual(light.icon, dark.icon)
+        XCTAssertNotEqual(light.icon, goldenLight.icon)
+        XCTAssertNotEqual(dark.icon, goldenDark.icon)
+        XCTAssertEqual(light.accent, light.icon)
+        XCTAssertEqual(dark.accent, dark.icon)
+
+        for palette in [light, dark] {
+            XCTAssertGreaterThan(palette.icon.red, palette.icon.green)
+            XCTAssertGreaterThan(palette.icon.green, palette.icon.blue)
+            XCTAssertLessThan(palette.icon.red, 0.8, "深棕图标不应回到原金色")
+        }
+
+        let lightContrast = WCAGContrast.ratio(
+            light.icon,
+            over: DonationAppearance.updateNoticeBackgroundLight
+        )
+        let darkContrast = WCAGContrast.ratio(
+            dark.icon,
+            over: DonationAppearance.updateNoticeBackgroundDark
+        )
+        XCTAssertGreaterThanOrEqual(lightContrast, 3, "浅色深棕图标对背景对比度应 ≥ 3:1")
+        XCTAssertGreaterThanOrEqual(darkContrast, 3, "深色暖棕图标对背景对比度应 ≥ 3:1")
+        print(
+            String(
+                format: "DONATION_BROWN_METRIC light=#5D4037 contrast=%.2f dark=#B08968 contrast=%.2f",
+                lightContrast,
+                darkContrast
+            )
+        )
+
+        for (palette, scheme) in [(light, "light"), (dark, "dark")] {
+            let image = try renderCoffeeIcon(
+                time: 0.4 * DonationAppearance.steamPeriod,
+                reduceMotion: false,
+                palette: palette,
+                scale: 2
+            )
+            let rep = NSBitmapImageRep(cgImage: image)
+            var brownPixels = 0
+            for y in 0..<rep.pixelsHigh {
+                for x in 0..<rep.pixelsWide {
+                    guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                          color.alphaComponent > 0.5
+                    else { continue }
+                    if color.redComponent > color.greenComponent,
+                       color.greenComponent > color.blueComponent,
+                       color.redComponent < 0.8 {
+                        brownPixels += 1
+                    }
+                }
+            }
+            XCTAssertGreaterThan(brownPixels, 50, "\(scheme) 深棕咖啡图标应渲染出棕色像素")
+            print("DONATION_BROWN_RENDER scheme=\(scheme) brownPixels=\(brownPixels)")
+        }
     }
 
     func test赞赏二维码资源存在且保留完整二维码与白色留白() throws {

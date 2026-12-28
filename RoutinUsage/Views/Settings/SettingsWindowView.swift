@@ -6,6 +6,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case theme
     case general
     case help
+    case support
 
     var id: String { rawValue }
 
@@ -16,6 +17,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .theme: "主题"
         case .general: "通用"
         case .help: "帮助与更新"
+        case .support: "支持"
         }
     }
 
@@ -26,6 +28,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .theme: "paintpalette.fill"
         case .general: "slider.horizontal.3"
         case .help: "questionmark.circle"
+        case .support: "heart"
         }
     }
 }
@@ -155,6 +158,8 @@ struct SettingsWindowView: View {
                 environment: environment,
                 analyticsHighlightToken: analyticsHighlight.token
             )
+        case .support:
+            SupportView()
         }
     }
 }
