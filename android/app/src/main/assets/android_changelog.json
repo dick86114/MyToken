@@ -2,6 +2,12 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "versionName": "6.6.5",
+      "versionCode": 6605,
+      "publishedAt": "2026-12-28T13:15:30Z",
+      "notes": "新增：更新后首次启动自动弹窗展示当前版本更新日志（新增/优化/修复分项，离线内置）；更新日志弹窗底部新增赞赏入口，可打开微信赞赏二维码与在 GitHub 为 MyToken 点星。"
+    },
+    {
       "versionName": "6.6.4",
       "versionCode": 6604,
       "publishedAt": "2026-12-28T00:00:00Z",
