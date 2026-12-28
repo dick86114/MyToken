@@ -9,15 +9,20 @@ import ai.routin.mytoken.data.alerts.DataStoreAlertStateStore
 import ai.routin.mytoken.data.alerts.DataStoreCredentialAlertThresholdStore
 import ai.routin.mytoken.data.local.MyTokenDatabase
 import ai.routin.mytoken.data.preferences.AppPreferencesRepository
+import ai.routin.mytoken.data.preferences.UpdateChangelogPromptPolicy
 import ai.routin.mytoken.data.repository.CredentialRepositoryImpl
 import ai.routin.mytoken.domain.usage.RefreshCredentialsUseCase
 import ai.routin.mytoken.feature.credentials.CredentialDeletionUseCase
 import ai.routin.mytoken.feature.credentials.DataStoreCredentialOrderStore
 import ai.routin.mytoken.feature.settings.AppPreferencesNotificationSettingsStore
 import ai.routin.mytoken.feature.settings.AppPreferencesRefreshSettingsStore
+import ai.routin.mytoken.feature.settings.AppPreferencesUpdateChangelogPromptStore
 import ai.routin.mytoken.feature.settings.AppPreferencesUpdateSettingsStore
 import ai.routin.mytoken.feature.settings.AppPreferencesUsageAnalyticsPromptStore
+import ai.routin.mytoken.feature.settings.AssetUpdateChangelogRepository
 import ai.routin.mytoken.feature.settings.DataStoreDisplaySettingsStore
+import ai.routin.mytoken.feature.settings.UpdateChangelogPromptStore
+import ai.routin.mytoken.feature.settings.UpdateChangelogRepository
 import ai.routin.mytoken.feature.settings.UsageAnalyticsPromptStore
 import ai.routin.mytoken.feature.serversync.DataStoreServerSyncSettingsStore
 import ai.routin.mytoken.feature.serversync.ServerSyncClient
@@ -38,6 +43,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+/** 当前安装版本：版本名/版本号与是否全新安装（时间戳未知或差值 ≤10 秒视为全新安装）。 */
+data class AppVersionInfo(
+    val versionName: String,
+    val versionCode: Long,
+    val isFreshInstall: Boolean,
+)
+
 /**
  * Hand-rolled app graph (a full DI framework is out of scope for Task 9; Task 11 may
  * revisit the wiring when the navigation layer is rebuilt).
@@ -47,6 +59,9 @@ class AppGraph(
     private val preferencesRepository: AppPreferencesRepository =
         AppPreferencesRepository(context.applicationContext),
     private val usageAnalyticsPromptStoreOverride: UsageAnalyticsPromptStore? = null,
+    private val updateChangelogPromptStoreOverride: UpdateChangelogPromptStore? = null,
+    private val updateChangelogRepositoryOverride: UpdateChangelogRepository? = null,
+    private val appVersionInfoProvider: (() -> AppVersionInfo)? = null,
 ) {
 
     private val appContext = context.applicationContext
@@ -107,6 +122,35 @@ class AppGraph(
     val usageAnalyticsPromptStore: UsageAnalyticsPromptStore by lazy {
         usageAnalyticsPromptStoreOverride
             ?: AppPreferencesUsageAnalyticsPromptStore(preferencesRepository)
+    }
+
+    /** 更新后更新日志弹窗的原子领取与基线落盘；复用设置 DataStore。 */
+    val updateChangelogPromptStore: UpdateChangelogPromptStore by lazy {
+        updateChangelogPromptStoreOverride
+            ?: AppPreferencesUpdateChangelogPromptStore(preferencesRepository)
+    }
+
+    /** 当前版本离线内置更新日志（assets/android_changelog.json）。 */
+    val updateChangelogRepository: UpdateChangelogRepository by lazy {
+        updateChangelogRepositoryOverride
+            ?: AssetUpdateChangelogRepository(appContext)
+    }
+
+    /** 读取一次 PackageInfo：版本名/版本号与全新安装判定；读取失败时版本号 0 按全新安装处理。 */
+    val appVersionInfo: AppVersionInfo
+        get() = appVersionInfoProvider?.invoke() ?: readAppVersionInfo()
+
+    private fun readAppVersionInfo(): AppVersionInfo {
+        val info = runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        }.getOrNull()
+        val freshInstall = info == null ||
+            UpdateChangelogPromptPolicy.isFreshInstall(info.firstInstallTime, info.lastUpdateTime)
+        return AppVersionInfo(
+            versionName = info?.versionName ?: "0.1.0",
+            versionCode = info?.longVersionCode ?: 0L,
+            isFreshInstall = freshInstall,
+        )
     }
 
     val launcherIconController: LauncherIconController by lazy {

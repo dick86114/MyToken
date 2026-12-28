@@ -30,6 +30,9 @@ data class AppPreferences(
     val usageAnalyticsPromptShown: Boolean = false,
     /** 用户在引导弹窗选择了「暂不开启」或关闭了弹窗。 */
     val usageAnalyticsPromptDeclined: Boolean = false,
+    /** 上次启动/处理的版本号与版本名：用于判断是否升级后首次启动并展示更新日志。 */
+    val lastLaunchedVersionCode: Long? = null,
+    val lastLaunchedVersionName: String? = null,
 ) {
     companion object {
         val DEFAULT_ALERT_LOW_THRESHOLD_PERCENT = UsageHealthThresholds.WARNING_USED_PERCENT
@@ -81,6 +84,8 @@ class AppPreferencesRepository(
                 usageAnalyticsEnabled = prefs[USAGE_ANALYTICS_ENABLED] ?: false,
                 usageAnalyticsPromptShown = prefs[USAGE_ANALYTICS_PROMPT_SHOWN] ?: false,
                 usageAnalyticsPromptDeclined = prefs[USAGE_ANALYTICS_PROMPT_DECLINED] ?: false,
+                lastLaunchedVersionCode = prefs[LAST_LAUNCHED_VERSION_CODE],
+                lastLaunchedVersionName = prefs[LAST_LAUNCHED_VERSION_NAME],
             )
         }
 
@@ -163,6 +168,41 @@ class AppPreferencesRepository(
     }
 
     /**
+     * 原子领取更新后更新日志弹窗的展示资格：在同一次 DataStore edit 中读取上次启动版本、
+     * 判定是否展示（[UpdateChangelogPromptPolicy]）并写入当前版本基线，保证旋转/重建/进程重启
+     * 不会重复弹窗；展示前已完成落盘（宁可极端情况下少弹一次，不重复打扰）。
+     * `currentVersionCode <= 0`（读取失败）直接跳过且不写入任何基线。
+     */
+    suspend fun claimUpdateChangelog(
+        currentVersionCode: Long,
+        currentVersionName: String,
+        isFreshInstall: Boolean,
+    ): UpdateChangelogClaimResult {
+        if (!UpdateChangelogPromptPolicy.shouldWriteBaseline(currentVersionCode)) {
+            return UpdateChangelogClaimResult.Skip
+        }
+        var result: UpdateChangelogClaimResult = UpdateChangelogClaimResult.Skip
+        dataStore.edit { prefs ->
+            val storedCode = prefs[LAST_LAUNCHED_VERSION_CODE]
+            val storedName = prefs[LAST_LAUNCHED_VERSION_NAME]
+            result = UpdateChangelogPromptPolicy.decide(
+                storedVersionCode = storedCode,
+                storedVersionName = storedName,
+                currentVersionCode = currentVersionCode,
+                isFreshInstall = isFreshInstall,
+            )
+            prefs[LAST_LAUNCHED_VERSION_CODE] = currentVersionCode
+            val trimmedName = currentVersionName.trim()
+            if (trimmedName.isNotEmpty()) {
+                prefs[LAST_LAUNCHED_VERSION_NAME] = trimmedName
+            } else {
+                prefs.remove(LAST_LAUNCHED_VERSION_NAME)
+            }
+        }
+        return result
+    }
+
+    /**
      * 首次请求时生成并持久化匿名 installId；已有值时保持不变。
      * 读写放在同一次 edit 里，避免并发调用产生两个不同的 ID。
      */
@@ -229,6 +269,8 @@ class AppPreferencesRepository(
         val LEGACY_REFRESH_INTERVAL_MINUTES = intPreferencesKey("refreshIntervalMinutes")
         val LEGACY_WIFI_ONLY = booleanPreferencesKey("wifiOnly")
         val RELEASE_NOTES_CACHE_V2 = stringPreferencesKey("releaseNotesCacheV2")
+        val LAST_LAUNCHED_VERSION_CODE = longPreferencesKey("lastLaunchedVersionCode")
+        val LAST_LAUNCHED_VERSION_NAME = stringPreferencesKey("lastLaunchedVersionName")
     }
 }
 

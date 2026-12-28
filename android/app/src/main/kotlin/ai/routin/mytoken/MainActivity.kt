@@ -38,6 +38,9 @@ class MainActivity : ComponentActivity() {
     private val pendingCredentialId = mutableStateOf<UUID?>(null)
     private val debugForceUpdate = mutableStateOf(false)
     private val debugSuppressUpdate = mutableStateOf(false)
+    /** 仅 debug 包使用：强制展示/隐藏更新后更新日志弹窗，便于截图与真机验收。 */
+    private val debugForceChangelog = mutableStateOf(false)
+    private val debugSuppressChangelog = mutableStateOf(false)
     /** 仅 debug 包使用：截图/验收时通过 adb extra 临时覆盖外观与主题配色。 */
     private val debugThemeMode = mutableStateOf<AppThemeMode?>(null)
     private val debugThemeFamily = mutableStateOf<MyTokenThemeFamily?>(null)
@@ -68,17 +71,9 @@ class MainActivity : ComponentActivity() {
             NotificationManagerCompat.from(this).areNotificationsEnabled()
         val graph = (application as MyTokenApplication).graph
         graph.appUpdateController.checkForUpdatesOnLaunch()
-        pendingCredentialId.value = parseCredentialId(intent)
-        debugForceUpdate.value = readDebugForceUpdate(intent)
-        debugSuppressUpdate.value = readDebugSuppressUpdate(intent)
-        debugThemeMode.value = readDebugThemeMode(intent)
-        debugThemeFamily.value = readDebugThemeFamily(intent)
-        debugDecoration.value = readDebugDecoration(intent)
-        val appVersion = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.1.0"
-        } catch (_: Exception) {
-            "0.1.0"
-        }
+        applyIntent(intent)
+        val versionInfo = graph.appVersionInfo
+        val appVersion = versionInfo.versionName
         setContent {
             val displaySettings by graph.displaySettingsStore.settings
                 .collectAsState(initial = DisplaySettings())
@@ -104,11 +99,14 @@ class MainActivity : ComponentActivity() {
                     MyTokenApp(
                         graph = graph,
                         appVersion = appVersion,
+                        versionInfo = versionInfo,
                         openCredentialId = pendingCredentialId.value,
                         onOpenCredentialConsumed = { pendingCredentialId.value = null },
                         notificationPermissionGranted = notificationPermissionGranted.value,
                         debugForceUpdate = debugForceUpdate.value,
                         debugSuppressUpdate = debugSuppressUpdate.value,
+                        debugForceChangelog = debugForceChangelog.value,
+                        debugSuppressChangelog = debugSuppressChangelog.value,
                         onRequestNotificationPermission = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -123,9 +121,19 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        applyIntent(intent)
+    }
+
+    /**
+     * 解析 Intent 中的凭证深链与调试外观/更新日志开关；onCreate 与 onNewIntent 共用，
+     * 保证已启动（warm）状态下收到新 Intent 时调试开关立即生效。
+     */
+    internal fun applyIntent(intent: Intent?) {
         pendingCredentialId.value = parseCredentialId(intent)
         debugForceUpdate.value = readDebugForceUpdate(intent)
         debugSuppressUpdate.value = readDebugSuppressUpdate(intent)
+        debugForceChangelog.value = readDebugForceChangelog(intent)
+        debugSuppressChangelog.value = readDebugSuppressChangelog(intent)
         debugThemeMode.value = readDebugThemeMode(intent)
         debugThemeFamily.value = readDebugThemeFamily(intent)
         debugDecoration.value = readDebugDecoration(intent)
@@ -140,6 +148,17 @@ class MainActivity : ComponentActivity() {
     private fun readDebugSuppressUpdate(intent: Intent?): Boolean {
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         return debuggable && intent?.getBooleanExtra(EXTRA_DEBUG_SUPPRESS_UPDATE, false) == true
+    }
+
+    /** 只有 debuggable 包接受该 extra，release 包即使被传入也不会展示强制更新日志弹窗。 */
+    private fun readDebugForceChangelog(intent: Intent?): Boolean {
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        return debuggable && intent?.getBooleanExtra(EXTRA_DEBUG_FORCE_CHANGELOG, false) == true
+    }
+
+    private fun readDebugSuppressChangelog(intent: Intent?): Boolean {
+        val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        return debuggable && intent?.getBooleanExtra(EXTRA_DEBUG_SUPPRESS_CHANGELOG, false) == true
     }
 
     private fun readDebugThemeMode(intent: Intent?): AppThemeMode? {
@@ -183,6 +202,8 @@ class MainActivity : ComponentActivity() {
         }.getOrNull()
         const val EXTRA_DEBUG_FORCE_UPDATE = "debugForceUpdate"
         const val EXTRA_DEBUG_SUPPRESS_UPDATE = "debugSuppressUpdate"
+        const val EXTRA_DEBUG_FORCE_CHANGELOG = "debugForceChangelog"
+        const val EXTRA_DEBUG_SUPPRESS_CHANGELOG = "debugSuppressChangelog"
         const val EXTRA_DEBUG_THEME_MODE = "debugThemeMode"
         const val EXTRA_DEBUG_THEME_FAMILY = "debugThemeFamily"
         const val EXTRA_DEBUG_DECORATION = "debugDecoration"

@@ -421,6 +421,44 @@ GitHub 官方域名（`github.com` / `*.github.com` / `*.githubusercontent.com`�
 失败自动回退 GitHub 官方直连」，不再提供 CDN 镜像选项或镜像源选择。旧版本持久化的
 `updateMirrorBase` 不再被读取，升级后首次读取偏好时自动清理。
 
+### 更新后更新日志弹窗与内置日志
+
+Android 升级后首次启动会在首页展示当前版本的更新日志弹窗（标题「已更新到 vX」、副标题
+「自 vX 以来的更新」/未知上一版本时「查看本次版本的更新内容」、分类条目与版本/日期行），
+底部为 48dp 圆形咖啡赞赏入口 + 主按钮「知道了」。点击赞赏入口打开静态微信赞赏二维码弹窗
+（含 GitHub 点星按钮，仅点击时用系统浏览器打开 `https://github.com/dick86114/MyToken`），
+返回键/点击外部先关闭赞赏层回到更新日志弹窗。无网络请求、无支付 SDK、无埋点、无新增权限。
+
+- **触发**：`AppPreferencesRepository.claimUpdateChangelog(currentVersionCode, currentVersionName, isFreshInstall)`
+  在同一次 `DataStore.edit` 中读取 `lastLaunchedVersionCode/Name`、判定并在展示前写入当前版本基线。
+  `firstInstallTime`/`lastUpdateTime` 未知或差值 ≤10 秒视为全新安装（不弹、静默记基线）；老用户
+  升级到首个带此功能的版本弹一次（上一版本未知时副标题回退「查看本次版本的更新内容」）；之后
+  `currentVersionCode > storedVersionCode` 每次升级弹一次；同版本/重建/进程重开不重弹，降级静默
+  更新基线，`currentVersionCode <= 0` 跳过且不写任何基线。ViewModel 跨配置变化保留，重建不重放。
+  与匿名使用统计引导串行互斥：更新日志弹窗优先，判定完成且不可见后才放行统计引导。
+- **日志来源**：随 APK 离线内置 `android/app/src/main/assets/android_changelog.json`（schema v1，
+  `entries` 按 `versionCode` 降序最多 20 条；按 `versionCode` 匹配当前版本，找不到时按 `versionName`
+  兜底）。当前版本条目缺失或日志为空时不弹空窗、不崩溃，只记录脱敏阶段日志。
+- **发版维护**：`.github/workflows/release-android.yml` 在「写入 Android 版本」后、构建前把
+  `inputs.release_notes` 写入临时 notes 文件并调用 `android/scripts/update_changelog.py`
+  生成/合并内置 asset（校验 `versionName`/`versionCode`、拒绝空 notes、规范化换行、原子写入、幂等）；
+  `latest.json` 与国内分发源复用同一份 notes 文件。`stable` 发版 commit 同时提交
+  `android/app/src/main/assets/android_changelog.json` 与 `android/app/build.gradle.kts`；`preview`
+  生成 asset 随本次构建打包但不入库。`.github/workflows/android-ci.yml` 增加脚本单元测试步骤。
+- **发布说明格式**：推荐 `- 新增：…`、`- 修复：…`、`- 优化：…`（同时支持 `## 新增` / `## 修复` /
+  `## 优化` / `## 其他` 分节、`新增：/修复：/优化：` 等行内前缀、无类别关键词推断）；双端共用说明
+  含 `## Android` 分节时只展示 Android 区；HTML、表格、引用、代码块安全压平，不执行 HTML/脚本（`<script>`/`<style>` 整块与 HTML 注释会先剥离）。解析上限为最多 20 个版本条目、50 条日志、单条 500 字（超长以「…」截断且不切断 emoji 代理对）、输入 64,000 字符/500 行；非法数字实体（含代理区码点）不会被解码。
+- **赞赏弹窗**：复用 macOS `DonationQRCode` 813×813 原图（`core-ui/src/main/res/drawable-nodpi/donation_qr_code.png`，
+  由 `R.drawable.donation_qr_code` 显式引用，release R8/shrinkResources 下保留），白底卡 208dp
+  （188dp QR + 10dp 静区）始终白底。文案按主人最新原话（顶部说明句
+  `MyToken完全免费，在本地运行，没有广告。如果它帮到了你，欢迎扫码赞赏支持它的开发。`、GitHub
+  点星句 `在 GitHub 点一颗星能让更多人发现MyToken，也会切实帮助它继续发展。`、点星按钮
+  「在 GitHub 为 MyToken 点星」、白卡文案与全宽「关闭」）。内容区可滚动，小屏/大字体/横屏下关闭
+  按钮固定可达。
+- **调试**：仅 debuggable 包支持 `adb shell am start -n ai.routin.mytoken.debug/ai.routin.mytoken.LauncherOriginal --ez debugForceChangelog true`
+  强制展示当前版本内置日志（不写基线），或 `--ez debugSuppressChangelog true` 隐藏；冷启动与运行中通过 `onNewIntent` 再次传入均可生效（切换调试开关会重建更新日志判定状态）；release 包忽略。
+  （`MainActivity` 不导出，需通过导出的 launcher alias 启动并传入 extras。）
+
 ## 匿名使用统计
 
 「设置 → 关于 → 更新设置」提供「匿名使用统计」开关，**默认关闭**，开关实时持久化到设置

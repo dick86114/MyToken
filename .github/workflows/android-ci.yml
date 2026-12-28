@@ -48,6 +48,11 @@ jobs:
             exit 1
           fi
 
+      # 更新日志生成脚本零依赖（Python 3 标准库），先跑脚本单测再跑 Gradle。
+      - name: 更新日志生成脚本单元测试
+        working-directory: android
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
       # 注意：android/local.properties 是本机文件，不入库；CI 直接使用
       # 环境变量 ANDROID_HOME 定位 SDK。
       - name: JVM 单元测试（全部模块）

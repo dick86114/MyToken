@@ -162,6 +162,23 @@ jobs:
         run: |
           sed -i "s/versionCode = [0-9][0-9]*/versionCode = ${RELEASE_VERSION_CODE}/" android/app/build.gradle.kts
           sed -i "s/versionName = \"[^\"]*\"/versionName = \"${RELEASE_VERSION}\"/" android/app/build.gradle.kts
+      - name: 准备发布说明文件
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          notes_file="${RUNNER_TEMP}/android-release-notes.md"
+          printf '%s\n' "${RELEASE_NOTES}" > "${notes_file}"
+          echo "RELEASE_NOTES_FILE=${notes_file}" >> "$GITHUB_ENV"
+      # 构建前把本次 release_notes 写入 APK 离线内置更新日志；stable 发版 commit 会一并入库，
+      # preview 仅随本次构建打包不入库。notes 缺失/为空时脚本直接失败，避免发出无日志的版本。
+      - name: 生成内置更新日志
+        run: |
+          python3 android/scripts/update_changelog.py \
+            --version "${RELEASE_VERSION}" \
+            --version-code "${RELEASE_VERSION_CODE}" \
+            --notes-file "${RELEASE_NOTES_FILE}" \
+            --published-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --output android/app/src/main/assets/android_changelog.json
       - name: 测试并构建 APK
         run: |
           args=(test)
@@ -199,16 +216,12 @@ jobs:
       # 自动回退 GitHub API / Atom，因此只有正式版需要生成并上传。
       - name: 生成更新清单 latest.json
         if: inputs.release_channel == 'stable'
-        env:
-          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
-          notes_file="${RUNNER_TEMP}/android-release-notes.md"
-          printf '%s\n' "${RELEASE_NOTES}" > "${notes_file}"
           scripts/generate-latest-json.sh \
             --version "${RELEASE_VERSION}" \
             --version-code "${RELEASE_VERSION_CODE}" \
             --apk "android/build/dist/${apk_name}" \
-            --notes-file "${notes_file}" \
+            --notes-file "${RELEASE_NOTES_FILE}" \
             --output android/build/dist/latest.json
       - name: 留存 R8 mapping
         if: always()
@@ -226,7 +239,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add android/app/build.gradle.kts
+          git add android/app/build.gradle.kts android/app/src/main/assets/android_changelog.json
           git diff --cached --quiet || git commit -m "chore(release): Android v${RELEASE_VERSION}"
           # 构建期间远端 master 可能前进；推送前重新同步 origin/master 并只允许快进。
           # 若不能快进，说明被测试/构建的树已落后于远端，必须中止并要求重新触发发布，
@@ -297,12 +310,8 @@ jobs:
           files: android/build/dist/*.apk
       - name: 准备分发源发布说明
         if: inputs.release_channel == 'stable'
-        env:
-          RELEASE_NOTES: ${{ inputs.release_notes }}
         run: |
-          notes_file="${RUNNER_TEMP}/android-release-notes.md"
-          printf '%s\n' "${RELEASE_NOTES}" > "${notes_file}"
-          echo "dist_notes_file=${notes_file}" >> "$GITHUB_ENV"
+          echo "dist_notes_file=${RELEASE_NOTES_FILE}" >> "$GITHUB_ENV"
       # GitHub Release（含稳定版与旧版兼容 Release）创建后，仅 stable 通道同步国内分发源。
       # preview 不进入国内分发平台；token 只从 Secrets 传入，不落日志。
       - name: 同步发布到国内分发源

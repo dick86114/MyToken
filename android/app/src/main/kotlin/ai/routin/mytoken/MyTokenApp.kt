@@ -13,6 +13,8 @@ import ai.routin.mytoken.feature.home.CredentialDetailScreen
 import ai.routin.mytoken.feature.settings.AppUpdateUiState
 import ai.routin.mytoken.feature.settings.SettingsScreen
 import ai.routin.mytoken.feature.settings.SettingsViewModel
+import ai.routin.mytoken.feature.settings.UpdateChangelogDialog
+import ai.routin.mytoken.feature.settings.UpdateChangelogPromptViewModel
 import ai.routin.mytoken.feature.settings.UsageAnalyticsPromptDialog
 import ai.routin.mytoken.feature.settings.UsageAnalyticsPromptViewModel
 import ai.routin.mytoken.feature.serversync.ServerSyncPhase
@@ -107,6 +109,11 @@ private enum class HomeCredentialSheet { Add, Manage }
 fun MyTokenApp(
     graph: AppGraph,
     appVersion: String,
+    versionInfo: AppVersionInfo = AppVersionInfo(
+        versionName = appVersion,
+        versionCode = 0L,
+        isFreshInstall = true,
+    ),
     notificationPermissionGranted: Boolean = true,
     onRequestNotificationPermission: () -> Unit = {},
     openCredentialId: UUID? = null,
@@ -115,6 +122,9 @@ fun MyTokenApp(
     debugForceUpdate: Boolean = false,
     /** 仅 debug 包使用：屏蔽真实更新检查，便于截取“无更新”状态。 */
     debugSuppressUpdate: Boolean = false,
+    /** 仅 debug 包使用：强制展示/隐藏更新后更新日志弹窗，便于截图与验收。 */
+    debugForceChangelog: Boolean = false,
+    debugSuppressChangelog: Boolean = false,
 ) {
     var screen by remember { mutableStateOf<AppScreen>(AppScreen.Home) }
     var drawerSide by remember { mutableStateOf<MyTokenEdgeDrawerSide?>(null) }
@@ -230,6 +240,27 @@ fun MyTokenApp(
             }
         },
     )
+    // 更新后更新日志弹窗同样由真正的 ViewModel 跨配置变化保留：重建不重放、不再 claim。
+    // debug 标志进入 key：warm 状态下 onNewIntent 切换调试开关时重建判定实例并立即生效；
+    // release 包两个标志恒为 false，key 保持稳定，行为与普通 ViewModel 一致。
+    val updateChangelogViewModel: UpdateChangelogPromptViewModel = viewModel(
+        key = "UpdateChangelogPromptViewModel:$debugForceChangelog:$debugSuppressChangelog",
+        factory = remember(graph, versionInfo, debugForceChangelog, debugSuppressChangelog) {
+            viewModelFactory {
+                initializer {
+                    UpdateChangelogPromptViewModel(
+                        store = graph.updateChangelogPromptStore,
+                        repository = graph.updateChangelogRepository,
+                        currentVersionCode = versionInfo.versionCode,
+                        currentVersionName = versionInfo.versionName,
+                        isFreshInstall = versionInfo.isFreshInstall,
+                        forceShow = debugForceChangelog,
+                        suppress = debugSuppressChangelog,
+                    )
+                }
+            }
+        },
+    )
     var usageAnalyticsGuideRequested by remember { mutableStateOf(false) }
 
     val homeState by homeViewModel.state.collectAsStateWithLifecycle()
@@ -237,6 +268,8 @@ fun MyTokenApp(
     val listState by credentialListViewModel.state.collectAsStateWithLifecycle()
     val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
     val usageAnalyticsPromptState by usageAnalyticsPromptViewModel.state
+        .collectAsStateWithLifecycle()
+    val updateChangelogState by updateChangelogViewModel.state
         .collectAsStateWithLifecycle()
     // 详情页实时展示每凭证阈值覆盖；DataStore flow 变化会直接触发重组。
     val alertThresholdOverrides by graph.credentialAlertThresholdStore.overrides
@@ -298,11 +331,22 @@ fun MyTokenApp(
         graph.startUsageAnalyticsOnLaunch()
     }
 
-    // 匿名使用统计引导：主界面可见、设置加载完成且无抽屉/弹层遮挡时只判定一次。
-    val usageAnalyticsPromptHostReady = !settingsState.isLoading &&
+    // 主界面可见、设置加载完成且无抽屉/弹层/凭证深链遮挡时：更新日志弹窗优先判定一次。
+    val baseHostReady = !settingsState.isLoading &&
         screen == AppScreen.Home &&
         drawerSide == null &&
-        homeSheet == null
+        homeSheet == null &&
+        openCredentialId == null
+    LaunchedEffect(baseHostReady, updateChangelogViewModel) {
+        if (baseHostReady) {
+            updateChangelogViewModel.onHostReady()
+        }
+    }
+    // 匿名使用统计引导与更新日志弹窗串行互斥：更新日志判定完成且不可见后才放行，
+    // 避免两个自动弹窗叠放；全新安装不弹更新日志，仍按既有规则触发统计引导。
+    val usageAnalyticsPromptHostReady = baseHostReady &&
+        updateChangelogState.decisionCompleted &&
+        !updateChangelogState.visible
     LaunchedEffect(usageAnalyticsPromptHostReady) {
         if (usageAnalyticsPromptHostReady) {
             usageAnalyticsPromptViewModel.onHostReady()
@@ -679,6 +723,17 @@ fun MyTokenApp(
 
         null -> Unit
     }
+
+    UpdateChangelogDialog(
+        visible = updateChangelogState.visible,
+        donationVisible = updateChangelogState.donationVisible,
+        currentVersionName = updateChangelogState.currentVersionName,
+        previousVersionName = updateChangelogState.previousVersionName,
+        content = updateChangelogState.content,
+        onOpenDonation = updateChangelogViewModel::openDonation,
+        onCloseDonation = updateChangelogViewModel::closeDonation,
+        onDismiss = updateChangelogViewModel::dismiss,
+    )
 
     UsageAnalyticsPromptDialog(
         visible = usageAnalyticsPromptState.visible,
