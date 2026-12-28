@@ -42,6 +42,7 @@ describe('viewport profile, spring physics, nav groups and BrandLogo', () => {
       'alerts',
       'migration',
       'settings',
+      'support',
     ])
   })
 

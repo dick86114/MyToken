@@ -53,6 +53,25 @@
   --mt-ease-tap: 90ms ease-out;
   --mt-overlay-shadow: 0 20px 50px rgba(17, 19, 24, 0.14), 0 2px 8px rgba(17, 19, 24, 0.06);
 
+  /* Support page tokens (ported from macOS SupportPageDesign light palette). */
+  --mt-support-badge-bg: #111214;
+  --mt-support-badge-fg: #ffffff;
+  --mt-support-badge-ring: rgba(17, 18, 20, 0.12);
+  --mt-support-badge-shadow: 0 6px 14px rgba(0, 0, 0, 0.1);
+  --mt-support-title: #14161a;
+  --mt-support-body: #5a626e;
+  --mt-support-secondary: #636b77;
+  --mt-support-footer-heart: #111214;
+  --mt-support-card-bg: rgba(255, 255, 255, 0.72);
+  --mt-support-card-border: rgba(17, 18, 20, 0.12);
+  --mt-support-star-bg: #ffe066;
+  --mt-support-star-fg: #9a6700;
+  --mt-support-button-bg: rgba(17, 18, 20, 0.08);
+  --mt-support-button-hover: rgba(17, 18, 20, 0.13);
+  --mt-support-button-border: rgba(17, 18, 20, 0.1);
+  --mt-support-qr-card: #ffffff;
+  --mt-support-qr-shadow: 0 5px 12px rgba(0, 0, 0, 0.1);
+
   color-scheme: light;
 }
 
@@ -92,6 +111,25 @@ html[data-mode='dark'] {
   --mt-ledger-head: #1e2229;
 
   --mt-overlay-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+
+  /* Support page tokens (ported from macOS SupportPageDesign dark palette). */
+  --mt-support-badge-bg: #f2f3f5;
+  --mt-support-badge-fg: #111214;
+  --mt-support-badge-ring: rgba(242, 243, 245, 0.35);
+  --mt-support-badge-shadow: 0 6px 14px rgba(0, 0, 0, 0.28);
+  --mt-support-title: #f5f6f8;
+  --mt-support-body: #b8c0cc;
+  --mt-support-secondary: #a5afbd;
+  --mt-support-footer-heart: #f2f3f5;
+  --mt-support-card-bg: rgba(255, 255, 255, 0.05);
+  --mt-support-card-border: rgba(255, 255, 255, 0.14);
+  --mt-support-star-bg: #ffe066;
+  --mt-support-star-fg: #9a6700;
+  --mt-support-button-bg: rgba(255, 255, 255, 0.1);
+  --mt-support-button-hover: rgba(255, 255, 255, 0.16);
+  --mt-support-button-border: rgba(255, 255, 255, 0.14);
+  --mt-support-qr-card: #ffffff;
+  --mt-support-qr-shadow: 0 5px 12px rgba(0, 0, 0, 0.35);
 
   color-scheme: dark;
 }
@@ -1475,6 +1513,56 @@ html:not([data-material='solid']).is-scrolled .mobile-topbar::after {
   .embed-grid {
     grid-template-columns: repeat(1, minmax(0, 1fr));
   }
+}
+
+/* Support page (mirrors macOS SupportView layout and palette). */
+.support-badge {
+  display: inline-flex;
+  width: 104px;
+  height: 104px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--mt-support-badge-ring);
+  border-radius: 9999px;
+  background: var(--mt-support-badge-bg);
+  color: var(--mt-support-badge-fg);
+  box-shadow: var(--mt-support-badge-shadow);
+}
+
+.support-qr-card {
+  padding: 10px;
+  overflow: hidden;
+  border: 1px solid var(--mt-support-card-border);
+  border-radius: 14px;
+  background: var(--mt-support-qr-card);
+  box-shadow: var(--mt-support-qr-shadow);
+}
+
+.support-star-card {
+  background: var(--mt-support-card-bg);
+  border-color: var(--mt-support-card-border);
+}
+
+.support-star-button {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 20px;
+  border: 1px solid var(--mt-support-button-border);
+  border-radius: 9999px;
+  background: var(--mt-support-button-bg);
+  color: var(--mt-support-title);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.support-star-button:hover,
+.support-star-button:focus-visible {
+  background: var(--mt-support-button-hover);
 }
 
 /* Accessibility Media Queries */

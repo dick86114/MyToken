@@ -75,6 +75,9 @@ vi.mock('../pages/MigrationPage', () => ({
 vi.mock('../pages/SettingsPage', () => ({
   SettingsPage: () => <div data-testid="page-settings" />,
 }))
+vi.mock('../pages/SupportPage', () => ({
+  SupportPage: () => <div data-testid="page-support" />,
+}))
 
 let container: HTMLDivElement
 let root: Root
@@ -108,5 +111,16 @@ describe('AppShell routing', () => {
     await renderRoute('dashboard')
     expect(container.querySelector('[data-testid="page-dashboard"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="page-guide"]')).toBeNull()
+  })
+
+  it('renders SupportPage on its own route without merging into settings', async () => {
+    await renderRoute('support')
+    expect(container.querySelector('[data-testid="page-support"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="page-settings"]')).toBeNull()
+    expect(container.querySelector('[data-testid="page-dashboard"]')).toBeNull()
+
+    await renderRoute('settings')
+    expect(container.querySelector('[data-testid="page-settings"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="page-support"]')).toBeNull()
   })
 })

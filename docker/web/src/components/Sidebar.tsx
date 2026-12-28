@@ -50,6 +50,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { label: '告警中心', shortLabel: '告警', icon: 'alerts', route: 'alerts', description: '通知渠道、触发规则与投递记录' },
       { label: '备份与迁移', shortLabel: '迁移', icon: 'migration', route: 'migration', description: 'Mac 局域网拉取与 JSON 备份' },
       { label: '系统设置', shortLabel: '设置', icon: 'settings', route: 'settings', description: '主题外观、改密与诊断导出' },
+      { label: '支持', shortLabel: '支持', icon: 'heart', route: 'support', description: '' },
     ],
   },
 ]

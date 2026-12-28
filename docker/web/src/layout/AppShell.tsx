@@ -18,6 +18,7 @@ import { GuidePage } from '../pages/GuidePage'
 import { McpPage } from '../pages/mcp/McpPage'
 import { MigrationPage } from '../pages/MigrationPage'
 import { SettingsPage } from '../pages/SettingsPage'
+import { SupportPage } from '../pages/SupportPage'
 import { TrendsPage } from '../pages/TrendsPage'
 import { useTheme } from '../theme/ThemeProvider'
 
@@ -140,6 +141,8 @@ export function AppShell({ route }: { route: Route }) {
               <MigrationPage />
             ) : route === 'settings' ? (
               <SettingsPage />
+            ) : route === 'support' ? (
+              <SupportPage />
             ) : (
               <DashboardPage />
             )}

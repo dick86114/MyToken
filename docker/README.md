@@ -555,6 +555,12 @@ docker compose -f docker-compose.prod.yml up -d
 - Web 凭证管理页（`#/credentials`）：新增、编辑、上移/下移排序、启用/停用、
   删除与连接测试，覆盖 12 家供应商及其专属 metadata 校验，桌面侧栏与手机
   「更多」菜单均可进入；
+- Web 支持页（`#/support`）：主导航「系统设置」之后的「支持」入口（手机「更多」
+  菜单末项），仿 macOS 设置支持页展示静态微信赞赏二维码与 GitHub 点星入口
+  （新标签打开 `https://github.com/dick86114/MyToken`，`rel="noopener noreferrer"`）。
+  二维码原图取自 macOS `RoutinUsage/Assets.xcassets/DonationQRCode.imageset/`
+  并原样复制到 `docker/web/public/donation-qr-code.png`；纯静态展示，不接支付 SDK、
+  不发起网络请求、不埋点；
 - 真实采集调度器：全局 `1..8` Worker（默认 4）、单凭证 singleflight、定时采集
   ±10% jitter、按凭证 `refreshIntervalSec` 覆盖、429 尊重 `Retry-After` 或
   2m→5m→15m→30m 指数退避并保留上次成功快照、401/403 立即 `autoPaused`；
