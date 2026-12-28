@@ -50,6 +50,11 @@ func doMCP(t *testing.T, env *testEnv, method, path, bearer, sessionID, body, ac
 		reader = strings.NewReader(body)
 	}
 	request := httptest.NewRequest(method, path, reader)
+	// Bound every recorder request so a regression that lets a GET /mcp request
+	// reach the infinite SSE loop fails fast instead of hanging the suite.
+	ctx, cancel := context.WithTimeout(request.Context(), 2*time.Second)
+	defer cancel()
+	request = request.WithContext(ctx)
 	if body != "" {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -179,6 +184,18 @@ func TestMCPQueryTokenDisabledByDefault(t *testing.T) {
 		{"post query empty", http.MethodPost, "/mcp?token=", "", ping},
 		{"post query blank", http.MethodPost, "/mcp?token=%20%20", "", ping},
 		{"post query among other params", http.MethodPost, "/mcp?a=1&token=" + url.QueryEscape(mcpToken), "", ping},
+		{"post malformed query escape with valid bearer", http.MethodPost, "/mcp?token=%zz", mcpToken, ping},
+		{"get malformed query escape with valid bearer", http.MethodGet, "/mcp?token=%zz", mcpToken, ""},
+		{"delete malformed query escape with valid bearer", http.MethodDelete, "/mcp?token=%zz", mcpToken, ""},
+		{"post semicolon query with valid bearer", http.MethodPost, "/mcp?token=a;b", mcpToken, ping},
+		{"get semicolon query with valid bearer", http.MethodGet, "/mcp?token=a;b", mcpToken, ""},
+		{"post uppercase Token with valid bearer", http.MethodPost, "/mcp?Token=" + url.QueryEscape(mcpToken), mcpToken, ping},
+		{"get uppercase Token with valid bearer", http.MethodGet, "/mcp?Token=", mcpToken, ""},
+		{"post bare token with valid bearer", http.MethodPost, "/mcp?token", mcpToken, ping},
+		{"post multi value token with valid bearer", http.MethodPost, "/mcp?token=mt_invalid&token=" + url.QueryEscape(mcpToken), mcpToken, ping},
+		{"post encoded token key with valid bearer", http.MethodPost, "/mcp?%74oken=" + url.QueryEscape(mcpToken), mcpToken, ping},
+		{"post encoded token key six with valid bearer", http.MethodPost, "/mcp?to%6Ben=" + url.QueryEscape(mcpToken), mcpToken, ping},
+		{"post malformed other segment with token and bearer", http.MethodPost, "/mcp?%zz=1&token=%zz", mcpToken, ping},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -372,6 +389,11 @@ func TestMCPQueryTokenErrorsAndHeaders(t *testing.T) {
 		{"unknown token", mcpTokenQueryPath(unknownToken), http.StatusUnauthorized, "invalid_token", unknownToken},
 		{"revoked token", mcpTokenQueryPath(revokedToken), http.StatusUnauthorized, "invalid_token", revokedToken},
 		{"read scope only", mcpTokenQueryPath(readToken), http.StatusForbidden, "insufficient_scope", readToken},
+		{"malformed query value", "/mcp?token=%zz", http.StatusUnauthorized, "invalid_token", "%zz"},
+		{"semicolon query value", "/mcp?token=a;b", http.StatusUnauthorized, "invalid_token", "a;b"},
+		{"bare token parameter", "/mcp?token", http.StatusUnauthorized, "unauthorized", ""},
+		{"uppercase Token parameter", "/mcp?Token=", http.StatusUnauthorized, "unauthorized", ""},
+		{"encoded Token key with empty value", "/mcp?to%6Ben=", http.StatusUnauthorized, "unauthorized", ""},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -429,6 +451,16 @@ func TestMCPQueryTokenStripsTokenFromURL(t *testing.T) {
 		{"query only", http.MethodPost, "/mcp?token=" + url.QueryEscape(mcpToken), "", "", "/mcp"},
 		{"multiple other params", http.MethodPost, "/mcp?a=1&token=" + url.QueryEscape(mcpToken) + "&b=2", "", "a=1&b=2", "/mcp?a=1&b=2"},
 		{"encoded token key", http.MethodPost, "/mcp?%74oken=" + url.QueryEscape(mcpToken) + "&a=1", "", "a=1", "/mcp?a=1"},
+		{"encoded token key six", http.MethodPost, "/mcp?to%6Ben=" + url.QueryEscape(mcpToken) + "&a=1", "", "a=1", "/mcp?a=1"},
+		{"post malformed query escape with bearer", http.MethodPost, "/mcp?token=%zz&a=1", mcpToken, "a=1", "/mcp?a=1"},
+		{"get malformed query escape with bearer", http.MethodGet, "/mcp?token=%zz&a=1", mcpToken, "a=1", "/mcp?a=1"},
+		{"delete malformed query escape with bearer", http.MethodDelete, "/mcp?token=%zz&a=1", mcpToken, "a=1", "/mcp?a=1"},
+		{"semicolon query with bearer", http.MethodPost, "/mcp?token=a;b&a=1", mcpToken, "a=1", "/mcp?a=1"},
+		{"bare token with bearer", http.MethodPost, "/mcp?token&a=1", mcpToken, "a=1", "/mcp?a=1"},
+		{"multi value token with bearer", http.MethodPost, "/mcp?token=a&token=b&a=1", mcpToken, "a=1", "/mcp?a=1"},
+		{"uppercase Token with bearer", http.MethodPost, "/mcp?Token=mt_ignored&a=1", mcpToken, "a=1", "/mcp?a=1"},
+		{"uppercase Token authenticates", http.MethodPost, "/mcp?Token=" + url.QueryEscape(mcpToken) + "&a=1", "", "a=1", "/mcp?a=1"},
+		{"malformed other segment preserved", http.MethodPost, "/mcp?%zz=1&token=mt_ignored&a=1", mcpToken, "%zz=1&a=1", "/mcp?%zz=1&a=1"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

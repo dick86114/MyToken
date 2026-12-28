@@ -77,6 +77,15 @@ function storageContains(secret: string): boolean {
   return false
 }
 
+function expectNotPersistedOrLeaked(plaintext: string) {
+  for (const secret of [plaintext, encodeURIComponent(plaintext), 'token=']) {
+    expect(storageContains(secret), `storage contains ${secret}`).toBe(false)
+    expect(window.location.href, `location.href contains ${secret}`).not.toContain(secret)
+    expect(window.location.search, `location.search contains ${secret}`).not.toContain(secret)
+    expect(document.title, `document.title contains ${secret}`).not.toContain(secret)
+  }
+}
+
 describe('TokenSection revoked folding and account disambiguation', () => {
   it('folds revoked tokens by default and reveals them on toggle', () => {
     act(() => {
@@ -207,9 +216,51 @@ describe('TokenSection revoked folding and account disambiguation', () => {
 
 
 describe('TokenReveal copy-URL action', () => {
+  const securityPhrases = [
+    '安全提示',
+    'URL 内含长期凭证',
+    '代理/访问日志',
+    '浏览器历史',
+    '仅含 mcp scope 的专用 Token',
+    '勿在公开场合分享',
+    'MYTOKEN_MCP_QUERY_TOKEN（默认关闭）',
+    'MCP 客户端配置文件',
+    '系统剪贴板/Universal Clipboard',
+    '用完请撤销 Token',
+  ]
+
+  function findCopyUrlButton(): HTMLButtonElement | undefined {
+    return Array.from(container.querySelectorAll('button')).find((candidate) =>
+      candidate.textContent?.includes('复制带 Token 的 URL'),
+    ) as HTMLButtonElement | undefined
+  }
+
+  function statusRegion(): HTMLElement | null {
+    return container.querySelector('[role="status"]')
+  }
+
+  it('renders the complete security hint and an accessible copy-URL button', () => {
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <TokenReveal plaintext="mt_abc" endpoint="https://mytoken.example.com/mcp" />
+        </ThemeProvider>,
+      )
+    })
+    for (const phrase of securityPhrases) {
+      expect(container.textContent).toContain(phrase)
+    }
+    const button = findCopyUrlButton()
+    expect(button).toBeDefined()
+    expect(button?.getAttribute('aria-label')).toBeNull()
+    expect(statusRegion()).not.toBeNull()
+    expect(statusRegion()?.getAttribute('aria-live')).toBe('polite')
+  })
+
   it('copies the token URL with the correct base without persisting the plaintext', async () => {
-    const plaintext = 'mt_once/+secret=value'
+    const plaintext = 'mt_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-'
     const endpoint = 'https://token.example.com:8443/base/mcp'
+    const initialLocation = window.location.href
     act(() => {
       root.render(
         <ThemeProvider>
@@ -218,13 +269,7 @@ describe('TokenReveal copy-URL action', () => {
       )
     })
 
-    expect(container.textContent).toContain('复制带 Token 的 URL')
-    expect(container.textContent).toContain('MYTOKEN_MCP_QUERY_TOKEN')
-    expect(container.textContent).toContain('代理/访问日志')
-
-    const button = Array.from(container.querySelectorAll('button')).find((candidate) =>
-      candidate.textContent?.includes('复制带 Token 的 URL'),
-    )
+    const button = findCopyUrlButton()
     expect(button).toBeDefined()
     await act(async () => {
       button?.click()
@@ -235,16 +280,15 @@ describe('TokenReveal copy-URL action', () => {
       `${endpoint}?token=${encodeURIComponent(plaintext)}`,
     )
     expect(button?.textContent).toContain('已复制')
-    expect(storageContains(plaintext)).toBe(false)
-    expect(window.location.href).not.toContain(plaintext)
-    expect(window.location.search).toBe('')
-    expect(document.title).not.toContain(plaintext)
+    expect(statusRegion()?.textContent).toContain('已复制')
+    expectNotPersistedOrLeaked(plaintext)
+    expect(window.location.href).toBe(initialLocation)
   })
 
-  it('reports a copy failure without displaying or leaking the token URL', async () => {
-    writeText.mockRejectedValueOnce(new Error('clipboard denied'))
-    const plaintext = 'mt_failureSecret123'
+  it('percent-encodes reserved characters in the copied token URL', async () => {
+    const plaintext = 'mt_reserved+/=chars'
     const endpoint = 'https://mytoken.example.com/mcp'
+    const initialLocation = window.location.href
     act(() => {
       root.render(
         <ThemeProvider>
@@ -253,9 +297,35 @@ describe('TokenReveal copy-URL action', () => {
       )
     })
 
-    const button = Array.from(container.querySelectorAll('button')).find((candidate) =>
-      candidate.textContent?.includes('复制带 Token 的 URL'),
-    )
+    const button = findCopyUrlButton()
+    expect(button).toBeDefined()
+    await act(async () => {
+      button?.click()
+      await Promise.resolve()
+    })
+
+    const expected = `${endpoint}?token=mt_reserved%2B%2F%3Dchars`
+    expect(expected).toBe(`${endpoint}?token=${encodeURIComponent(plaintext)}`)
+    expect(writeText).toHaveBeenCalledWith(expected)
+    expect(container.textContent).not.toContain(encodeURIComponent(plaintext))
+    expectNotPersistedOrLeaked(plaintext)
+    expect(window.location.href).toBe(initialLocation)
+  })
+
+  it('reports a copy failure without displaying or leaking the token URL', async () => {
+    writeText.mockRejectedValueOnce(new Error('clipboard denied'))
+    const plaintext = 'mt_failureSecret123'
+    const endpoint = 'https://mytoken.example.com/mcp'
+    const initialLocation = window.location.href
+    act(() => {
+      root.render(
+        <ThemeProvider>
+          <TokenReveal plaintext={plaintext} endpoint={endpoint} />
+        </ThemeProvider>,
+      )
+    })
+
+    const button = findCopyUrlButton()
     expect(button).toBeDefined()
     await act(async () => {
       button?.click()
@@ -263,9 +333,11 @@ describe('TokenReveal copy-URL action', () => {
     })
 
     expect(button?.textContent).toContain('复制失败')
+    expect(statusRegion()?.textContent).toContain('复制失败')
+    expect(container.textContent).not.toContain('?token=')
     expect(container.textContent).not.toContain(`${endpoint}?token=`)
-    expect(storageContains(plaintext)).toBe(false)
-    expect(window.location.href).not.toContain(plaintext)
+    expectNotPersistedOrLeaked(plaintext)
+    expect(window.location.href).toBe(initialLocation)
   })
 
   it('disables the copy-URL action when the token is empty', () => {
@@ -276,9 +348,7 @@ describe('TokenReveal copy-URL action', () => {
         </ThemeProvider>,
       )
     })
-    const button = Array.from(container.querySelectorAll('button')).find((candidate) =>
-      candidate.textContent?.includes('复制带 Token 的 URL'),
-    ) as HTMLButtonElement | undefined
+    const button = findCopyUrlButton()
     expect(button).toBeDefined()
     expect(button?.disabled).toBe(true)
   })
@@ -323,6 +393,7 @@ describe('TokenReveal copy-URL action', () => {
     expect(container.textContent).not.toContain(plaintext)
     expect(container.textContent).not.toContain('复制带 Token 的 URL')
     expect(container.textContent).toContain('mt_createdO…')
+    expectNotPersistedOrLeaked(plaintext)
 
     // Simulate closing/reopening the page: a fresh mount only has list data.
     act(() => root.unmount())
@@ -331,7 +402,6 @@ describe('TokenReveal copy-URL action', () => {
     renderSection(null)
     expect(container.textContent).not.toContain(plaintext)
     expect(container.textContent).not.toContain('复制带 Token 的 URL')
-    expect(storageContains(plaintext)).toBe(false)
-    expect(window.location.href).not.toContain(plaintext)
+    expectNotPersistedOrLeaked(plaintext)
   })
 })

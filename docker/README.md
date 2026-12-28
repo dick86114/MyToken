@@ -496,7 +496,8 @@ query，请改用不含 query 的 `$uri` 或自定义 `map` 脱敏 `token` 参�
 Caddy 若启用 `log`，请关闭访问日志或过滤 `request.uri` 中的 query/token；Cloudflare、
 WAF、APM 同理。更稳妥的做法是保持默认关闭并继续使用 `Authorization: Bearer`；
 必须使用 URL 时仅限 HTTPS 反代、专用且仅含 `mcp` scope 的短有效期 Token，不要把带
-token 的 URL 放到浏览器地址栏、聊天或工单里。
+token 的 URL 放到浏览器地址栏、聊天或工单里。MCP 客户端配置文件与系统剪贴板/
+Universal Clipboard 也可能留存带 token 的 URL，用完请撤销该 Token。
 
 ### 升级与回滚
 
@@ -594,7 +595,8 @@ docker compose -f docker-compose.prod.yml up -d
   `sk-`/`tp-`/`rt-`/`oc-`/`mt_`/`plan-` 前缀均被遮蔽。
 - `/mcp` 的 `?token=` 认证回退默认关闭（`MYTOKEN_MCP_QUERY_TOKEN=true` 才开启，
   仅 `/mcp` 的 `POST/GET/DELETE` 生效）；开启后 Bearer 仍优先且 header 无效不回退
-  query，服务端提取后移除请求 URL 中的 `token` 参数、为 `/mcp` 响应加
+  query，服务端提取后移除请求 URL 中的 `token` 参数（仅保护下游 handler 与应用侧
+  日志，反向代理/APM traces/浏览器历史/剪贴板仍可能看到原始 URL）、为 `/mcp` 响应加
   `Referrer-Policy: no-referrer`、为 401 加 `WWW-Authenticate: Bearer`，错误响应与
   应用日志不含 token。URL 凭证仍可能被反代/浏览器历史记录，优先使用 Bearer 与专用
   `mcp` scope 短有效期 Token；反代访问日志请关闭或脱敏 query。

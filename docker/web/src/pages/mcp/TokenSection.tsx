@@ -27,6 +27,9 @@ interface AccountOption {
   healthStatus?: string
 }
 
+const TOKEN_URL_SECURITY_HINT =
+  '安全提示：URL 内含长期凭证，会进入代理/访问日志与浏览器历史；请优先使用仅含 mcp scope 的专用 Token，勿在公开场合分享。需服务端启用 MYTOKEN_MCP_QUERY_TOKEN（默认关闭）。MCP 客户端配置文件与系统剪贴板/Universal Clipboard 可能留存带 Token 的 URL，用完请撤销 Token。'
+
 /** One-time plaintext reveal. The value is never persisted anywhere. */
 export function TokenReveal({
   plaintext,
@@ -88,7 +91,6 @@ export function TokenReveal({
           type="button"
           onClick={() => void copyTokenUrl()}
           disabled={!canCopyTokenUrl}
-          aria-label="复制带 Token 的 MCP URL"
           className="rounded-lg border border-line px-2.5 py-1.5 text-xs font-semibold disabled:opacity-45"
           style={{ color: palette.ink, background: palette.card }}
         >
@@ -98,6 +100,9 @@ export function TokenReveal({
               ? '复制失败'
               : '复制带 Token 的 URL'}
         </button>
+        <span role="status" aria-live="polite" className="sr-only">
+          {urlCopyState === 'copied' ? '已复制' : urlCopyState === 'failed' ? '复制失败' : ''}
+        </span>
         {onDone ? (
           <button
             type="button"
@@ -110,8 +115,7 @@ export function TokenReveal({
         ) : null}
       </div>
       <p className="mt-2 break-words text-xs leading-relaxed" style={{ color: palette.sub }}>
-        安全提示：URL 内含长期凭证，会进入代理/访问日志与浏览器历史；请优先使用仅含 mcp scope
-        的专用 Token，勿在公开场合分享。需服务端启用 MYTOKEN_MCP_QUERY_TOKEN（默认关闭）。
+        {TOKEN_URL_SECURITY_HINT}
       </p>
     </div>
   )

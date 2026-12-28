@@ -1428,7 +1428,9 @@ is not accepted). `trigger_refresh` additionally requires the `refresh` scope.
   `401 invalid_token`; valid token without `mcp` scope → `403
   insufficient_scope`. Error bodies never echo the token, and the server removes
   the `token` parameter from the request URL (keeping other query parameters)
-  before invoking the handler.
+  before invoking the handler. This removal protects only downstream handlers
+  and application-side logs; reverse proxies, APM traces, browser history and
+  clipboard tools may still observe the original URL.
 - With the switch off, any `/mcp` request carrying a `token` query parameter is
   rejected with `401 unauthorized` before reading or validating the value, even
   when a valid Bearer header is also present. Requests without a query token
@@ -1445,7 +1447,9 @@ is not accepted). `trigger_refresh` additionally requires the `refresh` scope.
   send headers, with a dedicated token carrying only the `mcp` scope (short
   expiry and an account allowlist where possible); do not paste token URLs into
   chats, tickets or browser bookmarks; disable or redact `token` query logging
-  in Nginx/Caddy/APM. Bearer remains the recommended configuration.
+  in Nginx/Caddy/APM. MCP client configuration files and system clipboards /
+  Universal Clipboard can also retain a token-bearing URL; revoke the token
+  when finished. Bearer remains the recommended configuration.
 
 ### Transport and sessions
 
