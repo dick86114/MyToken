@@ -75,6 +75,12 @@ data class MyTokenColors(
     val reportTicketMuted: Color,
     val reportNavCritical: Color,
     val reportDialTrack: Color,
+    /** 赞赏入口/弹窗的咖啡图标颜色：浅色深棕 #5D4037，深色暖棕 #B08968（来自 macOS 更新完成弹窗口径）。 */
+    val donationIcon: Color,
+    /** 微信赞赏二维码白卡底色：两套外观都保持纯白，保证可扫。 */
+    val donationQrCard: Color,
+    /** 微信赞赏二维码白卡描边：浅色沿用发丝线，深色使用极淡白线。 */
+    val donationQrCardBorder: Color,
 )
 
 internal val MyTokenLightColors = MyTokenColors(
@@ -127,6 +133,9 @@ internal val MyTokenLightColors = MyTokenColors(
     reportTicketMuted = Color(0xFF625126),
     reportNavCritical = Color(0xFFA3151A),
     reportDialTrack = Color(0xFFB4A071),
+    donationIcon = Color(0xFF5D4037),
+    donationQrCard = Color(0xFFFFFFFF),
+    donationQrCardBorder = Color(0xFFE5E7EB),
 )
 
 internal val MyTokenDarkColors = MyTokenColors(
@@ -181,6 +190,9 @@ internal val MyTokenDarkColors = MyTokenColors(
     reportTicketMuted = Color(0xFF625126),
     reportNavCritical = Color(0xFFA3151A),
     reportDialTrack = Color(0xFFB4A071),
+    donationIcon = Color(0xFFB08968),
+    donationQrCard = Color(0xFFFFFFFF),
+    donationQrCardBorder = Color(0x1FFFFFFF),
 )
 
 internal val LocalMyTokenColors: ProvidableCompositionLocal<MyTokenColors> =
