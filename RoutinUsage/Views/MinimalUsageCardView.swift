@@ -15,9 +15,11 @@ enum MinimalUsageCardMetrics {
     static let logoSpinnerSize: CGFloat = 24
     static let logoSpinnerLineWidth: CGFloat = 1.6
     static let headerContentSpacing: CGFloat = 10
-    /// 所有周期列的进度条使用同一固定列宽，条长跨卡/跨列一致。
-    static let columnWidth: CGFloat = 54
+    /// 多列进度列的进度条使用同一固定列宽（C1：84pt），条长跨卡/跨列一致。
+    static let columnWidth: CGFloat = 84
     static let columnSpacing: CGFloat = 10
+    /// 紧凑数值列（如 NewAPI 的 4 个 Token 统计）沿用原 54pt，避免四列挤掉左侧身份区。
+    static let valueColumnWidth: CGFloat = 54
     static let usageAreaWidth: (CGFloat) -> CGFloat = { columnCount in
         guard columnCount > 0 else { return 0 }
         return CGFloat(columnCount) * columnWidth
@@ -29,21 +31,60 @@ enum MinimalUsageCardMetrics {
     static let nameSize: CGFloat = 12
     static let labelSize: CGFloat = 10
     static let resetSize: CGFloat = 9.5
+    static let percentSize: CGFloat = 9.5
+    static let periodFallbackSize: CGFloat = 9.5
+    /// P2 周期图标（12pt 线性，次要色）与百分比左簇间距。
+    static let periodIconSize: CGFloat = 12
+    static let periodIconLineWidth: CGFloat = 1.25
+    static let periodClusterSpacing: CGFloat = 2.5
+    static let periodMinimumGap: CGFloat = 1
     static let valueSize: CGFloat = 10.5
     static let balanceAmountSize: CGFloat = 14
     static let compositionSize: CGFloat = 10
     static var cardHeight: CGFloat { cardContentHeight + cardVerticalPadding * 2 }
 }
 
-/// 极简卡片的纯展示规则：列选择沿用简洁卡清单，进度只交给条长和健康度颜色。
+/// 极简卡片的纯展示规则：列选择沿用简洁卡清单，进度以条长、健康度颜色和 P2 左簇读数表达。
 enum MinimalUsageCardPresentation {
+    /// P2「图标前置·左簇」周期表达：图标 + 短标题 + 全称（VoiceOver / tooltip）。
+    struct PeriodPresentation: Equatable {
+        enum Icon: Equatable {
+            case clock
+            case weekCalendar
+            case calendar
+            case flame
+            /// 自定义周期无专属图标，回退短字（如 30天）。
+            case text
+        }
+
+        let icon: Icon
+        /// 短标题 / 自定义短字回退（5h / 周 / 月 / 加油 / 30天）。
+        let title: String
+        /// 周期全称，用于 VoiceOver 合并 label 与鼠标 tooltip。
+        let fullName: String
+
+        var helpText: String { fullName }
+
+        var systemImageName: String? {
+            switch icon {
+            case .clock: return "clock"
+            case .calendar: return "calendar"
+            case .flame: return "flame"
+            case .weekCalendar, .text: return nil
+            }
+        }
+    }
+
     struct Column: Equatable, Identifiable {
         let id: String
-        let title: String
+        let period: PeriodPresentation
         let presentation: NormalizedUsageMetricPresentation
         let metric: NormalizedUsageMetric
+        let percentText: String?
         let valueText: String?
         let resetText: String?
+
+        var title: String { period.title }
     }
 
     struct Balance: Equatable {
@@ -128,15 +169,21 @@ enum MinimalUsageCardPresentation {
         }
 
         let columns = ordered.map { metric in
-            let title = columnTitle(for: metric)
+            let period = period(for: metric)
+            let isProgress = metric.presentation == .progress
             return Column(
                 id: metric.id,
-                title: title,
+                period: period,
                 presentation: metric.presentation,
                 metric: metric,
-                valueText: metric.presentation == .progress ? nil : valueText(for: metric, context: title),
-                resetText: metric.presentation == .progress && spec.showsResetTime
-                    ? remainingText(until: metric.windowEnd, now: now)
+                percentText: isProgress
+                    ? UsageFormatter.displayPercentText(metric.displayedPercent)
+                    : nil,
+                valueText: isProgress
+                    ? nil
+                    : valueText(for: metric, context: period.title),
+                resetText: isProgress && spec.showsResetTime
+                    ? displayRemainingText(until: metric.windowEnd, now: now)
                     : nil
             )
         }
@@ -166,10 +213,20 @@ enum MinimalUsageCardPresentation {
     }
 
     static func columnAccessibilityLabel(_ column: Column) -> String {
+        if column.presentation == .progress {
+            var parts = [column.period.fullName]
+            if let percentText = column.percentText, percentText != "—" {
+                parts.append("已用 \(percentText)")
+            }
+            if let reset = spokenResetText(from: column.resetText) {
+                parts.append(reset)
+            }
+            return parts.joined(separator: "，")
+        }
         if let resetText = column.resetText {
             return "\(column.title)，\(resetText)"
         }
-        if column.presentation != .progress, column.metric.unit == .currency {
+        if column.metric.unit == .currency {
             let amount = UsageFormatter.exactCurrencyText(
                 column.metric.value,
                 currencyCode: column.metric.currencyCode,
@@ -184,43 +241,96 @@ enum MinimalUsageCardPresentation {
     }
 
     static func columnTitle(for metric: NormalizedUsageMetric) -> String {
+        period(for: metric).title
+    }
+
+    /// P2 周期映射：5h 时钟、周自绘 7 日历、月日历、加油火焰，自定义周期回退短字。
+    static func period(for metric: NormalizedUsageMetric) -> PeriodPresentation {
         let identifier = metric.id.lowercased()
         let label = metric.label
-        if identifier.hasPrefix("bonus-") || label.contains("加油") {
-            return "加油"
+        if identifier.contains("bonus") || label.contains("加油") {
+            return PeriodPresentation(icon: .flame, title: "加油", fullName: "加油包")
         }
         switch identifier {
         case "five-hour", "fivehour":
-            return "5h"
+            return PeriodPresentation(icon: .clock, title: "5h", fullName: "5 小时")
         case "weekly":
-            return "周"
+            return PeriodPresentation(icon: .weekCalendar, title: "周", fullName: "周")
         case "monthly", "plan-total", "credit-progress":
-            return "月"
+            return PeriodPresentation(icon: .calendar, title: "月", fullName: "月")
         case "today-token":
-            return "今日"
+            return PeriodPresentation(icon: .text, title: "今日", fullName: "今日")
         case "one-day-token":
-            return "24h"
+            return PeriodPresentation(icon: .text, title: "24h", fullName: "24 小时")
         case "seven-day-token":
-            return "7d"
+            return PeriodPresentation(icon: .weekCalendar, title: "7d", fullName: "7 天")
         case "thirty-day-token":
-            return "30d"
+            return PeriodPresentation(icon: .text, title: "30d", fullName: "30 天")
         default:
             break
         }
         let compactLabel = CompactUsageCardPresentation.compactPeriodLabel(for: metric)
         switch compactLabel {
         case "5小时":
-            return "5h"
+            return PeriodPresentation(icon: .clock, title: "5h", fullName: "5 小时")
         case "周":
-            return "周"
+            return PeriodPresentation(icon: .weekCalendar, title: "周", fullName: "周")
         case "月":
-            return "月"
+            return PeriodPresentation(icon: .calendar, title: "月", fullName: "月")
         default:
-            return compactLabel
+            let shortText = customPeriodShortText(compactLabel)
+            if shortText == "7d" {
+                return PeriodPresentation(icon: .weekCalendar, title: "7d", fullName: "7 天")
+            }
+            if shortText == "7天" {
+                return PeriodPresentation(icon: .weekCalendar, title: "周", fullName: "周")
+            }
+            let fullName = customPeriodFullName(metric.label, fallback: shortText)
+            return PeriodPresentation(icon: .text, title: shortText, fullName: fullName)
         }
     }
 
-    /// 紧凑倒计时：沿用现有相对时长拆分，只把文案压成 2h13m / 4d02h 这类短格式。
+    private static func customPeriodShortText(_ raw: String) -> String {
+        var text = raw
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "　", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasSuffix("用量") {
+            text.removeLast(2)
+        }
+        switch text {
+        case "5小时":
+            return "5h"
+        case "每周":
+            return "周"
+        case "每月":
+            return "月"
+        default:
+            return text.isEmpty ? "—" : text
+        }
+    }
+
+    private static func customPeriodFullName(_ rawLabel: String, fallback: String) -> String {
+        var text = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasSuffix("用量") {
+            text.removeLast(2)
+        }
+        let parts = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let collapsed = parts.joined(separator: " ")
+        guard !collapsed.isEmpty else { return fallback }
+        switch collapsed {
+        case "5小时", "5 小时":
+            return "5 小时"
+        case "每周":
+            return "周"
+        case "每月":
+            return "月"
+        default:
+            return collapsed
+        }
+    }
+
+    /// 现有极简内部短格式（`剩 4h07m` / `已结束`）；保留作为展示变形的输入。
     static func remainingText(until end: Date?, now: Date) -> String? {
         guard let end else { return nil }
         guard end > now else { return "已结束" }
@@ -239,6 +349,88 @@ enum MinimalUsageCardPresentation {
             return minutes > 0 ? "剩 \(hours)h\(twoDigit(minutes))m" : "剩 \(hours)h"
         }
         return "剩 \(minutes)m"
+    }
+
+    /// P2 时间展示变形（仅极简档）：去「剩」、0d 省略、单值去前导零、复合保留两位小单位。
+    /// 非「剩 …」文案（如「已结束」）与无法解析的未知 / 负值输入原样回退。
+    static func displayRemainingText(from remainingText: String) -> String {
+        let trimmed = remainingText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("剩") else { return remainingText }
+        var body = trimmed.dropFirst()
+        body = body.drop(while: { $0.isWhitespace })
+        guard let parts = parseDuration(body) else { return remainingText }
+        if parts.days > 0 {
+            return parts.hours > 0
+                ? "\(parts.days)d\(twoDigit(parts.hours))h"
+                : "\(parts.days)d"
+        }
+        if parts.hours > 0 {
+            return parts.minutes > 0
+                ? "\(parts.hours)h\(twoDigit(parts.minutes))m"
+                : "\(parts.hours)h"
+        }
+        return "\(parts.minutes)m"
+    }
+
+    /// 从截止时间直接产出极简档展示文案（nil 保持 nil）。
+    static func displayRemainingText(until end: Date?, now: Date) -> String? {
+        guard let legacy = remainingText(until: end, now: now) else { return nil }
+        return displayRemainingText(from: legacy)
+    }
+
+    /// 将极简展示文案转成 VoiceOver 口语化重置时间。
+    static func spokenResetText(from displayText: String?) -> String? {
+        guard let displayText else { return nil }
+        let trimmed = displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "已结束" { return trimmed }
+        guard let parts = parseDuration(trimmed[...]) else { return trimmed }
+        var components: [String] = []
+        if parts.days > 0 { components.append("\(parts.days) 天") }
+        if parts.hours > 0 { components.append("\(parts.hours) 小时") }
+        if parts.minutes > 0 || components.isEmpty { components.append("\(parts.minutes) 分钟") }
+        return components.joined(separator: " ") + "后重置"
+    }
+
+    /// 解析 `d` / `h` / `m`（按此顺序、可省略前项）的时长。
+    private static func parseDuration(
+        _ text: Substring
+    ) -> (days: Int, hours: Int, minutes: Int)? {
+        var index = text.startIndex
+        let end = text.endIndex
+        var days = 0
+        var hours = 0
+        var minutes = 0
+        var seen = Set<Character>()
+        var lastOrder = -1
+
+        while index < end {
+            let numberStart = index
+            while index < end, text[index].isASCII, text[index].isNumber {
+                index = text.index(after: index)
+            }
+            guard index > numberStart, index < end else { return nil }
+            let unit = text[index]
+            let order: Int
+            switch unit {
+            case "d": order = 0
+            case "h": order = 1
+            case "m": order = 2
+            default: return nil
+            }
+            guard order > lastOrder, !seen.contains(unit),
+                  let value = Int(text[numberStart..<index])
+            else { return nil }
+            seen.insert(unit)
+            lastOrder = order
+            index = text.index(after: index)
+            switch unit {
+            case "d": days = value
+            case "h": hours = value
+            default: minutes = value
+            }
+        }
+        guard !seen.isEmpty else { return nil }
+        return (days, hours, minutes)
     }
 
     static func valueText(for metric: NormalizedUsageMetric, context: String? = nil) -> String {
@@ -359,8 +551,14 @@ struct MinimalUsageCardView: View {
         )
     }
 
+    private var isSingleProgressColumn: Bool {
+        guard state.snapshot != nil, case let .windows(columns) = content else { return false }
+        return columns.count == 1 && columns[0].presentation == .progress
+    }
+
     var body: some View {
-        // 单行极简卡：左侧 logo（点击刷新）+ 按可用宽度自适应的别名，右侧用量区整体右对齐。
+        // 单行极简卡：左侧 logo（点击刷新）+ 按可用宽度自适应的别名，右侧用量区整体右对齐；
+        // 单列进度卡让列铺满别名之后的剩余宽度。
         HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
             HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerSpacing) {
                 logoButton
@@ -371,12 +569,18 @@ struct MinimalUsageCardView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                     .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(
+                        maxWidth: isSingleProgressColumn ? nil : .infinity,
+                        alignment: .leading
+                    )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(
+                maxWidth: isSingleProgressColumn ? nil : .infinity,
+                alignment: .leading
+            )
 
             contentRow
-                .layoutPriority(1)
+                .layoutPriority(isSingleProgressColumn ? 0 : 1)
         }
         .frame(height: MinimalUsageCardMetrics.cardContentHeight)
         .padding(.horizontal, MinimalUsageCardMetrics.cardHorizontalPadding)
@@ -550,20 +754,42 @@ private struct MinimalWindowColumnsRow: View {
     @Environment(\.colorScheme) private var colorScheme
     let columns: [MinimalUsageCardPresentation.Column]
 
+    private var expandsSingleColumn: Bool {
+        columns.count == 1 && columns[0].presentation == .progress
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: MinimalUsageCardMetrics.columnSpacing) {
             ForEach(columns) { column in
-                MinimalWindowColumn(column: column)
+                MinimalWindowColumn(
+                    column: column,
+                    expandsHorizontally: expandsSingleColumn
+                )
             }
         }
+        .frame(
+            maxWidth: expandsSingleColumn ? .infinity : nil,
+            alignment: .trailing
+        )
         .frame(height: MinimalUsageCardMetrics.cardContentHeight)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: !expandsSingleColumn, vertical: false)
     }
 }
 
 struct MinimalWindowColumn: View {
     @Environment(\.colorScheme) private var colorScheme
     let column: MinimalUsageCardPresentation.Column
+    var expandsHorizontally: Bool = false
+
+    private var preferredWidth: CGFloat {
+        column.presentation == .progress
+            ? MinimalUsageCardMetrics.columnWidth
+            : MinimalUsageCardMetrics.valueColumnWidth
+    }
+
+    private var subtitleColor: Color {
+        CompactPopoverPalette.subtitle(colorScheme)
+    }
 
     var body: some View {
         Group {
@@ -574,25 +800,38 @@ struct MinimalWindowColumn: View {
                 valueColumn
             }
         }
-        .frame(width: MinimalUsageCardMetrics.columnWidth, alignment: .leading)
+        .frame(
+            minWidth: preferredWidth,
+            maxWidth: expandsHorizontally ? .infinity : preferredWidth,
+            alignment: .leading
+        )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
     }
 
-    /// v3 列内结构：上方小字行「周期居左 · 重置倒计时居右」，下方 5pt 进度条。
+    /// P2 列内结构：顶行「左簇（周期图标 / 短字 + 百分比）… 右侧去『剩』时间」，
+    /// 下方 12 段进度条；自定义周期无专属图标时左簇回退短字。
     private var progressColumn: some View {
         VStack(alignment: .leading, spacing: MinimalUsageCardMetrics.columnTopSpacing) {
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(column.title)
-                    .font(.system(
-                        size: MinimalUsageCardMetrics.labelSize,
-                        weight: .semibold
-                    ))
-                    .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+            HStack(alignment: .center, spacing: 0) {
+                HStack(
+                    alignment: .center,
+                    spacing: MinimalUsageCardMetrics.periodClusterSpacing
+                ) {
+                    periodLeading
 
-                Spacer(minLength: 1)
+                    Text(column.percentText ?? "—")
+                        .font(.system(
+                            size: MinimalUsageCardMetrics.percentSize,
+                            weight: .semibold
+                        ))
+                        .monospacedDigit()
+                        .foregroundStyle(subtitleColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+
+                Spacer(minLength: MinimalUsageCardMetrics.periodMinimumGap)
 
                 if let resetText = column.resetText {
                     Text(resetText)
@@ -601,7 +840,7 @@ struct MinimalWindowColumn: View {
                             weight: .medium
                         ))
                         .monospacedDigit()
-                        .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
+                        .foregroundStyle(subtitleColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
@@ -613,6 +852,30 @@ struct MinimalWindowColumn: View {
                 height: MinimalUsageCardMetrics.barHeight
             )
         }
+        .help(column.period.helpText)
+    }
+
+    @ViewBuilder
+    private var periodLeading: some View {
+        switch column.period.icon {
+        case .text:
+            Text(column.period.title)
+                .font(.system(
+                    size: MinimalUsageCardMetrics.periodFallbackSize,
+                    weight: .semibold
+                ))
+                .monospacedDigit()
+                .foregroundStyle(subtitleColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .accessibilityHidden(true)
+        case .clock, .weekCalendar, .calendar, .flame:
+            MinimalPeriodIconView(
+                period: column.period,
+                color: subtitleColor
+            )
+            .accessibilityHidden(true)
+        }
     }
 
     /// 数值列与进度列共享同一小字行基线：周期居左、数值居右，保持跨列对齐。
@@ -623,7 +886,7 @@ struct MinimalWindowColumn: View {
                     size: MinimalUsageCardMetrics.labelSize,
                     weight: .semibold
                 ))
-                .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
+                .foregroundStyle(subtitleColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
 
@@ -657,6 +920,108 @@ struct MinimalWindowColumn: View {
 
     private var accessibilityLabel: String {
         MinimalUsageCardPresentation.columnAccessibilityLabel(column)
+    }
+}
+
+/// P2 周期图标：SF Symbols（clock / calendar / flame）与自绘 7 日历共用 12pt 框与次要色。
+private struct MinimalPeriodIconView: View {
+    let period: MinimalUsageCardPresentation.PeriodPresentation
+    let color: Color
+
+    var body: some View {
+        Group {
+            switch period.icon {
+            case .clock:
+                symbolIcon("clock")
+            case .calendar:
+                symbolIcon("calendar")
+            case .flame:
+                symbolIcon("flame")
+            case .weekCalendar:
+                MinimalWeekCalendarIcon(color: color)
+            case .text:
+                EmptyView()
+            }
+        }
+        .frame(
+            width: MinimalUsageCardMetrics.periodIconSize,
+            height: MinimalUsageCardMetrics.periodIconSize
+        )
+        .accessibilityHidden(true)
+    }
+
+    private func symbolIcon(_ name: String) -> some View {
+        Image(systemName: name)
+            .resizable()
+            .scaledToFit()
+            .font(.system(
+                size: MinimalUsageCardMetrics.periodIconSize,
+                weight: .medium
+            ))
+            .foregroundStyle(color)
+            .frame(
+                width: MinimalUsageCardMetrics.periodIconSize,
+                height: MinimalUsageCardMetrics.periodIconSize
+            )
+    }
+}
+
+/// 自绘「7」日历页（周周期）：macOS 14 部署目标不能依赖 macOS 26+ 的 7.calendar，
+/// 几何与设计稿 P2 同构（12×12、1.25pt 线宽、圆端）。
+private struct MinimalWeekCalendarIcon: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { context, size in
+            let sx = size.width / 12
+            let sy = size.height / 12
+            let unit = min(sx, sy)
+            let lineStyle = StrokeStyle(
+                lineWidth: MinimalUsageCardMetrics.periodIconLineWidth * unit,
+                lineCap: .round,
+                lineJoin: .round
+            )
+
+            let bodyRect = CGRect(
+                x: 1.6 * sx,
+                y: 2.4 * sy,
+                width: 8.8 * sx,
+                height: 8.1 * sy
+            )
+            let bodyPath = Path(
+                roundedRect: bodyRect,
+                cornerRadius: 1.7 * unit
+            )
+            context.stroke(bodyPath, with: .color(color), style: lineStyle)
+
+            var structure = Path()
+            structure.move(to: CGPoint(x: 4.2 * sx, y: 1.2 * sy))
+            structure.addLine(to: CGPoint(x: 4.2 * sx, y: 3.4 * sy))
+            structure.move(to: CGPoint(x: 7.8 * sx, y: 1.2 * sy))
+            structure.addLine(to: CGPoint(x: 7.8 * sx, y: 3.4 * sy))
+            structure.move(to: CGPoint(x: 1.6 * sx, y: 4.7 * sy))
+            structure.addLine(to: CGPoint(x: 10.4 * sx, y: 4.7 * sy))
+            context.stroke(structure, with: .color(color), style: lineStyle)
+
+            var seven = Path()
+            seven.move(to: CGPoint(x: 4.8 * sx, y: 5.9 * sy))
+            seven.addLine(to: CGPoint(x: 7.8 * sx, y: 5.9 * sy))
+            seven.addLine(to: CGPoint(x: 6.1 * sx, y: 9.3 * sy))
+            context.stroke(
+                seven,
+                with: .color(color),
+                style: StrokeStyle(
+                    lineWidth: 1.15 * unit,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+        }
+        .frame(
+            width: MinimalUsageCardMetrics.periodIconSize,
+            height: MinimalUsageCardMetrics.periodIconSize
+        )
+        .accessibilityHidden(true)
     }
 }
 
