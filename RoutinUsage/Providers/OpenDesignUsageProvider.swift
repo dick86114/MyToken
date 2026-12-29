@@ -288,6 +288,17 @@ struct OpenDesignUsageProvider: UsageProvider {
             label = periodLabel(duration)
         }
 
+        let windowEnd = window.resetsAt?.date
+        let windowStart: Date?
+        if let explicitStart = window.windowStart?.date {
+            windowStart = explicitStart
+        } else if let windowEnd {
+            // 部分响应省略 windowStart；由 resetsAt 与 durationSeconds 回推，保证短窗口容差正确。
+            windowStart = windowEnd.addingTimeInterval(-TimeInterval(duration))
+        } else {
+            windowStart = nil
+        }
+
         return NormalizedUsageMetric(
             id: id,
             label: label,
@@ -295,8 +306,8 @@ struct OpenDesignUsageProvider: UsageProvider {
             limit: limitUSD,
             remaining: remainingUSD,
             unit: .currency,
-            windowStart: window.windowStart?.date,
-            windowEnd: window.resetsAt?.date,
+            windowStart: windowStart,
+            windowEnd: windowEnd,
             presentation: .progress,
             semantic: .usedQuota,
             currencyCode: "USD",

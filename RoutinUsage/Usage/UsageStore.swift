@@ -129,6 +129,15 @@ final class UsageStore {
         states[keyID]
     }
 
+    func alertAcknowledgements(for keyID: UUID) -> [AlertAcknowledgement] {
+        alertEvaluator.acknowledgements(for: keyID)
+    }
+
+    /// 用户点击「恢复提醒」：只清除该指标确认，不立刻补发当前已命中阈值。
+    func clearAlertAcknowledgement(for keyID: UUID, metricID: String) {
+        alertEvaluator.clearAcknowledgement(for: keyID, metricID: metricID)
+    }
+
     func refreshAll() async {
         synchronizeConfigurations()
         let startedAt = now()

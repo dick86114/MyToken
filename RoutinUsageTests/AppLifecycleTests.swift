@@ -838,6 +838,116 @@ final class AppLifecycleTests: XCTestCase {
         XCTAssertEqual(requestCount, 0)
     }
 
+    func test通知点击凭证在状态栏未安装时暂存路由() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let key = try context.repository.add(name: "主账号", secret: "plan-notify-route-0001")
+        let environment = context.makeEnvironment()
+
+        environment.presentCredentialFromNotification(key.id)
+
+        XCTAssertEqual(environment.pendingSettingsCredentialID, key.id)
+        XCTAssertTrue(environment.hasPendingNotificationPresentation)
+        environment.presentPendingNotificationPresentationIfNeeded()
+        XCTAssertEqual(environment.pendingSettingsCredentialID, key.id)
+        XCTAssertTrue(environment.hasPendingNotificationPresentation)
+    }
+
+    func test通知点击凭证冷启动暂存并在状态栏安装后补发() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let key = try context.repository.add(name: "主账号", secret: "plan-notify-cold-0001")
+        let recorder = NotificationPresentationRecorder()
+        recorder.hasStatusBarController = false
+        let environment = context.makeEnvironment(
+            notificationPresentationDependencies: recorder.dependencies
+        )
+
+        environment.presentCredentialFromNotification(key.id)
+
+        XCTAssertTrue(environment.hasPendingNotificationPresentation)
+        XCTAssertEqual(environment.pendingSettingsCredentialID, key.id)
+        XCTAssertTrue(recorder.presentedCredentialIDs.isEmpty)
+        XCTAssertEqual(recorder.settingsPresentationCount, 0)
+
+        environment.presentPendingNotificationPresentationIfNeeded()
+        XCTAssertTrue(environment.hasPendingNotificationPresentation)
+        XCTAssertEqual(environment.pendingSettingsCredentialID, key.id)
+        XCTAssertTrue(recorder.presentedCredentialIDs.isEmpty)
+
+        recorder.hasStatusBarController = true
+        environment.presentPendingNotificationPresentationIfNeeded()
+
+        XCTAssertFalse(environment.hasPendingNotificationPresentation)
+        XCTAssertEqual(environment.pendingSettingsCredentialID, key.id)
+        XCTAssertEqual(recorder.presentedCredentialIDs, [key.id])
+        XCTAssertEqual(recorder.settingsPresentationCount, 0)
+    }
+
+    func test通知点击空凭证冷启动暂存设置路由并在安装后补发() {
+        let context: AppLifecycleTestContext
+        do {
+            context = try makeContext()
+        } catch {
+            XCTFail("无法创建上下文：\(error)")
+            return
+        }
+        defer { context.cleanUp() }
+        let recorder = NotificationPresentationRecorder()
+        recorder.hasStatusBarController = false
+        let environment = context.makeEnvironment(
+            notificationPresentationDependencies: recorder.dependencies
+        )
+
+        environment.presentCredentialFromNotification(nil)
+
+        XCTAssertTrue(environment.hasPendingNotificationPresentation)
+        XCTAssertNil(environment.pendingSettingsCredentialID)
+        XCTAssertEqual(recorder.settingsPresentationCount, 0)
+
+        environment.presentPendingNotificationPresentationIfNeeded()
+        XCTAssertTrue(environment.hasPendingNotificationPresentation)
+        XCTAssertEqual(recorder.settingsPresentationCount, 0)
+
+        recorder.hasStatusBarController = true
+        environment.presentPendingNotificationPresentationIfNeeded()
+
+        XCTAssertFalse(environment.hasPendingNotificationPresentation)
+        XCTAssertNil(environment.pendingSettingsCredentialID)
+        XCTAssertEqual(recorder.settingsPresentationCount, 1)
+        XCTAssertTrue(recorder.presentedCredentialIDs.isEmpty)
+    }
+
+    func test状态栏已安装时通知点击凭证直接定位且未知凭证打开设置() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let key = try context.repository.add(name: "主账号", secret: "plan-notify-hot-0001")
+        let recorder = NotificationPresentationRecorder()
+        recorder.hasStatusBarController = true
+        let environment = context.makeEnvironment(
+            notificationPresentationDependencies: recorder.dependencies
+        )
+
+        environment.presentCredentialFromNotification(key.id)
+
+        XCTAssertFalse(environment.hasPendingNotificationPresentation)
+        XCTAssertEqual(environment.pendingSettingsCredentialID, key.id)
+        XCTAssertEqual(recorder.presentedCredentialIDs, [key.id])
+        XCTAssertEqual(recorder.settingsPresentationCount, 0)
+
+        environment.presentCredentialFromNotification(UUID())
+
+        XCTAssertFalse(environment.hasPendingNotificationPresentation)
+        XCTAssertEqual(recorder.presentedCredentialIDs, [key.id])
+        XCTAssertEqual(recorder.settingsPresentationCount, 1)
+
+        environment.presentCredentialFromNotification(nil)
+
+        XCTAssertFalse(environment.hasPendingNotificationPresentation)
+        XCTAssertEqual(recorder.settingsPresentationCount, 2)
+        XCTAssertEqual(recorder.presentedCredentialIDs, [key.id])
+    }
+
 }
 
 private extension AppLifecycleTests {
@@ -975,13 +1085,24 @@ private struct AppLifecycleTestContext {
     }
 
     func makeEnvironment(
+        notificationPresentationDependencies: NotificationPresentationDependencies
+    ) -> AppEnvironment {
+        makeEnvironment(
+            updateService: NoUpdateService(),
+            updateCheckScheduler: LifecycleUpdateSchedulerSpy(),
+            notificationPresentationDependencies: notificationPresentationDependencies
+        )
+    }
+
+    func makeEnvironment(
         updateService: any UpdateChecking,
         updateCheckScheduler: any UpdateCheckScheduling,
         notificationTaskYield: @escaping @Sendable () async -> Void = { await Task.yield() },
         logWriter: any AppLogWriting = NoopAppLogWriter(),
         providerRegistry: ProviderRegistry? = nil,
         autoUpdateEnabled: Bool = false,
-        usageAnalyticsReporter: UsageAnalyticsReporter? = nil
+        usageAnalyticsReporter: UsageAnalyticsReporter? = nil,
+        notificationPresentationDependencies: NotificationPresentationDependencies = .live
     ) -> AppEnvironment {
         defaults.set(autoUpdateEnabled, forKey: AutoUpdatePreference.defaultsKey)
         let settings = AppSettings(defaults: defaults)
@@ -1021,12 +1142,28 @@ private struct AppLifecycleTestContext {
             providerRegistry: providerRegistry,
             updatePreferences: AppUpdatePreferences(defaults: defaults),
             usageAnalyticsReporter: usageAnalyticsReporter
-                ?? UsageAnalyticsReporter(defaults: defaults, logWriter: logWriter)
+                ?? UsageAnalyticsReporter(defaults: defaults, logWriter: logWriter),
+            notificationPresentationDependencies: notificationPresentationDependencies
         )
     }
 
     func cleanUp() {
         defaults.removePersistentDomain(forName: suiteName)
+    }
+}
+
+@MainActor
+private final class NotificationPresentationRecorder: @unchecked Sendable {
+    var hasStatusBarController = false
+    var presentedCredentialIDs: [UUID] = []
+    var settingsPresentationCount = 0
+
+    var dependencies: NotificationPresentationDependencies {
+        NotificationPresentationDependencies(
+            hasStatusBarController: { self.hasStatusBarController },
+            presentSettings: { self.settingsPresentationCount += 1 },
+            presentCredential: { self.presentedCredentialIDs.append($0) }
+        )
     }
 }
 
