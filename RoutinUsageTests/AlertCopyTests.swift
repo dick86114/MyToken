@@ -79,6 +79,9 @@ final class AlertCopyTests: XCTestCase {
             ("本期用量", 20, "主账号 · 本期用量仅剩 20%，窗口将在 14:00 重置"),
             ("周", 5, "主账号 · 周用量仅剩 5%，窗口将在 14:00 重置"),
             ("Token", 5, "主账号 · Token 用量仅剩 5%，窗口将在 14:00 重置"),
+            ("月度剩余", 15, "主账号 · 月度剩余仅剩 15%，窗口将在 14:00 重置"),
+            ("调用量", 15, "主账号 · 调用量仅剩 15%，窗口将在 14:00 重置"),
+            ("剩余", 15, "主账号 · 剩余仅剩 15%，窗口将在 14:00 重置"),
             ("月", 15, "主账号 · 月剩余低于 15%，窗口将在 14:00 重置")
         ]
 
@@ -112,6 +115,49 @@ final class AlertCopyTests: XCTestCase {
 
         let fractional = try makeAlert(label: "每周用量", valueSource: .usedPercent, percent: 95.5)
         XCTAssertTrue(fractional.notificationBody(timeZone: fixedTimeZone).contains(" 95.5%"))
+
+        let abnormal = try makeAlert(
+            label: "剩余额度",
+            valueSource: .remainingPercent,
+            remainingPercent: -5
+        )
+        XCTAssertEqual(
+            abnormal.notificationBody(timeZone: fixedTimeZone),
+            "主账号 · 剩余额度仅剩 —%，窗口将在 14:00 重置"
+        )
+    }
+
+    func test空白标签会被裁剪不产生重复用量或双空格() throws {
+        let trailing = try makeAlert(label: "5 小时用量 ", valueSource: .usedPercent, percent: 100)
+        XCTAssertEqual(
+            trailing.notificationBody(timeZone: fixedTimeZone),
+            "主账号 · 5 小时用量已达 100%，窗口将在 14:00 重置"
+        )
+
+        let blankUsed = try makeAlert(label: "   ", valueSource: .usedPercent, percent: 100)
+        XCTAssertEqual(
+            blankUsed.notificationBody(timeZone: fixedTimeZone),
+            "主账号 · 用量已达 100%，窗口将在 14:00 重置"
+        )
+
+        let blankRemaining = try makeAlert(
+            label: " ",
+            valueSource: .remainingPercent,
+            remainingPercent: 5
+        )
+        XCTAssertEqual(
+            blankRemaining.notificationBody(timeZone: fixedTimeZone),
+            "主账号 · 剩余低于 5%，窗口将在 14:00 重置"
+        )
+
+        for body in [
+            trailing.notificationBody(timeZone: fixedTimeZone),
+            blankUsed.notificationBody(timeZone: fixedTimeZone),
+            blankRemaining.notificationBody(timeZone: fixedTimeZone)
+        ] {
+            XCTAssertFalse(body.contains("用量 用量"))
+            XCTAssertFalse(body.contains("  "))
+        }
     }
 
     func test通知正文不包含凭证名称外的密钥尾号() throws {

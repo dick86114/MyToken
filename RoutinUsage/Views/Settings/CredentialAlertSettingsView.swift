@@ -32,6 +32,29 @@ enum AlertAcknowledgementPresentation {
     }
 }
 
+/// 单品规则卡片的展示与回调用配置；由视图统一经 builder 从 model 生成，测试可直接验证接线。
+struct AlertRuleEditorConfiguration {
+    let rule: MetricAlertRule
+    let metric: NormalizedUsageMetric?
+    let acknowledgementSummary: String?
+    let onResumeAlerts: () -> Void
+}
+
+@MainActor
+enum AlertRuleEditorConfigurationBuilder {
+    static func make(
+        rule: MetricAlertRule,
+        model: CredentialAlertSettingsModel
+    ) -> AlertRuleEditorConfiguration {
+        AlertRuleEditorConfiguration(
+            rule: rule,
+            metric: model.metric(for: rule),
+            acknowledgementSummary: model.acknowledgementSummary(for: rule),
+            onResumeAlerts: { model.resumeAlerts(for: rule) }
+        )
+    }
+}
+
 struct CredentialAlertSettingsView: View {
     let title: String
     @Bindable var model: CredentialAlertSettingsModel
@@ -115,14 +138,18 @@ struct CredentialAlertSettingsView: View {
             spacing: 14
         ) {
             ForEach(model.rules) { rule in
+                let configuration = AlertRuleEditorConfigurationBuilder.make(
+                    rule: rule,
+                    model: model
+                )
                 MetricAlertRuleEditor(
                     rule: Binding(
                         get: { rule },
                         set: { model.updateRule($0) }
                     ),
-                    metric: model.metric(for: rule),
-                    acknowledgementSummary: model.acknowledgementSummary(for: rule),
-                    onResumeAlerts: { model.resumeAlerts(for: rule) }
+                    metric: configuration.metric,
+                    acknowledgementSummary: configuration.acknowledgementSummary,
+                    onResumeAlerts: configuration.onResumeAlerts
                 )
             }
         }

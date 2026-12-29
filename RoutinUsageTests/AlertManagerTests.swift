@@ -1077,6 +1077,9 @@ final class AlertManagerTests: XCTestCase {
         let action = try XCTUnwrap(category.actions.first)
         XCTAssertEqual(action.identifier, "mytoken.usage.ack")
         XCTAssertEqual(action.title, "知道了")
+        XCTAssertTrue(action.options.isEmpty)
+        XCTAssertTrue(category.options.isEmpty)
+        XCTAssertTrue(category.intentIdentifiers.isEmpty)
         XCTAssertNotNil(center.delegate)
     }
 
@@ -1116,6 +1119,21 @@ final class AlertManagerTests: XCTestCase {
         XCTAssertEqual(center.requests.map(\.identifier), [request.identifier, request.identifier])
 
         let userInfo = request.content.userInfo
+        XCTAssertEqual(
+            Set(userInfo.keys.compactMap { $0 as? String }),
+            Set([
+                "credentialID",
+                "keyID",
+                "metricID",
+                "ruleID",
+                "threshold",
+                "windowIdentifier",
+                "windowEnd",
+                "windowLength",
+                "alertType",
+                "level"
+            ])
+        )
         XCTAssertEqual(userInfo["credentialID"] as? String, key.id.uuidString.lowercased())
         XCTAssertEqual(userInfo["keyID"] as? String, key.id.uuidString.lowercased())
         XCTAssertEqual(userInfo["metricID"] as? String, "fiveHour")
@@ -1123,6 +1141,7 @@ final class AlertManagerTests: XCTestCase {
         XCTAssertEqual((userInfo["threshold"] as? NSNumber)?.intValue, 95)
         XCTAssertEqual(userInfo["windowIdentifier"] as? String, "10000.0")
         XCTAssertEqual((userInfo["windowEnd"] as? NSNumber)?.doubleValue, 10_000)
+        XCTAssertEqual((userInfo["windowLength"] as? NSNumber)?.doubleValue, 18_000)
         XCTAssertEqual(userInfo["alertType"] as? String, "usedPercent")
         XCTAssertEqual(userInfo["level"] as? String, "high")
 
@@ -1137,7 +1156,135 @@ final class AlertManagerTests: XCTestCase {
         XCTAssertEqual(payload.keyID, key.id)
         XCTAssertEqual(payload.metricID, "fiveHour")
         XCTAssertEqual(payload.windowEnd, Date(timeIntervalSince1970: 10_000))
+        XCTAssertEqual(payload.windowLength, 18_000)
         XCTAssertEqual(payload.valueSource, .usedPercent)
+    }
+
+    func test更新通知默认点击不触发用量预警打开设置事件() async throws {
+        let center = NotificationCenterSpy()
+        let recorder = NotificationActionRecorder()
+        let sender = UserNotificationSender(
+            center: center,
+            onAcknowledge: { await recorder.recordAcknowledge($0) },
+            onOpen: { await recorder.recordOpen($0) }
+        )
+        let delegate = try XCTUnwrap(center.delegate as? ForegroundNotificationDelegate)
+
+        await delegate.handle(
+            actionIdentifier: UNNotificationDefaultActionIdentifier,
+            userInfo: [:],
+            requestIdentifier: "update-available-1.2.3",
+            categoryIdentifier: "UPDATE_AVAILABLE"
+        )
+
+        let openedKeyIDs = await recorder.openedKeyIDs
+        let acknowledged = await recorder.acknowledgedPayloads
+        XCTAssertTrue(openedKeyIDs.isEmpty)
+        XCTAssertTrue(acknowledged.isEmpty)
+        XCTAssertNil(ForegroundNotificationDelegate.event(for: .init(
+            actionIdentifier: UNNotificationDefaultActionIdentifier,
+            categoryIdentifier: "UPDATE_AVAILABLE",
+            userInfo: [:],
+            requestIdentifier: "update-available-1.2.3"
+        )))
+        withExtendedLifetime(sender) {}
+    }
+
+    func test通知响应上下文映射与didReceive异步入口转发() async throws {
+        let center = NotificationCenterSpy()
+        let recorder = NotificationActionRecorder()
+        let keyID = UUID()
+        let sender = UserNotificationSender(
+            center: center,
+            onAcknowledge: { await recorder.recordAcknowledge($0) },
+            onOpen: { await recorder.recordOpen($0) }
+        )
+        let delegate = try XCTUnwrap(center.delegate as? ForegroundNotificationDelegate)
+        let userInfo = notificationUserInfo(keyID: keyID)
+        let context = ForegroundNotificationDelegate.responseContext(
+            actionIdentifier: "mytoken.usage.ack",
+            categoryIdentifier: "MYTOKEN_USAGE_ALERT",
+            userInfo: userInfo,
+            requestIdentifier: "usage-alert-context-95"
+        )
+        XCTAssertEqual(context.actionIdentifier, "mytoken.usage.ack")
+        XCTAssertEqual(context.categoryIdentifier, "MYTOKEN_USAGE_ALERT")
+        XCTAssertEqual(context.requestIdentifier, "usage-alert-context-95")
+        XCTAssertEqual(context.userInfo.count, userInfo.count)
+
+        // 编译期验证异步 didReceive 入口存在并转发到同一 handle(context:)。
+        let receiveEntry: (UNUserNotificationCenter, UNNotificationResponse) async -> Void = {
+            center, response in
+            await delegate.userNotificationCenter(center, didReceive: response)
+        }
+        _ = receiveEntry
+
+        await delegate.handle(context)
+        let acknowledged = await recorder.acknowledgedPayloads
+        XCTAssertEqual(acknowledged.map(\.keyID), [keyID])
+        XCTAssertEqual(
+            acknowledged.first?.metricID,
+            "fiveHour"
+        )
+        let openedKeyIDs = await recorder.openedKeyIDs
+        XCTAssertTrue(openedKeyIDs.isEmpty)
+        withExtendedLifetime(sender) {}
+    }
+
+    func test知道了动作同时移除同窗口其他阈值已投递通知() async throws {
+        let keyID = UUID()
+        let lowIdentifier = UsageAlertNotification.requestIdentifier(
+            keyID: keyID,
+            metricID: "period-60",
+            windowIdentifier: "10000.0",
+            threshold: 80
+        )
+        let highIdentifier = UsageAlertNotification.requestIdentifier(
+            keyID: keyID,
+            metricID: "period-60",
+            windowIdentifier: "10000.0",
+            threshold: 95
+        )
+        let otherWindowIdentifier = UsageAlertNotification.requestIdentifier(
+            keyID: keyID,
+            metricID: "period-60",
+            windowIdentifier: "10060.0",
+            threshold: 95
+        )
+        let otherMetricIdentifier = UsageAlertNotification.requestIdentifier(
+            keyID: keyID,
+            metricID: "weekly",
+            windowIdentifier: "10000.0",
+            threshold: 95
+        )
+        let center = NotificationCenterSpy(deliveredIdentifiers: [
+            lowIdentifier,
+            highIdentifier,
+            otherWindowIdentifier,
+            otherMetricIdentifier,
+            "update-available-1.2.3"
+        ])
+        let recorder = NotificationActionRecorder()
+        let sender = UserNotificationSender(
+            center: center,
+            onAcknowledge: { await recorder.recordAcknowledge($0) },
+            onOpen: { await recorder.recordOpen($0) }
+        )
+        let delegate = try XCTUnwrap(center.delegate as? ForegroundNotificationDelegate)
+
+        await delegate.handle(
+            actionIdentifier: "mytoken.usage.ack",
+            userInfo: notificationUserInfo(keyID: keyID, metricID: "period-60"),
+            requestIdentifier: highIdentifier
+        )
+
+        XCTAssertEqual(
+            center.removedIdentifierBatches,
+            [[highIdentifier, lowIdentifier]]
+        )
+        let acknowledged = await recorder.acknowledgedPayloads
+        XCTAssertEqual(acknowledged.first?.metricID, "period-60")
+        withExtendedLifetime(sender) {}
     }
 
     func test知道了动作写入确认并移除已投递通知() async throws {
@@ -1506,13 +1653,16 @@ private final class NotificationCenterSpy: UserNotificationCenterServing, @unche
     private(set) var authorizationRequestCount = 0
     private var authorizationStatuses: [UNAuthorizationStatus]
     private let authorizationRequestResult: Bool
+    private let deliveredIdentifiers: [String]
 
     init(
         authorizationStatuses: [UNAuthorizationStatus] = [.authorized],
-        authorizationRequestResult: Bool = true
+        authorizationRequestResult: Bool = true,
+        deliveredIdentifiers: [String] = []
     ) {
         self.authorizationStatuses = authorizationStatuses
         self.authorizationRequestResult = authorizationRequestResult
+        self.deliveredIdentifiers = deliveredIdentifiers
     }
 
     func currentAuthorizationStatus() async -> UNAuthorizationStatus {
@@ -1535,6 +1685,10 @@ private final class NotificationCenterSpy: UserNotificationCenterServing, @unche
 
     func removeDeliveredNotifications(withIdentifiers identifiers: [String]) {
         removedIdentifierBatches.append(identifiers)
+    }
+
+    func deliveredNotificationIdentifiers() async -> [String] {
+        deliveredIdentifiers
     }
 }
 

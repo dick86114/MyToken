@@ -209,6 +209,8 @@ final class OpenDesignUsageProviderTests: XCTestCase {
         XCTAssertEqual(weekly.used, Decimal(string: "0.01"))
         XCTAssertEqual(weekly.limit, Decimal(string: "290"))
         XCTAssertEqual(weekly.remaining, Decimal(string: "289.99"))
+        XCTAssertEqual(weekly.windowStart, isoDate("2026-12-15T00:00:00.000Z"))
+        XCTAssertEqual(weekly.windowEnd, isoDate("2026-12-22T00:00:00.000Z"))
     }
 
     func test非标准时长窗口生成period兜底指标() async throws {
@@ -229,7 +231,29 @@ final class OpenDesignUsageProviderTests: XCTestCase {
         XCTAssertEqual(period.limit, Decimal(string: "0.1"))
         XCTAssertEqual(period.remaining, Decimal(string: "0.05"))
         XCTAssertEqual(period.presentation, .progress)
+        XCTAssertEqual(period.windowStart, isoDate("2026-12-16T00:00:00.000Z"))
         XCTAssertEqual(period.windowEnd, isoDate("2027-01-15T00:00:00.000Z"))
+    }
+
+    func test缺少windowStart时由resetsAt与duration推算窗口起点() async throws {
+        let preflight = #"""
+        {"balanceUsd":"1","codingPlan":{"eligible":true,"tier":"go","windows":[
+          {"durationSeconds":60,"usedCredits":"50","limitCredits":"100","remainingCredits":"50","resetsAt":"2026-12-16T00:01:00.000Z"}
+        ]}}
+        """#
+        let stub = makeStub(preflight: (200, preflight))
+        let fetched = try await stub.provider.fetchUsage(credential(), now: .now)
+        let snapshot = try XCTUnwrap(fetched)
+
+        let period = try XCTUnwrap(snapshot.metrics.first { $0.id == "period-60" })
+        XCTAssertEqual(period.label, "60 秒用量")
+        XCTAssertEqual(period.windowEnd, isoDate("2026-12-16T00:01:00.000Z"))
+        XCTAssertEqual(period.windowStart, isoDate("2026-12-16T00:00:00.000Z"))
+        XCTAssertEqual(
+            try XCTUnwrap(period.windowEnd).timeIntervalSince(try XCTUnwrap(period.windowStart)),
+            60,
+            accuracy: 0.001
+        )
     }
 
     func test超额照实展示超过百分之百() async throws {

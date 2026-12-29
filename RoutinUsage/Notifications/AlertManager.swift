@@ -14,6 +14,8 @@ struct AlertAcknowledgement: Codable, Equatable, Sendable {
     let windowIdentifier: String?
     let windowEnd: Date?
     var lastSeenWindowEnd: Date?
+    /// 指标窗口长度（秒），用于确认合并时复用与评估一致的漂移容差。
+    var windowLength: TimeInterval?
     let acknowledgedAt: Date
 
     init(
@@ -22,6 +24,7 @@ struct AlertAcknowledgement: Codable, Equatable, Sendable {
         windowIdentifier: String? = nil,
         windowEnd: Date?,
         lastSeenWindowEnd: Date? = nil,
+        windowLength: TimeInterval? = nil,
         acknowledgedAt: Date = Date()
     ) {
         self.keyID = keyID
@@ -29,6 +32,7 @@ struct AlertAcknowledgement: Codable, Equatable, Sendable {
         self.windowIdentifier = windowIdentifier
         self.windowEnd = windowEnd
         self.lastSeenWindowEnd = lastSeenWindowEnd
+        self.windowLength = windowLength
         self.acknowledgedAt = acknowledgedAt
     }
 }
@@ -37,16 +41,105 @@ struct AlertAcknowledgement: Codable, Equatable, Sendable {
 enum AlertWindowEpisode {
     static let defaultDriftTolerance: TimeInterval = 15 * 60
     static let windowLengthFraction: Double = 0.05
+    static let minimumDriftTolerance: TimeInterval = 1
 
     static func driftTolerance(for metric: NormalizedUsageMetric) -> TimeInterval {
-        guard let windowStart = metric.windowStart, let windowEnd = metric.windowEnd else {
+        if let windowStart = metric.windowStart, let windowEnd = metric.windowEnd {
+            let length = windowEnd.timeIntervalSince(windowStart)
+            if length > 0 {
+                return driftTolerance(forWindowLength: length)
+            }
+        }
+        return driftTolerance(forWindowLength: inferredWindowLength(for: metric))
+    }
+
+    /// 容差按窗口长度 5% 计算，夹在 [1s, 900s]；缺失长度时退回 900s。
+    static func driftTolerance(forWindowLength length: TimeInterval?) -> TimeInterval {
+        guard let length, length > 0 else {
             return defaultDriftTolerance
         }
-        let length = windowEnd.timeIntervalSince(windowStart)
-        guard length > 0 else {
-            return defaultDriftTolerance
+        return min(
+            defaultDriftTolerance,
+            max(minimumDriftTolerance, length * windowLengthFraction)
+        )
+    }
+
+    /// 缺失 windowStart 时推断窗口长度：优先 metric id 的 `period-<秒>`，其次 label 的时长线索。
+    /// 都缺失时返回 nil，由调用方退回 900s 默认容差。
+    static func inferredWindowLength(for metric: NormalizedUsageMetric) -> TimeInterval? {
+        if let windowStart = metric.windowStart, let windowEnd = metric.windowEnd {
+            let length = windowEnd.timeIntervalSince(windowStart)
+            if length > 0 {
+                return length
+            }
         }
-        return min(defaultDriftTolerance, max(1, length * windowLengthFraction))
+        return inferredWindowLength(metricID: metric.id, label: metric.label)
+    }
+
+    /// 只有 metric id（无 label）的场景（如确认合并）复用同一推断：仅识别 `period-<秒>`。
+    static func inferredWindowLength(metricID: String, label: String? = nil) -> TimeInterval? {
+        let periodPrefix = "period-"
+        if metricID.hasPrefix(periodPrefix),
+           let seconds = TimeInterval(metricID.dropFirst(periodPrefix.count)),
+           seconds.isFinite,
+           seconds > 0
+        {
+            return seconds
+        }
+        guard let label else { return nil }
+        return windowLengthHint(in: label)
+    }
+
+    static func latestWindowEnd(_ first: Date?, _ second: Date?) -> Date? {
+        switch (first, second) {
+        case let (lhs?, rhs?): return max(lhs, rhs)
+        case let (lhs?, nil): return lhs
+        case let (nil, rhs?): return rhs
+        case (nil, nil): return nil
+        }
+    }
+
+    private static func windowLengthHint(in label: String) -> TimeInterval? {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let lowered = trimmed.lowercased()
+        let pattern = #"(\d+(?:\.\d+)?)\s*([a-z\u4e00-\u9fff]+)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+            return nil
+        }
+        let units: [(tokens: [String], seconds: TimeInterval)] = [
+            (["秒", "seconds", "second", "secs", "sec", "s"], 1),
+            (["分钟", "minutes", "minute", "mins", "min", "m"], 60),
+            (["小时", "hours", "hour", "hrs", "hr", "h"], 3_600),
+            (["天", "days", "day", "d"], 86_400),
+            (["周", "weeks", "week", "w"], 604_800),
+            (["月", "months", "month", "mo"], 2_592_000)
+        ]
+        // 逐个数字+单位片段尝试，取第一个能识别单位的片段（如「套餐 3 档 · 60 秒用量」取 60 秒）。
+        for match in regex.matches(in: lowered, range: NSRange(lowered.startIndex..., in: lowered)) {
+            guard
+                let numberRange = Range(match.range(at: 1), in: lowered),
+                let unitRange = Range(match.range(at: 2), in: lowered),
+                let number = TimeInterval(lowered[numberRange])
+            else {
+                continue
+            }
+            let unit = String(lowered[unitRange])
+            for entry in units {
+                for token in entry.tokens where isUnit(unit, matching: token) {
+                    return number * entry.seconds
+                }
+            }
+        }
+        return nil
+    }
+
+    /// 单位匹配：单位串以 token 开头且其后不紧跟英文字母，
+    /// 既允许「小时用量」这类中文后缀，也避免「3.5 sonnet」「100ms」被误判为秒/分钟。
+    private static func isUnit(_ unit: String, matching token: String) -> Bool {
+        guard unit.hasPrefix(token) else { return false }
+        guard let next = unit.dropFirst(token.count).first else { return true }
+        return !(next.isASCII && next.isLetter)
     }
 
     static func isSameEpisode(
@@ -73,6 +166,7 @@ struct UsageAlert: Equatable, Sendable {
     let currencyCode: String?
     fileprivate let ruleID: String
     fileprivate let windowIdentifier: String
+    fileprivate let windowLength: TimeInterval?
     fileprivate let threshold: Int
     fileprivate let reservationID: UUID
     fileprivate let triggeredWindows: Set<AlertWindowKey>
@@ -93,6 +187,7 @@ struct UsageAlert: Equatable, Sendable {
         currencyCode: String?,
         ruleID: String,
         windowIdentifier: String,
+        windowLength: TimeInterval? = nil,
         threshold: Int,
         reservationID: UUID,
         triggeredWindows: Set<AlertWindowKey>,
@@ -112,6 +207,7 @@ struct UsageAlert: Equatable, Sendable {
         self.currencyCode = currencyCode
         self.ruleID = ruleID
         self.windowIdentifier = windowIdentifier
+        self.windowLength = windowLength
         self.threshold = threshold
         self.reservationID = reservationID
         self.triggeredWindows = triggeredWindows
@@ -131,6 +227,9 @@ struct UsageAlert: Equatable, Sendable {
         ]
         if let windowEnd {
             userInfo[UsageAlertNotificationPayload.windowEndKey] = windowEnd.timeIntervalSince1970
+        }
+        if let windowLength {
+            userInfo[UsageAlertNotificationPayload.windowLengthKey] = windowLength
         }
         return userInfo
     }
@@ -188,10 +287,11 @@ struct UsageAlert: Equatable, Sendable {
     }
 
     private static func quantityLabel(for metricLabel: String) -> String {
-        switch metricLabel {
+        let trimmed = metricLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed {
         case "周": return "周用量"
         case "Token": return "Token 用量"
-        default: return metricLabel
+        default: return trimmed
         }
     }
 
@@ -281,6 +381,30 @@ enum UsageAlertNotification {
     ) -> String {
         "\(requestIdentifierPrefix)\(keyID.uuidString.lowercased())-\(metricID)-\(windowIdentifier)-\(threshold)"
     }
+
+    /// 点击「知道了」时一并移除同凭证、同指标、同窗口的其他阈值通知（仅阈值后缀不同）。
+    static func acknowledgementRemovalIdentifiers(
+        clickedIdentifier: String,
+        deliveredIdentifiers: [String]
+    ) -> [String] {
+        let clickedStem = requestStem(of: clickedIdentifier)
+        var identifiers = [clickedIdentifier]
+        for delivered in deliveredIdentifiers
+        where delivered != clickedIdentifier
+            && delivered.hasPrefix(requestIdentifierPrefix)
+            && requestStem(of: delivered) == clickedStem
+        {
+            identifiers.append(delivered)
+        }
+        return identifiers
+    }
+
+    private static func requestStem(of identifier: String) -> String {
+        guard let lastDash = identifier.lastIndex(of: "-") else {
+            return identifier
+        }
+        return String(identifier[..<lastDash])
+    }
 }
 
 /// 通知 userInfo 中携带的脱敏标识：足以定位凭证 + 指标 + 窗口，不包含名称、尾号、密钥或响应内容。
@@ -292,6 +416,7 @@ struct UsageAlertNotificationPayload: Equatable, Sendable {
     static let thresholdKey = "threshold"
     static let windowIdentifierKey = "windowIdentifier"
     static let windowEndKey = "windowEnd"
+    static let windowLengthKey = "windowLength"
     static let alertTypeKey = "alertType"
     static let levelKey = "level"
 
@@ -301,6 +426,7 @@ struct UsageAlertNotificationPayload: Equatable, Sendable {
     let threshold: Int?
     let windowIdentifier: String?
     let windowEnd: Date?
+    let windowLength: TimeInterval?
     let valueSource: MetricAlertValueSource?
     let level: AlertLevel?
 
@@ -311,6 +437,7 @@ struct UsageAlertNotificationPayload: Equatable, Sendable {
         threshold: Int? = nil,
         windowIdentifier: String? = nil,
         windowEnd: Date? = nil,
+        windowLength: TimeInterval? = nil,
         valueSource: MetricAlertValueSource? = nil,
         level: AlertLevel? = nil
     ) {
@@ -321,6 +448,7 @@ struct UsageAlertNotificationPayload: Equatable, Sendable {
         self.threshold = threshold
         self.windowIdentifier = windowIdentifier
         self.windowEnd = windowEnd
+        self.windowLength = windowLength
         self.valueSource = valueSource
         self.level = level
     }
@@ -344,6 +472,11 @@ struct UsageAlertNotificationPayload: Equatable, Sendable {
             windowEnd = Date(timeIntervalSince1970: seconds)
         } else {
             windowEnd = nil
+        }
+        if let length = Self.doubleValue(userInfo[Self.windowLengthKey]), length > 0 {
+            windowLength = length
+        } else {
+            windowLength = nil
         }
         valueSource = (userInfo[Self.alertTypeKey] as? String)
             .flatMap(MetricAlertValueSource.init(rawValue:))
@@ -409,7 +542,8 @@ final class AlertEvaluator: @unchecked Sendable {
             keyID: payload.keyID,
             metricID: payload.metricID,
             windowIdentifier: isWindowed ? payload.windowIdentifier : nil,
-            windowEnd: isWindowed ? payload.windowEnd : nil
+            windowEnd: isWindowed ? payload.windowEnd : nil,
+            windowLength: isWindowed ? payload.windowLength : nil
         )
     }
 
@@ -418,6 +552,7 @@ final class AlertEvaluator: @unchecked Sendable {
         metricID: String,
         windowIdentifier: String? = nil,
         windowEnd: Date?,
+        windowLength: TimeInterval? = nil,
         now: Date = Date()
     ) {
         deliveryCoordinator.lock.lock()
@@ -428,33 +563,51 @@ final class AlertEvaluator: @unchecked Sendable {
             $0.keyID == keyID && $0.metricID == metricID
         }) {
             let existing = acknowledgements[index]
+            let effectiveLength = windowLength ?? existing.windowLength
+            let tolerance = AlertWindowEpisode.driftTolerance(forWindowLength: effectiveLength)
+            let existingReference = existing.lastSeenWindowEnd ?? existing.windowEnd
             if
                 let windowEnd,
-                let existingEnd = existing.lastSeenWindowEnd ?? existing.windowEnd,
+                let existingReference,
                 AlertWindowEpisode.isSameEpisode(
                     current: windowEnd,
-                    reference: existingEnd,
-                    tolerance: AlertWindowEpisode.defaultDriftTolerance
+                    reference: existingReference,
+                    tolerance: tolerance
                 )
             {
+                // 同一 episode：保留既有窗口锚点与最大已见 windowEnd，旧阈值或迟到通知不得回退确认。
                 acknowledgements[index] = AlertAcknowledgement(
                     keyID: keyID,
                     metricID: metricID,
-                    windowIdentifier: windowIdentifier ?? existing.windowIdentifier,
+                    windowIdentifier: existing.windowIdentifier ?? windowIdentifier,
                     windowEnd: existing.windowEnd ?? windowEnd,
-                    lastSeenWindowEnd: windowEnd,
+                    lastSeenWindowEnd: AlertWindowEpisode.latestWindowEnd(
+                        existingReference,
+                        windowEnd
+                    ) ?? windowEnd,
+                    windowLength: effectiveLength,
                     acknowledgedAt: now
                 )
-            } else {
-                acknowledgements[index] = AlertAcknowledgement(
-                    keyID: keyID,
-                    metricID: metricID,
-                    windowIdentifier: windowIdentifier,
-                    windowEnd: windowEnd,
-                    lastSeenWindowEnd: windowEnd,
-                    acknowledgedAt: now
-                )
+                persistAcknowledgements(acknowledgements)
+                return
             }
+            // 不同 episode 仅接受更晚的窗口；更旧或缺失窗口信息的过期通知按 no-op 忽略。
+            if let existingReference {
+                if let windowEnd {
+                    guard windowEnd > existingReference else { return }
+                } else if existing.windowEnd != nil || existing.lastSeenWindowEnd != nil {
+                    return
+                }
+            }
+            acknowledgements[index] = AlertAcknowledgement(
+                keyID: keyID,
+                metricID: metricID,
+                windowIdentifier: windowIdentifier,
+                windowEnd: windowEnd,
+                lastSeenWindowEnd: windowEnd,
+                windowLength: windowLength ?? existing.windowLength,
+                acknowledgedAt: now
+            )
         } else {
             acknowledgements.append(AlertAcknowledgement(
                 keyID: keyID,
@@ -462,6 +615,7 @@ final class AlertEvaluator: @unchecked Sendable {
                 windowIdentifier: windowIdentifier,
                 windowEnd: windowEnd,
                 lastSeenWindowEnd: windowEnd,
+                windowLength: windowLength,
                 acknowledgedAt: now
             ))
         }
@@ -558,6 +712,9 @@ final class AlertEvaluator: @unchecked Sendable {
                 numericWindow = nil
             }
             let driftTolerance = AlertWindowEpisode.driftTolerance(for: metric)
+            let windowLength = isWindowedPercent
+                ? AlertWindowEpisode.inferredWindowLength(for: metric)
+                : nil
             let ruleWindowKeys = triggeredWindows.filter {
                 $0.keyID == key.id && $0.ruleID == rule.id
             }
@@ -566,7 +723,7 @@ final class AlertEvaluator: @unchecked Sendable {
             }
             var windowIdentifier = rawWindowIdentifier
 
-            if let numericWindow, let windowEnd = metric.windowEnd {
+            if let numericWindow {
                 let historicWindows = (
                     ruleWindowKeys.compactMap { Double($0.windowIdentifier) }
                         + matchingWatermarks.compactMap { Double($0.windowIdentifier) }
@@ -586,7 +743,6 @@ final class AlertEvaluator: @unchecked Sendable {
                     {
                         windowIdentifier = watermarkIdentifier
                     }
-                    _ = windowEnd
                 } else {
                     guard historicWindows == nil || numericWindow >= historicWindows! else {
                         continue
@@ -618,25 +774,32 @@ final class AlertEvaluator: @unchecked Sendable {
                 var current = acknowledgements[index]
                 var keep = true
                 if isWindowedPercent, let windowEnd = metric.windowEnd {
-                    if let referenceEnd = current.lastSeenWindowEnd ?? current.windowEnd {
+                    let referenceEnd = current.lastSeenWindowEnd ?? current.windowEnd
+                    if let referenceEnd {
                         if AlertWindowEpisode.isSameEpisode(
                             current: windowEnd,
                             reference: referenceEnd,
                             tolerance: driftTolerance
                         ) {
-                            if current.windowEnd == nil || current.windowIdentifier == nil {
+                            let mergedLastSeen = AlertWindowEpisode.latestWindowEnd(
+                                referenceEnd,
+                                windowEnd
+                            ) ?? windowEnd
+                            let effectiveLength = windowLength ?? current.windowLength
+                            if current.windowEnd == nil
+                                || current.windowIdentifier == nil
+                                || current.lastSeenWindowEnd != mergedLastSeen
+                                || current.windowLength != effectiveLength
+                            {
                                 current = AlertAcknowledgement(
                                     keyID: current.keyID,
                                     metricID: current.metricID,
                                     windowIdentifier: current.windowIdentifier ?? windowIdentifier,
                                     windowEnd: current.windowEnd ?? windowEnd,
-                                    lastSeenWindowEnd: windowEnd,
+                                    lastSeenWindowEnd: mergedLastSeen,
+                                    windowLength: effectiveLength,
                                     acknowledgedAt: current.acknowledgedAt
                                 )
-                                acknowledgements[index] = current
-                                acknowledgementsChanged = true
-                            } else if current.lastSeenWindowEnd != windowEnd {
-                                current.lastSeenWindowEnd = windowEnd
                                 acknowledgements[index] = current
                                 acknowledgementsChanged = true
                             }
@@ -799,6 +962,7 @@ final class AlertEvaluator: @unchecked Sendable {
                 currencyCode: metric.currencyCode,
                 ruleID: rule.id,
                 windowIdentifier: windowIdentifier,
+                windowLength: windowLength,
                 threshold: NSDecimalNumber(decimal: highestThreshold.value ?? 0).intValue,
                 reservationID: reservationID,
                 triggeredWindows: reservedWindows,
@@ -1146,6 +1310,13 @@ protocol UserNotificationCenterServing: AnyObject {
     func add(_ request: UNNotificationRequest) async throws
     func setNotificationCategories(_ categories: Set<UNNotificationCategory>)
     func removeDeliveredNotifications(withIdentifiers identifiers: [String])
+    func deliveredNotificationIdentifiers() async -> [String]
+}
+
+extension UserNotificationCenterServing {
+    func deliveredNotificationIdentifiers() async -> [String] {
+        []
+    }
 }
 
 extension UNUserNotificationCenter: UserNotificationCenterServing {
@@ -1156,6 +1327,21 @@ extension UNUserNotificationCenter: UserNotificationCenterServing {
             }
         }
     }
+
+    func deliveredNotificationIdentifiers() async -> [String] {
+        await withCheckedContinuation { continuation in
+            getDeliveredNotifications { notifications in
+                continuation.resume(returning: notifications.map(\.request.identifier))
+            }
+        }
+    }
+}
+
+struct NotificationResponseContext {
+    let actionIdentifier: String
+    let categoryIdentifier: String
+    let userInfo: [AnyHashable: Any]
+    let requestIdentifier: String?
 }
 
 final class ForegroundNotificationDelegate:
@@ -1189,10 +1375,31 @@ final class ForegroundNotificationDelegate:
         _: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        await handle(
+        await handle(Self.responseContext(from: response))
+    }
+
+    /// 提取响应上下文字段；与 UNNotificationResponse 解耦以便测试覆盖响应映射。
+    static func responseContext(from response: UNNotificationResponse) -> NotificationResponseContext {
+        let request = response.notification.request
+        return responseContext(
             actionIdentifier: response.actionIdentifier,
-            userInfo: response.notification.request.content.userInfo,
-            requestIdentifier: response.notification.request.identifier
+            categoryIdentifier: request.content.categoryIdentifier,
+            userInfo: request.content.userInfo,
+            requestIdentifier: request.identifier
+        )
+    }
+
+    static func responseContext(
+        actionIdentifier: String,
+        categoryIdentifier: String = "",
+        userInfo: [AnyHashable: Any],
+        requestIdentifier: String?
+    ) -> NotificationResponseContext {
+        NotificationResponseContext(
+            actionIdentifier: actionIdentifier,
+            categoryIdentifier: categoryIdentifier,
+            userInfo: userInfo,
+            requestIdentifier: requestIdentifier
         )
     }
 
@@ -1200,22 +1407,50 @@ final class ForegroundNotificationDelegate:
     func handle(
         actionIdentifier: String,
         userInfo: [AnyHashable: Any],
-        requestIdentifier: String?
+        requestIdentifier: String?,
+        categoryIdentifier: String = ""
     ) async {
-        let payload = UsageAlertNotificationPayload(userInfo: userInfo)
-        let event: UsageAlertNotificationEvent
-        switch actionIdentifier {
-        case UsageAlertNotification.acknowledgeActionIdentifier:
-            guard let payload else { return }
-            event = .acknowledge(payload: payload, requestIdentifier: requestIdentifier)
-        case UNNotificationDefaultActionIdentifier:
-            event = .open(payload: payload)
-        case UNNotificationDismissActionIdentifier:
-            event = .dismiss
-        default:
-            event = .unknown(actionIdentifier)
-        }
+        await handle(Self.responseContext(
+            actionIdentifier: actionIdentifier,
+            categoryIdentifier: categoryIdentifier,
+            userInfo: userInfo,
+            requestIdentifier: requestIdentifier
+        ))
+    }
+
+    func handle(_ context: NotificationResponseContext) async {
+        guard let event = Self.event(for: context) else { return }
         await eventHandler?(event)
+    }
+
+    /// 仅用量预警通知的默认点击映射为 `.open`；更新通知等其他默认点击不路由到设置窗口。
+    static func event(for context: NotificationResponseContext) -> UsageAlertNotificationEvent? {
+        let payload = UsageAlertNotificationPayload(userInfo: context.userInfo)
+        switch context.actionIdentifier {
+        case UsageAlertNotification.acknowledgeActionIdentifier:
+            guard let payload else { return nil }
+            return .acknowledge(payload: payload, requestIdentifier: context.requestIdentifier)
+        case UNNotificationDefaultActionIdentifier:
+            guard isUsageAlertResponse(context, payload: payload) else { return nil }
+            return .open(payload: payload)
+        case UNNotificationDismissActionIdentifier:
+            return .dismiss
+        default:
+            return .unknown(context.actionIdentifier)
+        }
+    }
+
+    private static func isUsageAlertResponse(
+        _ context: NotificationResponseContext,
+        payload: UsageAlertNotificationPayload?
+    ) -> Bool {
+        if context.categoryIdentifier == UsageAlertNotification.categoryIdentifier {
+            return true
+        }
+        if context.requestIdentifier?.hasPrefix(UsageAlertNotification.requestIdentifierPrefix) == true {
+            return true
+        }
+        return payload != nil
     }
 }
 
@@ -1247,8 +1482,13 @@ final class UserNotificationSender: NotificationSending, @unchecked Sendable {
             case let .acknowledge(payload, requestIdentifier):
                 await onAcknowledge(payload)
                 if let requestIdentifier {
+                    let delivered = await centerReference.center.deliveredNotificationIdentifiers()
+                    let identifiers = UsageAlertNotification.acknowledgementRemovalIdentifiers(
+                        clickedIdentifier: requestIdentifier,
+                        deliveredIdentifiers: delivered
+                    )
                     centerReference.center.removeDeliveredNotifications(
-                        withIdentifiers: [requestIdentifier]
+                        withIdentifiers: identifiers
                     )
                 }
             case let .open(payload):

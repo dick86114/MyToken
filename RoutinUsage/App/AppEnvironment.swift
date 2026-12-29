@@ -78,6 +78,19 @@ actor AuthorizationCachingNotificationSender: NotificationSending {
     }
 }
 
+/// 通知点击路由到状态栏/设置窗口的依赖；测试可注入以覆盖冷启动暂存与已安装热路径。
+struct NotificationPresentationDependencies: Sendable {
+    let hasStatusBarController: @MainActor @Sendable () -> Bool
+    let presentSettings: @MainActor @Sendable () -> Void
+    let presentCredential: @MainActor @Sendable (UUID) -> Void
+
+    static let live = NotificationPresentationDependencies(
+        hasStatusBarController: { StatusBarController.shared != nil },
+        presentSettings: { StatusBarController.shared?.presentSettings() },
+        presentCredential: { StatusBarController.shared?.presentCredential($0) }
+    )
+}
+
 @MainActor
 @Observable
 final class AppEnvironment {
@@ -120,6 +133,10 @@ final class AppEnvironment {
     @ObservationIgnored private let applicationNotificationCenter: NotificationCenter
     @ObservationIgnored private var terminationObservation: ApplicationTerminationObservation?
     @ObservationIgnored private var pendingNotificationPresentation: PendingNotificationPresentation?
+    @ObservationIgnored private let notificationPresentationDependencies: NotificationPresentationDependencies
+    var hasPendingNotificationPresentation: Bool {
+        pendingNotificationPresentation != nil
+    }
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var hasRequestedNotificationAuthorization = false
     @ObservationIgnored private var notificationAuthorizationTask: Task<Void, Never>?
@@ -159,7 +176,8 @@ final class AppEnvironment {
         stagingStore: UpdateStagingStore? = nil,
         updateInstaller: (any UpdateInstalling)? = nil,
         usageAnalyticsReporter: UsageAnalyticsReporter? = nil,
-        usageAnalyticsPromptController: UsageAnalyticsPromptController? = nil
+        usageAnalyticsPromptController: UsageAnalyticsPromptController? = nil,
+        notificationPresentationDependencies: NotificationPresentationDependencies = .live
     ) {
         self.settings = settings
         self.updateSourcePreferences = updateSourcePreferences ?? UpdateSourcePreferences()
@@ -187,6 +205,7 @@ final class AppEnvironment {
         self.gitHubTokenStore = gitHubTokenStore
         self.serverSyncPasswordStore = serverSyncPasswordStore
         self.serverSyncAddressStore = serverSyncAddressStore
+        self.notificationPresentationDependencies = notificationPresentationDependencies
         self.providerRegistry = providerRegistry
         self.widgetSnapshotSynchronizer = widgetSnapshotSynchronizer
         updateCompletionNotice = UpdateCompletionNotice.consume()
@@ -960,15 +979,15 @@ final class AppEnvironment {
     /// 通知默认点击：打开设置并定位凭证；不写入确认状态。
     func presentCredentialFromNotification(_ keyID: UUID?) {
         guard let keyID else {
-            guard let controller = StatusBarController.shared else {
+            guard notificationPresentationDependencies.hasStatusBarController() else {
                 pendingNotificationPresentation = .settings
                 return
             }
             pendingNotificationPresentation = nil
-            controller.presentSettings()
+            notificationPresentationDependencies.presentSettings()
             return
         }
-        guard let controller = StatusBarController.shared else {
+        guard notificationPresentationDependencies.hasStatusBarController() else {
             // 冷启动时通知响应可能早于状态栏控制器安装，暂存路由待安装后补发。
             pendingNotificationPresentation = .credential(keyID)
             pendingSettingsCredentialID = keyID
@@ -976,24 +995,29 @@ final class AppEnvironment {
         }
         pendingNotificationPresentation = nil
         guard store.state(for: keyID) != nil else {
-            controller.presentSettings()
+            notificationPresentationDependencies.presentSettings()
             return
         }
         pendingSettingsCredentialID = keyID
-        controller.presentCredential(keyID)
+        notificationPresentationDependencies.presentCredential(keyID)
     }
 
     /// 状态栏控制器安装完成后补发冷启动期间暂存的通知点击路由。
     func presentPendingNotificationPresentationIfNeeded() {
-        guard let pending = pendingNotificationPresentation, StatusBarController.shared != nil else {
+        guard pendingNotificationPresentation != nil,
+              notificationPresentationDependencies.hasStatusBarController()
+        else {
             return
         }
+        let pending = pendingNotificationPresentation
         pendingNotificationPresentation = nil
         switch pending {
         case let .credential(keyID):
             presentCredentialFromNotification(keyID)
         case .settings:
             presentCredentialFromNotification(nil)
+        case nil:
+            break
         }
     }
 
@@ -1432,13 +1456,16 @@ private final class NotificationEventBridge: @unchecked Sendable {
     }
 
     func open(_ keyID: UUID?) async {
-        lock.lock()
-        let handler = openHandler
-        lock.unlock()
-        guard let handler else { return }
+        guard let handler = currentOpenHandler() else { return }
         await MainActor.run {
             handler(keyID)
         }
+    }
+
+    private func currentOpenHandler() -> (@MainActor @Sendable (UUID?) -> Void)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return openHandler
     }
 }
 

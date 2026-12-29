@@ -869,6 +869,533 @@ final class AlertAcknowledgementTests: XCTestCase {
         )
     }
 
+    // MARK: - 确认合并与短窗口回归
+
+    func test旧窗口通知确认不会覆盖新窗口确认() throws {
+        let context = makeContext()
+        defer { context.cleanUp() }
+        let key = makeKey()
+        let oldWindowEnd = Date(timeIntervalSince1970: 10_000)
+        let newWindowEnd = Date(timeIntervalSince1970: 20_000)
+
+        context.evaluator.acknowledge(notificationPayload: try acknowledgePayload(
+            keyID: key.id,
+            windowIdentifier: "20000.0",
+            windowEnd: newWindowEnd,
+            windowLength: 18_000
+        ))
+        context.evaluator.acknowledge(notificationPayload: try acknowledgePayload(
+            keyID: key.id,
+            windowIdentifier: "10000.0",
+            windowEnd: oldWindowEnd,
+            windowLength: 18_000,
+            threshold: 80
+        ))
+
+        let stored = try XCTUnwrap(
+            context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour")
+        )
+        XCTAssertEqual(stored.windowEnd, newWindowEnd)
+        XCTAssertEqual(stored.windowIdentifier, "20000.0")
+        XCTAssertEqual(stored.lastSeenWindowEnd, newWindowEnd)
+        XCTAssertEqual(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot(percent: 96, windowEnd: newWindowEnd),
+                rules: thresholds(low: 80, high: 95)
+            ),
+            []
+        )
+        XCTAssertEqual(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot(percent: 96, windowEnd: oldWindowEnd),
+                rules: thresholds(low: 80, high: 95)
+            ),
+            []
+        )
+    }
+
+    func test同窗口旧阈值通知不回退最大已见窗口且不删除确认() throws {
+        let context = makeContext()
+        defer { context.cleanUp() }
+        let key = makeKey()
+        let windowEnd = Date(timeIntervalSince1970: 10_000)
+        let driftedWindowEnd = Date(timeIntervalSince1970: 10_600)
+        let rules = thresholds(low: 80, high: 95)
+
+        let initialAlerts = context.evaluator.evaluate(
+            key: key,
+            snapshot: snapshot(percent: 85, windowEnd: windowEnd),
+            rules: rules
+        )
+        XCTAssertEqual(initialAlerts.map(\.level), [.low])
+        markDelivered(initialAlerts, evaluator: context.evaluator)
+        context.evaluator.acknowledge(notificationPayload: try acknowledgePayload(
+            keyID: key.id,
+            windowIdentifier: "10000.0",
+            windowEnd: windowEnd,
+            threshold: 80
+        ))
+        XCTAssertEqual(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot(percent: 96, windowEnd: driftedWindowEnd),
+                rules: rules
+            ),
+            []
+        )
+        let beforeStaleClick = try XCTUnwrap(
+            context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour")
+        )
+        XCTAssertEqual(beforeStaleClick.windowEnd, windowEnd)
+        XCTAssertEqual(beforeStaleClick.lastSeenWindowEnd, driftedWindowEnd)
+
+        // 旧阈值横幅仍携带原始 windowEnd：合并后不得回退 lastSeenWindowEnd 或删除确认。
+        context.evaluator.acknowledge(notificationPayload: try acknowledgePayload(
+            keyID: key.id,
+            windowIdentifier: "10000.0",
+            windowEnd: windowEnd,
+            threshold: 80
+        ))
+
+        let stored = try XCTUnwrap(
+            context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour")
+        )
+        XCTAssertEqual(stored.windowEnd, windowEnd)
+        XCTAssertEqual(stored.windowIdentifier, "10000.0")
+        XCTAssertEqual(stored.lastSeenWindowEnd, driftedWindowEnd)
+        XCTAssertEqual(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot(percent: 96, windowEnd: driftedWindowEnd),
+                rules: rules
+            ),
+            []
+        )
+        let newWindowAlerts = context.evaluator.evaluate(
+            key: key,
+            snapshot: snapshot(percent: 96, windowEnd: Date(timeIntervalSince1970: 20_000)),
+            rules: rules
+        )
+        XCTAssertEqual(newWindowAlerts.map(\.level), [.high])
+        XCTAssertNil(context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour"))
+    }
+
+    func test乱序确认旧新新旧序列保持最新窗口静默且设置摘要正确() throws {
+        let context = makeContext()
+        defer { context.cleanUp() }
+        let key = makeKey()
+        let oldWindowEnd = Date(timeIntervalSince1970: 10_000)
+        let newWindowEnd = Date(timeIntervalSince1970: 20_000)
+        let oldPayload = try acknowledgePayload(
+            keyID: key.id,
+            windowIdentifier: "10000.0",
+            windowEnd: oldWindowEnd,
+            windowLength: 18_000
+        )
+        let newPayload = try acknowledgePayload(
+            keyID: key.id,
+            windowIdentifier: "20000.0",
+            windowEnd: newWindowEnd,
+            windowLength: 18_000
+        )
+
+        context.evaluator.acknowledge(notificationPayload: oldPayload)
+        context.evaluator.acknowledge(notificationPayload: newPayload)
+        context.evaluator.acknowledge(notificationPayload: oldPayload)
+
+        let stored = try XCTUnwrap(
+            context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour")
+        )
+        XCTAssertEqual(stored.windowEnd, newWindowEnd)
+        XCTAssertEqual(stored.windowIdentifier, "20000.0")
+        XCTAssertEqual(stored.lastSeenWindowEnd, newWindowEnd)
+        XCTAssertEqual(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot(percent: 96, windowEnd: newWindowEnd),
+                rules: thresholds(low: 80, high: 95)
+            ),
+            []
+        )
+        let rule = MetricAlertRule.usedPercent(
+            metricID: "fiveHour",
+            isEnabled: true,
+            low: 80,
+            high: 95
+        )
+        let timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        XCTAssertEqual(
+            AlertAcknowledgementPresentation.summary(
+                for: stored,
+                rule: rule,
+                timeZone: timeZone
+            ),
+            "本窗口已确认，至 05:33 前不再提醒"
+        )
+        let restarted = AlertEvaluator(
+            defaults: context.defaults,
+            deliveryCoordinator: AlertDeliveryCoordinator()
+        )
+        XCTAssertEqual(
+            restarted.acknowledgement(for: key.id, metricID: "fiveHour")?.windowEnd,
+            newWindowEnd
+        )
+    }
+
+    func test确认合并容差按窗口长度与评估一致() throws {
+        let context = makeContext()
+        defer { context.cleanUp() }
+        let key = makeKey()
+        let start = Date(timeIntervalSince1970: 10_000)
+        let firstPayload = try acknowledgePayload(
+            keyID: key.id,
+            metricID: "period-60",
+            windowIdentifier: "10000.0",
+            windowEnd: start,
+            windowLength: 60
+        )
+        XCTAssertEqual(firstPayload.windowLength, 60)
+        context.evaluator.acknowledge(notificationPayload: firstPayload)
+
+        // 60s 窗口容差 3s：+2s 仍为同 episode，保留锚点并推进 lastSeen。
+        context.evaluator.acknowledge(notificationPayload: try acknowledgePayload(
+            keyID: key.id,
+            metricID: "period-60",
+            windowIdentifier: "10002.0",
+            windowEnd: start.addingTimeInterval(2),
+            windowLength: 60
+        ))
+        let drifted = try XCTUnwrap(
+            context.evaluator.acknowledgement(for: key.id, metricID: "period-60")
+        )
+        XCTAssertEqual(drifted.windowIdentifier, "10000.0")
+        XCTAssertEqual(drifted.windowEnd, start)
+        XCTAssertEqual(drifted.lastSeenWindowEnd, start.addingTimeInterval(2))
+
+        // 下一个真实 60s 窗口（+60s）必须替换而非按 900s 误并。
+        context.evaluator.acknowledge(notificationPayload: try acknowledgePayload(
+            keyID: key.id,
+            metricID: "period-60",
+            windowIdentifier: "10060.0",
+            windowEnd: start.addingTimeInterval(60),
+            windowLength: 60
+        ))
+        let next = try XCTUnwrap(
+            context.evaluator.acknowledgement(for: key.id, metricID: "period-60")
+        )
+        XCTAssertEqual(next.windowIdentifier, "10060.0")
+        XCTAssertEqual(next.windowEnd, start.addingTimeInterval(60))
+        XCTAssertEqual(next.lastSeenWindowEnd, start.addingTimeInterval(60))
+    }
+
+    func test缺少windowStart的短窗口连续三轮均按新episode提醒且确认失效() {
+        for length in [60.0, 600.0] {
+            let context = makeContext()
+            let key = makeKey()
+            let metricID = "period-\(Int(length))"
+            let label = "\(Int(length)) 秒用量"
+            let rules = [MetricAlertRule.usedPercent(
+                metricID: metricID,
+                isEnabled: true,
+                low: 80,
+                high: 95
+            )]
+            let driftInside: TimeInterval = length == 60 ? 2 : 20
+
+            for index in 0..<3 {
+                let windowEnd = Date(
+                    timeIntervalSince1970: 100_000 + Double(index) * length
+                )
+                let currentSnapshot = snapshot(
+                    percent: 96,
+                    windowEnd: windowEnd,
+                    metricID: metricID,
+                    metricLabel: label
+                )
+                let alerts = context.evaluator.evaluate(
+                    key: key,
+                    snapshot: currentSnapshot,
+                    rules: rules
+                )
+                XCTAssertEqual(
+                    alerts.map(\.level),
+                    [.high],
+                    "长度 \(length)s 第 \(index + 1) 个窗口应提醒"
+                )
+                if index > 0 {
+                    XCTAssertNil(
+                        context.evaluator.acknowledgement(for: key.id, metricID: metricID),
+                        "长度 \(length)s 新窗口应使旧确认失效"
+                    )
+                }
+                markDelivered(alerts, evaluator: context.evaluator)
+                context.evaluator.acknowledge(
+                    keyID: key.id,
+                    metricID: metricID,
+                    windowIdentifier: String(windowEnd.timeIntervalSince1970),
+                    windowEnd: windowEnd,
+                    windowLength: length
+                )
+                XCTAssertNotNil(
+                    context.evaluator.acknowledgement(for: key.id, metricID: metricID)
+                )
+                XCTAssertEqual(
+                    context.evaluator.evaluate(
+                        key: key,
+                        snapshot: currentSnapshot,
+                        rules: rules
+                    ),
+                    [],
+                    "长度 \(length)s 已确认窗口应静默"
+                )
+                XCTAssertEqual(
+                    context.evaluator.evaluate(
+                        key: key,
+                        snapshot: snapshot(
+                            percent: 96,
+                            windowEnd: windowEnd.addingTimeInterval(driftInside),
+                            metricID: metricID,
+                            metricLabel: label
+                        ),
+                        rules: rules
+                    ),
+                    [],
+                    "长度 \(length)s 容差内漂移不应提醒"
+                )
+            }
+            context.cleanUp()
+        }
+    }
+
+    func test漂移容差一秒下限与非法长度回退默认() {
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(forWindowLength: nil),
+            AlertWindowEpisode.defaultDriftTolerance
+        )
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(forWindowLength: 0),
+            AlertWindowEpisode.defaultDriftTolerance
+        )
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(forWindowLength: -60),
+            AlertWindowEpisode.defaultDriftTolerance
+        )
+        XCTAssertEqual(AlertWindowEpisode.driftTolerance(forWindowLength: 1), 1)
+        XCTAssertEqual(AlertWindowEpisode.driftTolerance(forWindowLength: 10), 1)
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(forWindowLength: 60),
+            3,
+            accuracy: 0.000_001
+        )
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(forWindowLength: 600),
+            30,
+            accuracy: 0.000_001
+        )
+        XCTAssertEqual(AlertWindowEpisode.driftTolerance(forWindowLength: 18_000), 900)
+
+        let end = Date(timeIntervalSince1970: 100_000)
+        func metric(id: String, label: String, start: Date?) -> NormalizedUsageMetric {
+            NormalizedUsageMetric(
+                id: id,
+                label: label,
+                used: 50,
+                limit: 100,
+                remaining: 50,
+                unit: .token,
+                windowStart: start,
+                windowEnd: end,
+                presentation: .progress,
+                semantic: .usedQuota
+            )
+        }
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(
+                for: metric(
+                    id: "period-60",
+                    label: "用量",
+                    start: end.addingTimeInterval(-10)
+                )
+            ),
+            1
+        )
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(
+                for: metric(id: "period-60", label: "用量", start: nil)
+            ),
+            3,
+            accuracy: 0.000_001
+        )
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(
+                for: metric(id: "metric", label: "60 秒用量", start: nil)
+            ),
+            3,
+            accuracy: 0.000_001
+        )
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(
+                for: metric(id: "metric", label: "600 秒用量", start: nil)
+            ),
+            30,
+            accuracy: 0.000_001
+        )
+        XCTAssertEqual(
+            AlertWindowEpisode.driftTolerance(
+                for: metric(id: "fiveHour", label: "5 小时用量", start: nil)
+            ),
+            900
+        )
+    }
+
+    func test周期窗口水位随连续漂移累积推进不误并新窗口() throws {
+        let context = makeContext()
+        defer { context.cleanUp() }
+        let key = makeKey()
+        let baseWindowEnd = Date(timeIntervalSince1970: 10_000)
+        let rules = thresholds(low: 80, high: 95)
+        let initialAlerts = context.evaluator.evaluate(
+            key: key,
+            snapshot: snapshot(percent: 96, windowEnd: baseWindowEnd),
+            rules: rules
+        )
+        XCTAssertEqual(initialAlerts.map(\.level), [.high])
+        markDelivered(initialAlerts, evaluator: context.evaluator)
+
+        for offset in [600.0, 1_200.0] {
+            XCTAssertEqual(
+                context.evaluator.evaluate(
+                    key: key,
+                    snapshot: snapshot(
+                        percent: 96,
+                        windowEnd: baseWindowEnd.addingTimeInterval(offset)
+                    ),
+                    rules: rules
+                ),
+                [],
+                "累计漂移 +\(offset)s 仍应归并"
+            )
+        }
+        let watermarkData = try XCTUnwrap(
+            context.defaults.data(forKey: "usageAlertLatestPeriodicWindows")
+        )
+        let watermarks = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: watermarkData) as? [[String: Any]]
+        )
+        XCTAssertTrue(
+            watermarks.contains { $0["windowIdentifier"] as? String == "11200.0" },
+            "同 episode 水位应推进为最新原始 windowEnd"
+        )
+        let persistedKeys = try persistedWindowKeys(from: context.defaults)
+            .filter { $0.keyID == key.id && $0.metricID == "fiveHour" }
+        XCTAssertEqual(Set(persistedKeys.map(\.windowIdentifier)), ["10000.0"])
+
+        XCTAssertEqual(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot(
+                    percent: 96,
+                    windowEnd: Date(timeIntervalSince1970: 20_000)
+                ),
+                rules: rules
+            ).map(\.level),
+            [.high]
+        )
+    }
+
+    func test剩余百分比新窗口清除确认并重新提醒() throws {
+        let context = makeContext()
+        defer { context.cleanUp() }
+        let key = makeKey()
+        let oldWindowEnd = Date(timeIntervalSince1970: 10_000)
+        let newWindowEnd = Date(timeIntervalSince1970: 20_000)
+        let rules = [MetricAlertRule.remainingPercent(
+            metricID: "fiveHour",
+            isEnabled: true,
+            low: 20,
+            high: 5
+        )]
+        let initialAlerts = context.evaluator.evaluate(
+            key: key,
+            snapshot: snapshot(percent: 96, windowEnd: oldWindowEnd),
+            rules: rules
+        )
+        XCTAssertEqual(initialAlerts.map(\.level), [.high])
+        markDelivered(initialAlerts, evaluator: context.evaluator)
+        context.evaluator.acknowledge(notificationPayload: try acknowledgePayload(
+            keyID: key.id,
+            windowIdentifier: "10000.0",
+            windowEnd: oldWindowEnd,
+            windowLength: 18_000,
+            valueSource: .remainingPercent
+        ))
+        XCTAssertNotNil(context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour"))
+        XCTAssertEqual(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot(percent: 96, windowEnd: oldWindowEnd),
+                rules: rules
+            ),
+            []
+        )
+        let newAlerts = context.evaluator.evaluate(
+            key: key,
+            snapshot: snapshot(percent: 96, windowEnd: newWindowEnd),
+            rules: rules
+        )
+        XCTAssertEqual(newAlerts.map(\.level), [.high])
+        XCTAssertNil(context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour"))
+    }
+
+    func test窗口类确认缺少窗口时间时评估会清理并重新提醒() throws {
+        let context = makeContext()
+        defer { context.cleanUp() }
+        let key = makeKey()
+        context.evaluator.acknowledge(
+            keyID: key.id,
+            metricID: "fiveHour",
+            windowIdentifier: "10000.0",
+            windowEnd: nil
+        )
+        XCTAssertNotNil(context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour"))
+        let alerts = context.evaluator.evaluate(
+            key: key,
+            snapshot: snapshot(percent: 96, windowEnd: Date(timeIntervalSince1970: 10_000)),
+            rules: thresholds(low: 80, high: 95)
+        )
+        XCTAssertEqual(alerts.map(\.level), [.high])
+        XCTAssertNil(context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour"))
+    }
+
+    func test旧版确认JSON缺少窗口长度字段仍可读取() throws {
+        let context = makeContext()
+        defer { context.cleanUp() }
+        let key = makeKey()
+        let windowEnd = Date(timeIntervalSince1970: 10_000)
+        let legacy = [
+            LegacyAcknowledgementJSON(
+                keyID: key.id,
+                metricID: "fiveHour",
+                windowIdentifier: "10000.0",
+                windowEnd: windowEnd,
+                lastSeenWindowEnd: windowEnd,
+                acknowledgedAt: windowEnd
+            )
+        ]
+        context.defaults.set(
+            try JSONEncoder().encode(legacy),
+            forKey: "usageAlertAcknowledgements"
+        )
+        let stored = try XCTUnwrap(
+            context.evaluator.acknowledgement(for: key.id, metricID: "fiveHour")
+        )
+        XCTAssertNil(stored.windowLength)
+        XCTAssertEqual(stored.windowEnd, windowEnd)
+        XCTAssertEqual(stored.lastSeenWindowEnd, windowEnd)
+    }
+
     // MARK: - Helpers
 
     private func makeContext() -> AckTestContext {
@@ -900,11 +1427,40 @@ final class AlertAcknowledgementTests: XCTestCase {
         )]
     }
 
+    private func acknowledgePayload(
+        keyID: UUID,
+        metricID: String = "fiveHour",
+        windowIdentifier: String,
+        windowEnd: Date?,
+        windowLength: TimeInterval? = nil,
+        threshold: Int = 95,
+        valueSource: MetricAlertValueSource = .usedPercent
+    ) throws -> UsageAlertNotificationPayload {
+        var userInfo: [AnyHashable: Any] = [
+            "credentialID": keyID.uuidString.lowercased(),
+            "keyID": keyID.uuidString.lowercased(),
+            "metricID": metricID,
+            "ruleID": "\(metricID):\(valueSource.rawValue)",
+            "threshold": threshold,
+            "windowIdentifier": windowIdentifier,
+            "alertType": valueSource.rawValue,
+            "level": AlertLevel.high.rawValue
+        ]
+        if let windowEnd {
+            userInfo["windowEnd"] = windowEnd.timeIntervalSince1970
+        }
+        if let windowLength {
+            userInfo["windowLength"] = windowLength
+        }
+        return try XCTUnwrap(UsageAlertNotificationPayload(userInfo: userInfo))
+    }
+
     private func snapshot(
         percent: Double,
         windowEnd: Date?,
         windowStart: Date? = nil,
-        metricID: String = "fiveHour"
+        metricID: String = "fiveHour",
+        metricLabel: String = "5 小时用量"
     ) -> UsageSnapshot {
         UsageSnapshot(
             planName: "Pro",
@@ -917,7 +1473,7 @@ final class AlertAcknowledgementTests: XCTestCase {
             providerID: .glm,
             metrics: [NormalizedUsageMetric(
                 id: metricID,
-                label: "5 小时用量",
+                label: metricLabel,
                 used: Decimal(percent),
                 limit: 100,
                 remaining: Decimal(100 - percent),
@@ -1018,6 +1574,15 @@ final class AlertAcknowledgementTests: XCTestCase {
         let data = try XCTUnwrap(defaults.data(forKey: "usageAlertTriggeredWindows"))
         return try JSONDecoder().decode(Set<AlertWindowKey>.self, from: data)
     }
+}
+
+private struct LegacyAcknowledgementJSON: Encodable {
+    let keyID: UUID
+    let metricID: String
+    let windowIdentifier: String?
+    let windowEnd: Date?
+    let lastSeenWindowEnd: Date?
+    let acknowledgedAt: Date
 }
 
 private struct AckTestContext {

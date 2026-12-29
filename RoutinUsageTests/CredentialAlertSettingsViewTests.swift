@@ -49,8 +49,9 @@ final class CredentialAlertSettingsViewTests: XCTestCase {
             credentialID: UUID(),
             preferences: .defaultValue,
             metrics: [usedMetric, valueMetric],
-            capabilities: capabilities
-        ) { saved = $0 }
+            capabilities: capabilities,
+            save: { saved = $0 }
+        )
 
         XCTAssertTrue(model.notificationsEnabled)
         XCTAssertEqual(model.rules.map(\.metricID), [usedMetric.id])
@@ -318,6 +319,78 @@ final class CredentialAlertSettingsViewTests: XCTestCase {
             model.acknowledgementSummary(for: remainingRule),
             "已确认，回到阈值以上前不再提醒"
         )
+    }
+
+    func test规则卡片配置由builder生成摘要并接通恢复提醒回调() throws {
+        let metric = NormalizedUsageMetric(
+            id: "fiveHour",
+            label: "5 小时用量",
+            used: 96,
+            limit: 100,
+            remaining: 4,
+            unit: .token,
+            windowEnd: Date(timeIntervalSince1970: 50_400),
+            presentation: .progress,
+            semantic: .usedQuota
+        )
+        let acknowledgement = AlertAcknowledgement(
+            keyID: UUID(),
+            metricID: "fiveHour",
+            windowIdentifier: "50400.0",
+            windowEnd: Date(timeIntervalSince1970: 50_400),
+            lastSeenWindowEnd: Date(timeIntervalSince1970: 50_400)
+        )
+        var clearedMetricIDs: [String] = []
+        let model = CredentialAlertSettingsModel(
+            credentialID: acknowledgement.keyID,
+            preferences: CredentialUsagePreferences(
+                alertRules: [.usedPercent(
+                    metricID: "fiveHour",
+                    isEnabled: true,
+                    low: 80,
+                    high: 95
+                )]
+            ),
+            metrics: [metric],
+            capabilities: [capability(for: metric, semantic: .usedQuota)],
+            acknowledgements: [acknowledgement],
+            timeZone: try XCTUnwrap(TimeZone(secondsFromGMT: 0)),
+            clearAcknowledgement: { clearedMetricIDs.append($0) }
+        )
+        let rule = try XCTUnwrap(model.rules.first)
+        let configuration = AlertRuleEditorConfigurationBuilder.make(
+            rule: rule,
+            model: model
+        )
+
+        XCTAssertEqual(configuration.rule.id, rule.id)
+        XCTAssertEqual(configuration.metric?.id, "fiveHour")
+        XCTAssertEqual(
+            configuration.acknowledgementSummary,
+            "本窗口已确认，至 14:00 前不再提醒"
+        )
+
+        var disabledRule = rule
+        disabledRule.isEnabled = false
+        model.updateRule(disabledRule)
+        let disabledConfiguration = AlertRuleEditorConfigurationBuilder.make(
+            rule: disabledRule,
+            model: model
+        )
+        XCTAssertEqual(
+            disabledConfiguration.acknowledgementSummary,
+            "本窗口已确认，至 14:00 前不再提醒",
+            "禁用规则时仍保留已确认摘要与恢复提醒入口"
+        )
+
+        disabledConfiguration.onResumeAlerts()
+
+        XCTAssertEqual(clearedMetricIDs, ["fiveHour"])
+        let resumedConfiguration = AlertRuleEditorConfigurationBuilder.make(
+            rule: disabledRule,
+            model: model
+        )
+        XCTAssertNil(resumedConfiguration.acknowledgementSummary)
     }
 
     func test提醒设置弹窗提供确认显示与恢复提醒入口() throws {

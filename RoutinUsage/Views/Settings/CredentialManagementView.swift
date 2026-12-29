@@ -695,10 +695,11 @@ private extension CredentialManagementView {
                     for: state.configuration.id,
                     metricID: metricID
                 )
+            },
+            save: { preferences in
+                environment.settings.setUsagePreferences(preferences, for: state.configuration.id)
             }
-        ) { preferences in
-            environment.settings.setUsagePreferences(preferences, for: state.configuration.id)
-        }
+        )
     }
 }
 
