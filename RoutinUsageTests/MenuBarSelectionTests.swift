@@ -209,6 +209,39 @@ final class MenuBarSelectionTests: XCTestCase {
         XCTAssertEqual(percent?.isFallback, true)
     }
 
+    func test自动切换快照在未选择指标时不标记回退() {
+        let preferences = CredentialUsagePreferences.defaultValue
+        let snapshot = UsageSnapshot(
+            planName: "Coding Plan",
+            kind: .periodic,
+            fiveHour: nil,
+            weekly: nil,
+            token: nil,
+            allowedModels: [],
+            fetchedAt: Date(timeIntervalSince1970: 1_000),
+            metrics: [
+                menuMetric(id: "fiveHour", label: "5 小时"),
+                menuMetric(id: "weekly", label: "周")
+            ]
+        )
+        let resolution = MenuBarMetricResolver.resolve(
+            selectedMetricID: nil,
+            metrics: snapshot.normalizedMetrics,
+            capabilities: []
+        )
+        let percent = MenuBarStyleAutoSwitchEvaluator.percentSnapshot(
+            preferences: preferences,
+            snapshot: snapshot,
+            capabilities: []
+        )
+
+        XCTAssertNil(resolution.selectedMetricID)
+        XCTAssertFalse(resolution.isFallback)
+        XCTAssertEqual(resolution.metric?.id, "fiveHour")
+        XCTAssertEqual(percent?.metricID, "fiveHour")
+        XCTAssertEqual(percent?.isFallback, false)
+    }
+
     func test进度型凭证生成真实百分比指标() {
         let state = KeyUsageState(
             configuration: KeyConfiguration(id: UUID(), name: "GLM", keySuffix: "", sortOrder: 0, providerID: .glm, credentialKind: .apiKey),

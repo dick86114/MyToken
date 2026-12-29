@@ -291,6 +291,7 @@ final class AppEnvironment {
             )
         }
         store.migrateMenuBarAutoSwitchPreferencesIfNeeded()
+        store.normalizeMenuBarStylesIfNeeded()
 
         let updateSourcePreferences = UpdateSourcePreferences(defaults: defaults)
         let updateSourcePreferenceReader = UpdateSourcePreferenceReader(defaults: defaults)

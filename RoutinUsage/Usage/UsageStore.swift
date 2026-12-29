@@ -414,6 +414,31 @@ final class UsageStore {
         }
     }
 
+    /// 启动或恢复缓存快照后，立即按缓存快照归一化 automatic 凭证的菜单栏样式，
+    /// 不等待下一次刷新（离线或慢网启动也立即生效）。只有实际发生变化时才写回；
+    /// legacyAutoSwitch 由迁移逻辑处理，回退快照、阈值 0% 与手动接管均保持原样式。
+    func normalizeMenuBarStylesIfNeeded() {
+        for (keyID, state) in states {
+            let preferences = usagePreferencesProvider(keyID)
+            guard preferences.menuBarStyleOwnership == .automatic else {
+                continue
+            }
+            let current = MenuBarStyleAutoSwitchEvaluator.percentSnapshot(
+                preferences: preferences,
+                snapshot: state.snapshot,
+                capabilities: metricCapabilitiesProvider(state.configuration)
+            )
+            let updated = MenuBarStyleAutoSwitchEvaluator.apply(
+                preferences: preferences,
+                current: current
+            )
+            guard updated != preferences else {
+                continue
+            }
+            setUsagePreferencesHandler(updated, keyID)
+        }
+    }
+
     private func prepareRefreshRequest(for keyID: UUID) -> RefreshRequest? {
         guard
             !refreshingKeyIDs.contains(keyID),

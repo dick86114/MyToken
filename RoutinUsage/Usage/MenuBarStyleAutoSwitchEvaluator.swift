@@ -108,6 +108,38 @@ enum MenuBarStyleAutoSwitchEvaluator {
         return apply(preferences: updated, current: current)
     }
 
+    /// 用给定快照立即归一化样式，不依赖是否刚刷新（设置变更与启动缓存恢复共用）。
+    /// 手动接管、阈值 0%、无快照或回退快照时原样返回。
+    static func normalize(
+        preferences: CredentialUsagePreferences,
+        snapshot: UsageSnapshot?,
+        capabilities: [UsageMetricCapability]
+    ) -> CredentialUsagePreferences {
+        apply(
+            preferences: preferences,
+            current: percentSnapshot(
+                preferences: preferences,
+                snapshot: snapshot,
+                capabilities: capabilities
+            )
+        )
+    }
+
+    /// 该指标是否支持按阈值自动切换进度条/数字样式（余额、状态、数值指标不参与）。
+    static func supportsAutomaticStyle(for metric: NormalizedUsageMetric?) -> Bool {
+        guard let metric else { return false }
+        return (metric.semantic == .usedQuota || metric.semantic == .remainingQuota)
+            && metric.displayedPercent != nil
+    }
+
+    /// 样式菜单当前是否应显示并勾选「自动（按阈值切换）」，而非具体手动样式。
+    static func isAutomaticStyleSelected(
+        metric: NormalizedUsageMetric?,
+        ownership: MenuBarStyleOwnership
+    ) -> Bool {
+        supportsAutomaticStyle(for: metric) && ownership != .manual
+    }
+
     /// 把旧版「只切一次」的锁存迁移成新语义。
     ///
     /// - 当前百分比低于显示阈值：恢复进度条并转为自动控制；
@@ -190,6 +222,72 @@ enum MenuBarStyleAutoSwitchEvaluator {
         case .balance, .status, .value:
             return false
         }
+    }
+}
+
+/// 菜单栏设置变更（阈值/指标/手动样式/恢复自动）的即时归一化入口。
+/// 返回 nil 表示实际偏好与归一化后的样式都没有变化，调用方不应写盘。
+enum MenuBarPreferencesReconciler {
+    static func applyingThresholdChange(
+        _ value: Int,
+        to stored: CredentialUsagePreferences,
+        snapshot: UsageSnapshot?,
+        capabilities: [UsageMetricCapability]
+    ) -> CredentialUsagePreferences? {
+        let threshold = CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(value)
+        guard stored.menuBarAutoSwitchThreshold != threshold else {
+            return nil
+        }
+        var updated = stored
+        updated.menuBarAutoSwitchThreshold = threshold
+        let normalized = MenuBarStyleAutoSwitchEvaluator.normalize(
+            preferences: updated,
+            snapshot: snapshot,
+            capabilities: capabilities
+        )
+        return normalized == stored ? nil : normalized
+    }
+
+    static func applyingMetricChange(
+        _ metricID: String?,
+        to stored: CredentialUsagePreferences,
+        snapshot: UsageSnapshot?,
+        capabilities: [UsageMetricCapability]
+    ) -> CredentialUsagePreferences? {
+        var updated = stored
+        updated.menuBarMetricID = metricID
+        let normalized = MenuBarStyleAutoSwitchEvaluator.normalize(
+            preferences: updated,
+            snapshot: snapshot,
+            capabilities: capabilities
+        )
+        return normalized == stored ? nil : normalized
+    }
+
+    static func applyingManualStyle(
+        _ style: MenuBarIndicatorStyle,
+        to stored: CredentialUsagePreferences
+    ) -> CredentialUsagePreferences? {
+        var updated = stored
+        updated.applyManualMenuBarStyle(style)
+        return updated == stored ? nil : updated
+    }
+
+    static func selectingAutomatic(
+        from stored: CredentialUsagePreferences,
+        snapshot: UsageSnapshot?,
+        capabilities: [UsageMetricCapability]
+    ) -> CredentialUsagePreferences? {
+        let current = MenuBarStyleAutoSwitchEvaluator.percentSnapshot(
+            preferences: stored,
+            snapshot: snapshot,
+            capabilities: capabilities
+        )
+        let updated = MenuBarStyleAutoSwitchEvaluator.enableAutomaticControl(
+            preferences: stored,
+            current: current
+        )
+        return updated == stored ? nil : updated
     }
 }
 

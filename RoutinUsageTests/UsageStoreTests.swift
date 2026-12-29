@@ -1184,7 +1184,7 @@ final class UsageStoreTests: XCTestCase {
         XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .automatic)
     }
 
-    func test重启后缓存快照已超过阈值第一次刷新即切换() async throws {
+    func test重启后缓存快照已超过阈值启动即归一化切换() async throws {
         let context = try makeContext()
         defer { context.cleanUp() }
         let secret = "plan-auto-style-restart-cache-0001"
@@ -1195,12 +1195,7 @@ final class UsageStoreTests: XCTestCase {
             fetchedAt: context.now.addingTimeInterval(-600)
         )
         try context.cache.save(cached, for: key.id)
-        let fresh = makeMetricSnapshot(
-            planName: "重启后月用量",
-            metrics: [quotaMetric(id: "monthly", label: "月", percent: 86)],
-            fetchedAt: context.now
-        )
-        let fetcher = ScriptedUsageFetcher(responses: [secret: .success(fresh)])
+        let fetcher = ScriptedUsageFetcher(responses: [:])
         let (store, storedPreferences) = makePreferenceStore(
             context: context,
             fetcher: fetcher,
@@ -1210,10 +1205,255 @@ final class UsageStoreTests: XCTestCase {
 
         XCTAssertEqual(store.state(for: key.id)?.snapshot, cached)
 
-        await store.refresh(keyID: key.id)
+        store.normalizeMenuBarStylesIfNeeded()
 
         XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .stacked)
         XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(storedPreferences.writeCount, 1)
+    }
+
+    func test启动归一化缓存已低于滞回线时已百分比立即恢复进度条() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-startup-recover-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let cached = makeMetricSnapshot(
+            planName: "缓存月用量",
+            metrics: [quotaMetric(id: "monthly", label: "月", percent: 20)],
+            fetchedAt: context.now.addingTimeInterval(-600)
+        )
+        try context.cache.save(cached, for: key.id)
+        let (store, storedPreferences) = makePreferenceStore(
+            context: context,
+            fetcher: ScriptedUsageFetcher(responses: [:]),
+            keyID: key.id,
+            initialPreferences: makeQuotaPreferences(metricID: "monthly", style: .stacked)
+        )
+
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .progressBar)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(storedPreferences.writeCount, 1)
+
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.writeCount, 1)
+    }
+
+    func test启动归一化缓存仍在滞回区间保持百分比且不写盘() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-startup-hysteresis-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let cached = makeMetricSnapshot(
+            planName: "缓存月用量",
+            metrics: [quotaMetric(id: "monthly", label: "月", percent: 79)],
+            fetchedAt: context.now.addingTimeInterval(-600)
+        )
+        try context.cache.save(cached, for: key.id)
+        let (store, storedPreferences) = makePreferenceStore(
+            context: context,
+            fetcher: ScriptedUsageFetcher(responses: [:]),
+            keyID: key.id,
+            initialPreferences: makeQuotaPreferences(metricID: "monthly", style: .stacked)
+        )
+
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .stacked)
+        XCTAssertEqual(storedPreferences.writeCount, 0)
+    }
+
+    func test启动归一化剩余配额缓存低于阈值立即切换百分比() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-startup-remaining-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let cached = makeMetricSnapshot(
+            planName: "缓存剩余月用量",
+            metrics: [
+                quotaMetric(id: "monthly", label: "月", percent: 15, semantic: .remainingQuota)
+            ],
+            fetchedAt: context.now.addingTimeInterval(-600)
+        )
+        try context.cache.save(cached, for: key.id)
+        let (store, storedPreferences) = makePreferenceStore(
+            context: context,
+            fetcher: ScriptedUsageFetcher(responses: [:]),
+            keyID: key.id,
+            initialPreferences: makeQuotaPreferences(metricID: "monthly", threshold: 20)
+        )
+
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .stacked)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(storedPreferences.writeCount, 1)
+    }
+
+    func test启动归一化回退快照不切换进度条且不写盘() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-startup-fallback-up-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let cached = makeMetricSnapshot(
+            planName: "缓存仅五小时超过阈值",
+            metrics: [quotaMetric(id: "fiveHour", label: "5 小时", percent: 95)],
+            fetchedAt: context.now.addingTimeInterval(-600)
+        )
+        try context.cache.save(cached, for: key.id)
+        let (store, storedPreferences) = makePreferenceStore(
+            context: context,
+            fetcher: ScriptedUsageFetcher(responses: [:]),
+            keyID: key.id,
+            initialPreferences: makeQuotaPreferences(metricID: "monthly")
+        )
+
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .progressBar)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(storedPreferences.writeCount, 0)
+    }
+
+    func test启动归一化回退快照不恢复百分比且不写盘() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-startup-fallback-down-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let cached = makeMetricSnapshot(
+            planName: "缓存仅五小时低用量",
+            metrics: [quotaMetric(id: "fiveHour", label: "5 小时", percent: 20)],
+            fetchedAt: context.now.addingTimeInterval(-600)
+        )
+        try context.cache.save(cached, for: key.id)
+        let (store, storedPreferences) = makePreferenceStore(
+            context: context,
+            fetcher: ScriptedUsageFetcher(responses: [:]),
+            keyID: key.id,
+            initialPreferences: makeQuotaPreferences(metricID: "monthly", style: .stacked)
+        )
+
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .stacked)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(storedPreferences.writeCount, 0)
+    }
+
+    func test启动归一化手动接管不切换且不写盘() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-startup-manual-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let cached = makeMetricSnapshot(
+            planName: "缓存月用量",
+            metrics: [quotaMetric(id: "monthly", label: "月", percent: 85)],
+            fetchedAt: context.now.addingTimeInterval(-600)
+        )
+        try context.cache.save(cached, for: key.id)
+        let (store, storedPreferences) = makePreferenceStore(
+            context: context,
+            fetcher: ScriptedUsageFetcher(responses: [:]),
+            keyID: key.id,
+            initialPreferences: makeQuotaPreferences(metricID: "monthly", ownership: .manual)
+        )
+
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .progressBar)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .manual)
+        XCTAssertEqual(storedPreferences.writeCount, 0)
+    }
+
+    func test启动归一化阈值关闭保持进度条且不写盘() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-startup-threshold-off-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let cached = makeMetricSnapshot(
+            planName: "缓存月用量",
+            metrics: [quotaMetric(id: "monthly", label: "月", percent: 85)],
+            fetchedAt: context.now.addingTimeInterval(-600)
+        )
+        try context.cache.save(cached, for: key.id)
+        let (store, storedPreferences) = makePreferenceStore(
+            context: context,
+            fetcher: ScriptedUsageFetcher(responses: [:]),
+            keyID: key.id,
+            initialPreferences: makeQuotaPreferences(metricID: "monthly", threshold: 0)
+        )
+
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .progressBar)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(storedPreferences.writeCount, 0)
+    }
+
+    func test启动归一化旧锁存回退快照保持待迁移且不写盘() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-startup-legacy-fallback-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let cached = makeMetricSnapshot(
+            planName: "缓存仅五小时",
+            metrics: [quotaMetric(id: "fiveHour", label: "5 小时", percent: 85)],
+            fetchedAt: context.now.addingTimeInterval(-600)
+        )
+        try context.cache.save(cached, for: key.id)
+        let (store, storedPreferences) = makePreferenceStore(
+            context: context,
+            fetcher: ScriptedUsageFetcher(responses: [:]),
+            keyID: key.id,
+            initialPreferences: makeQuotaPreferences(
+                metricID: "monthly",
+                style: .stacked,
+                ownership: .legacyAutoSwitch
+            )
+        )
+
+        store.migrateMenuBarAutoSwitchPreferencesIfNeeded()
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .stacked)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .legacyAutoSwitch)
+        XCTAssertEqual(storedPreferences.writeCount, 0)
+    }
+
+    func test启动迁移旧锁存后归一化不重复写盘() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-auto-style-startup-legacy-once-0001"
+        let key = try context.addKey(name: "主账号", secret: secret)
+        let cached = makeMetricSnapshot(
+            planName: "缓存低于阈值",
+            metrics: [quotaMetric(id: "monthly", label: "月", percent: 37)],
+            fetchedAt: context.now.addingTimeInterval(-600)
+        )
+        try context.cache.save(cached, for: key.id)
+        let (store, storedPreferences) = makePreferenceStore(
+            context: context,
+            fetcher: ScriptedUsageFetcher(responses: [:]),
+            keyID: key.id,
+            initialPreferences: makeQuotaPreferences(
+                metricID: "monthly",
+                style: .stacked,
+                ownership: .legacyAutoSwitch
+            )
+        )
+
+        store.migrateMenuBarAutoSwitchPreferencesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .progressBar)
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .automatic)
+        XCTAssertEqual(storedPreferences.writeCount, 1)
+
+        store.normalizeMenuBarStylesIfNeeded()
+
+        XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyle, .progressBar)
+        XCTAssertEqual(storedPreferences.writeCount, 1)
     }
 
     func test阈值调高到当前用量以上时按滞回恢复进度条() async throws {
@@ -1582,6 +1822,7 @@ private extension UsageStoreTests {
             },
             setUsagePreferences: { preferences, id in
                 storedPreferences.preferences[id] = preferences
+                storedPreferences.writeCount += 1
             }
         )
         return (store, storedPreferences)
@@ -1686,6 +1927,7 @@ private struct InvalidCredentialUsageProvider: UsageProvider {
 
 final class UsagePreferenceStore {
     var preferences: [UUID: CredentialUsagePreferences] = [:]
+    var writeCount = 0
 }
 
 private final class StoreKeychainFake: CredentialStoring, @unchecked Sendable {

@@ -43,6 +43,17 @@ final class ProjectBootstrapTests: XCTestCase {
         XCTAssertTrue(environment.contains("UserDefaultsMigration.migrateCompatiblePreferences()"))
     }
 
+    func test启动时先迁移旧锁存再按缓存快照归一化菜单栏自动样式() throws {
+        let environment = try sourceText(at: "RoutinUsage/App/AppEnvironment.swift")
+        let migrate = try XCTUnwrap(
+            environment.range(of: "store.migrateMenuBarAutoSwitchPreferencesIfNeeded()")
+        )
+        let normalize = try XCTUnwrap(
+            environment.range(of: "store.normalizeMenuBarStylesIfNeeded()")
+        )
+        XCTAssertLessThan(migrate.lowerBound, normalize.lowerBound)
+    }
+
     func test应用提供版本号与官网和GitHub地址() throws {
         XCTAssertFalse(RoutinUsageApp.currentVersion.isEmpty)
         XCTAssertEqual(RoutinUsageApp.websiteURL.absoluteString, "https://mytoken.idickies.cc")
