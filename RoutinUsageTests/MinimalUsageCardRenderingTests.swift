@@ -20,6 +20,41 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         static let columnSpacing: CGFloat = 10
         static let segmentBarHeight: CGFloat = 8
         static let segmentCount = 12
+        static let avatarSize: CGFloat = 18
+        static let headerSpacing: CGFloat = 5
+        static let aliasSize: CGFloat = 12
+        static let headerContentSpacing: CGFloat = 10
+        /// 别名文本框左缘（卡片坐标）：左内边距 + logo + 头部间距。
+        static var aliasStartPt: CGFloat { cardHorizontalPadding + avatarSize + headerSpacing }
+        /// 别名墨迹右缘与余额组左缘的最小净距（pt）：报告要求「别名墨迹右缘 + 2 ≤ 余额组左缘」。
+        static let balanceAliasClearance: CGFloat = 2
+        /// 布局间距 10pt 对应的可见间距下限（pt）：扣除字形侧距 / 抗锯齿余量。
+        static let balanceAliasGap: CGFloat = 8
+        static let balanceAmountSize: CGFloat = 14
+        static let balanceCompositionSize: CGFloat = 10
+        static let balanceCompositionSpacing: CGFloat = 10
+        /// 余额态别名最小保留宽（pt）。
+        static let balanceAliasMinimumWidth: CGFloat = 64
+        /// 余额组宽度上限（pt）：内容宽 388 − 2 ×（logo 18 + 头部间距 5 + 别名最小宽 64 + 间距 10）。
+        static var balanceGroupMaxWidth: CGFloat {
+            (cardWidth - 2 * cardHorizontalPadding)
+                - 2 * (avatarSize + headerSpacing + balanceAliasMinimumWidth + headerContentSpacing)
+        }
+        /// 图标身份：各周期图标的像素包围盒（pt，ImageRenderer @2x 实测）；自定义短字回退不设。
+        static func iconBoundingBoxPt(
+            _ icon: MinimalUsageCardPresentation.PeriodPresentation.Icon
+        ) -> (width: CGFloat, height: CGFloat)? {
+            switch icon {
+            case .clock: return (12, 12)
+            case .weekCalendar: return (10, 11)
+            case .calendar: return (12, 11)
+            case .flame: return (9, 12)
+            case .text: return nil
+            }
+        }
+        /// 自绘「7」日历页墨迹起点（图标框坐标）：日历外框左缘 / 装订线顶端的线宽外沿。
+        static let weekCalendarInkOriginX: CGFloat = 0.975
+        static let weekCalendarInkOriginY: CGFloat = 0.575
 
         static func progressWidth(for columnCount: Int) -> CGFloat {
             switch columnCount {
@@ -168,6 +203,9 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             ("Grsai", .grsai, grsaiMetrics(), [:], nil),
             ("OpenDesign", .opendesign, openDesignBalance, [:], nil)
         ]
+        let expectedCenterX = Spec.cardCenterX * scale
+        let expectedRight = Spec.progressGroupRight * scale
+        let yRange = balanceContentYRange
         for testCase in cases {
             let model = MinimalUsageCardPresentation.content(
                 providerID: testCase.provider,
@@ -186,33 +224,32 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 metrics: testCase.metrics,
                 metadata: testCase.metadata
             )
-            let aliasEndPt = Spec.cardHorizontalPadding
-                + MinimalUsageCardMetrics.avatarSize
-                + MinimalUsageCardMetrics.headerSpacing
-                + textWidth(
-                    testCase.name,
-                    size: MinimalUsageCardMetrics.nameSize,
-                    weight: .semibold
-                )
-                + 4
-            let scanStartX = Int(aliasEndPt * scale)
-            let scanEndX = Int((Spec.cardWidth - 4) * scale)
-            let yRange = Int(7 * scale)..<Int(25 * scale)
-            let expectedCenterX = Spec.cardCenterX * scale
-            let expectedRight = Spec.progressGroupRight * scale
+            // 余额组自然宽（AppKit 字体度量，不引用生产常量）：总值 + 间距 + 构成。
+            let expectedGroupWidthPt = textWidth(
+                balance.amountText,
+                size: Spec.balanceAmountSize,
+                weight: .bold,
+                monospacedDigit: true
+            ) + (balance.compositionText.map {
+                Spec.balanceCompositionSpacing
+                    + textWidth($0, size: Spec.balanceCompositionSize, weight: .regular)
+            } ?? 0)
             for colorScheme in [ColorScheme.light, .dark] {
+                // 扫描窗由绿色总值左缘锚定，与别名自然宽无关。
                 let image = try renderCard(state: state, colorScheme: colorScheme)
-                let group = try contentBounds(
-                    in: image,
-                    xRange: scanStartX..<scanEndX,
-                    yRange: yRange
-                )
+                let group = try balanceGroupBounds(in: image)
                 let centerX = (group.minX + group.maxX) / 2
                 XCTAssertEqual(
                     centerX,
                     expectedCenterX,
                     accuracy: 8,
                     "\(testCase.name) \(colorScheme) 余额行整体应在卡片内容区水平居中"
+                )
+                XCTAssertEqual(
+                    (group.maxX - group.minX) / scale,
+                    expectedGroupWidthPt,
+                    accuracy: 4,
+                    "\(testCase.name) \(colorScheme) 余额组宽应为总值 + 构成的自然宽（不压缩、不缩字）"
                 )
                 XCTAssertLessThan(
                     group.maxX,
@@ -247,9 +284,183 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                         "\(testCase.name) \(colorScheme) 无构成时居中组仅包含总值"
                     )
                 }
-                print(
-                    "MINIMAL_BALANCE_METRIC name=\(testCase.name) scheme=\(colorScheme == .dark ? "dark" : "light") centerPt=\(centerX / scale) expectedCenterPt=\(expectedCenterX / scale) groupPt=\(group.minX / scale)..\(group.maxX / scale) amountPt=\(amount.minX / scale)..\(amount.maxX / scale) rightMarginPt=\((Spec.cardWidth * scale - group.maxX) / scale)"
+                // 短别名：与单字符别名基线逐像素求差得到别名墨迹右缘，必须在余额组左侧并留出间距。
+                let baseline = try renderCard(
+                    state: makeState(
+                        name: "x",
+                        providerID: testCase.provider,
+                        metrics: testCase.metrics,
+                        metadata: testCase.metadata
+                    ),
+                    colorScheme: colorScheme
                 )
+                let aliasRightEdgePt = CGFloat(
+                    rightmostDifferingPixelEdge(
+                        in: image,
+                        comparedTo: baseline,
+                        xRange: 0..<image.pixelsWide,
+                        yRange: yRange
+                    )
+                ) / scale
+                let groupLeftPt = group.minX / scale
+                XCTAssertLessThanOrEqual(
+                    aliasRightEdgePt + Spec.balanceAliasClearance,
+                    groupLeftPt,
+                    "\(testCase.name) \(colorScheme) 别名墨迹右缘 + 2pt 应不大于余额组左缘"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    groupLeftPt - aliasRightEdgePt,
+                    Spec.balanceAliasGap,
+                    "\(testCase.name) \(colorScheme) 别名与余额组应保留可见间距"
+                )
+                print(
+                    "MINIMAL_BALANCE_METRIC name=\(testCase.name) scheme=\(colorScheme == .dark ? "dark" : "light") centerPt=\(centerX / scale) expectedCenterPt=\(expectedCenterX / scale) groupPt=\(group.minX / scale)..\(group.maxX / scale) groupWidthPt=\((group.maxX - group.minX) / scale) expectedGroupWidthPt=\(expectedGroupWidthPt) amountPt=\(amount.minX / scale)..\(amount.maxX / scale) aliasRightEdgePt=\(aliasRightEdgePt) aliasGapPt=\(groupLeftPt - aliasRightEdgePt) rightMarginPt=\((Spec.cardWidth * scale - group.maxX) / scale)"
+                )
+            }
+        }
+    }
+
+    @MainActor
+    func test极简余额型长别名与大额余额不压到居中余额组() throws {
+        let names = [
+            "DeepSeek",
+            "DeepSeek 主力号",
+            "深索长别名",
+            "这是一段很长的凭证别名示例文本啊"
+        ]
+        let balanceCases: [
+            (label: String, metrics: [NormalizedUsageMetric], names: [String])
+        ] = [
+            ("¥12.40", deepseekMetrics(), names),
+            (
+                "¥1234.56",
+                deepseekMetrics(
+                    balance: decimal("1234.56"),
+                    toppedUp: 1000,
+                    granted: decimal("234.56")
+                ),
+                names
+            ),
+            (
+                "¥12345.67",
+                deepseekMetrics(
+                    balance: decimal("12345.67"),
+                    toppedUp: 10000,
+                    granted: decimal("2345.67")
+                ),
+                names
+            ),
+            (
+                "¥1234567.89",
+                deepseekMetrics(
+                    balance: decimal("1234567.89"),
+                    toppedUp: 1_000_000,
+                    granted: decimal("234567.89")
+                ),
+                [names[0], names[3]]
+            )
+        ]
+        let yRange = balanceContentYRange
+        let expectedRight = Spec.progressGroupRight * scale
+        for balanceCase in balanceCases {
+            for colorScheme in [ColorScheme.light, .dark] {
+                // 短别名基线（报告 §9 方法）：余额组与 logo 像素完全相同，差异即别名像素。
+                let baseline = try renderCard(
+                    state: makeState(
+                        name: "DeepSeek",
+                        providerID: .deepseek,
+                        metrics: balanceCase.metrics
+                    ),
+                    colorScheme: colorScheme
+                )
+                let baselineGroup = try balanceGroupBounds(in: baseline)
+                for name in balanceCase.names {
+                    let image = try renderCard(
+                        state: makeState(
+                            name: name,
+                            providerID: .deepseek,
+                            metrics: balanceCase.metrics
+                        ),
+                        colorScheme: colorScheme
+                    )
+                    let group = try balanceGroupBounds(in: image)
+                    let amount = try greenPixelBounds(
+                        in: image,
+                        xRange: Int(group.minX)..<Int(group.maxX),
+                        yRange: yRange
+                    )
+                    // 别名墨迹右缘：固定窗口「别名起点 − 2pt .. 余额组左缘 − 1px」内的最右墨迹；
+                    // 窗口右侧（余额组区域内）再与短别名基线逐像素求差，捕捉越过窗口的别名墨迹。
+                    // 求差范围以别名自然宽右缘 + 8pt 为界（别名不可能比自然宽更宽），短别名时为空。
+                    let windowEdge = try aliasWindowRightEdge(in: image, groupLeft: group.minX)
+                    let windowEnd = Int(group.minX) - 1
+                    let naturalRightPx = Int(
+                        (Spec.aliasStartPt + textWidth(name, size: Spec.aliasSize, weight: .semibold) + 8) * scale
+                    )
+                    let invadingRange = windowEnd..<max(windowEnd, min(image.pixelsWide, naturalRightPx))
+                    let invadingEdge = rightmostDifferingPixelEdge(
+                        in: image,
+                        comparedTo: baseline,
+                        xRange: invadingRange,
+                        yRange: yRange
+                    )
+                    let aliasRightEdgePt = max(windowEdge, CGFloat(invadingEdge)) / scale
+                    let groupLeftPt = group.minX / scale
+                    let centerPt = (group.minX + group.maxX) / 2 / scale
+                    let groupWidthPt = (group.maxX - group.minX) / scale
+
+                    XCTAssertEqual(
+                        group.minX,
+                        baselineGroup.minX,
+                        accuracy: 1,
+                        "\(name) \(balanceCase.label) \(colorScheme) 余额组左缘不应随别名长度变化"
+                    )
+                    XCTAssertEqual(
+                        group.maxX,
+                        baselineGroup.maxX,
+                        accuracy: 1,
+                        "\(name) \(balanceCase.label) \(colorScheme) 余额组右缘不应随别名长度变化"
+                    )
+                    XCTAssertLessThanOrEqual(
+                        aliasRightEdgePt + Spec.balanceAliasClearance,
+                        groupLeftPt,
+                        "\(name) \(balanceCase.label) \(colorScheme) 别名墨迹右缘 + 2pt 应不大于余额组左缘"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        groupLeftPt - aliasRightEdgePt,
+                        Spec.balanceAliasGap,
+                        "\(name) \(balanceCase.label) \(colorScheme) 别名与余额组应保留可见间距"
+                    )
+                    XCTAssertEqual(
+                        centerPt,
+                        Spec.cardCenterX,
+                        accuracy: 4,
+                        "\(name) \(balanceCase.label) \(colorScheme) 余额组中心应为 206±4pt"
+                    )
+                    XCTAssertLessThanOrEqual(
+                        groupWidthPt,
+                        Spec.balanceGroupMaxWidth + 2,
+                        "\(name) \(balanceCase.label) \(colorScheme) 余额组宽不应超过上限（大额余额缩字 / 截断）"
+                    )
+                    XCTAssertLessThan(
+                        group.maxX,
+                        expectedRight - 40 * scale,
+                        "\(name) \(balanceCase.label) \(colorScheme) 余额组不应贴右"
+                    )
+                    XCTAssertGreaterThan(
+                        amount.maxX - amount.minX,
+                        20 * scale,
+                        "\(name) \(balanceCase.label) \(colorScheme) 大额余额仍应实际绘制绿色总值"
+                    )
+                    XCTAssertGreaterThan(
+                        aliasRightEdgePt,
+                        Spec.aliasStartPt + 40,
+                        "\(name) \(balanceCase.label) \(colorScheme) 长别名仍应可见（不被压成零宽）"
+                    )
+                    print(
+                        "MINIMAL_BALANCE_ALIAS_METRIC name=\(name) balance=\(balanceCase.label) scheme=\(colorScheme == .dark ? "dark" : "light") aliasRightEdgePt=\(aliasRightEdgePt) windowEdgePt=\(windowEdge / scale) invadingEdgePt=\(CGFloat(invadingEdge) / scale) groupPt=\(groupLeftPt)..\(group.maxX / scale) groupWidthPt=\(groupWidthPt) centerPt=\(centerPt) amountPt=\(amount.minX / scale)..\(amount.maxX / scale) aliasGapPt=\(groupLeftPt - aliasRightEdgePt)"
+                    )
+                }
             }
         }
     }
@@ -636,6 +847,35 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                     7,
                     "\(iconColumn.period.title) 图标 / 首 12pt 窗高度"
                 )
+                // 图标身份：按图标断言包围盒尺寸（clock 12×12 与 flame 9×12 等互不相同），
+                // 画错图标 / 互换符号会被杀死，而不只是「有像素」。
+                if let expected = Spec.iconBoundingBoxPt(iconColumn.period.icon) {
+                    XCTAssertEqual(
+                        stats.widthPt,
+                        expected.width,
+                        accuracy: 1,
+                        "\(iconColumn.period.title) 图标宽度应约 \(expected.width)pt"
+                    )
+                    XCTAssertEqual(
+                        stats.heightPt,
+                        expected.height,
+                        accuracy: 1,
+                        "\(iconColumn.period.title) 图标高度应约 \(expected.height)pt"
+                    )
+                }
+                if iconColumn.period.icon == .weekCalendar {
+                    let seven = weekCalendarSevenStroke(in: image, stats: stats)
+                    XCTAssertEqual(
+                        seven.inkedPoints,
+                        3,
+                        "自绘「7」斜笔画中心线三点应有墨（只画日历外框 / 表头线时应为 0）"
+                    )
+                    XCTAssertEqual(
+                        seven.clearPoints,
+                        3,
+                        "日历框内三处对照点应无墨（未误画其它笔画）"
+                    )
+                }
             }
         }
     }
@@ -975,6 +1215,63 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         return NSBitmapImageRep(cgImage: cgImage)
     }
 
+    private var balanceContentYRange: Range<Int> {
+        Int(7 * scale)..<Int(25 * scale)
+    }
+
+    /// 余额组像素包围盒：先在固定窗口（logo 右侧到卡片右缘）内找绿色总值左缘作为锚点，
+    /// 再从「总值左缘 − 2pt」扫到卡片右缘；扫描窗与别名自然宽无关，余额组越界也能完整量出。
+    private func balanceGroupBounds(
+        in bitmap: NSBitmapImageRep
+    ) throws -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
+        let contentStartX = Int((Spec.aliasStartPt - 2) * scale)
+        let contentEndX = Int((Spec.cardWidth - 4) * scale)
+        let amount = try greenPixelBounds(
+            in: bitmap,
+            xRange: contentStartX..<contentEndX,
+            yRange: balanceContentYRange
+        )
+        let scanStartX = max(0, Int(amount.minX) - Int(2 * scale))
+        return try contentBounds(
+            in: bitmap,
+            xRange: scanStartX..<contentEndX,
+            yRange: balanceContentYRange
+        )
+    }
+
+    /// 固定窗口「别名起点 − 2pt .. 余额组左缘 − 1px」内的最右墨迹（px 右缘）。
+    /// 窗口右端紧贴余额组左缘：别名一旦逼近余额组，「右缘 + 2pt ≤ 组左缘」的断言即失败（不空洞）。
+    private func aliasWindowRightEdge(
+        in bitmap: NSBitmapImageRep,
+        groupLeft: CGFloat
+    ) throws -> CGFloat {
+        let startX = Int((Spec.aliasStartPt - 2) * scale)
+        let endX = max(startX + 1, Int(groupLeft) - 1)
+        return try contentBounds(
+            in: bitmap,
+            xRange: startX..<endX,
+            yRange: balanceContentYRange
+        ).maxX
+    }
+
+    /// 与基线逐像素求差，返回 `xRange` 内最右侧差异像素的右缘（px）；无差异时返回 0。
+    private func rightmostDifferingPixelEdge(
+        in bitmap: NSBitmapImageRep,
+        comparedTo baseline: NSBitmapImageRep,
+        xRange: Range<Int>,
+        yRange: Range<Int>
+    ) -> Int {
+        var maxDiffX = -1
+        for y in yRange where y < bitmap.pixelsHigh && y < baseline.pixelsHigh {
+            for x in xRange
+            where x < bitmap.pixelsWide && x < baseline.pixelsWide
+                && colorDistance(rgb(bitmap, x: x, y: y), rgb(baseline, x: x, y: y)) > 0.02 {
+                maxDiffX = max(maxDiffX, x)
+            }
+        }
+        return maxDiffX + 1
+    }
+
     private func topRowContentBounds(
         in bitmap: NSBitmapImageRep,
         scanStartX: Int,
@@ -1085,6 +1382,9 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         let pixelCount: Int
         let widthPt: CGFloat
         let heightPt: CGFloat
+        /// 图标墨迹包围盒左上角（px）。
+        let minX: Int
+        let minY: Int
     }
 
     private func iconRegionStats(
@@ -1110,7 +1410,52 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         }
         let widthPt = maxX >= 0 ? CGFloat(maxX - minX + 1) / scale : 0
         let heightPt = maxY >= 0 ? CGFloat(maxY - minY + 1) / scale : 0
-        return IconRegionStats(pixelCount: count, widthPt: widthPt, heightPt: heightPt)
+        return IconRegionStats(
+            pixelCount: count,
+            widthPt: widthPt,
+            heightPt: heightPt,
+            minX: minX,
+            minY: minY
+        )
+    }
+
+    /// 像素点（卡片坐标，pt）周围 3×3px 邻域内是否有墨。
+    private func hasInk(
+        in bitmap: NSBitmapImageRep,
+        xPt: CGFloat,
+        yPt: CGFloat
+    ) -> Bool {
+        let background = rgb(bitmap, x: 0, y: 0)
+        let centerX = Int(xPt * scale)
+        let centerY = Int(yPt * scale)
+        for y in (centerY - 1)...(centerY + 1) where y >= 0 && y < bitmap.pixelsHigh {
+            for x in (centerX - 1)...(centerX + 1) where x >= 0 && x < bitmap.pixelsWide {
+                if colorDistance(rgb(bitmap, x: x, y: y), background) > 0.04 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// 自绘「7」日历页点采样（图标框坐标，12×12）：斜笔画中心线三点必须有墨，
+    /// 日历框内三处对照点必须无墨。只画外框 / 表头线（抹掉「7」笔画）时斜笔画三点无墨。
+    /// 图标框原点由墨迹包围盒左上角反推（日历外框左缘 / 装订线顶端的墨迹起点）。
+    private func weekCalendarSevenStroke(
+        in bitmap: NSBitmapImageRep,
+        stats: IconRegionStats
+    ) -> (inkedPoints: Int, clearPoints: Int) {
+        let originX = CGFloat(stats.minX) / scale - Spec.weekCalendarInkOriginX
+        let originY = CGFloat(stats.minY) / scale - Spec.weekCalendarInkOriginY
+        let strokePoints: [(x: CGFloat, y: CGFloat)] = [(7.375, 6.75), (6.95, 7.6), (6.525, 8.45)]
+        let clearPoints: [(x: CGFloat, y: CGFloat)] = [(3.2, 7.6), (8.8, 7.6), (4.5, 8.8)]
+        let inked = strokePoints.filter {
+            hasInk(in: bitmap, xPt: originX + $0.x, yPt: originY + $0.y)
+        }.count
+        let clear = clearPoints.filter {
+            !hasInk(in: bitmap, xPt: originX + $0.x, yPt: originY + $0.y)
+        }.count
+        return (inked, clear)
     }
 
     private func textWidth(
@@ -1305,24 +1650,6 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             )
         }
         return (CGFloat(minX), CGFloat(maxX), CGFloat(minY), CGFloat(maxY))
-    }
-
-    private func rightmostContentPixel(in bitmap: NSBitmapImageRep) throws -> CGFloat {
-        let width = bitmap.pixelsWide
-        let height = bitmap.pixelsHigh
-        let backgroundX = Int((renderedCardWidth - 6) * scale)
-        let background = rgb(bitmap, x: backgroundX, y: height / 2)
-        let scanStartX = Int(120 * scale)
-        let scanEndX = width - Int(4 * scale)
-        var rightmost = 0
-        // 避开 14pt 圆角外的画布区域，仅扫描卡片中部内容行。
-        for y in Int(8 * scale)..<(height - Int(8 * scale)) {
-            for x in scanStartX..<scanEndX where colorDistance(rgb(bitmap, x: x, y: y), background) > 0.04 {
-                rightmost = max(rightmost, x + 1)
-            }
-        }
-        XCTAssertGreaterThan(rightmost, 0, "应能识别余额内容像素")
-        return CGFloat(rightmost)
     }
 
     private func brightPixelBounds(
@@ -1627,24 +1954,32 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         ]
     }
 
-    private func deepseekMetrics() -> [NormalizedUsageMetric] {
+    private func deepseekMetrics(
+        balance: Decimal = Decimal(string: "12.40") ?? 0,
+        toppedUp: Decimal = 10,
+        granted: Decimal = Decimal(string: "2.40") ?? 0
+    ) -> [NormalizedUsageMetric] {
         [
             balanceMetric(
                 label: "余额",
-                value: Decimal(string: "12.40")!,
+                value: balance,
                 currencyCode: "CNY"
             ),
             valueMetric(
                 id: "toppedUpBalance",
                 label: "充值余额",
-                value: 10
+                value: toppedUp
             ),
             valueMetric(
                 id: "grantedBalance",
                 label: "赠金余额",
-                value: Decimal(string: "2.40")!
+                value: granted
             )
         ]
+    }
+
+    private func decimal(_ text: String) -> Decimal {
+        Decimal(string: text) ?? 0
     }
 
     private func grsaiMetrics() -> [NormalizedUsageMetric] {

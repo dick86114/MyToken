@@ -35,11 +35,6 @@ enum MinimalUsageCardMetrics {
             return columnWidth
         }
     }
-    static func usageAreaWidth(_ columnCount: Int) -> CGFloat {
-        guard columnCount > 0 else { return 0 }
-        return CGFloat(columnCount) * progressColumnWidth(for: columnCount)
-            + CGFloat(columnCount - 1) * columnSpacing
-    }
     static let columnTopHeight: CGFloat = 13
     static let columnTopSpacing: CGFloat = 2
     static let barHeight: CGFloat = 5
@@ -56,6 +51,8 @@ enum MinimalUsageCardMetrics {
     static let valueSize: CGFloat = 10.5
     static let balanceAmountSize: CGFloat = 14
     static let compositionSize: CGFloat = 10
+    /// 余额态别名最小保留宽：余额组过宽（大额余额）时先压缩余额组，别名至少保留该宽度。
+    static let balanceAliasMinimumWidth: CGFloat = 64
     static var cardHeight: CGFloat { cardContentHeight + cardVerticalPadding * 2 }
 }
 
@@ -568,20 +565,27 @@ struct MinimalUsageCardView: View {
 
     var body: some View {
         // 单行极简卡：左侧 logo（点击刷新）+ 按可用宽度自适应的别名；
-        // 进度/数值用量区整体右对齐；余额/积分总值单独在卡片内容区水平居中。
-        ZStack {
-            HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
-                identityHeader
+        // 进度/数值用量区整体右对齐；余额/积分总值单独在卡片内容区水平居中，
+        // 并由 MinimalBalanceHeaderLayout 让别名与余额组协商宽度（别名不进入余额区域）。
+        Group {
+            if let balance = balanceContent {
+                MinimalBalanceHeaderLayout(
+                    spacing: MinimalUsageCardMetrics.headerContentSpacing,
+                    minimumHeaderWidth: MinimalUsageCardMetrics.avatarSize
+                        + MinimalUsageCardMetrics.headerSpacing
+                        + MinimalUsageCardMetrics.balanceAliasMinimumWidth
+                ) {
+                    identityHeader
+                    MinimalBalanceRow(model: balance)
+                }
+            } else {
+                HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
+                    identityHeader
 
-                if balanceContent == nil {
                     contentRow
                         .layoutPriority(1)
                 }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let balance = balanceContent {
-                MinimalBalanceRow(model: balance)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .frame(height: MinimalUsageCardMetrics.cardContentHeight)
@@ -618,18 +622,14 @@ struct MinimalUsageCardView: View {
         return nil
     }
 
+    /// 右侧用量区：余额态由 `balanceContent` 走居中布局、不会进入这里，因此只需处理窗口列与状态文案。
     @ViewBuilder
     private var contentRow: some View {
-        if state.snapshot != nil {
-            switch content {
-            case let .balance(balance):
-                MinimalBalanceRow(model: balance)
-            case let .windows(columns):
-                if columns.isEmpty {
-                    statusRow
-                } else {
-                    MinimalWindowColumnsRow(columns: columns)
-                }
+        if state.snapshot != nil, case let .windows(columns) = content {
+            if columns.isEmpty {
+                statusRow
+            } else {
+                MinimalWindowColumnsRow(columns: columns)
             }
         } else {
             statusRow
@@ -1051,12 +1051,71 @@ private struct MinimalWeekCalendarIcon: View {
     }
 }
 
+/// 余额态单行布局：身份区（logo + 别名）与余额组在同一行内协商宽度。
+/// 余额组按自然宽度在内容区精确居中；自然宽度超过上限时压缩余额组（总值 / 构成按既有
+/// `minimumScaleFactor` 缩字或截断），仍居中、不贴右；身份区可用宽 = 余额组左缘 − 间距，
+/// 别名超出时由既有 `lineLimit(1)` + 0.78 缩字 / 尾截断兜底，绝不进入余额区域。
+/// 纯几何计算、无测量状态，不依赖 ZStack 叠加或别名自然宽巧合。
+private struct MinimalBalanceHeaderLayout: Layout {
+    /// 身份区与余额组之间的最小间距。
+    let spacing: CGFloat
+    /// 身份区最小保留宽（logo + 头部间距 + 别名最小宽）：余额组上限 = 内容宽 − 2 ×（该宽 + 间距），
+    /// 保证余额组居中时左右各留出身份区与间距，余额组再宽也不压到 logo 与别名。
+    let minimumHeaderWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout Void
+    ) -> CGSize {
+        let headerSize = subviews[0].sizeThatFits(.unspecified)
+        let balanceSize = subviews[1].sizeThatFits(.unspecified)
+        return CGSize(
+            width: proposal.width ?? max(headerSize.width, balanceSize.width),
+            height: proposal.height ?? max(headerSize.height, balanceSize.height)
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout Void
+    ) {
+        // 固定两个子视图：身份区在前、余额组在后。
+        let header = subviews[0]
+        let balance = subviews[1]
+        let height = bounds.height
+
+        // 余额组取自然宽度（不指定宽度即理想宽度），超过上限时按上限压缩；始终在内容区居中。
+        let naturalBalanceWidth = balance.sizeThatFits(
+            ProposedViewSize(width: nil, height: height)
+        ).width
+        let maxBalanceWidth = max(0, bounds.width - 2 * (minimumHeaderWidth + spacing))
+        let balanceWidth = min(naturalBalanceWidth, maxBalanceWidth)
+        let balanceX = bounds.minX + (bounds.width - balanceWidth) / 2
+        let identityWidth = max(0, balanceX - spacing - bounds.minX)
+
+        header.place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: identityWidth, height: height)
+        )
+        balance.place(
+            at: CGPoint(x: balanceX, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: balanceWidth, height: height)
+        )
+    }
+}
+
 struct MinimalBalanceRow: View {
     @Environment(\.colorScheme) private var colorScheme
     let model: MinimalUsageCardPresentation.Balance
 
     var body: some View {
-        // 总值（14pt bold 绿）+ 构成（10pt 次要色）同排整体居中，保持 32pt 单行卡高与余额构成可读性。
+        // 总值（14pt bold 绿）+ 构成（10pt 次要色）同排整体居中，保持 32pt 单行卡高与余额构成可读性；
+        // 过宽时由 MinimalBalanceHeaderLayout 限宽，总值优先（layoutPriority），构成先缩字 / 截断。
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(model.amountText)
                 .font(.system(

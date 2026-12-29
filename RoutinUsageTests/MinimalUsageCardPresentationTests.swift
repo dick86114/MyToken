@@ -176,10 +176,6 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 2), 131, accuracy: 0.01)
         XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 3), 84, accuracy: 0.01)
         XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 0), 0, accuracy: 0.01)
-        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(1), 272, accuracy: 0.01)
-        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(2), 272, accuracy: 0.01)
-        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(3), 272, accuracy: 0.01)
-        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(0), 0, accuracy: 0.01)
         // 紧凑数值列（NewAPI 4 列）保持 54pt，避免 4×84 挤掉左侧身份区。
         XCTAssertEqual(MinimalUsageCardMetrics.valueColumnWidth, 54, accuracy: 0.01)
         // P2 左右组最小间距固定为 1pt（非自引用对比）。
@@ -199,7 +195,6 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertTrue(source.contains(
             ".frame(maxWidth: .infinity, alignment: .leading)"
         ))
-        XCTAssertTrue(source.contains("if balanceContent == nil"))
         XCTAssertTrue(source.contains("contentRow"))
         XCTAssertTrue(source.contains(".layoutPriority(1)"))
         XCTAssertTrue(source.contains("if let balance = balanceContent"))
@@ -315,6 +310,29 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertFalse(balanceSlice.contains("frame(maxWidth: .infinity, alignment: .leading)"))
         XCTAssertTrue(source.contains("if let balance = balanceContent"))
         XCTAssertTrue(source.contains("MinimalBalanceRow(model: balance)"))
+        // 余额态由 MinimalBalanceHeaderLayout 让身份区与余额组协商宽度：
+        // 余额组按自然宽度居中（过宽时压缩并保持居中），别名可用宽 = 余额组左缘 − 间距，
+        // 别名不进入余额区域；别名最小保留宽固定 64pt。
+        XCTAssertEqual(MinimalUsageCardMetrics.balanceAliasMinimumWidth, 64, accuracy: 0.01)
+        XCTAssertTrue(source.contains("MinimalBalanceHeaderLayout("))
+        XCTAssertTrue(source.contains("MinimalUsageCardMetrics.balanceAliasMinimumWidth"))
+        let balanceLayoutStart = try XCTUnwrap(
+            source.range(of: "struct MinimalBalanceHeaderLayout: Layout")
+        ).lowerBound
+        let balanceLayoutSource = source[balanceLayoutStart..<balanceRow.lowerBound]
+        XCTAssertTrue(balanceLayoutSource.contains("balance.sizeThatFits("))
+        XCTAssertTrue(balanceLayoutSource.contains("minimumHeaderWidth"))
+        XCTAssertTrue(balanceLayoutSource.contains("header.place("))
+        XCTAssertTrue(balanceLayoutSource.contains("balance.place("))
+        // 余额态下 contentRow 只处理窗口列（余额态走居中布局，不会进入右侧用量区）。
+        let contentRowStart = try XCTUnwrap(
+            source.range(of: "private var contentRow: some View")
+        ).lowerBound
+        let contentRowEnd = try XCTUnwrap(
+            source.range(of: "private var logoButton: some View")
+        ).lowerBound
+        let contentRowSource = source[contentRowStart..<contentRowEnd]
+        XCTAssertTrue(contentRowSource.contains("case let .windows(columns) = content"))
     }
 
     func test极简CommandCode在窗口指标存在时展示三列且缺失时退回月度() {
