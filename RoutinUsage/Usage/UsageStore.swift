@@ -87,7 +87,6 @@ final class UsageStore {
     @ObservationIgnored private static let maximumConcurrentRefreshes = 4
     @ObservationIgnored private var refreshingKeyIDs: Set<UUID> = []
     @ObservationIgnored private var refreshGenerationByKeyID: [UUID: UUID] = [:]
-    @ObservationIgnored private var lastMenuBarPercentByKeyID: [UUID: MenuBarPercentSnapshot] = [:]
     @ObservationIgnored private var invalidKeyFingerprintsByKeyID: [UUID: CredentialFingerprint] = [:]
 
     init(
@@ -219,7 +218,6 @@ final class UsageStore {
         }
         refreshGenerationByKeyID[keyID] = UUID()
         invalidKeyFingerprintsByKeyID.removeValue(forKey: keyID)
-        let previousSnapshot = state.snapshot
         state.snapshot = snapshot
         state.lastSuccessAt = snapshot?.fetchedAt ?? validatedAt
         state.isRefreshing = refreshingKeyIDs.contains(keyID)
@@ -234,7 +232,6 @@ final class UsageStore {
             let preferences = refreshedPreferences(
                 for: keyID,
                 configuration: state.configuration,
-                previousSnapshot: previousSnapshot,
                 snapshot: snapshot
             )
             setUsagePreferencesHandler(preferences, keyID)
@@ -277,7 +274,6 @@ final class UsageStore {
         alertEvaluator.clearState(for: id)
         refreshingKeyIDs.remove(id)
         refreshGenerationByKeyID.removeValue(forKey: id)
-        lastMenuBarPercentByKeyID.removeValue(forKey: id)
         invalidKeyFingerprintsByKeyID.removeValue(forKey: id)
         states.removeValue(forKey: id)
         orderedKeyIDs.removeAll { $0 == id }
@@ -320,7 +316,6 @@ final class UsageStore {
         let validIDs = Set(configurations.map(\.id))
         let trackedIDs = Set(states.keys)
             .union(refreshGenerationByKeyID.keys)
-            .union(lastMenuBarPercentByKeyID.keys)
             .union(invalidKeyFingerprintsByKeyID.keys)
             .union(refreshingKeyIDs)
         let removedIDs = trackedIDs.subtracting(validIDs)
@@ -334,7 +329,6 @@ final class UsageStore {
         }
         states = states.filter { validIDs.contains($0.key) }
         refreshGenerationByKeyID = refreshGenerationByKeyID.filter { validIDs.contains($0.key) }
-        lastMenuBarPercentByKeyID = lastMenuBarPercentByKeyID.filter { validIDs.contains($0.key) }
         invalidKeyFingerprintsByKeyID = invalidKeyFingerprintsByKeyID.filter { validIDs.contains($0.key) }
         orderedKeyIDs = configurations.map(\.id)
 
@@ -366,12 +360,11 @@ final class UsageStore {
         widgetPublisher?(states, orderedKeyIDs)
     }
 
-    /// 刷新成功后：补齐默认提醒规则，并在百分比真实跨过菜单栏显示阈值时
+    /// 刷新成功后：补齐默认提醒规则，并按当前百分比是否达到菜单栏显示阈值
     /// 自动切换/恢复菜单栏样式。
     private func refreshedPreferences(
         for keyID: UUID,
         configuration: KeyConfiguration,
-        previousSnapshot: UsageSnapshot?,
         snapshot: UsageSnapshot
     ) -> CredentialUsagePreferences {
         let capabilities = metricCapabilitiesProvider(configuration)
@@ -391,19 +384,10 @@ final class UsageStore {
             preferences: preferences,
             current: current
         )
-        let previous = lastMenuBarPercentByKeyID[keyID]
-            ?? MenuBarStyleAutoSwitchEvaluator.percentSnapshot(
-                preferences: preferences,
-                snapshot: previousSnapshot,
-                capabilities: capabilities
-            )
-        let updated = MenuBarStyleAutoSwitchEvaluator.apply(
+        return MenuBarStyleAutoSwitchEvaluator.apply(
             preferences: preferences,
-            previous: previous,
             current: current
         )
-        lastMenuBarPercentByKeyID[keyID] = current
-        return updated
     }
 
     /// 启动时用缓存快照迁移旧版「只切一次」的菜单栏锁存。
@@ -631,7 +615,6 @@ final class UsageStore {
         switch outcome.result {
         case let .success(snapshot):
             invalidKeyFingerprintsByKeyID.removeValue(forKey: outcome.keyID)
-            let previousSnapshot = state.snapshot
             state.snapshot = snapshot
             state.lastSuccessAt = snapshot?.fetchedAt ?? outcome.requestedAt
             state.isStale = false
@@ -644,7 +627,6 @@ final class UsageStore {
                 let preferences = refreshedPreferences(
                     for: outcome.keyID,
                     configuration: state.configuration,
-                    previousSnapshot: previousSnapshot,
                     snapshot: snapshot
                 )
                 setUsagePreferencesHandler(preferences, outcome.keyID)

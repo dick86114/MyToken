@@ -22,7 +22,12 @@ final class MenuBarManagementViewTests: XCTestCase {
         XCTAssertTrue(source.contains("Text(value)"))
         XCTAssertTrue(source.contains("Image(systemName: \"chevron.down\")"))
         XCTAssertTrue(source.contains("accessibilityValue(value)"))
-        XCTAssertFalse(source.contains("Button(\"自动\")"))
+        XCTAssertTrue(source.contains("自动（按阈值切换）"))
+        XCTAssertTrue(source.contains("isAutoSwitchManuallyOverridden"))
+        XCTAssertTrue(source.contains("手动样式已接管，自动阈值未生效"))
+        XCTAssertTrue(source.contains("恢复自动"))
+        XCTAssertTrue(source.contains("SettingsNotice("))
+        XCTAssertTrue(source.contains("enableAutomaticControl"))
         XCTAssertFalse(source.contains("自动（原指标当前不可用）"))
         XCTAssertTrue(source.contains("CompactUsageGauge("))
         XCTAssertTrue(source.contains("用量卡片预览"))
@@ -40,7 +45,7 @@ final class MenuBarManagementViewTests: XCTestCase {
         XCTAssertTrue(source.contains("0% 即为关闭"))
         XCTAssertTrue(source.contains("Slider(value: thresholdSliderBinding, in: 0...99)"))
         XCTAssertFalse(source.contains("达到此百分比自动切换为百分比样式"))
-        XCTAssertFalse(source.contains("Text(\"自动切换\")"))
+        XCTAssertTrue(source.contains("arrow.triangle.2.circlepath"))
         XCTAssertFalse(source.contains("Image(systemName: \"percent\")"))
         XCTAssertFalse(source.contains("step: 1"))
         XCTAssertTrue(source.contains("Text(providerName(for: state))"))
@@ -53,8 +58,9 @@ final class MenuBarManagementViewTests: XCTestCase {
         XCTAssertTrue(source.contains("菜单栏指标"))
         XCTAssertTrue(source.contains("MenuBarMetricResolver.options"))
         XCTAssertTrue(source.contains("MenuBarIndicatorStyle.availableStyles"))
+        XCTAssertTrue(source.contains("supportsAutomaticStyle(for: metric)"))
         XCTAssertTrue(source.contains("selectedStyle.systemImage(for: metric)"))
-        XCTAssertTrue(source.contains("value: selectedStyle.title(for: metric)"))
+        XCTAssertTrue(source.contains("isAutomatic ? \"自动\" : selectedStyle.title(for: metric)"))
         XCTAssertTrue(source.contains("菜单栏指标样式"))
         XCTAssertTrue(source.contains("checkmark.circle.fill"))
         XCTAssertTrue(source.contains("plus.circle.fill"))
@@ -145,6 +151,52 @@ final class MenuBarManagementViewTests: XCTestCase {
             card.components(separatedBy: "MenuBarAutoSwitchThresholdControl(").count - 1,
             1
         )
+    }
+
+    func test菜单栏管理页样式菜单提供自动入口与手动接管提示恢复() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "Settings", "MenuBarManagementView.swift"
+        ])
+        let styleStart = try XCTUnwrap(
+            source.range(of: "private func styleMenu(for state: KeyUsageState)")
+        )
+        let styleEnd = try XCTUnwrap(
+            source.range(
+                of: "private func supportsAutomaticStyle",
+                range: styleStart.upperBound..<source.endIndex
+            )
+        )
+        let styleMenu = String(source[styleStart.lowerBound..<styleEnd.lowerBound])
+        XCTAssertTrue(styleMenu.contains("setAutomaticMenuBarStyle(for: state)"))
+        XCTAssertTrue(styleMenu.contains("自动（按阈值切换）"))
+        XCTAssertTrue(styleMenu.contains("preferences.menuBarStyleOwnership != .manual"))
+        XCTAssertTrue(styleMenu.contains("setMenuBarStyle(style, for: id)"))
+
+        let autoStart = try XCTUnwrap(source.range(of: "private func setAutomaticMenuBarStyle"))
+        let autoEnd = try XCTUnwrap(
+            source.range(
+                of: "private func autoSwitchThresholdBinding",
+                range: autoStart.upperBound..<source.endIndex
+            )
+        )
+        let autoSetter = String(source[autoStart.lowerBound..<autoEnd.lowerBound])
+        XCTAssertTrue(autoSetter.contains("MenuBarStyleAutoSwitchEvaluator.percentSnapshot("))
+        XCTAssertTrue(autoSetter.contains("MenuBarStyleAutoSwitchEvaluator.enableAutomaticControl("))
+        XCTAssertTrue(autoSetter.contains("environment.settings.setUsagePreferences(preferences, for: id)"))
+
+        let controlStart = try XCTUnwrap(
+            source.range(of: "private struct MenuBarAutoSwitchThresholdControl")
+        )
+        let control = String(source[controlStart.lowerBound..<source.endIndex])
+        XCTAssertTrue(control.contains("let isManualOverride: Bool"))
+        XCTAssertTrue(control.contains("let onRestoreAutomatic: () -> Void"))
+        XCTAssertTrue(control.contains("if isManualOverride"))
+        XCTAssertTrue(control.contains("手动样式已接管，自动阈值未生效"))
+        XCTAssertTrue(control.contains("Button(\"恢复自动\")"))
+        XCTAssertTrue(control.contains("onRestoreAutomatic()"))
+
+        XCTAssertTrue(source.contains("isManualOverride: preferences.isAutoSwitchManuallyOverridden"))
+        XCTAssertTrue(source.contains("onRestoreAutomatic: { setAutomaticMenuBarStyle(for: state) }"))
     }
 
     func test菜单栏管理列表直接派生自实时displayOrder与store状态() throws {

@@ -26,6 +26,11 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     static let defaultMenuBarAutoSwitchThreshold = 80
     static let menuBarAutoSwitchThresholdRange = 0...99
 
+    /// 手动样式接管且阈值开启时，自动阈值当前不生效，界面需要给出明确提示与恢复自动入口。
+    var isAutoSwitchManuallyOverridden: Bool {
+        menuBarStyleOwnership == .manual && menuBarAutoSwitchThreshold > 0
+    }
+
     static let defaultValue = Self(
         menuBarMetricID: nil,
         menuBarStyle: .progressBar,
