@@ -404,6 +404,10 @@ final class CredentialAlertSettingsViewTests: XCTestCase {
         XCTAssertTrue(source.contains("onResumeAlerts"))
         XCTAssertTrue(source.contains("if let acknowledgementSummary"))
         XCTAssertTrue(source.contains("SettingsPressFeedbackButtonStyle"))
+        // 视图接线：规则卡片必须把 builder 生成的摘要与恢复回调原样传入编辑器。
+        XCTAssertTrue(source.contains("acknowledgementSummary: configuration.acknowledgementSummary"))
+        XCTAssertTrue(source.contains("onResumeAlerts: configuration.onResumeAlerts"))
+        XCTAssertTrue(source.contains("metric: configuration.metric"))
     }
 
     private func capability(

@@ -1090,83 +1090,165 @@ final class AlertAcknowledgementTests: XCTestCase {
         XCTAssertEqual(next.lastSeenWindowEnd, start.addingTimeInterval(60))
     }
 
+    func test旧版通知确认无窗口长度时按指标id推断容差() throws {
+        let context = makeContext()
+        defer { context.cleanUp() }
+        let key = makeKey()
+        let start = Date(timeIntervalSince1970: 10_000)
+
+        // 旧版本投递的通知不带 windowLength：period-60 仍按 60s（3s 容差）合并，
+        // 下一个真实 60s 窗口必须替换，而不是按 900s 误并。
+        context.evaluator.acknowledge(notificationPayload: try acknowledgePayload(
+            keyID: key.id,
+            metricID: "period-60",
+            windowIdentifier: "10000.0",
+            windowEnd: start
+        ))
+        context.evaluator.acknowledge(notificationPayload: try acknowledgePayload(
+            keyID: key.id,
+            metricID: "period-60",
+            windowIdentifier: "10060.0",
+            windowEnd: start.addingTimeInterval(60)
+        ))
+
+        let stored = try XCTUnwrap(
+            context.evaluator.acknowledgement(for: key.id, metricID: "period-60")
+        )
+        XCTAssertEqual(stored.windowIdentifier, "10060.0")
+        XCTAssertEqual(stored.windowEnd, start.addingTimeInterval(60))
+        XCTAssertEqual(stored.lastSeenWindowEnd, start.addingTimeInterval(60))
+        XCTAssertEqual(stored.windowLength, 60)
+    }
+
     func test缺少windowStart的短窗口连续三轮均按新episode提醒且确认失效() {
         for length in [60.0, 600.0] {
-            let context = makeContext()
-            let key = makeKey()
-            let metricID = "period-\(Int(length))"
-            let label = "\(Int(length)) 秒用量"
-            let rules = [MetricAlertRule.usedPercent(
-                metricID: metricID,
-                isEnabled: true,
-                low: 80,
-                high: 95
-            )]
-            let driftInside: TimeInterval = length == 60 ? 2 : 20
+            // 两种可推断时长的来源：metric id 的 `period-<秒>`，或 label 中的时长。
+            let variants: [(metricID: String, label: String)] = [
+                ("period-\(Int(length))", "用量"),
+                ("short-window", "\(Int(length)) 秒用量")
+            ]
+            for variant in variants {
+                let context = makeContext()
+                let key = makeKey()
+                let metricID = variant.metricID
+                let label = variant.label
+                let rules = [MetricAlertRule.usedPercent(
+                    metricID: metricID,
+                    isEnabled: true,
+                    low: 80,
+                    high: 95
+                )]
+                let driftInside: TimeInterval = length == 60 ? 2 : 20
+                let description = "长度 \(length)s（\(metricID)/\(label)）"
 
-            for index in 0..<3 {
-                let windowEnd = Date(
-                    timeIntervalSince1970: 100_000 + Double(index) * length
-                )
-                let currentSnapshot = snapshot(
-                    percent: 96,
-                    windowEnd: windowEnd,
-                    metricID: metricID,
-                    metricLabel: label
-                )
-                let alerts = context.evaluator.evaluate(
-                    key: key,
-                    snapshot: currentSnapshot,
-                    rules: rules
-                )
-                XCTAssertEqual(
-                    alerts.map(\.level),
-                    [.high],
-                    "长度 \(length)s 第 \(index + 1) 个窗口应提醒"
-                )
-                if index > 0 {
-                    XCTAssertNil(
-                        context.evaluator.acknowledgement(for: key.id, metricID: metricID),
-                        "长度 \(length)s 新窗口应使旧确认失效"
+                for index in 0..<3 {
+                    let windowEnd = Date(
+                        timeIntervalSince1970: 100_000 + Double(index) * length
                     )
-                }
-                markDelivered(alerts, evaluator: context.evaluator)
-                context.evaluator.acknowledge(
-                    keyID: key.id,
-                    metricID: metricID,
-                    windowIdentifier: String(windowEnd.timeIntervalSince1970),
-                    windowEnd: windowEnd,
-                    windowLength: length
-                )
-                XCTAssertNotNil(
-                    context.evaluator.acknowledgement(for: key.id, metricID: metricID)
-                )
-                XCTAssertEqual(
-                    context.evaluator.evaluate(
+                    let currentSnapshot = snapshot(
+                        percent: 96,
+                        windowEnd: windowEnd,
+                        metricID: metricID,
+                        metricLabel: label
+                    )
+                    let alerts = context.evaluator.evaluate(
                         key: key,
                         snapshot: currentSnapshot,
                         rules: rules
-                    ),
-                    [],
-                    "长度 \(length)s 已确认窗口应静默"
-                )
-                XCTAssertEqual(
-                    context.evaluator.evaluate(
-                        key: key,
-                        snapshot: snapshot(
-                            percent: 96,
-                            windowEnd: windowEnd.addingTimeInterval(driftInside),
-                            metricID: metricID,
-                            metricLabel: label
+                    )
+                    XCTAssertEqual(
+                        alerts.map(\.level),
+                        [.high],
+                        "\(description) 第 \(index + 1) 个窗口应提醒"
+                    )
+                    if index > 0 {
+                        XCTAssertNil(
+                            context.evaluator.acknowledgement(for: key.id, metricID: metricID),
+                            "\(description) 新窗口应使旧确认失效"
+                        )
+                    }
+                    markDelivered(alerts, evaluator: context.evaluator)
+                    context.evaluator.acknowledge(
+                        keyID: key.id,
+                        metricID: metricID,
+                        windowIdentifier: String(windowEnd.timeIntervalSince1970),
+                        windowEnd: windowEnd,
+                        windowLength: length
+                    )
+                    XCTAssertNotNil(
+                        context.evaluator.acknowledgement(for: key.id, metricID: metricID)
+                    )
+                    XCTAssertEqual(
+                        context.evaluator.evaluate(
+                            key: key,
+                            snapshot: currentSnapshot,
+                            rules: rules
                         ),
-                        rules: rules
-                    ),
-                    [],
-                    "长度 \(length)s 容差内漂移不应提醒"
-                )
+                        [],
+                        "\(description) 已确认窗口应静默"
+                    )
+                    XCTAssertEqual(
+                        context.evaluator.evaluate(
+                            key: key,
+                            snapshot: snapshot(
+                                percent: 96,
+                                windowEnd: windowEnd.addingTimeInterval(driftInside),
+                                metricID: metricID,
+                                metricLabel: label
+                            ),
+                            rules: rules
+                        ),
+                        [],
+                        "\(description) 容差内漂移不应提醒"
+                    )
+                }
+                context.cleanUp()
             }
-            context.cleanUp()
         }
+    }
+
+    func test缺失windowStart时时长线索只识别完整单位() {
+        let end = Date(timeIntervalSince1970: 100_000)
+        func tolerance(id: String, label: String) -> TimeInterval {
+            AlertWindowEpisode.driftTolerance(for: NormalizedUsageMetric(
+                id: id,
+                label: label,
+                used: 50,
+                limit: 100,
+                remaining: 50,
+                unit: .token,
+                windowStart: nil,
+                windowEnd: end,
+                presentation: .progress,
+                semantic: .usedQuota
+            ))
+        }
+
+        // 数字后紧跟的英文不是单位：不误判（否则会把 5 小时窗口的容差压到 1s 而反复提醒）。
+        XCTAssertEqual(tolerance(id: "sonnet", label: "Claude 3.5 Sonnet 用量"), 900)
+        XCTAssertEqual(tolerance(id: "latency", label: "100ms 延迟"), 900)
+        XCTAssertEqual(tolerance(id: "model", label: "GPT-4o 用量"), 900)
+        XCTAssertEqual(tolerance(id: "weekly", label: "每周用量"), 900)
+        // 完整英文单位、中文单位（含后续中文后缀）可识别。
+        XCTAssertEqual(tolerance(id: "m", label: "30 mins 用量"), 90, accuracy: 0.000_001)
+        XCTAssertEqual(tolerance(id: "h", label: "5h 用量"), 900)
+        XCTAssertEqual(tolerance(id: "h", label: "5 hours"), 900)
+        // 多个数字片段时取第一个能识别单位的片段。
+        XCTAssertEqual(
+            tolerance(id: "multi", label: "套餐 3 档 · 60 秒用量"),
+            3,
+            accuracy: 0.000_001
+        )
+        // metric id 优先于 label。
+        XCTAssertEqual(tolerance(id: "period-600", label: "用量"), 30, accuracy: 0.000_001)
+
+        XCTAssertEqual(AlertWindowEpisode.inferredWindowLength(metricID: "period-60"), 60)
+        XCTAssertNil(AlertWindowEpisode.inferredWindowLength(metricID: "period-spent"))
+        XCTAssertNil(AlertWindowEpisode.inferredWindowLength(metricID: "period-inf"))
+        XCTAssertNil(AlertWindowEpisode.inferredWindowLength(metricID: "period-nan"))
+        XCTAssertNil(AlertWindowEpisode.inferredWindowLength(metricID: "period--60"))
+        XCTAssertNil(AlertWindowEpisode.inferredWindowLength(metricID: "period-0"))
+        XCTAssertNil(AlertWindowEpisode.inferredWindowLength(metricID: "five-hour", label: nil))
     }
 
     func test漂移容差一秒下限与非法长度回退默认() {

@@ -382,28 +382,48 @@ enum UsageAlertNotification {
         "\(requestIdentifierPrefix)\(keyID.uuidString.lowercased())-\(metricID)-\(windowIdentifier)-\(threshold)"
     }
 
-    /// 点击「知道了」时一并移除同凭证、同指标、同窗口的其他阈值通知（仅阈值后缀不同）。
+    /// 点击「知道了」时一并移除的已投递通知：被点击的通知本身，以及同凭证、同指标下
+    /// 同窗口其它阈值与更旧窗口的通知（避免残留旧横幅再次被点）；更新窗口的通知保留。
     static func acknowledgementRemovalIdentifiers(
         clickedIdentifier: String,
+        keyID: UUID,
+        metricID: String,
         deliveredIdentifiers: [String]
     ) -> [String] {
-        let clickedStem = requestStem(of: clickedIdentifier)
+        let prefix = "\(requestIdentifierPrefix)\(keyID.uuidString.lowercased())-\(metricID)-"
         var identifiers = [clickedIdentifier]
-        for delivered in deliveredIdentifiers
-        where delivered != clickedIdentifier
-            && delivered.hasPrefix(requestIdentifierPrefix)
-            && requestStem(of: delivered) == clickedStem
-        {
+        // 被点击标识不符合本格式时只移除它本身，不触碰其它通知。
+        guard let clickedWindow = windowIdentifier(in: clickedIdentifier, prefix: prefix) else {
+            return identifiers
+        }
+        for delivered in deliveredIdentifiers where delivered != clickedIdentifier {
+            guard
+                delivered.hasPrefix(prefix),
+                let window = windowIdentifier(in: delivered, prefix: prefix),
+                window == clickedWindow || isOlderWindow(window, than: clickedWindow)
+            else {
+                continue
+            }
             identifiers.append(delivered)
         }
         return identifiers
     }
 
-    private static func requestStem(of identifier: String) -> String {
-        guard let lastDash = identifier.lastIndex(of: "-") else {
-            return identifier
+    /// 取标识中 `<prefix><windowIdentifier>-<threshold>` 的 windowIdentifier 部分。
+    private static func windowIdentifier(in identifier: String, prefix: String) -> String? {
+        guard identifier.hasPrefix(prefix) else { return nil }
+        let remainder = identifier.dropFirst(prefix.count)
+        guard let lastDash = remainder.lastIndex(of: "-") else { return nil }
+        let window = String(remainder[..<lastDash])
+        return window.isEmpty ? nil : window
+    }
+
+    /// 仅当两侧窗口标识都是数值（窗口类）时比较先后；无法比较时返回 false（不视为更旧）。
+    private static func isOlderWindow(_ window: String, than reference: String) -> Bool {
+        guard let value = Double(window), let referenceValue = Double(reference) else {
+            return false
         }
-        return String(identifier[..<lastDash])
+        return value < referenceValue
     }
 }
 
@@ -563,7 +583,9 @@ final class AlertEvaluator: @unchecked Sendable {
             $0.keyID == keyID && $0.metricID == metricID
         }) {
             let existing = acknowledgements[index]
-            let effectiveLength = windowLength ?? existing.windowLength
+            let effectiveLength = windowLength
+                ?? existing.windowLength
+                ?? AlertWindowEpisode.inferredWindowLength(metricID: metricID)
             let tolerance = AlertWindowEpisode.driftTolerance(forWindowLength: effectiveLength)
             let existingReference = existing.lastSeenWindowEnd ?? existing.windowEnd
             if
@@ -605,7 +627,7 @@ final class AlertEvaluator: @unchecked Sendable {
                 windowIdentifier: windowIdentifier,
                 windowEnd: windowEnd,
                 lastSeenWindowEnd: windowEnd,
-                windowLength: windowLength ?? existing.windowLength,
+                windowLength: effectiveLength,
                 acknowledgedAt: now
             )
         } else {
@@ -615,7 +637,7 @@ final class AlertEvaluator: @unchecked Sendable {
                 windowIdentifier: windowIdentifier,
                 windowEnd: windowEnd,
                 lastSeenWindowEnd: windowEnd,
-                windowLength: windowLength,
+                windowLength: windowLength ?? AlertWindowEpisode.inferredWindowLength(metricID: metricID),
                 acknowledgedAt: now
             ))
         }
@@ -1431,7 +1453,7 @@ final class ForegroundNotificationDelegate:
             guard let payload else { return nil }
             return .acknowledge(payload: payload, requestIdentifier: context.requestIdentifier)
         case UNNotificationDefaultActionIdentifier:
-            guard isUsageAlertResponse(context, payload: payload) else { return nil }
+            guard isUsageAlertResponse(context) else { return nil }
             return .open(payload: payload)
         case UNNotificationDismissActionIdentifier:
             return .dismiss
@@ -1440,17 +1462,11 @@ final class ForegroundNotificationDelegate:
         }
     }
 
-    private static func isUsageAlertResponse(
-        _ context: NotificationResponseContext,
-        payload: UsageAlertNotificationPayload?
-    ) -> Bool {
-        if context.categoryIdentifier == UsageAlertNotification.categoryIdentifier {
-            return true
-        }
-        if context.requestIdentifier?.hasPrefix(UsageAlertNotification.requestIdentifierPrefix) == true {
-            return true
-        }
-        return payload != nil
+    /// 仅用量预警通知（category 或 identifier 前缀匹配）的默认点击才路由 `.open`；
+    /// 更新通知等其它通知保持原行为（仅激活 app），即使携带可解析的 payload 也不打开设置。
+    private static func isUsageAlertResponse(_ context: NotificationResponseContext) -> Bool {
+        context.categoryIdentifier == UsageAlertNotification.categoryIdentifier
+            || context.requestIdentifier?.hasPrefix(UsageAlertNotification.requestIdentifierPrefix) == true
     }
 }
 
@@ -1485,6 +1501,8 @@ final class UserNotificationSender: NotificationSending, @unchecked Sendable {
                     let delivered = await centerReference.center.deliveredNotificationIdentifiers()
                     let identifiers = UsageAlertNotification.acknowledgementRemovalIdentifiers(
                         clickedIdentifier: requestIdentifier,
+                        keyID: payload.keyID,
+                        metricID: payload.metricID,
                         deliveredIdentifiers: delivered
                     )
                     centerReference.center.removeDeliveredNotifications(
