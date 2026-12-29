@@ -8,6 +8,7 @@ import ai.routin.mytoken.core.ui.ProviderLogoPlate
 import ai.routin.mytoken.core.ui.myTokenPressScale
 import ai.routin.mytoken.domain.model.UsageMetricPresentation
 import ai.routin.mytoken.domain.usage.RefreshStatus
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,13 +30,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -88,14 +102,32 @@ internal object MinimalUsageCardMetrics {
     val columnSpacing = 10.dp
 
     /**
+     * 1–3 列铺满模式的别名槽固定宽：进度区 = 内容宽 − logo 触控宽 − 左右间距 − 别名槽，
+     * 进度区再按列数等分（3 列等分 / 2 列等分 / 1 列单条铺满），不再固定 52dp 窄列贴右；
+     * 4 列及以上沿用下方密排规则。
+     * 72dp 让 412dp 宽卡的 3 列恰为 84dp、进度区 272dp（与 macOS C1 几何一致），
+     * 同时保住长英文词整词可读（≥ 4 列密排的 66dp 下限）。
+     */
+    val aliasSlotWidth = 72.dp
+
+    /** P2 左簇：周期图标 12dp、图标与百分比间距 2.5dp、左右两段最小间距 1dp。 */
+    val periodIconSize = 12.dp
+    val periodIconLineWidth = 1.25.dp
+    val periodClusterSpacing = 2.5.dp
+    val periodMinimumGap = 1.dp
+
+    /** P2 顶行单行放不下时先等比缩字；低于该比例则整卡改两行表头（刻度条仍对齐）。 */
+    const val periodHeadMinScale = 0.7f
+
+    /**
      * 仅 4 列（New API）在窄屏启用：列距收紧到 4dp，列宽按可用宽度在 46–52dp 间等长自适应
-     * （360dp 时 4 列均 46dp，为别名留出 66dp 槽；411dp/宽屏仍 52dp）。2/3 列始终 52dp/10dp。
+     * （360dp 时 4 列均 46dp，为别名留出 66dp 槽；411dp/宽屏仍 52dp）。
+     * 1–3 列不再使用该固定列宽，改走 [aliasSlotWidth] 铺满。
      */
     val columnSpacingDense = 4.dp
     val columnWidthDenseNarrow = 46.dp
     val denseAliasMinSlot = 66.dp
     val columnHeadMinHeight = 12.dp
-    val columnHeadGap = 2.dp
     val columnHeadStackGap = 1.dp
     val columnStackGap = 3.dp
     val barHeight = 5.dp
@@ -103,8 +135,27 @@ internal object MinimalUsageCardMetrics {
     /** 左区与右用量区最小间距：2/3 列及余额卡 10dp，4 列密排卡片 8dp（满足 ≥8dp 红线）。 */
     val leftRightGap = 10.dp
     val leftRightGapDense = 8.dp
-    val balanceGap = 6.dp
-    val balanceStackGap = 1.dp
+
+    /**
+     * 余额/积分卡（总额居中 + 构成小字右下角居右）：
+     * 别名最小保留宽 64dp（总额上限 = 内容宽 − 2 ×（logo + 该宽 + 间距）），
+     * 居中总额与右下角构成小字的最小水平净距 10dp，构成小字距内容区底边 8dp。
+     */
+    val balanceAliasMinSlot = 64.dp
+    val balanceCompositionSpacing = 10.dp
+    val balanceCompositionBottomInset = 8.dp
+
+    /**
+     * 总额缩字下限（sp，按系统缩放前）；仍放不下时尾截断，总额优先完整可读。
+     * 与 macOS `minimumScaleFactor(0.75)` 同比例（15.5sp × 0.75 ≈ 11.6sp）。
+     */
+    const val balanceAmountMinFontSp = 11.6f
+
+    /**
+     * 构成小字缩字下限（sp，按系统缩放前）；仍放不下时尾截断，绝不压到总额。
+     * 与 macOS `minimumScaleFactor(0.72)` 同比例（10sp × 0.72 = 7.2sp）。
+     */
+    const val balanceCompositionMinFontSp = 7.2f
 
     /**
      * 别名在极窄 4 列 / 大字体下的可读字号下限（物理 dp）：4 列 360dp 配合 46dp 列宽/66dp 槽，
@@ -223,31 +274,26 @@ internal fun MinimalUsageCard(
                     MinimalUsageCardMetrics.cardStartPadding.roundToPx() +
                         MinimalUsageCardMetrics.cardEndPadding.roundToPx()
                 }
-            val denseColumnCount = if (
-                content is MinimalCardContent.Windows && content.columns.size >= 4
-            ) {
-                content.columns.size
-            } else {
-                0
-            }
-            val isDenseColumns = denseColumnCount >= 4
+            val windowColumns = (content as? MinimalCardContent.Windows)?.columns.orEmpty()
+            val isDenseColumns = windowColumns.size >= 4
+            // 1–3 列：进度区占满内容区可用宽度（3 列等分 / 2 列等分 / 1 列单条铺满）；
+            // 4 列及以上（New API 数值列）沿用既有密排窄列，不挤掉左侧身份区。
+            val fillsProgressArea = windowColumns.size in 1..3
             val rightGap = if (isDenseColumns) {
                 MinimalUsageCardMetrics.leftRightGapDense
             } else {
                 MinimalUsageCardMetrics.leftRightGap
             }
-            val windowColumnWidth = if (isDenseColumns) {
-                val columnCount = denseColumnCount
+            val logoPx = with(density) { MinimalUsageCardMetrics.logoButtonWidth.roundToPx() }
+            val gapPx = with(density) { rightGap.roundToPx() }
+            val denseColumnWidth = if (isDenseColumns) {
+                val columnCount = windowColumns.size
                 val columnSpacingPx = with(density) {
                     MinimalUsageCardMetrics.columnSpacingDense.roundToPx() * (columnCount - 1)
                 }
                 val minSlotPx = with(density) {
                     MinimalUsageCardMetrics.denseAliasMinSlot.roundToPx()
                 }
-                val logoPx = with(density) {
-                    MinimalUsageCardMetrics.logoButtonWidth.roundToPx()
-                }
-                val gapPx = with(density) { rightGap.roundToPx() }
                 val maxColumnPx = with(density) {
                     MinimalUsageCardMetrics.columnWidth.roundToPx()
                 }
@@ -260,81 +306,78 @@ internal fun MinimalUsageCard(
             } else {
                 MinimalUsageCardMetrics.columnWidth
             }
-            val balanceLayout = if (!showsSkeleton && content is MinimalCardContent.Balance) {
-                val measurer = rememberTextMeasurer()
-                val aliasStyle = MyTokenType.minimalAlias
-                val amountStyle = MyTokenType.minimalBalanceAmount
-                val compositionStyle = MyTokenType.minimalBalanceComposition
-                val name = card.credential.name
-                val amountText = content.balance.amountText
-                val composition = content.balance.compositionText
-                val aliasMinWidthPx = remember(name, aliasStyle, measurer, density) {
-                    measurer.minimalAliasMinWidthPx(name, aliasStyle, density)
-                }
-                val amountWidthPx = remember(amountText, amountStyle, measurer, density) {
-                    measurer.singleLineWidth(amountText, amountStyle)
-                }
-                val compositionWidthPx = remember(composition, compositionStyle, measurer, density) {
-                    composition?.let {
-                        measurer.singleLineWidth(it, compositionStyle)
-                    } ?: 0
-                }
-                remember(
-                    content.balance,
-                    contentWidthPx,
-                    rightGap,
-                    aliasMinWidthPx,
-                    amountWidthPx,
-                    compositionWidthPx,
-                    density,
-                ) {
-                    planBalanceLayout(
-                        amountWidthPx = amountWidthPx,
-                        compositionWidthPx = compositionWidthPx,
-                        contentWidthPx = contentWidthPx,
-                        leftRightGapPx = with(density) { rightGap.roundToPx() },
-                        logoWidthPx = with(density) { MinimalUsageCardMetrics.logoButtonWidth.roundToPx() },
-                        balanceGapPx = with(density) { MinimalUsageCardMetrics.balanceGap.roundToPx() },
-                        aliasMinWidthPx = aliasMinWidthPx,
-                    )
-                }
+            val progressAreaWidthPx = if (fillsProgressArea) {
+                (
+                    contentWidthPx - logoPx - gapPx -
+                        with(density) { MinimalUsageCardMetrics.aliasSlotWidth.roundToPx() }
+                    ).coerceAtLeast(0)
             } else {
-                null
+                0
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = MinimalUsageCardMetrics.cardMinHeight)
-                    .padding(
-                        start = MinimalUsageCardMetrics.cardStartPadding,
-                        end = MinimalUsageCardMetrics.cardEndPadding,
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MinimalLeftCluster(
+            val columnSpacingPx = with(density) {
+                (
+                    if (isDenseColumns) {
+                        MinimalUsageCardMetrics.columnSpacingDense
+                    } else {
+                        MinimalUsageCardMetrics.columnSpacing
+                    }
+                    ).roundToPx()
+            }
+            val columnWidthPx = if (fillsProgressArea && windowColumns.isNotEmpty()) {
+                (
+                    (progressAreaWidthPx - columnSpacingPx * (windowColumns.size - 1)) /
+                        windowColumns.size
+                    ).coerceAtLeast(0)
+            } else {
+                with(density) { denseColumnWidth.roundToPx() }
+            }
+            val rowModifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = MinimalUsageCardMetrics.cardMinHeight)
+                .padding(
+                    start = MinimalUsageCardMetrics.cardStartPadding,
+                    end = MinimalUsageCardMetrics.cardEndPadding,
+                )
+            if (!showsSkeleton && content is MinimalCardContent.Balance) {
+                MinimalBalanceContent(
                     card = card,
                     hasFailure = hasFailure,
                     onRefresh = onRefresh,
-                    modifier = Modifier.weight(1f),
+                    balance = content.balance,
+                    contentWidthPx = contentWidthPx,
+                    density = density,
+                    modifier = rowModifier,
                 )
-                Spacer(modifier = Modifier.width(rightGap))
-                when {
-                    showsSkeleton -> MinimalSkeleton()
-                    content is MinimalCardContent.Balance -> MinimalBalanceRow(
-                        balance = content.balance,
-                        layout = balanceLayout ?: error("balance layout missing"),
-                        modifier = Modifier.widthIn(
-                            max = with(density) {
-                                (balanceLayout?.rightWidthPx ?: 0).toDp()
-                            },
-                        ),
+            } else {
+                Row(
+                    modifier = rowModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MinimalLeftCluster(
+                        card = card,
+                        hasFailure = hasFailure,
+                        onRefresh = onRefresh,
+                        modifier = if (fillsProgressArea) {
+                            Modifier.width(
+                                MinimalUsageCardMetrics.logoButtonWidth +
+                                    MinimalUsageCardMetrics.aliasSlotWidth,
+                            )
+                        } else {
+                            Modifier.weight(1f)
+                        },
                     )
-
-                    isEmptyWindows -> MinimalStatusText(text = emptyVisualText)
-                    content is MinimalCardContent.Windows -> MinimalWindowColumnsRow(
-                        columns = content.columns,
-                        columnWidth = windowColumnWidth,
-                    )
+                    Spacer(modifier = Modifier.width(rightGap))
+                    when {
+                        showsSkeleton -> MinimalSkeleton()
+                        isEmptyWindows -> MinimalStatusText(text = emptyVisualText)
+                        else -> MinimalWindowColumnsRow(
+                            columns = windowColumns,
+                            fill = fillsProgressArea,
+                            columnWidth = denseColumnWidth,
+                            columnWidthPx = columnWidthPx,
+                            progressAreaWidth = with(density) { progressAreaWidthPx.toDp() },
+                        )
+                    }
                 }
             }
         }
@@ -518,23 +561,32 @@ private fun MinimalStatusText(text: String) {
 }
 
 @Composable
-private fun MinimalWindowColumnsRow(
+internal fun MinimalWindowColumnsRow(
     columns: List<MinimalColumn>,
+    fill: Boolean,
     columnWidth: Dp,
+    columnWidthPx: Int,
+    progressAreaWidth: Dp,
 ) {
     val spacing = if (columns.size >= 4) {
         MinimalUsageCardMetrics.columnSpacingDense
     } else {
         MinimalUsageCardMetrics.columnSpacing
     }
-    // 大字体下周期列统一改为两行表头（标签在上、倒计时在下），行列头高一致以保证
-    // 各列刻度条仍在同一水平线；倒计时不再因同排放不下而被隐藏。
-    val stackedHeads = LocalDensity.current.fontScale > 1.05f
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    // 大字体下周期列统一改为两行表头（图标 + 百分比在上、倒计时在下）；常规字体下若
+    // 单行缩字到下限仍放不下（极窄列 + 长文案），也整卡改两行：倒计时不隐藏，各列刻度条
+    // 仍在同一水平线。
+    val stackedHeads = density.fontScale > 1.05f || columns.any { column ->
+        column.presentation == UsageMetricPresentation.Progress &&
+            !minimalHeadFitsSingleLine(column, columnWidthPx, measurer, density)
+    }
     Row(
-        modifier = Modifier
+        modifier = (if (fill) Modifier.width(progressAreaWidth) else Modifier)
             // 展示文本已汇总进卡片总述；清除子语义避免 TalkBack 重复朗读。
             .clearAndSetSemantics { testTag = "minimal_usage_columns" },
-        // 列顶对齐：不同周期标签字形行高略有差异，中心对齐会让各列刻度条错位。
+        // 列顶对齐：不同周期字形行高略有差异，中心对齐会让各列刻度条错位。
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(spacing),
     ) {
@@ -542,14 +594,48 @@ private fun MinimalWindowColumnsRow(
             MinimalWindowColumn(
                 column = column,
                 stackedHead = stackedHeads,
-                modifier = Modifier.width(columnWidth),
+                // 铺满模式按权重等分进度区；4 列及以上沿用固定窄列宽。
+                modifier = if (fill) Modifier.weight(1f) else Modifier.width(columnWidth),
             )
         }
     }
 }
 
+/**
+ * P2 顶行单行可行性：左簇（图标 / 短字 + 百分比）+ 最小间距 + 倒计时在等比缩字后
+ * 是否仍不低于 [MinimalUsageCardMetrics.periodHeadMinScale]；否则整卡改两行表头。
+ */
+private fun minimalHeadFitsSingleLine(
+    column: MinimalColumn,
+    availablePx: Int,
+    measurer: TextMeasurer,
+    density: Density,
+): Boolean {
+    val percentStyle = MyTokenType.minimalPeriodPercent
+    val showsShortText = column.period.icon == MinimalPeriodIcon.Text
+    val percentWidth = measurer.singleLineWidth(column.percentText ?: "—", percentStyle)
+    val shortWidth = if (showsShortText) {
+        measurer.singleLineWidth(column.period.title, percentStyle)
+    } else {
+        0
+    }
+    val resetWidth = column.resetText?.let {
+        measurer.singleLineWidth(it, MyTokenType.minimalColumnReset)
+    } ?: 0
+    val fixedPx = with(density) {
+        (if (showsShortText) 0 else MinimalUsageCardMetrics.periodIconSize.roundToPx()) +
+            MinimalUsageCardMetrics.periodClusterSpacing.roundToPx() *
+            (if (showsShortText) 2 else 1) +
+            MinimalUsageCardMetrics.periodMinimumGap.roundToPx()
+    }
+    val textPx = percentWidth + shortWidth + resetWidth
+    if (textPx <= 0) return true
+    val budget = (availablePx - fixedPx).coerceAtLeast(0)
+    return budget.toFloat() / textPx.toFloat() >= MinimalUsageCardMetrics.periodHeadMinScale
+}
+
 @Composable
-private fun MinimalWindowColumn(
+internal fun MinimalWindowColumn(
     column: MinimalColumn,
     stackedHead: Boolean,
     modifier: Modifier = Modifier,
@@ -624,32 +710,45 @@ private fun MinimalWindowColumn(
     }
 }
 
+/**
+ * P2「图标前置·左簇」顶行：左侧周期图标（或自定义周期短字）+ 百分比读数，
+ * 右侧去「剩」重置时间右对齐，中间弹性间距；无重置时间时顶行仅左簇。
+ * 装饰图标不单独朗读（整列语义由卡片总述合并给出）。
+ */
 @Composable
 private fun MinimalColumnHead(column: MinimalColumn, stacked: Boolean) {
     val colors = MyTokenThemeTokens.colors
     val measurer = rememberTextMeasurer()
-    val labelStyle = MyTokenType.minimalColumnLabel
+    val percentStyle = MyTokenType.minimalPeriodPercent
     val resetStyle = MyTokenType.minimalColumnReset
     val resetText = column.resetText
+    val period = column.period
+    val showsShortText = period.icon == MinimalPeriodIcon.Text
+    val percentText = column.percentText ?: "—"
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val availablePx = constraints.maxWidth
         val density = LocalDensity.current
-        val gapPx = with(density) {
-            MinimalUsageCardMetrics.columnHeadGap.roundToPx()
+        val gapPx = with(density) { MinimalUsageCardMetrics.periodMinimumGap.roundToPx() }
+        val clusterSpacingPx = with(density) {
+            MinimalUsageCardMetrics.periodClusterSpacing.roundToPx()
         }
-        val stackedGapPx = with(density) {
-            MinimalUsageCardMetrics.columnHeadStackGap.roundToPx()
+        val iconPx = with(density) {
+            if (showsShortText) 0 else MinimalUsageCardMetrics.periodIconSize.roundToPx()
         }
-        val labelWidth = remember(column.title, labelStyle, measurer, density) {
-            measurer.singleLineWidth(column.title, labelStyle)
+        val fixedPx = iconPx + clusterSpacingPx * (if (showsShortText) 2 else 1)
+        val percentWidth = remember(percentText, percentStyle, measurer, density) {
+            measurer.singleLineWidth(percentText, percentStyle)
+        }
+        val shortWidth = remember(period.title, showsShortText, percentStyle, measurer, density) {
+            if (showsShortText) measurer.singleLineWidth(period.title, percentStyle) else 0
         }
         val resetWidth = remember(resetText, resetStyle, measurer, density) {
             resetText?.let { measurer.singleLineWidth(it, resetStyle) } ?: 0
         }
-        val labelHeightPx = remember(labelStyle, measurer, density) {
+        val clusterHeightPx = remember(percentStyle, measurer, density) {
             measurer.measure(
-                AnnotatedString("周"),
-                labelStyle,
+                AnnotatedString("100%"),
+                percentStyle,
                 maxLines = 1,
                 softWrap = false,
             ).size.height
@@ -662,16 +761,46 @@ private fun MinimalColumnHead(column: MinimalColumn, stacked: Boolean) {
                 softWrap = false,
             ).size.height
         }
+        val cluster: @Composable (TextStyle) -> Unit = { style ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (showsShortText) {
+                    Text(
+                        text = period.title,
+                        modifier = Modifier.testTag("minimal_label_${column.id}"),
+                        style = style,
+                        color = colors.muted,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(modifier = Modifier.width(MinimalUsageCardMetrics.periodClusterSpacing))
+                } else {
+                    MinimalPeriodIcon(
+                        icon = period.icon,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("minimal_period_icon_${column.id}"),
+                    )
+                    Spacer(modifier = Modifier.width(MinimalUsageCardMetrics.periodClusterSpacing))
+                }
+                Text(
+                    text = percentText,
+                    modifier = Modifier.testTag("minimal_percent_${column.id}"),
+                    style = style,
+                    color = colors.muted,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
         if (stacked) {
-            // 大字体：标签与倒计时分成两行，倒计时按列宽自适应收缩（保底 6sp），
+            // 两行表头：左簇在上、倒计时在下；各自按列宽自适应收缩（倒计时保底 6sp），
             // 不隐藏；所有周期列共用同一两行表头高度，刻度条保持水平对齐。
-            val fittedLabelStyle = fitSingleLineStyle(
-                base = labelStyle,
-                measuredWidthPx = labelWidth,
-                availablePx = availablePx,
-                minFontSizeSp = 8f,
-                scaleLineHeight = false,
-            )
+            val clusterBudgetPx = (availablePx - fixedPx).coerceAtLeast(0)
+            val clusterScale = if (shortWidth + percentWidth > clusterBudgetPx) {
+                (clusterBudgetPx * 0.94f) / (shortWidth + percentWidth).toFloat()
+            } else {
+                1f
+            }
+            val fittedClusterStyle = scaledTextStyle(percentStyle, clusterScale)
             val fittedResetStyle = fitSingleLineStyle(
                 base = resetStyle,
                 measuredWidthPx = resetWidth,
@@ -680,7 +809,9 @@ private fun MinimalColumnHead(column: MinimalColumn, stacked: Boolean) {
                 scaleLineHeight = false,
             )
             val headHeightPx = maxOf(
-                labelHeightPx + stackedGapPx + resetHeightPx,
+                clusterHeightPx + with(density) {
+                    MinimalUsageCardMetrics.columnHeadStackGap.roundToPx()
+                } + resetHeightPx,
                 with(density) { MinimalUsageCardMetrics.columnHeadMinHeight.roundToPx() },
             )
             Column(
@@ -689,16 +820,7 @@ private fun MinimalColumnHead(column: MinimalColumn, stacked: Boolean) {
                     .height(with(density) { headHeightPx.toDp() }),
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text(
-                    text = column.title,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("minimal_label_${column.id}"),
-                    style = fittedLabelStyle,
-                    color = colors.muted,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                cluster(fittedClusterStyle)
                 if (resetText != null && resetWidth > 0) {
                     Spacer(modifier = Modifier.height(MinimalUsageCardMetrics.columnHeadStackGap))
                     Text(
@@ -715,36 +837,30 @@ private fun MinimalColumnHead(column: MinimalColumn, stacked: Boolean) {
             }
         } else {
             val headHeightPx = maxOf(
-                labelHeightPx,
+                clusterHeightPx,
                 resetHeightPx,
+                with(density) { MinimalUsageCardMetrics.periodIconSize.roundToPx() },
                 with(density) { MinimalUsageCardMetrics.columnHeadMinHeight.roundToPx() },
             )
-            val contentBudgetPx = (availablePx - gapPx).coerceAtLeast(0)
-            val rawContentPx = labelWidth + resetWidth
-            val scale = if (resetText != null && resetWidth > 0 && rawContentPx > contentBudgetPx) {
+            val contentBudgetPx = (availablePx - fixedPx - gapPx).coerceAtLeast(0)
+            val rawContentPx = shortWidth + percentWidth + resetWidth
+            val scale = if (rawContentPx > contentBudgetPx) {
                 (contentBudgetPx * 0.94f) / rawContentPx.toFloat()
             } else {
                 1f
             }
-            val fittedLabelStyle = scaledTextStyle(labelStyle, scale)
+            val fittedClusterStyle = scaledTextStyle(percentStyle, scale)
             val fittedResetStyle = scaledTextStyle(resetStyle, scale)
             // 用 Box 两端对齐而不是 Row 权重：两个 Text 都拿到完整列宽约束，
-            // 缩放后的标签 + 倒计时不会因 Row 逐项扣减剩余宽度而被裁切。
+            // 缩放后的左簇 + 倒计时不会因 Row 逐项扣减剩余宽度而被裁切。
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(with(density) { headHeightPx.toDp() }),
             ) {
-                Text(
-                    text = column.title,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .testTag("minimal_label_${column.id}"),
-                    style = fittedLabelStyle,
-                    color = colors.muted,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                    cluster(fittedClusterStyle)
+                }
                 if (resetText != null && resetWidth > 0) {
                     Text(
                         text = resetText,
@@ -759,6 +875,92 @@ private fun MinimalColumnHead(column: MinimalColumn, stacked: Boolean) {
                 }
             }
         }
+    }
+}
+
+/**
+ * P2 周期图标：5h=时钟、周=自绘「7」日历页、月=日历、加油=火焰；自定义周期无图标。
+ * 统一 12dp 框、次要色；装饰图标不进入无障碍树（整列由卡片总述合并朗读）。
+ */
+@Composable
+private fun MinimalPeriodIcon(
+    icon: MinimalPeriodIcon,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val base = modifier
+        .size(MinimalUsageCardMetrics.periodIconSize)
+        .clearAndSetSemantics { }
+    when (icon) {
+        MinimalPeriodIcon.Clock -> Icon(
+            imageVector = Icons.Outlined.Schedule,
+            contentDescription = null,
+            tint = color,
+            modifier = base,
+        )
+
+        MinimalPeriodIcon.Calendar -> Icon(
+            imageVector = Icons.Outlined.DateRange,
+            contentDescription = null,
+            tint = color,
+            modifier = base,
+        )
+
+        MinimalPeriodIcon.Flame -> Icon(
+            imageVector = Icons.Outlined.LocalFireDepartment,
+            contentDescription = null,
+            tint = color,
+            modifier = base,
+        )
+
+        MinimalPeriodIcon.WeekCalendar -> MinimalWeekCalendarIcon(color = color, modifier = base)
+        MinimalPeriodIcon.Text -> Unit
+    }
+}
+
+/**
+ * 自绘「7」日历页（周周期）：与 macOS `MinimalWeekCalendarIcon` 同几何
+ * （12×12 网格、1.25dp 圆端线宽：圆角日历框、双装订线、表头线、数字 7）。
+ */
+@Composable
+private fun MinimalWeekCalendarIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 12f
+        val sy = size.height / 12f
+        val unit = minOf(sx, sy)
+        val lineStyle = Stroke(
+            width = MinimalUsageCardMetrics.periodIconLineWidth.toPx(),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+        val body = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    rect = Rect(1.6f * sx, 2.4f * sy, 10.4f * sx, 10.5f * sy),
+                    cornerRadius = CornerRadius(1.7f * unit),
+                ),
+            )
+        }
+        drawPath(body, color = color, style = lineStyle)
+        val structure = Path().apply {
+            moveTo(4.2f * sx, 1.2f * sy)
+            lineTo(4.2f * sx, 3.4f * sy)
+            moveTo(7.8f * sx, 1.2f * sy)
+            lineTo(7.8f * sx, 3.4f * sy)
+            moveTo(1.6f * sx, 4.7f * sy)
+            lineTo(10.4f * sx, 4.7f * sy)
+        }
+        drawPath(structure, color = color, style = lineStyle)
+        val seven = Path().apply {
+            moveTo(4.8f * sx, 5.9f * sy)
+            lineTo(7.8f * sx, 5.9f * sy)
+            lineTo(6.1f * sx, 9.3f * sy)
+        }
+        drawPath(
+            seven,
+            color = color,
+            style = Stroke(width = 1.15f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
     }
 }
 
@@ -960,52 +1162,21 @@ private fun aliasStyleAt(base: TextStyle, ratio: Float): TextStyle {
     )
 }
 
-private data class MinimalBalanceLayout(
-    val stacked: Boolean,
-    val rightWidthPx: Int,
-)
-
 /**
- * 余额区宽度决策：右侧取内容固有宽度而非固定比例权重，优先让别名单行；
- * 若单行余额让别名低于可读下限，则改为金额在上、构成在下（必要时按上限折行），
- * 把空间让给别名。2/3 列列宽 52dp 与 4 列密列距始终不变（4 列窄屏列宽见上方自适应规则）。
+ * 余额/积分卡内容：总额在卡片内容区水平居中，充值/赠金构成小字贴内容区右下角并右对齐。
+ * 三者宽度在同一内容区内协商（纯几何、无叠加）：
+ * - 总额上限 = 内容宽 − 2 ×（logo 触控宽 + 别名最小保留宽 + 左右间距），大额时总额先缩字再尾截断；
+ * - 身份区（logo + 别名）可用宽 = 总额左缘 − 左右间距，别名超出时由既有缩字 / 尾截断兜底；
+ * - 构成小字可用宽 = 内容宽 − 总额右缘 − 净距，先缩字再尾截断，水平方向恒有净距、绝不压到总额。
  */
-private fun planBalanceLayout(
-    amountWidthPx: Int,
-    compositionWidthPx: Int,
-    contentWidthPx: Int,
-    leftRightGapPx: Int,
-    logoWidthPx: Int,
-    balanceGapPx: Int,
-    aliasMinWidthPx: Int,
-): MinimalBalanceLayout {
-    if (compositionWidthPx <= 0) {
-        return MinimalBalanceLayout(stacked = false, rightWidthPx = amountWidthPx)
-    }
-    val maxContentForRight = (contentWidthPx - leftRightGapPx - logoWidthPx).coerceAtLeast(0)
-    val oneRowWidth = amountWidthPx + balanceGapPx + compositionWidthPx
-    val oneRowAliasWidth = maxContentForRight - oneRowWidth
-    if (oneRowWidth <= maxContentForRight && oneRowAliasWidth >= aliasMinWidthPx) {
-        return MinimalBalanceLayout(stacked = false, rightWidthPx = oneRowWidth)
-    }
-    val stackedNaturalWidth = maxOf(amountWidthPx, compositionWidthPx)
-    val stackedAliasWidth = maxContentForRight - stackedNaturalWidth
-    if (stackedAliasWidth >= aliasMinWidthPx) {
-        return MinimalBalanceLayout(stacked = true, rightWidthPx = stackedNaturalWidth)
-    }
-    // 最窄屏 / 超大字体：把构成小字限制在更窄宽度内折行，给别名留出最低可读宽度。
-    val rightForMinAlias = (maxContentForRight - aliasMinWidthPx).coerceAtLeast(0)
-    val constrainedComposition = minOf(compositionWidthPx, rightForMinAlias)
-    return MinimalBalanceLayout(
-        stacked = true,
-        rightWidthPx = maxOf(amountWidthPx, constrainedComposition),
-    )
-}
-
 @Composable
-private fun MinimalBalanceRow(
+private fun MinimalBalanceContent(
+    card: CredentialCardUi,
+    hasFailure: Boolean,
+    onRefresh: () -> Unit,
     balance: MinimalBalance,
-    layout: MinimalBalanceLayout,
+    contentWidthPx: Int,
+    density: Density,
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
@@ -1013,60 +1184,109 @@ private fun MinimalBalanceRow(
     val amountStyle = MyTokenType.minimalBalanceAmount
     val compStyle = MyTokenType.minimalBalanceComposition
     val composition = balance.compositionText
-    BoxWithConstraints(
-        modifier = modifier
-            // 余额大字与构成已进入卡片总述，清除子语义避免重复朗读。
-            .clearAndSetSemantics { testTag = "minimal_balance_row" },
-        contentAlignment = Alignment.CenterEnd,
-    ) {
-        val availablePx = constraints.maxWidth
-        val density = LocalDensity.current
-        val amountWidth = remember(balance.amountText, amountStyle, measurer, density) {
-            measurer.measure(
-                AnnotatedString(balance.amountText),
-                amountStyle,
-                maxLines = 1,
-            ).size.width
+    val gapPx = with(density) { MinimalUsageCardMetrics.leftRightGap.roundToPx() }
+    val logoPx = with(density) { MinimalUsageCardMetrics.logoButtonWidth.roundToPx() }
+    val minIdentityPx = logoPx + with(density) {
+        MinimalUsageCardMetrics.balanceAliasMinSlot.roundToPx()
+    }
+    val spacingPx = with(density) {
+        MinimalUsageCardMetrics.balanceCompositionSpacing.roundToPx()
+    }
+    val amountText = remember(balance.amountText, colors.muted) {
+        balanceAmountAnnotated(balance, colors.muted)
+    }
+    val amountNaturalPx = remember(amountText, amountStyle, measurer, density) {
+        measurer.measure(
+            text = amountText,
+            style = amountStyle,
+            maxLines = 1,
+            softWrap = false,
+        ).size.width
+    }
+    val maxAmountPx = (contentWidthPx - 2 * (minIdentityPx + gapPx)).coerceAtLeast(0)
+    val amountWidthPx = minOf(amountNaturalPx, maxAmountPx)
+    // 总额居中时左右两侧等宽；取整后两侧各留 sidePx（向下取整），身份区与构成小字
+    // 都按这个保守值限宽，保证与总额恒有 ≥ 间距 / 净距，不受居中取整方向影响。
+    val sidePx = (contentWidthPx - amountWidthPx) / 2
+    val identityWidthPx = (sidePx - gapPx).coerceAtLeast(0)
+    val compositionAvailablePx = (sidePx - spacingPx).coerceAtLeast(0)
+    val compositionNaturalPx = remember(composition, compStyle, measurer, density) {
+        composition?.let { measurer.singleLineWidth(it, compStyle) } ?: 0
+    }
+    val fittedAmountStyle = fitSingleLineStyle(
+        base = amountStyle,
+        measuredWidthPx = amountNaturalPx,
+        availablePx = amountWidthPx,
+        minFontSizeSp = MinimalUsageCardMetrics.balanceAmountMinFontSp,
+    )
+    val fittedCompositionStyle = fitSingleLineStyle(
+        base = compStyle,
+        measuredWidthPx = compositionNaturalPx,
+        availablePx = compositionAvailablePx,
+        minFontSizeSp = MinimalUsageCardMetrics.balanceCompositionMinFontSp,
+    )
+    Box(modifier = modifier.testTag("minimal_balance_row")) {
+        MinimalLeftCluster(
+            card = card,
+            hasFailure = hasFailure,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(with(density) { identityWidthPx.toDp() }),
+        )
+        // 余额大字与构成已进入卡片总述：各自清除子语义避免 TalkBack 重复朗读，
+        // 但不能连同左侧 logo 一起清掉（logo 仍是独立的「刷新」无障碍入口）。
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .width(with(density) { amountWidthPx.toDp() })
+                .clearAndSetSemantics { },
+            contentAlignment = Alignment.Center,
+        ) {
+            MinimalBalanceAmount(
+                balance = balance,
+                amountText = amountText,
+                style = fittedAmountStyle,
+            )
         }
-        val fittedAmountStyle = fitSingleLineStyle(amountStyle, amountWidth, availablePx)
-        if (!layout.stacked) {
-            Row(
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
+        if (composition != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = MinimalUsageCardMetrics.balanceCompositionBottomInset)
+                    .clearAndSetSemantics { },
             ) {
-                MinimalBalanceAmount(balance = balance, style = fittedAmountStyle)
-                if (composition != null) {
-                    Spacer(modifier = Modifier.width(MinimalUsageCardMetrics.balanceGap))
-                    Text(
-                        text = composition,
-                        modifier = Modifier.testTag("minimal_balance_composition"),
-                        style = compStyle,
-                        color = colors.muted,
-                        maxLines = 1,
-                    )
-                }
+                Text(
+                    text = composition,
+                    modifier = Modifier
+                        .widthIn(max = with(density) { compositionAvailablePx.toDp() })
+                        .testTag("minimal_balance_composition"),
+                    style = fittedCompositionStyle,
+                    color = colors.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-        } else {
-            Column(
-                modifier = Modifier.widthIn(
-                    max = with(density) { layout.rightWidthPx.toDp() },
-                ),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(
-                    MinimalUsageCardMetrics.balanceStackGap,
-                ),
-            ) {
-                MinimalBalanceAmount(balance = balance, style = fittedAmountStyle)
-                if (composition != null) {
-                    Text(
-                        text = composition,
-                        modifier = Modifier.testTag("minimal_balance_composition"),
-                        style = compStyle,
-                        color = colors.muted,
-                        softWrap = true,
-                    )
-                }
-            }
+        }
+    }
+}
+
+/** 总额带单位前后缀（币种符号 / 未知单位）的小字号标注，供测量与渲染共用同一份富文本。 */
+private fun balanceAmountAnnotated(balance: MinimalBalance, markColor: Color): AnnotatedString {
+    val parts = splitBalanceAmount(balance.amountText)
+    val markSpan = SpanStyle(
+        fontSize = 0.6.em,
+        fontWeight = FontWeight(650),
+        color = markColor,
+    )
+    return buildAnnotatedString {
+        if (parts.prefix.isNotEmpty()) {
+            withStyle(markSpan) { append(parts.prefix) }
+        }
+        append(parts.core)
+        if (parts.suffix.isNotEmpty()) {
+            append(" ")
+            withStyle(markSpan) { append(parts.suffix) }
         }
     }
 }
@@ -1074,31 +1294,19 @@ private fun MinimalBalanceRow(
 @Composable
 private fun MinimalBalanceAmount(
     balance: MinimalBalance,
+    amountText: AnnotatedString,
     style: TextStyle,
+    modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
-    val parts = splitBalanceAmount(balance.amountText)
-    val markSpan = SpanStyle(
-        fontSize = 0.6.em,
-        fontWeight = FontWeight(650),
-        color = colors.muted,
-    )
     Text(
-        text = buildAnnotatedString {
-            if (parts.prefix.isNotEmpty()) {
-                withStyle(markSpan) { append(parts.prefix) }
-            }
-            append(parts.core)
-            if (parts.suffix.isNotEmpty()) {
-                append(" ")
-                withStyle(markSpan) { append(parts.suffix) }
-            }
-        },
-        modifier = Modifier
+        text = amountText,
+        modifier = modifier
             .currencyValueSemantics(balance.value, balance.currencyCode)
             .testTag("minimal_balance_amount"),
         style = style,
         color = colors.ink,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }

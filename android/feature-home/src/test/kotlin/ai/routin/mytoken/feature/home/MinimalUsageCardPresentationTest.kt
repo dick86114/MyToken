@@ -127,8 +127,8 @@ class MinimalUsageCardPresentationTest {
         glm as MinimalCardContent.Windows
         assertEquals(listOf("five-hour", "weekly"), glm.columns.map { it.id })
         assertEquals(listOf("5h", "周"), glm.columns.map { it.title })
-        assertEquals("剩 2h13m", glm.columns[0].resetText)
-        assertEquals("剩 4d02h", glm.columns[1].resetText)
+        assertEquals("2h13m", glm.columns[0].resetText)
+        assertEquals("4d02h", glm.columns[1].resetText)
 
         val volcengine = MinimalUsageCardPresentation.content(
             providerId = ProviderId.Volcengine,
@@ -176,7 +176,7 @@ class MinimalUsageCardPresentationTest {
         ) as MinimalCardContent.Windows
         assertEquals(listOf("five-hour", "weekly", "credit-progress"), commandCode.columns.map { it.id })
         assertEquals(listOf("5h", "周", "月"), commandCode.columns.map { it.title })
-        assertEquals("剩 2h", commandCode.columns[0].resetText)
+        assertEquals("2h", commandCode.columns[0].resetText)
 
         val monthlyOnly = MinimalUsageCardPresentation.content(
             providerId = ProviderId.CommandCode,
@@ -189,7 +189,7 @@ class MinimalUsageCardPresentationTest {
     }
 
     @Test
-    fun `progress columns never expose percentage digits and hide reset when not applicable`() {
+    fun `progress columns expose percent readout and hide reset when not applicable`() {
         val glm = MinimalUsageCardPresentation.content(
             providerId = ProviderId.Glm,
             metadata = emptyMap(),
@@ -200,11 +200,13 @@ class MinimalUsageCardPresentationTest {
         ) as MinimalCardContent.Windows
         val column = glm.columns.single()
         assertNull(column.valueText)
-        assertEquals("剩 2h", column.resetText)
-        assertFalse((column.title + (column.resetText ?: "")).contains("%"))
-        assertTrue(
-            MinimalUsageCardPresentation.columnAccessibilityLabel(column)
-                .contains("68%"),
+        assertEquals("68%", column.percentText)
+        assertEquals("2h", column.resetText)
+        assertFalse(column.resetText!!.contains("剩"))
+        // 合并朗读：周期全称 + 已用百分比 + 口语化剩余时间。
+        assertEquals(
+            "5 小时，已用 68%，2 小时后重置",
+            MinimalUsageCardPresentation.columnAccessibilityLabel(column),
         )
 
         // Xiaomi 套餐（showsResetTime=false）：即使带 windowEnd 也不显示倒计时。
@@ -229,6 +231,11 @@ class MinimalUsageCardPresentationTest {
         ) as MinimalCardContent.Windows
         assertEquals(listOf("月"), xiaomiPlan.columns.map { it.title })
         assertNull(xiaomiPlan.columns.single().resetText)
+        // 单列无重置时间时顶行仅左簇（图标 + 百分比），合并朗读也不含重置片段。
+        assertEquals(
+            "月，已用 38%",
+            MinimalUsageCardPresentation.columnAccessibilityLabel(xiaomiPlan.columns.single()),
+        )
         assertFalse(
             UsageCardCompactSpec.showsResetTime(
                 ProviderId.Xiaomi,
@@ -250,6 +257,187 @@ class MinimalUsageCardPresentationTest {
             now = now,
         ) as MinimalCardContent.Windows
         assertNull(noWindowEnd.columns.single().resetText)
+        // 数值列不带百分比读数。
+        val valueColumn = MinimalUsageCardPresentation.content(
+            providerId = ProviderId.NewAPI,
+            metadata = emptyMap(),
+            metrics = listOf(tokenValue("today-token", "今日 Token", "1234567")),
+            now = now,
+        ) as MinimalCardContent.Windows
+        assertNull(valueColumn.columns.single().percentText)
+    }
+
+    @Test
+    fun `period mapping covers clock week calendar flame and custom short text`() {
+        fun period(id: String, label: String) =
+            MinimalUsageCardPresentation.period(progress(id, label, 10))
+
+        // 5 小时 → 时钟
+        listOf("five-hour", "fivehour").forEach { id ->
+            val period = period(id, "5 小时用量")
+            assertEquals(MinimalPeriodIcon.Clock, period.icon)
+            assertEquals("5h", period.title)
+            assertEquals("5 小时", period.fullName)
+        }
+        val byLabel = period("window-a", "近 5 小时")
+        assertEquals(MinimalPeriodIcon.Clock, byLabel.icon)
+        assertEquals("5h", byLabel.title)
+        assertEquals("5 小时", byLabel.fullName)
+
+        // 周 → 自绘「7」日历页
+        val weekly = period("weekly", "每周用量")
+        assertEquals(MinimalPeriodIcon.WeekCalendar, weekly.icon)
+        assertEquals("周", weekly.title)
+        assertEquals("周", weekly.fullName)
+        val sevenDayToken = period("seven-day-token", "近 7 天 Token")
+        assertEquals(MinimalPeriodIcon.WeekCalendar, sevenDayToken.icon)
+        assertEquals("7d", sevenDayToken.title)
+        assertEquals("7 天", sevenDayToken.fullName)
+
+        // 月 → 日历
+        listOf("monthly", "plan-total", "credit-progress").forEach { id ->
+            val period = period(id, "月")
+            assertEquals(MinimalPeriodIcon.Calendar, period.icon)
+            assertEquals("月", period.title)
+            assertEquals("月", period.fullName)
+        }
+
+        // 加油 → 火焰（id 含 bonus 或 label 含「加油」）
+        listOf(
+            progress("bonus-bonus", "加油包额度", 10),
+            progress("window-b", "本月加油额度", 10),
+        ).forEach { metric ->
+            val period = MinimalUsageCardPresentation.period(metric)
+            assertEquals(MinimalPeriodIcon.Flame, period.icon)
+            assertEquals("加油", period.title)
+            assertEquals("加油包", period.fullName)
+        }
+
+        // 自定义周期 → 短字回退（无图标）
+        val thirtyDays = period("period-30", "30 天用量")
+        assertEquals(MinimalPeriodIcon.Text, thirtyDays.icon)
+        assertEquals("30天", thirtyDays.title)
+        assertEquals("30 天", thirtyDays.fullName)
+        val today = period("today-token", "今日 Token")
+        assertEquals(MinimalPeriodIcon.Text, today.icon)
+        assertEquals("今日", today.title)
+        assertEquals("今日", today.fullName)
+        val oneDay = period("one-day-token", "近 24 小时 Token")
+        assertEquals(MinimalPeriodIcon.Text, oneDay.icon)
+        assertEquals("24h", oneDay.title)
+        assertEquals("24 小时", oneDay.fullName)
+        val thirtyDayToken = period("thirty-day-token", "近 30 天 Token")
+        assertEquals(MinimalPeriodIcon.Text, thirtyDayToken.icon)
+        assertEquals("30d", thirtyDayToken.title)
+        assertEquals("30 天", thirtyDayToken.fullName)
+
+        // 7 天 / 每周 / 每月 的自定义写法归一到周 / 月图标。
+        val sevenDayCustom = period("period-7", "7 天用量")
+        assertEquals(MinimalPeriodIcon.WeekCalendar, sevenDayCustom.icon)
+        assertEquals("周", sevenDayCustom.title)
+        assertEquals("周", sevenDayCustom.fullName)
+        val everyWeek = period("period-w", "每周用量")
+        assertEquals(MinimalPeriodIcon.WeekCalendar, everyWeek.icon)
+        val everyMonth = period("period-m", "每月用量")
+        assertEquals(MinimalPeriodIcon.Calendar, everyMonth.icon)
+        assertEquals("月", everyMonth.title)
+
+        // 空 label 安全回退为 `—`。
+        val blank = period("period-blank", "")
+        assertEquals(MinimalPeriodIcon.Text, blank.icon)
+        assertEquals("—", blank.title)
+
+        // columnTitle 仍给短标题。
+        assertEquals("5h", MinimalUsageCardPresentation.columnTitle(progress("five-hour", "5 小时", 1)))
+    }
+
+    @Test
+    fun `display remaining text drops remaining prefix and normalizes units`() {
+        val matrix = listOf(
+            "剩 1h47m" to "1h47m",
+            "剩 5d03h" to "5d03h",
+            "剩 2d02h" to "2d02h",
+            "剩 4h07m" to "4h07m",
+            "剩 03h" to "3h",
+            "剩 0d03h" to "3h",
+            "剩 38m" to "38m",
+            "剩 2d" to "2d",
+            "剩 12d" to "12d",
+            "剩 0m" to "0m",
+            "已结束" to "已结束",
+        )
+        matrix.forEach { (input, expected) ->
+            assertEquals(input, expected, MinimalUsageCardPresentation.displayRemainingText(input))
+        }
+        // 未知 / 负值 / 空输入安全回退为原字符串，不崩溃。
+        listOf("", "剩", "剩 ", "剩 -5h", "剩 5x", "剩 h5", "剩 5h5h", "剩 5m3h", "未知").forEach { input ->
+            assertEquals(input, MinimalUsageCardPresentation.displayRemainingText(input))
+        }
+        // 从截止时间直接产出展示文案；null 保持 null。
+        assertEquals(
+            "2h13m",
+            MinimalUsageCardPresentation.displayRemainingText(now.plusSeconds((2 * 60 + 13) * 60), now),
+        )
+        assertEquals(
+            "4d02h",
+            MinimalUsageCardPresentation.displayRemainingText(now.plusSeconds((4 * 24 + 2) * 3600), now),
+        )
+        assertEquals("已结束", MinimalUsageCardPresentation.displayRemainingText(now.minusSeconds(60), now))
+        assertNull(MinimalUsageCardPresentation.displayRemainingText(null, now))
+    }
+
+    @Test
+    fun `spoken reset text reads display text in natural language`() {
+        assertEquals("4 小时 7 分钟后重置", MinimalUsageCardPresentation.spokenResetText("4h07m"))
+        assertEquals("5 天 3 小时后重置", MinimalUsageCardPresentation.spokenResetText("5d03h"))
+        assertEquals("2 天后重置", MinimalUsageCardPresentation.spokenResetText("2d"))
+        assertEquals("3 小时后重置", MinimalUsageCardPresentation.spokenResetText("3h"))
+        assertEquals("38 分钟后重置", MinimalUsageCardPresentation.spokenResetText("38m"))
+        assertEquals("0 分钟后重置", MinimalUsageCardPresentation.spokenResetText("0m"))
+        assertEquals("已结束", MinimalUsageCardPresentation.spokenResetText("已结束"))
+        assertEquals("未知", MinimalUsageCardPresentation.spokenResetText("未知"))
+        assertNull(MinimalUsageCardPresentation.spokenResetText(null))
+    }
+
+    @Test
+    fun `merged column label reads full period name percent and spoken reset`() {
+        fun label(id: String, label: String, percent: Int, end: Instant?) =
+            MinimalUsageCardPresentation.columnAccessibilityLabel(
+                MinimalUsageCardPresentation.column(
+                    metric = progress(id, label, percent, windowEnd = end),
+                    showsResetTime = true,
+                    now = now,
+                ),
+            )
+
+        assertEquals(
+            "5 小时，已用 22%，4 小时 7 分钟后重置",
+            label("five-hour", "5 小时用量", 22, now.plusSeconds((4 * 60 + 7) * 60)),
+        )
+        assertEquals(
+            "周，已用 78%，5 天 3 小时后重置",
+            label("weekly", "每周用量", 78, now.plusSeconds((5 * 24 + 3) * 3600)),
+        )
+        assertEquals(
+            "月，已用 34%，11 天后重置",
+            label("monthly", "月", 34, now.plusSeconds(11 * 86400)),
+        )
+        assertEquals(
+            "加油包，已用 70%，9 天后重置",
+            label("bonus-bonus", "加油包额度", 70, now.plusSeconds(9 * 86400)),
+        )
+        assertEquals(
+            "30 天，已用 34%，11 天后重置",
+            label("period-30", "30 天用量", 34, now.plusSeconds(11 * 86400)),
+        )
+        assertEquals(
+            "5 小时，已用 22%，已结束",
+            label("five-hour", "5 小时用量", 22, now.minusSeconds(60)),
+        )
+        assertEquals(
+            "5 小时，已用 22%",
+            label("five-hour", "5 小时用量", 22, null),
+        )
     }
 
     @Test
@@ -331,8 +519,8 @@ class MinimalUsageCardPresentationTest {
             now = now,
         ) as MinimalCardContent.Windows
         assertEquals(listOf("5h", "周"), aggregate.columns.map { it.title })
-        assertEquals("剩 1h58m", aggregate.columns[0].resetText)
-        assertEquals("剩 6d11h", aggregate.columns[1].resetText)
+        assertEquals("1h58m", aggregate.columns[0].resetText)
+        assertEquals("6d11h", aggregate.columns[1].resetText)
         // 主人确认：OpenDesign 等聚合型不再渲染行尾余额，总述也不再包含余额。
         val aggregateDescription = MinimalUsageCardPresentation.cardDescription(
             name = "OpenDesign 主账号",
@@ -466,7 +654,11 @@ class MinimalUsageCardPresentationTest {
             metrics = listOf(missingProgress),
             now = now,
         ) as MinimalCardContent.Windows
-        assertEquals("5h 暂无数据", MinimalUsageCardPresentation.columnAccessibilityLabel(progressContent.columns.single()))
+        assertEquals(
+            "5 小时，暂无数据",
+            MinimalUsageCardPresentation.columnAccessibilityLabel(progressContent.columns.single()),
+        )
+        assertEquals("—", progressContent.columns.single().percentText)
         assertNull(progressContent.columns.single().resetText)
 
         val missingValue = UsageMetric(
@@ -526,7 +718,7 @@ class MinimalUsageCardPresentationTest {
             now = now,
         )
         assertEquals(
-            "主账号，智谱 GLM，正常，5h 68%，剩 2h13m，周 12%，剩 4d02h，点 logo 刷新",
+            "主账号，智谱 GLM，正常，5 小时，已用 68%，2 小时 13 分钟后重置，周，已用 12%，4 天 2 小时后重置，点 logo 刷新",
             MinimalUsageCardPresentation.cardDescription(
                 name = "主账号",
                 providerName = "智谱 GLM",
@@ -567,7 +759,7 @@ class MinimalUsageCardPresentationTest {
             now = now,
         )
         assertEquals(
-            "停用账号，智谱 GLM，正常，5h 68%，剩 1h，logo 已停用",
+            "停用账号，智谱 GLM，正常，5 小时，已用 68%，1 小时后重置，logo 已停用",
             MinimalUsageCardPresentation.cardDescription(
                 name = "停用账号",
                 providerName = "智谱 GLM",
@@ -577,7 +769,7 @@ class MinimalUsageCardPresentationTest {
             ),
         )
         assertEquals(
-            "加载账号，智谱 GLM，刷新中，5h 68%，剩 1h，正在刷新，请稍候",
+            "加载账号，智谱 GLM，刷新中，5 小时，已用 68%，1 小时后重置，正在刷新，请稍候",
             MinimalUsageCardPresentation.cardDescription(
                 name = "加载账号",
                 providerName = "智谱 GLM",
