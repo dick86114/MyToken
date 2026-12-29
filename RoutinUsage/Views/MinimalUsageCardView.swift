@@ -51,8 +51,10 @@ enum MinimalUsageCardMetrics {
     static let valueSize: CGFloat = 10.5
     static let balanceAmountSize: CGFloat = 14
     static let compositionSize: CGFloat = 10
-    /// 余额态别名最小保留宽：余额组过宽（大额余额）时先压缩余额组，别名至少保留该宽度。
+    /// 余额态别名最小保留宽：总额过宽（大额余额）时先压缩总额，别名至少保留该宽度。
     static let balanceAliasMinimumWidth: CGFloat = 64
+    /// 居中总额与右下角构成小字的最小水平净距：构成可用宽 = 总额右缘 + 该间距 → 内容区右缘。
+    static let balanceCompositionSpacing: CGFloat = 10
     static var cardHeight: CGFloat { cardContentHeight + cardVerticalPadding * 2 }
 }
 
@@ -565,18 +567,23 @@ struct MinimalUsageCardView: View {
 
     var body: some View {
         // 单行极简卡：左侧 logo（点击刷新）+ 按可用宽度自适应的别名；
-        // 进度/数值用量区整体右对齐；余额/积分总值单独在卡片内容区水平居中，
-        // 并由 MinimalBalanceHeaderLayout 让别名与余额组协商宽度（别名不进入余额区域）。
+        // 进度/数值用量区整体右对齐；余额/积分总额单独在卡片内容区水平居中，
+        // 构成小字贴内容区右下角并整体右对齐，由 MinimalBalanceHeaderLayout 让别名、
+        // 总额与构成三者协商宽度（别名不进入总额区域、构成不压到总额上）。
         Group {
             if let balance = balanceContent {
                 MinimalBalanceHeaderLayout(
                     spacing: MinimalUsageCardMetrics.headerContentSpacing,
                     minimumHeaderWidth: MinimalUsageCardMetrics.avatarSize
                         + MinimalUsageCardMetrics.headerSpacing
-                        + MinimalUsageCardMetrics.balanceAliasMinimumWidth
+                        + MinimalUsageCardMetrics.balanceAliasMinimumWidth,
+                    compositionSpacing: MinimalUsageCardMetrics.balanceCompositionSpacing
                 ) {
                     identityHeader
-                    MinimalBalanceRow(model: balance)
+                    MinimalBalanceAmountText(model: balance)
+                    if let compositionText = balance.compositionText {
+                        MinimalBalanceCompositionText(text: compositionText)
+                    }
                 }
             } else {
                 HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
@@ -613,7 +620,7 @@ struct MinimalUsageCardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 余额/积分型内容（有快照时）：总值与构成作为独立行在卡片内容区居中。
+    /// 余额/积分型内容（有快照时）：总额居中、构成小字贴右下角，二者由布局保证不重叠。
     private var balanceContent: MinimalUsageCardPresentation.Balance? {
         guard state.snapshot != nil else { return nil }
         if case let .balance(balance) = content {
@@ -622,7 +629,8 @@ struct MinimalUsageCardView: View {
         return nil
     }
 
-    /// 右侧用量区：余额态由 `balanceContent` 走居中布局、不会进入这里，因此只需处理窗口列与状态文案。
+    /// 右侧用量区：余额态由 `balanceContent` 走「总额居中 + 构成右下角」布局、不会进入这里，
+    /// 因此只需处理窗口列与状态文案。
     @ViewBuilder
     private var contentRow: some View {
         if state.snapshot != nil, case let .windows(columns) = content {
@@ -1051,17 +1059,21 @@ private struct MinimalWeekCalendarIcon: View {
     }
 }
 
-/// 余额态单行布局：身份区（logo + 别名）与余额组在同一行内协商宽度。
-/// 余额组按自然宽度在内容区精确居中；自然宽度超过上限时压缩余额组（总值 / 构成按既有
-/// `minimumScaleFactor` 缩字或截断），仍居中、不贴右；身份区可用宽 = 余额组左缘 − 间距，
-/// 别名超出时由既有 `lineLimit(1)` + 0.78 缩字 / 尾截断兜底，绝不进入余额区域。
+/// 余额态单行布局：身份区（logo + 别名）、居中总额与右下角构成小字在同一行内协商宽度。
+/// 总额按自然宽度在内容区精确居中；自然宽度超过上限时压缩总额（按既有 `minimumScaleFactor`
+/// 缩字或截断），仍居中、不贴右；身份区可用宽 = 总额左缘 − 间距，别名超出时由既有
+/// `lineLimit(1)` + 0.78 缩字 / 尾截断兜底，绝不进入总额区域。
+/// 构成小字贴内容区右下角（trailing + bottom 对齐）：可用宽 = 总额右缘 + 间距 → 内容区右缘，
+/// 自然宽超出时由既有 `minimumScaleFactor` 缩字 / 尾截断，与总额在水平方向恒有净距、绝不重叠。
 /// 纯几何计算、无测量状态，不依赖 ZStack 叠加或别名自然宽巧合。
 private struct MinimalBalanceHeaderLayout: Layout {
-    /// 身份区与余额组之间的最小间距。
+    /// 身份区与总额之间的最小间距。
     let spacing: CGFloat
-    /// 身份区最小保留宽（logo + 头部间距 + 别名最小宽）：余额组上限 = 内容宽 − 2 ×（该宽 + 间距），
-    /// 保证余额组居中时左右各留出身份区与间距，余额组再宽也不压到 logo 与别名。
+    /// 身份区最小保留宽（logo + 头部间距 + 别名最小宽）：总额上限 = 内容宽 − 2 ×（该宽 + 间距），
+    /// 保证总额居中时左右各留出身份区与间距，总额再宽也不压到 logo 与别名。
     let minimumHeaderWidth: CGFloat
+    /// 居中总额与右下角构成小字的最小水平净距。
+    let compositionSpacing: CGFloat
 
     func sizeThatFits(
         proposal: ProposedViewSize,
@@ -1069,10 +1081,21 @@ private struct MinimalBalanceHeaderLayout: Layout {
         cache: inout Void
     ) -> CGSize {
         let headerSize = subviews[0].sizeThatFits(.unspecified)
-        let balanceSize = subviews[1].sizeThatFits(.unspecified)
+        let amountSize = subviews[1].sizeThatFits(.unspecified)
+        let compositionSize = subviews.count > 2
+            ? subviews[2].sizeThatFits(.unspecified)
+            : .zero
+        // 理想宽：总额居中时左右两侧各需 max(身份区最小保留宽 + 间距, 构成间距 + 构成自然宽)。
+        let sideReserve = max(
+            minimumHeaderWidth + spacing,
+            compositionSpacing + compositionSize.width
+        )
         return CGSize(
-            width: proposal.width ?? max(headerSize.width, balanceSize.width),
-            height: proposal.height ?? max(headerSize.height, balanceSize.height)
+            width: proposal.width ?? amountSize.width + 2 * sideReserve,
+            height: proposal.height ?? max(
+                headerSize.height,
+                max(amountSize.height, compositionSize.height)
+            )
         )
     }
 
@@ -1082,70 +1105,89 @@ private struct MinimalBalanceHeaderLayout: Layout {
         subviews: Subviews,
         cache: inout Void
     ) {
-        // 固定两个子视图：身份区在前、余额组在后。
+        // 固定前两个子视图：身份区在前、总额在后；第三个子视图（构成小字）按需存在。
         let header = subviews[0]
-        let balance = subviews[1]
+        let amount = subviews[1]
+        let composition: Subviews.Element? = subviews.count > 2 ? subviews[2] : nil
         let height = bounds.height
 
-        // 余额组取自然宽度（不指定宽度即理想宽度），超过上限时按上限压缩；始终在内容区居中。
-        let naturalBalanceWidth = balance.sizeThatFits(
+        // 总额取自然宽度（不指定宽度即理想宽度），超过上限时按上限压缩；始终在内容区居中。
+        let naturalAmountWidth = amount.sizeThatFits(
             ProposedViewSize(width: nil, height: height)
         ).width
-        let maxBalanceWidth = max(0, bounds.width - 2 * (minimumHeaderWidth + spacing))
-        let balanceWidth = min(naturalBalanceWidth, maxBalanceWidth)
-        let balanceX = bounds.minX + (bounds.width - balanceWidth) / 2
-        let identityWidth = max(0, balanceX - spacing - bounds.minX)
+        let maxAmountWidth = max(0, bounds.width - 2 * (minimumHeaderWidth + spacing))
+        let amountWidth = min(naturalAmountWidth, maxAmountWidth)
+        let amountX = bounds.minX + (bounds.width - amountWidth) / 2
+        let identityWidth = max(0, amountX - spacing - bounds.minX)
 
         header.place(
             at: CGPoint(x: bounds.minX, y: bounds.midY),
             anchor: .leading,
             proposal: ProposedViewSize(width: identityWidth, height: height)
         )
-        balance.place(
-            at: CGPoint(x: balanceX, y: bounds.midY),
+        amount.place(
+            at: CGPoint(x: amountX, y: bounds.midY),
             anchor: .leading,
-            proposal: ProposedViewSize(width: balanceWidth, height: height)
+            proposal: ProposedViewSize(width: amountWidth, height: height)
+        )
+
+        guard let composition else { return }
+        // 构成小字：贴内容区右下角、整体右对齐；可用宽不足时先缩字再尾截断，永不压到总额。
+        let availableWidth = max(0, bounds.maxX - (amountX + amountWidth) - compositionSpacing)
+        let naturalCompositionWidth = composition.sizeThatFits(
+            ProposedViewSize(width: nil, height: nil)
+        ).width
+        composition.place(
+            at: CGPoint(x: bounds.maxX, y: bounds.maxY),
+            anchor: .bottomTrailing,
+            proposal: ProposedViewSize(
+                width: min(naturalCompositionWidth, availableWidth),
+                height: nil
+            )
         )
     }
 }
 
-struct MinimalBalanceRow: View {
+/// 余额/积分总额（主数值）：14pt bold 绿，在卡片内容区水平居中、垂直居中。
+struct MinimalBalanceAmountText: View {
     @Environment(\.colorScheme) private var colorScheme
     let model: MinimalUsageCardPresentation.Balance
 
     var body: some View {
-        // 总值（14pt bold 绿）+ 构成（10pt 次要色）同排整体居中，保持 32pt 单行卡高与余额构成可读性；
-        // 过宽时由 MinimalBalanceHeaderLayout 限宽，总值优先（layoutPriority），构成先缩字 / 截断。
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(model.amountText)
-                .font(.system(
-                    size: MinimalUsageCardMetrics.balanceAmountSize,
-                    weight: .bold
-                ))
-                .monospacedDigit()
-                .foregroundStyle(CompactPopoverPalette.amountGreen(colorScheme))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .layoutPriority(1)
-                .help(model.exactAmountText)
-
-            if let compositionText = model.compositionText {
-                Text(compositionText)
-                    .font(.system(size: MinimalUsageCardMetrics.compositionSize))
-                    .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityLabel)
+        Text(model.amountText)
+            .font(.system(
+                size: MinimalUsageCardMetrics.balanceAmountSize,
+                weight: .bold
+            ))
+            .monospacedDigit()
+            .foregroundStyle(CompactPopoverPalette.amountGreen(colorScheme))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .help(model.exactAmountText)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabel)
     }
 
     private var accessibilityLabel: String {
-        if let compositionText = model.compositionText {
-            return "余额 \(model.exactAmountText)，\(compositionText)"
-        }
-        return "余额 \(model.exactAmountText)"
+        "余额 \(model.exactAmountText)"
+    }
+}
+
+/// 余额/积分构成小字：10pt 次要色，贴卡片内容区右下角、整体右对齐；
+/// 可用宽不足时先按既有 `minimumScaleFactor` 缩字、再尾截断，`.help` 始终给出完整构成。
+struct MinimalBalanceCompositionText: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: MinimalUsageCardMetrics.compositionSize))
+            .foregroundStyle(CompactPopoverPalette.subtitle(colorScheme))
+            .lineLimit(1)
+            .minimumScaleFactor(0.72)
+            .truncationMode(.tail)
+            .help(text)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
     }
 }

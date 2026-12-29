@@ -271,7 +271,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             source.range(of: "struct MinimalWindowColumn: View")
         ).lowerBound
         let balanceRowStart = try XCTUnwrap(
-            source.range(of: "struct MinimalBalanceRow: View")
+            source.range(of: "struct MinimalBalanceAmountText: View")
         ).lowerBound
         let multiColumnSource = source[columnStart..<balanceRowStart]
         XCTAssertTrue(multiColumnSource.contains("UsageMetricProgressBar("))
@@ -301,29 +301,49 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             progressSlice.range(of: "UsageMetricProgressBar(")
         ).lowerBound
         XCTAssertTrue(resetIndex < barIndex)
-        // 余额/积分型行整体在卡片内容区水平居中（不贴右、不强制左对齐铺满）。
+        // 余额/积分型：总额在卡片内容区水平居中，构成小字贴右下角并整体右对齐。
         let balanceRow = try XCTUnwrap(
-            source.range(of: "struct MinimalBalanceRow: View")
+            source.range(of: "struct MinimalBalanceAmountText: View")
         )
-        let balanceSlice = source[balanceRow.lowerBound...]
-        XCTAssertTrue(balanceSlice.contains(".frame(maxWidth: .infinity, alignment: .center)"))
-        XCTAssertFalse(balanceSlice.contains("frame(maxWidth: .infinity, alignment: .leading)"))
+        let compositionView = try XCTUnwrap(
+            source.range(of: "struct MinimalBalanceCompositionText: View")
+        )
         XCTAssertTrue(source.contains("if let balance = balanceContent"))
-        XCTAssertTrue(source.contains("MinimalBalanceRow(model: balance)"))
-        // 余额态由 MinimalBalanceHeaderLayout 让身份区与余额组协商宽度：
-        // 余额组按自然宽度居中（过宽时压缩并保持居中），别名可用宽 = 余额组左缘 − 间距，
-        // 别名不进入余额区域；别名最小保留宽固定 64pt。
+        XCTAssertTrue(source.contains("MinimalBalanceAmountText(model: balance)"))
+        XCTAssertTrue(source.contains("MinimalBalanceCompositionText(text: compositionText)"))
+        XCTAssertTrue(source.contains("if let compositionText = balance.compositionText"))
+        // 总额 / 构成都不再用「铺满 + 居中/左对齐」的 frame 排布，位置由布局决定。
+        XCTAssertFalse(source.contains("frame(maxWidth: .infinity, alignment: .center)"))
+        let amountSlice = source[balanceRow.lowerBound..<compositionView.lowerBound]
+        XCTAssertFalse(amountSlice.contains("frame(maxWidth: .infinity"))
+        // 总额与构成各自合并为一个可访问元素，并都提供完整信息（.help）。
+        XCTAssertTrue(amountSlice.contains(".help(model.exactAmountText)"))
+        XCTAssertTrue(amountSlice.contains(".accessibilityElement(children: .ignore)"))
+        XCTAssertTrue(amountSlice.contains("余额 \\(model.exactAmountText)"))
+        let compositionSlice = source[compositionView.lowerBound...]
+        XCTAssertTrue(compositionSlice.contains(".help(text)"))
+        XCTAssertTrue(compositionSlice.contains(".accessibilityElement(children: .ignore)"))
+        XCTAssertTrue(compositionSlice.contains(".accessibilityLabel(text)"))
+        XCTAssertTrue(compositionSlice.contains(".truncationMode(.tail)"))
+        // 余额态由 MinimalBalanceHeaderLayout 让身份区、总额与构成协商宽度：
+        // 总额按自然宽度居中（过宽时压缩并保持居中），别名可用宽 = 总额左缘 − 间距，
+        // 构成可用宽 = 总额右缘 + 间距 → 内容区右缘并贴右下角；别名最小保留宽固定 64pt。
         XCTAssertEqual(MinimalUsageCardMetrics.balanceAliasMinimumWidth, 64, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.balanceCompositionSpacing, 10, accuracy: 0.01)
         XCTAssertTrue(source.contains("MinimalBalanceHeaderLayout("))
         XCTAssertTrue(source.contains("MinimalUsageCardMetrics.balanceAliasMinimumWidth"))
+        XCTAssertTrue(source.contains("MinimalUsageCardMetrics.balanceCompositionSpacing"))
         let balanceLayoutStart = try XCTUnwrap(
             source.range(of: "struct MinimalBalanceHeaderLayout: Layout")
         ).lowerBound
         let balanceLayoutSource = source[balanceLayoutStart..<balanceRow.lowerBound]
-        XCTAssertTrue(balanceLayoutSource.contains("balance.sizeThatFits("))
+        XCTAssertTrue(balanceLayoutSource.contains("amount.sizeThatFits("))
         XCTAssertTrue(balanceLayoutSource.contains("minimumHeaderWidth"))
+        XCTAssertTrue(balanceLayoutSource.contains("compositionSpacing"))
         XCTAssertTrue(balanceLayoutSource.contains("header.place("))
-        XCTAssertTrue(balanceLayoutSource.contains("balance.place("))
+        XCTAssertTrue(balanceLayoutSource.contains("amount.place("))
+        XCTAssertTrue(balanceLayoutSource.contains("composition.place("))
+        XCTAssertTrue(balanceLayoutSource.contains("anchor: .bottomTrailing"))
         // 余额态下 contentRow 只处理窗口列（余额态走居中布局，不会进入右侧用量区）。
         let contentRowStart = try XCTUnwrap(
             source.range(of: "private var contentRow: some View")
@@ -1198,7 +1218,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             source.range(of: "private struct MinimalWeekCalendarIcon: View")
         ).lowerBound
         let balanceStart = try XCTUnwrap(
-            source.range(of: "struct MinimalBalanceRow: View")
+            source.range(of: "struct MinimalBalanceAmountText: View")
         ).lowerBound
         let iconViewSource = source[iconViewStart..<canvasStart]
         XCTAssertEqual(
