@@ -343,6 +343,13 @@ struct MenuBarManagementView: View {
         let id = state.configuration.id
         let isInMenuBar = displayOrder.menuBarCredentialIDs.contains(id)
         let isLast = unifiedStates.last?.configuration.id == id
+        let preferences = environment.settings.usagePreferences(for: id)
+        let manualOverrideNotice = MenuBarAutoSwitchManualOverrideNotice.make(
+            preferences: preferences,
+            supportsAutomaticStyle: MenuBarStyleAutoSwitchEvaluator.supportsAutomaticStyle(
+                for: menuBarMetric(for: state)
+            )
+        )
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
@@ -389,7 +396,9 @@ struct MenuBarManagementView: View {
                 Spacer(minLength: 4)
 
                 MenuBarAutoSwitchThresholdControl(
-                    threshold: autoSwitchThresholdBinding(for: id)
+                    threshold: autoSwitchThresholdBinding(for: state),
+                    manualOverrideNotice: manualOverrideNotice,
+                    onRestoreAutomatic: { setAutomaticMenuBarStyle(for: state) }
                 )
                 metricMenu(for: state)
                 styleMenu(for: state)
@@ -528,12 +537,15 @@ struct MenuBarManagementView: View {
     private func menuBarResolution(for state: KeyUsageState) -> MenuBarMetricResolution {
         let id = state.configuration.id
         let preferences = environment.settings.usagePreferences(for: id)
-        let capabilities = environment.providerRegistry?.metricCapabilities(for: state.configuration) ?? []
         return MenuBarMetricResolver.resolve(
             selectedMetricID: preferences.menuBarMetricID,
             metrics: state.snapshot?.normalizedMetrics ?? [],
-            capabilities: capabilities
+            capabilities: menuBarMetricCapabilities(for: state)
         )
+    }
+
+    private func menuBarMetricCapabilities(for state: KeyUsageState) -> [UsageMetricCapability] {
+        environment.providerRegistry?.metricCapabilities(for: state.configuration) ?? []
     }
 
     private func metricMenu(for state: KeyUsageState) -> some View {
@@ -548,7 +560,7 @@ struct MenuBarManagementView: View {
         ) {
             ForEach(metricOptions(for: state)) { option in
                 Button {
-                    setMenuBarMetric(option.metricID, for: state.configuration.id)
+                    setMenuBarMetric(option.metricID, for: state)
                 } label: {
                     if option.metricID == resolution.metric?.id {
                         Label(option.label, systemImage: "checkmark")
@@ -563,7 +575,7 @@ struct MenuBarManagementView: View {
     private func metricOptions(for state: KeyUsageState) -> [UsageMetricCapability] {
         MenuBarMetricResolver.options(
             metrics: state.snapshot?.normalizedMetrics ?? [],
-            capabilities: environment.providerRegistry?.metricCapabilities(for: state.configuration) ?? []
+            capabilities: menuBarMetricCapabilities(for: state)
         )
     }
 
@@ -585,32 +597,71 @@ struct MenuBarManagementView: View {
         return metricTitle ?? capabilityTitle ?? selectedMetricID
     }
 
-    private func setMenuBarMetric(_ metricID: String?, for id: UUID) {
-        var preferences = environment.settings.usagePreferences(for: id)
-        preferences.menuBarMetricID = metricID
-        environment.settings.setUsagePreferences(preferences, for: id)
+    private func latestState(for state: KeyUsageState) -> KeyUsageState {
+        environment.store.state(for: state.configuration.id) ?? state
+    }
+
+    private func setMenuBarMetric(_ metricID: String?, for state: KeyUsageState) {
+        let id = state.configuration.id
+        let stored = environment.settings.usagePreferences(for: id)
+        let currentState = latestState(for: state)
+        guard let updated = MenuBarPreferencesReconciler.applyingMetricChange(
+            metricID,
+            to: stored,
+            snapshot: currentState.snapshot,
+            capabilities: menuBarMetricCapabilities(for: currentState)
+        ) else {
+            return
+        }
+        environment.settings.setUsagePreferences(updated, for: id)
     }
 
     private func styleMenu(for state: KeyUsageState) -> some View {
+        let id = state.configuration.id
         let metric = menuBarMetric(for: state)
         let availableStyles = MenuBarIndicatorStyle.availableStyles(for: metric)
-        let storedStyle = menuBarStyle(for: state)
+        let preferences = environment.settings.usagePreferences(for: id)
+        let storedStyle = preferences.menuBarStyle
         let selectedStyle = availableStyles.contains(storedStyle)
             ? storedStyle
             : availableStyles[0]
+        let supportsAutomatic = MenuBarStyleAutoSwitchEvaluator.supportsAutomaticStyle(for: metric)
+        let isAutomatic = MenuBarStyleAutoSwitchEvaluator.isAutomaticStyleSelected(
+            metric: metric,
+            ownership: preferences.menuBarStyleOwnership
+        )
+        let menuSystemImage = isAutomatic
+            ? "arrow.triangle.2.circlepath"
+            : selectedStyle.systemImage(for: metric)
+        let menuValue = isAutomatic ? "自动" : selectedStyle.title(for: metric)
+        let helpText = isAutomatic
+            ? "自动（按阈值切换）：当前 \(selectedStyle.title(for: metric))"
+            : "选择菜单栏指标样式：\(selectedStyle.title(for: metric))"
 
         return MenuBarSelectionControl(
-            systemImage: selectedStyle.systemImage(for: metric),
-            value: selectedStyle.title(for: metric),
+            systemImage: menuSystemImage,
+            value: menuValue,
             maxValueWidth: 72,
-            help: "选择菜单栏指标样式：\(selectedStyle.title(for: metric))",
+            help: helpText,
             accessibilityLabel: "菜单栏指标样式"
         ) {
+            if supportsAutomatic {
+                Button {
+                    setAutomaticMenuBarStyle(for: state)
+                } label: {
+                    if isAutomatic {
+                        Label("自动（按阈值切换）", systemImage: "checkmark")
+                    } else {
+                        Text("自动（按阈值切换）")
+                    }
+                }
+                Divider()
+            }
             ForEach(availableStyles, id: \.self) { style in
                 Button {
-                    setMenuBarStyle(style, for: state.configuration.id)
+                    setMenuBarStyle(style, for: id)
                 } label: {
-                    if style == selectedStyle {
+                    if !isAutomatic && style == selectedStyle {
                         Label(style.title(for: metric), systemImage: "checkmark")
                     } else {
                         Text(style.title(for: metric))
@@ -621,22 +672,43 @@ struct MenuBarManagementView: View {
     }
 
     private func setMenuBarStyle(_ style: MenuBarIndicatorStyle, for id: UUID) {
-        var preferences = environment.settings.usagePreferences(for: id)
-        preferences.applyManualMenuBarStyle(style)
-        environment.settings.setUsagePreferences(preferences, for: id)
+        let stored = environment.settings.usagePreferences(for: id)
+        guard let updated = MenuBarPreferencesReconciler.applyingManualStyle(style, to: stored) else {
+            return
+        }
+        environment.settings.setUsagePreferences(updated, for: id)
     }
 
-    private func autoSwitchThresholdBinding(for id: UUID) -> Binding<Int> {
-        Binding(
+    private func setAutomaticMenuBarStyle(for state: KeyUsageState) {
+        let id = state.configuration.id
+        let stored = environment.settings.usagePreferences(for: id)
+        let currentState = latestState(for: state)
+        guard let updated = MenuBarPreferencesReconciler.selectingAutomatic(
+            from: stored,
+            snapshot: currentState.snapshot,
+            capabilities: menuBarMetricCapabilities(for: currentState)
+        ) else {
+            return
+        }
+        environment.settings.setUsagePreferences(updated, for: id)
+    }
+
+    private func autoSwitchThresholdBinding(for state: KeyUsageState) -> Binding<Int> {
+        let id = state.configuration.id
+        return Binding(
             get: { environment.settings.usagePreferences(for: id).menuBarAutoSwitchThreshold },
             set: { newValue in
-                var preferences = environment.settings.usagePreferences(for: id)
-                let threshold = CredentialUsagePreferences.normalizedMenuBarAutoSwitchThreshold(
-                    newValue
-                )
-                guard preferences.menuBarAutoSwitchThreshold != threshold else { return }
-                preferences.menuBarAutoSwitchThreshold = threshold
-                environment.settings.setUsagePreferences(preferences, for: id)
+                let stored = environment.settings.usagePreferences(for: id)
+                let currentState = latestState(for: state)
+                guard let updated = MenuBarPreferencesReconciler.applyingThresholdChange(
+                    newValue,
+                    to: stored,
+                    snapshot: currentState.snapshot,
+                    capabilities: menuBarMetricCapabilities(for: currentState)
+                ) else {
+                    return
+                }
+                environment.settings.setUsagePreferences(updated, for: id)
             }
         )
     }
@@ -853,8 +925,14 @@ private struct MenuBarUsageCardThresholdPreview: View {
 
 private struct MenuBarAutoSwitchThresholdControl: View {
     @Binding var threshold: Int
+    let manualOverrideNotice: MenuBarAutoSwitchManualOverrideNotice?
+    let onRestoreAutomatic: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @State private var isPresented = false
+
+    private var isManualOverride: Bool {
+        manualOverrideNotice != nil
+    }
 
     var body: some View {
         Button {
@@ -865,6 +943,12 @@ private struct MenuBarAutoSwitchThresholdControl: View {
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(.primary)
+
+                if isManualOverride {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(CompactPopoverPalette.warningColor)
+                }
 
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
@@ -878,7 +962,12 @@ private struct MenuBarAutoSwitchThresholdControl: View {
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(SettingsDesign.fieldBorder(colorScheme), lineWidth: 0.8)
+                    .strokeBorder(
+                        isManualOverride
+                            ? CompactPopoverPalette.warningColor.opacity(0.45)
+                            : SettingsDesign.fieldBorder(colorScheme),
+                        lineWidth: 0.8
+                    )
             }
             .contentShape(Rectangle())
         }
@@ -887,6 +976,23 @@ private struct MenuBarAutoSwitchThresholdControl: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("自动切换阈值")
                     .font(.system(size: 12, weight: .semibold))
+
+                if let notice = manualOverrideNotice {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SettingsNotice(tone: .warning, message: notice.text)
+
+                        Button(MenuBarAutoSwitchManualOverrideNotice.restoreButtonTitle) {
+                            isPresented = false
+                            onRestoreAutomatic()
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    }
+                }
 
                 HStack(spacing: 10) {
                     Slider(value: thresholdSliderBinding, in: 0...99)
@@ -904,9 +1010,13 @@ private struct MenuBarAutoSwitchThresholdControl: View {
             .padding(14)
             .frame(width: 300)
         }
-        .help("达到阈值自动切换为百分比样式，0% 关闭")
+        .help(
+            manualOverrideNotice?.text
+                ?? MenuBarAutoSwitchManualOverrideNotice.defaultHelp
+        )
         .accessibilityLabel("自动切换百分比阈值")
         .accessibilityValue("\(threshold)%")
+        .accessibilityHint(manualOverrideNotice?.text ?? "")
     }
 
     private var thresholdSliderBinding: Binding<Double> {

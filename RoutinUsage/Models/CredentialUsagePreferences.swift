@@ -26,6 +26,11 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
     static let defaultMenuBarAutoSwitchThreshold = 80
     static let menuBarAutoSwitchThresholdRange = 0...99
 
+    /// 手动样式接管且阈值开启时，自动阈值当前不生效，界面需要给出明确提示与恢复自动入口。
+    var isAutoSwitchManuallyOverridden: Bool {
+        menuBarStyleOwnership == .manual && menuBarAutoSwitchThreshold > 0
+    }
+
     static let defaultValue = Self(
         menuBarMetricID: nil,
         menuBarStyle: .progressBar,
@@ -133,6 +138,27 @@ struct CredentialUsagePreferences: Codable, Equatable, Sendable {
         }
         // 旧版没有锁存字段：百分比只可能是用户在自动切换功能出现前手动选的。
         return style == .stacked ? .manual : .automatic
+    }
+}
+
+/// 阈值控件的手动接管提示模型：集中文案与显示条件，避免视图与测试口径漂移。
+struct MenuBarAutoSwitchManualOverrideNotice: Equatable, Sendable {
+    /// 手动样式接管时阈值 popover、help 与 accessibilityHint 的提示文案。
+    static let message = "手动样式已接管，自动阈值未生效"
+    static let restoreButtonTitle = "恢复自动"
+    static let defaultHelp = "达到阈值自动切换为百分比样式，0% 关闭"
+
+    let text: String
+
+    /// 仅手动接管、阈值开启且指标支持自动切换时提示；非百分比指标不显示，避免误导。
+    static func make(
+        preferences: CredentialUsagePreferences,
+        supportsAutomaticStyle: Bool
+    ) -> Self? {
+        guard supportsAutomaticStyle, preferences.isAutoSwitchManuallyOverridden else {
+            return nil
+        }
+        return Self(text: message)
     }
 }
 
