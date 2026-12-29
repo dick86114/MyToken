@@ -10,6 +10,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         static let cardCenterX: CGFloat = 206
         static let cardHeight: CGFloat = 32
         static let cardHorizontalPadding: CGFloat = 12
+        static let cardVerticalPadding: CGFloat = 6
         static let progressGroupLeft: CGFloat = 128
         static let progressGroupRight: CGFloat = 400
         static let progressGroupWidth: CGFloat = 272
@@ -32,14 +33,21 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         static let balanceAliasGap: CGFloat = 8
         static let balanceAmountSize: CGFloat = 14
         static let balanceCompositionSize: CGFloat = 10
+        /// 居中总额与右下角构成小字的布局间距（pt）。
         static let balanceCompositionSpacing: CGFloat = 10
+        /// 布局间距 10pt 对应的可见间距下限（pt）：扣除字形侧距 / 抗锯齿余量。
+        static let balanceCompositionVisibleGap: CGFloat = 8
         /// 余额态别名最小保留宽（pt）。
         static let balanceAliasMinimumWidth: CGFloat = 64
-        /// 余额组宽度上限（pt）：内容宽 388 − 2 ×（logo 18 + 头部间距 5 + 别名最小宽 64 + 间距 10）。
-        static var balanceGroupMaxWidth: CGFloat {
+        /// 总额宽度上限（pt）：内容宽 388 − 2 ×（logo 18 + 头部间距 5 + 别名最小宽 64 + 间距 10）。
+        static var balanceAmountMaxWidth: CGFloat {
             (cardWidth - 2 * cardHorizontalPadding)
                 - 2 * (avatarSize + headerSpacing + balanceAliasMinimumWidth + headerContentSpacing)
         }
+        /// 构成小字贴内容区右下角：内容区右缘（卡片坐标，pt）。
+        static var contentRightPt: CGFloat { cardWidth - cardHorizontalPadding }
+        /// 构成小字贴内容区底边：内容区底缘（卡片坐标，pt）。
+        static var contentBottomPt: CGFloat { cardHeight - cardVerticalPadding }
         /// 图标身份：各周期图标的像素包围盒（pt，ImageRenderer @2x 实测）；自定义短字回退不设。
         static func iconBoundingBoxPt(
             _ icon: MinimalUsageCardPresentation.PeriodPresentation.Icon
@@ -188,7 +196,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
     }
 
     @MainActor
-    func test极简余额型实际渲染总值与构成居中且不贴右() throws {
+    func test极简余额型实际渲染总额居中且构成贴右下角居右() throws {
         let openDesignBalance = deepseekMetrics().filter { $0.id == "balance" }
         let cases: [
             (
@@ -204,7 +212,6 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             ("OpenDesign", .opendesign, openDesignBalance, [:], nil)
         ]
         let expectedCenterX = Spec.cardCenterX * scale
-        let expectedRight = Spec.progressGroupRight * scale
         let yRange = balanceContentYRange
         for testCase in cases {
             let model = MinimalUsageCardPresentation.content(
@@ -224,67 +231,85 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 metrics: testCase.metrics,
                 metadata: testCase.metadata
             )
-            // 余额组自然宽（AppKit 字体度量，不引用生产常量）：总值 + 间距 + 构成。
-            let expectedGroupWidthPt = textWidth(
+            // 总额自然宽（AppKit 字体度量，不引用生产常量）：居中时应原样绘制、不压缩。
+            let expectedAmountWidthPt = textWidth(
                 balance.amountText,
                 size: Spec.balanceAmountSize,
                 weight: .bold,
                 monospacedDigit: true
-            ) + (balance.compositionText.map {
-                Spec.balanceCompositionSpacing
-                    + textWidth($0, size: Spec.balanceCompositionSize, weight: .regular)
-            } ?? 0)
+            )
+            let expectedCompositionWidthPt = balance.compositionText.map {
+                textWidth($0, size: Spec.balanceCompositionSize, weight: .regular)
+            }
             for colorScheme in [ColorScheme.light, .dark] {
-                // 扫描窗由绿色总值左缘锚定，与别名自然宽无关。
                 let image = try renderCard(state: state, colorScheme: colorScheme)
-                let group = try balanceGroupBounds(in: image)
-                let centerX = (group.minX + group.maxX) / 2
+                let amount = try amountBounds(in: image)
+                let centerX = (amount.minX + amount.maxX) / 2
                 XCTAssertEqual(
                     centerX,
                     expectedCenterX,
-                    accuracy: 8,
-                    "\(testCase.name) \(colorScheme) 余额行整体应在卡片内容区水平居中"
+                    accuracy: 6,
+                    "\(testCase.name) \(colorScheme) 总额应在卡片内容区水平居中"
                 )
                 XCTAssertEqual(
-                    (group.maxX - group.minX) / scale,
-                    expectedGroupWidthPt,
+                    (amount.maxX - amount.minX) / scale,
+                    expectedAmountWidthPt,
                     accuracy: 4,
-                    "\(testCase.name) \(colorScheme) 余额组宽应为总值 + 构成的自然宽（不压缩、不缩字）"
-                )
-                XCTAssertLessThan(
-                    group.maxX,
-                    expectedRight - 40 * scale,
-                    "\(testCase.name) \(colorScheme) 余额行不应贴右对齐"
-                )
-                let amount = try greenPixelBounds(
-                    in: image,
-                    xRange: Int(group.minX)..<Int(group.maxX),
-                    yRange: yRange
+                    "\(testCase.name) \(colorScheme) 总额宽应为自然宽（不压缩、不缩字）"
                 )
                 XCTAssertGreaterThan(
                     amount.maxX - amount.minX,
                     20 * scale,
-                    "\(testCase.name) \(colorScheme) 应实际绘制 14pt 绿色总金额"
+                    "\(testCase.name) \(colorScheme) 应实际绘制 14pt 绿色总额"
                 )
-                XCTAssertGreaterThanOrEqual(
-                    amount.minX,
-                    group.minX - 2 * scale,
-                    "\(testCase.name) 总值应位于居中组内"
+                let composition = compositionBoundsIfPresent(
+                    in: image,
+                    amountMaxX: amount.maxX
                 )
-                if testCase.expectedComposition != nil {
+                if let expectedCompositionWidthPt {
+                    let compositionBounds = try XCTUnwrap(
+                        composition,
+                        "\(testCase.name) \(colorScheme) 总额右侧应绘制构成小字"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        compositionBounds.minX - amount.maxX,
+                        Spec.balanceCompositionVisibleGap * scale,
+                        "\(testCase.name) \(colorScheme) 构成小字与总额应保留可见水平净距（不重叠）"
+                    )
+                    XCTAssertEqual(
+                        compositionBounds.maxX / scale,
+                        Spec.contentRightPt,
+                        accuracy: 3,
+                        "\(testCase.name) \(colorScheme) 构成小字应右对齐贴内容区右缘"
+                    )
                     XCTAssertGreaterThan(
-                        group.maxX - amount.maxX,
-                        8 * scale,
-                        "\(testCase.name) \(colorScheme) 构成应排在总值之后且整体居中"
+                        compositionBounds.maxY,
+                        amount.maxY,
+                        "\(testCase.name) \(colorScheme) 构成小字应位于总额下方（右下角而非同排）"
+                    )
+                    XCTAssertGreaterThan(
+                        compositionBounds.minY,
+                        amount.minY,
+                        "\(testCase.name) \(colorScheme) 构成小字整体应低于总额顶缘（右下角而非同排）"
+                    )
+                    XCTAssertLessThanOrEqual(
+                        compositionBounds.maxY / scale,
+                        Spec.contentBottomPt + 0.5,
+                        "\(testCase.name) \(colorScheme) 构成小字不得越出内容区底边"
+                    )
+                    XCTAssertEqual(
+                        (compositionBounds.maxX - compositionBounds.minX) / scale,
+                        expectedCompositionWidthPt,
+                        accuracy: 4,
+                        "\(testCase.name) \(colorScheme) 构成小字应按自然宽完整绘制（不缩字、不截断）"
                     )
                 } else {
-                    XCTAssertLessThan(
-                        abs(group.maxX - amount.maxX),
-                        4 * scale,
-                        "\(testCase.name) \(colorScheme) 无构成时居中组仅包含总值"
+                    XCTAssertNil(
+                        composition,
+                        "\(testCase.name) \(colorScheme) 无构成时总额右侧应保持空白"
                     )
                 }
-                // 短别名：与单字符别名基线逐像素求差得到别名墨迹右缘，必须在余额组左侧并留出间距。
+                // 短别名：与单字符别名基线逐像素求差得到别名墨迹右缘，必须在总额左侧并留出间距。
                 let baseline = try renderCard(
                     state: makeState(
                         name: "x",
@@ -302,26 +327,157 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                         yRange: yRange
                     )
                 ) / scale
-                let groupLeftPt = group.minX / scale
+                let amountLeftPt = amount.minX / scale
                 XCTAssertLessThanOrEqual(
                     aliasRightEdgePt + Spec.balanceAliasClearance,
-                    groupLeftPt,
-                    "\(testCase.name) \(colorScheme) 别名墨迹右缘 + 2pt 应不大于余额组左缘"
+                    amountLeftPt,
+                    "\(testCase.name) \(colorScheme) 别名墨迹右缘 + 2pt 应不大于总额左缘"
                 )
                 XCTAssertGreaterThanOrEqual(
-                    groupLeftPt - aliasRightEdgePt,
+                    amountLeftPt - aliasRightEdgePt,
                     Spec.balanceAliasGap,
-                    "\(testCase.name) \(colorScheme) 别名与余额组应保留可见间距"
+                    "\(testCase.name) \(colorScheme) 别名与总额应保留可见间距"
                 )
                 print(
-                    "MINIMAL_BALANCE_METRIC name=\(testCase.name) scheme=\(colorScheme == .dark ? "dark" : "light") centerPt=\(centerX / scale) expectedCenterPt=\(expectedCenterX / scale) groupPt=\(group.minX / scale)..\(group.maxX / scale) groupWidthPt=\((group.maxX - group.minX) / scale) expectedGroupWidthPt=\(expectedGroupWidthPt) amountPt=\(amount.minX / scale)..\(amount.maxX / scale) aliasRightEdgePt=\(aliasRightEdgePt) aliasGapPt=\(groupLeftPt - aliasRightEdgePt) rightMarginPt=\((Spec.cardWidth * scale - group.maxX) / scale)"
+                    "MINIMAL_BALANCE_METRIC name=\(testCase.name) scheme=\(colorScheme == .dark ? "dark" : "light") centerPt=\(centerX / scale) expectedCenterPt=\(expectedCenterX / scale) amountPt=\(amount.minX / scale)..\(amount.maxX / scale) amountWidthPt=\((amount.maxX - amount.minX) / scale) expectedAmountWidthPt=\(expectedAmountWidthPt) amountInkPt=\(amount.minY / scale)..\(amount.maxY / scale) compositionPt=\(composition.map { "\($0.minX / scale)..\($0.maxX / scale)" } ?? "none") compositionInkPt=\(composition.map { "\($0.minY / scale)..\($0.maxY / scale)" } ?? "none") expectedCompositionWidthPt=\(expectedCompositionWidthPt ?? 0) aliasRightEdgePt=\(aliasRightEdgePt) aliasGapPt=\(amountLeftPt - aliasRightEdgePt) rightMarginPt=\((Spec.cardWidth * scale - amount.maxX) / scale)"
+                )
+            }
+        }
+    }
+
+    /// 构成形态矩阵：无构成 / 单构成 / 双构成 / 六项超长构成；总额恒居中、构成恒贴右下角且不压总额。
+    @MainActor
+    func test极简余额型构成形态矩阵总额居中且构成右下角不重叠() throws {
+        let cases: [(label: String, metrics: [NormalizedUsageMetric], expectsComposition: Bool)] = [
+            ("无构成", [balanceMetric(label: "余额", value: decimal("12.40"), currencyCode: "CNY")], false),
+            (
+                "单构成-充值",
+                [
+                    balanceMetric(label: "余额", value: decimal("12.40"), currencyCode: "CNY"),
+                    valueMetric(id: "toppedUpBalance", label: "充值余额", value: 10)
+                ],
+                true
+            ),
+            (
+                "单构成-赠金",
+                [
+                    balanceMetric(label: "余额", value: decimal("12.40"), currencyCode: "CNY"),
+                    valueMetric(id: "grantedBalance", label: "赠金余额", value: decimal("2.40"))
+                ],
+                true
+            ),
+            ("双构成", deepseekMetrics(), true),
+            (
+                "六项超长构成",
+                [
+                    balanceMetric(label: "余额", value: decimal("12345.67"), currencyCode: "CNY"),
+                    valueMetric(id: "toppedUpBalance", label: "充值余额", value: 10000),
+                    valueMetric(id: "grantedBalance", label: "赠金余额", value: decimal("2345.67")),
+                    valueMetric(id: "cash-balance", label: "现金余额", value: decimal("888.88")),
+                    valueMetric(id: "gift-balance", label: "赠送余额", value: decimal("777.77")),
+                    valueMetric(id: "cashBalance", label: "现金", value: decimal("666.66")),
+                    valueMetric(id: "voucherBalance", label: "代金券", value: decimal("555.55"))
+                ],
+                true
+            )
+        ]
+        let expectedCenterX = Spec.cardCenterX * scale
+        for testCase in cases {
+            let model = MinimalUsageCardPresentation.content(
+                providerID: .deepseek,
+                metadata: [:],
+                metrics: testCase.metrics,
+                now: now
+            )
+            guard case let .balance(balance) = model else {
+                XCTFail("\(testCase.label) 应为余额行")
+                continue
+            }
+            XCTAssertEqual(
+                balance.compositionText != nil,
+                testCase.expectsComposition,
+                "\(testCase.label) 构成存在性应与夹具一致"
+            )
+            let expectedAmountWidthPt = textWidth(
+                balance.amountText,
+                size: Spec.balanceAmountSize,
+                weight: .bold,
+                monospacedDigit: true
+            )
+            let expectedCompositionWidthPt = balance.compositionText.map {
+                textWidth($0, size: Spec.balanceCompositionSize, weight: .regular)
+            }
+            for colorScheme in [ColorScheme.light, .dark] {
+                let image = try renderCard(
+                    state: makeState(
+                        name: "DeepSeek",
+                        providerID: .deepseek,
+                        metrics: testCase.metrics
+                    ),
+                    colorScheme: colorScheme
+                )
+                let amount = try amountBounds(in: image)
+                XCTAssertEqual(
+                    (amount.minX + amount.maxX) / 2,
+                    expectedCenterX,
+                    accuracy: 6,
+                    "\(testCase.label) \(colorScheme) 总额应水平居中"
+                )
+                XCTAssertEqual(
+                    (amount.maxX - amount.minX) / scale,
+                    expectedAmountWidthPt,
+                    accuracy: 4,
+                    "\(testCase.label) \(colorScheme) 总额应按自然宽完整绘制（优先保证总额可读）"
+                )
+                let composition = compositionBoundsIfPresent(
+                    in: image,
+                    amountMaxX: amount.maxX
+                )
+                guard let expectedCompositionWidthPt else {
+                    XCTAssertNil(composition, "\(testCase.label) \(colorScheme) 无构成时右侧应空白")
+                    continue
+                }
+                let compositionBounds = try XCTUnwrap(
+                    composition,
+                    "\(testCase.label) \(colorScheme) 应绘制构成小字"
+                )
+                let availablePt = (Spec.contentRightPt - Spec.balanceCompositionSpacing)
+                    - amount.maxX / scale
+                XCTAssertGreaterThanOrEqual(
+                    compositionBounds.minX - amount.maxX,
+                    Spec.balanceCompositionVisibleGap * scale,
+                    "\(testCase.label) \(colorScheme) 构成不得压到总额上"
+                )
+                XCTAssertEqual(
+                    compositionBounds.maxX / scale,
+                    Spec.contentRightPt,
+                    accuracy: 3,
+                    "\(testCase.label) \(colorScheme) 构成应右对齐贴内容区右缘"
+                )
+                XCTAssertGreaterThan(
+                    compositionBounds.maxY,
+                    amount.maxY,
+                    "\(testCase.label) \(colorScheme) 构成应位于总额下方"
+                )
+                XCTAssertLessThanOrEqual(
+                    (compositionBounds.maxX - compositionBounds.minX) / scale,
+                    min(expectedCompositionWidthPt, availablePt) + 3,
+                    "\(testCase.label) \(colorScheme) 构成宽度不得超过可用宽（缩字 / 截断后不越界）"
+                )
+                XCTAssertGreaterThan(
+                    compositionBounds.maxX - compositionBounds.minX,
+                    20 * scale,
+                    "\(testCase.label) \(colorScheme) 构成仍应实际绘制（缩字 / 截断后仍可见）"
+                )
+                print(
+                    "MINIMAL_BALANCE_COMPOSITION label=\(testCase.label) scheme=\(colorScheme == .dark ? "dark" : "light") composition=\(balance.compositionText ?? "nil") amountPt=\(amount.minX / scale)..\(amount.maxX / scale) compositionPt=\(compositionBounds.minX / scale)..\(compositionBounds.maxX / scale) compositionInkPt=\(compositionBounds.minY / scale)..\(compositionBounds.maxY / scale) expectedCompositionWidthPt=\(expectedCompositionWidthPt) availablePt=\(availablePt) gapPt=\((compositionBounds.minX - amount.maxX) / scale)"
                 )
             }
         }
     }
 
     @MainActor
-    func test极简余额型长别名与大额余额不压到居中余额组() throws {
+    func test极简余额型长别名与大额余额不压到居中总额与右下角构成() throws {
         let names = [
             "DeepSeek",
             "DeepSeek 主力号",
@@ -364,7 +520,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         let expectedRight = Spec.progressGroupRight * scale
         for balanceCase in balanceCases {
             for colorScheme in [ColorScheme.light, .dark] {
-                // 短别名基线（报告 §9 方法）：余额组与 logo 像素完全相同，差异即别名像素。
+                // 短别名基线（报告 §9 方法）：总额与 logo 像素完全相同，差异即别名像素。
                 let baseline = try renderCard(
                     state: makeState(
                         name: "DeepSeek",
@@ -373,7 +529,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                     ),
                     colorScheme: colorScheme
                 )
-                let baselineGroup = try balanceGroupBounds(in: baseline)
+                let baselineAmount = try amountBounds(in: baseline)
                 for name in balanceCase.names {
                     let image = try renderCard(
                         state: makeState(
@@ -383,17 +539,12 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                         ),
                         colorScheme: colorScheme
                     )
-                    let group = try balanceGroupBounds(in: image)
-                    let amount = try greenPixelBounds(
-                        in: image,
-                        xRange: Int(group.minX)..<Int(group.maxX),
-                        yRange: yRange
-                    )
-                    // 别名墨迹右缘：固定窗口「别名起点 − 2pt .. 余额组左缘 − 1px」内的最右墨迹；
-                    // 窗口右侧（余额组区域内）再与短别名基线逐像素求差，捕捉越过窗口的别名墨迹。
+                    let amount = try amountBounds(in: image)
+                    // 别名墨迹右缘：固定窗口「别名起点 − 2pt .. 总额左缘 − 1px」内的最右墨迹；
+                    // 窗口右侧（总额区域内）再与短别名基线逐像素求差，捕捉越过窗口的别名墨迹。
                     // 求差范围以别名自然宽右缘 + 8pt 为界（别名不可能比自然宽更宽），短别名时为空。
-                    let windowEdge = try aliasWindowRightEdge(in: image, groupLeft: group.minX)
-                    let windowEnd = Int(group.minX) - 1
+                    let windowEdge = try aliasWindowRightEdge(in: image, groupLeft: amount.minX)
+                    let windowEnd = Int(amount.minX) - 1
                     let naturalRightPx = Int(
                         (Spec.aliasStartPt + textWidth(name, size: Spec.aliasSize, weight: .semibold) + 8) * scale
                     )
@@ -405,60 +556,80 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                         yRange: yRange
                     )
                     let aliasRightEdgePt = max(windowEdge, CGFloat(invadingEdge)) / scale
-                    let groupLeftPt = group.minX / scale
-                    let centerPt = (group.minX + group.maxX) / 2 / scale
-                    let groupWidthPt = (group.maxX - group.minX) / scale
+                    let amountLeftPt = amount.minX / scale
+                    let centerPt = (amount.minX + amount.maxX) / 2 / scale
+                    let amountWidthPt = (amount.maxX - amount.minX) / scale
 
                     XCTAssertEqual(
-                        group.minX,
-                        baselineGroup.minX,
+                        amount.minX,
+                        baselineAmount.minX,
                         accuracy: 1,
-                        "\(name) \(balanceCase.label) \(colorScheme) 余额组左缘不应随别名长度变化"
+                        "\(name) \(balanceCase.label) \(colorScheme) 总额左缘不应随别名长度变化"
                     )
                     XCTAssertEqual(
-                        group.maxX,
-                        baselineGroup.maxX,
+                        amount.maxX,
+                        baselineAmount.maxX,
                         accuracy: 1,
-                        "\(name) \(balanceCase.label) \(colorScheme) 余额组右缘不应随别名长度变化"
+                        "\(name) \(balanceCase.label) \(colorScheme) 总额右缘不应随别名长度变化"
                     )
                     XCTAssertLessThanOrEqual(
                         aliasRightEdgePt + Spec.balanceAliasClearance,
-                        groupLeftPt,
-                        "\(name) \(balanceCase.label) \(colorScheme) 别名墨迹右缘 + 2pt 应不大于余额组左缘"
+                        amountLeftPt,
+                        "\(name) \(balanceCase.label) \(colorScheme) 别名墨迹右缘 + 2pt 应不大于总额左缘"
                     )
                     XCTAssertGreaterThanOrEqual(
-                        groupLeftPt - aliasRightEdgePt,
+                        amountLeftPt - aliasRightEdgePt,
                         Spec.balanceAliasGap,
-                        "\(name) \(balanceCase.label) \(colorScheme) 别名与余额组应保留可见间距"
+                        "\(name) \(balanceCase.label) \(colorScheme) 别名与总额应保留可见间距"
                     )
                     XCTAssertEqual(
                         centerPt,
                         Spec.cardCenterX,
                         accuracy: 4,
-                        "\(name) \(balanceCase.label) \(colorScheme) 余额组中心应为 206±4pt"
+                        "\(name) \(balanceCase.label) \(colorScheme) 总额中心应为 206±4pt"
                     )
                     XCTAssertLessThanOrEqual(
-                        groupWidthPt,
-                        Spec.balanceGroupMaxWidth + 2,
-                        "\(name) \(balanceCase.label) \(colorScheme) 余额组宽不应超过上限（大额余额缩字 / 截断）"
+                        amountWidthPt,
+                        Spec.balanceAmountMaxWidth + 2,
+                        "\(name) \(balanceCase.label) \(colorScheme) 总额宽不应超过上限（大额余额缩字 / 截断）"
                     )
                     XCTAssertLessThan(
-                        group.maxX,
+                        amount.maxX,
                         expectedRight - 40 * scale,
-                        "\(name) \(balanceCase.label) \(colorScheme) 余额组不应贴右"
+                        "\(name) \(balanceCase.label) \(colorScheme) 总额不应贴右"
                     )
                     XCTAssertGreaterThan(
                         amount.maxX - amount.minX,
                         20 * scale,
-                        "\(name) \(balanceCase.label) \(colorScheme) 大额余额仍应实际绘制绿色总值"
+                        "\(name) \(balanceCase.label) \(colorScheme) 大额余额仍应实际绘制绿色总额"
                     )
                     XCTAssertGreaterThan(
                         aliasRightEdgePt,
                         Spec.aliasStartPt + 40,
                         "\(name) \(balanceCase.label) \(colorScheme) 长别名仍应可见（不被压成零宽）"
                     )
+                    let composition = try XCTUnwrap(
+                        compositionBoundsIfPresent(in: image, amountMaxX: amount.maxX),
+                        "\(name) \(balanceCase.label) \(colorScheme) 应绘制右下角构成小字"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        composition.minX - amount.maxX,
+                        Spec.balanceCompositionVisibleGap * scale,
+                        "\(name) \(balanceCase.label) \(colorScheme) 构成不得压到总额上"
+                    )
+                    XCTAssertEqual(
+                        composition.maxX / scale,
+                        Spec.contentRightPt,
+                        accuracy: 3,
+                        "\(name) \(balanceCase.label) \(colorScheme) 构成应右对齐贴内容区右缘"
+                    )
+                    XCTAssertGreaterThan(
+                        composition.maxY,
+                        amount.maxY,
+                        "\(name) \(balanceCase.label) \(colorScheme) 构成应位于总额下方"
+                    )
                     print(
-                        "MINIMAL_BALANCE_ALIAS_METRIC name=\(name) balance=\(balanceCase.label) scheme=\(colorScheme == .dark ? "dark" : "light") aliasRightEdgePt=\(aliasRightEdgePt) windowEdgePt=\(windowEdge / scale) invadingEdgePt=\(CGFloat(invadingEdge) / scale) groupPt=\(groupLeftPt)..\(group.maxX / scale) groupWidthPt=\(groupWidthPt) centerPt=\(centerPt) amountPt=\(amount.minX / scale)..\(amount.maxX / scale) aliasGapPt=\(groupLeftPt - aliasRightEdgePt)"
+                        "MINIMAL_BALANCE_ALIAS_METRIC name=\(name) balance=\(balanceCase.label) scheme=\(colorScheme == .dark ? "dark" : "light") aliasRightEdgePt=\(aliasRightEdgePt) windowEdgePt=\(windowEdge / scale) invadingEdgePt=\(CGFloat(invadingEdge) / scale) amountPt=\(amountLeftPt)..\(amount.maxX / scale) amountWidthPt=\(amountWidthPt) centerPt=\(centerPt) aliasGapPt=\(amountLeftPt - aliasRightEdgePt) compositionPt=\(composition.minX / scale)..\(composition.maxX / scale) compositionGapPt=\((composition.minX - amount.maxX) / scale)"
                     )
                 }
             }
@@ -1056,6 +1227,122 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         }
     }
 
+    /// 余额/积分布局截图（总额居中 + 构成右下角）：短别名 / 积分卡 / 大额 / 长别名 × 浅深。
+    /// 未设置 `MYTOKEN_MINIMAL_BALANCE_SCREENSHOT_DIR` 时直接 return（CI 下为 no-op）。
+    @MainActor
+    func test极简余额布局截图与元数据输出() throws {
+        guard let reportDirectory = ProcessInfo.processInfo.environment[
+            "MYTOKEN_MINIMAL_BALANCE_SCREENSHOT_DIR"
+        ], !reportDirectory.isEmpty else {
+            return
+        }
+        let directoryURL = URL(fileURLWithPath: reportDirectory, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directoryURL,
+            withIntermediateDirectories: true
+        )
+        let singleComposition = [
+            balanceMetric(label: "余额", value: decimal("12.40"), currencyCode: "CNY"),
+            valueMetric(id: "toppedUpBalance", label: "充值余额", value: 10)
+        ]
+        let openDesignBalance = deepseekMetrics().filter { $0.id == "balance" }
+        let sheets: [(file: String, states: [KeyUsageState])] = [
+            (
+                "balance",
+                [
+                    makeState(name: "DeepSeek", providerID: .deepseek, metrics: deepseekMetrics()),
+                    makeState(name: "DeepSeek-单构成", providerID: .deepseek, metrics: singleComposition),
+                    makeState(name: "OpenDesign", providerID: .opendesign, metrics: openDesignBalance)
+                ]
+            ),
+            (
+                "balance-points",
+                [
+                    makeState(name: "Grsai", providerID: .grsai, metrics: grsaiMetrics()),
+                    makeState(
+                        name: "Grsai-主力号",
+                        providerID: .grsai,
+                        metrics: [
+                            balanceMetric(label: "剩余积分", value: 380_000, currencyCode: "积分")
+                        ]
+                    )
+                ]
+            ),
+            (
+                "balance-large",
+                [
+                    makeState(
+                        name: "DeepSeek",
+                        providerID: .deepseek,
+                        metrics: deepseekMetrics(
+                            balance: decimal("1234.56"),
+                            toppedUp: 1000,
+                            granted: decimal("234.56")
+                        )
+                    ),
+                    makeState(
+                        name: "DeepSeek",
+                        providerID: .deepseek,
+                        metrics: deepseekMetrics(
+                            balance: decimal("12345.67"),
+                            toppedUp: 10000,
+                            granted: decimal("2345.67")
+                        )
+                    ),
+                    makeState(
+                        name: "DeepSeek",
+                        providerID: .deepseek,
+                        metrics: deepseekMetrics(
+                            balance: decimal("123456.78"),
+                            toppedUp: 100_000,
+                            granted: decimal("23456.78")
+                        )
+                    )
+                ]
+            ),
+            (
+                "balance-long-alias",
+                [
+                    makeState(name: "DeepSeek 主力号", providerID: .deepseek, metrics: deepseekMetrics()),
+                    makeState(
+                        name: "这是一段很长的凭证别名示例文本啊",
+                        providerID: .deepseek,
+                        metrics: deepseekMetrics()
+                    ),
+                    makeState(
+                        name: "这是一段很长的凭证别名示例文本啊",
+                        providerID: .deepseek,
+                        metrics: deepseekMetrics(
+                            balance: decimal("12345.67"),
+                            toppedUp: 10000,
+                            granted: decimal("2345.67")
+                        )
+                    )
+                ]
+            )
+        ]
+        for colorScheme in [ColorScheme.light, .dark] {
+            let suffix = colorScheme == .dark ? "dark" : "light"
+            for sheet in sheets {
+                let cardCount = CGFloat(sheet.states.count)
+                let height = cardCount * Spec.cardHeight + (cardCount - 1) * 7 + 28
+                let image = try writeScreenshot(
+                    content: renderedBalanceSheet(
+                        states: sheet.states,
+                        colorScheme: colorScheme,
+                        height: height
+                    ),
+                    width: 440,
+                    height: height,
+                    directoryURL: directoryURL,
+                    fileName: "\(sheet.file)-\(suffix).png"
+                )
+                XCTAssertEqual(image.pixelsWide, 880)
+                XCTAssertEqual(image.pixelsHigh, Int(height) * 2)
+            }
+        }
+    }
+
     // MARK: - Rendering helpers
 
     @MainActor
@@ -1084,6 +1371,29 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
 
     @MainActor
     private func renderedSheet(
+        states: [KeyUsageState],
+        colorScheme: ColorScheme,
+        height: CGFloat
+    ) -> some View {
+        let renderDate = now
+        return VStack(spacing: 7) {
+            ForEach(Array(states.enumerated()), id: \.offset) { item in
+                MinimalUsageCardView(state: item.element, now: renderDate)
+            }
+        }
+        .padding(14)
+        .frame(width: 440, height: height, alignment: .top)
+        .background(
+            colorScheme == .dark
+                ? CompactPopoverPalette.darkCanvas
+                : CompactPopoverPalette.lightCanvas
+        )
+        .environment(\.colorScheme, colorScheme)
+        .environment(\.appProgressStyle, .segment)
+    }
+
+    @MainActor
+    private func renderedBalanceSheet(
         states: [KeyUsageState],
         colorScheme: ColorScheme,
         height: CGFloat
@@ -1216,31 +1526,39 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
     }
 
     private var balanceContentYRange: Range<Int> {
-        Int(7 * scale)..<Int(25 * scale)
+        Int(6 * scale)..<Int(26 * scale)
     }
 
-    /// 余额组像素包围盒：先在固定窗口（logo 右侧到卡片右缘）内找绿色总值左缘作为锚点，
-    /// 再从「总值左缘 − 2pt」扫到卡片右缘；扫描窗与别名自然宽无关，余额组越界也能完整量出。
-    private func balanceGroupBounds(
+    /// 总额像素包围盒：固定窗口（logo 右侧到卡片右缘）内的绿色像素，与别名自然宽无关。
+    private func amountBounds(
         in bitmap: NSBitmapImageRep
     ) throws -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
-        let contentStartX = Int((Spec.aliasStartPt - 2) * scale)
-        let contentEndX = Int((Spec.cardWidth - 4) * scale)
-        let amount = try greenPixelBounds(
+        try greenPixelBounds(
             in: bitmap,
-            xRange: contentStartX..<contentEndX,
-            yRange: balanceContentYRange
-        )
-        let scanStartX = max(0, Int(amount.minX) - Int(2 * scale))
-        return try contentBounds(
-            in: bitmap,
-            xRange: scanStartX..<contentEndX,
+            xRange: Int((Spec.aliasStartPt - 2) * scale)..<Int((Spec.cardWidth - 4) * scale),
             yRange: balanceContentYRange
         )
     }
 
-    /// 固定窗口「别名起点 − 2pt .. 余额组左缘 − 1px」内的最右墨迹（px 右缘）。
-    /// 窗口右端紧贴余额组左缘：别名一旦逼近余额组，「右缘 + 2pt ≤ 组左缘」的断言即失败（不空洞）。
+    /// 构成小字像素包围盒：只扫「总额绿色墨迹右缘 + 2pt」以右的区域，避开总额框右侧的
+    /// 字形侧距 / 抗锯齿余量（它们不属于构成）；区域内无墨时返回 nil。
+    /// 构成一旦压到总额上，扫描起点即有墨，「净距 ≥ 8pt」的断言随即失败（不空洞）。
+    private func compositionBoundsIfPresent(
+        in bitmap: NSBitmapImageRep,
+        amountMaxX: CGFloat
+    ) -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat)? {
+        let startX = Int(amountMaxX) + Int(2 * scale)
+        let endX = Int((Spec.cardWidth - 4) * scale)
+        guard startX < endX else { return nil }
+        return contentBoundsIfPresent(
+            in: bitmap,
+            xRange: startX..<endX,
+            yRange: balanceContentYRange
+        )
+    }
+
+    /// 固定窗口「别名起点 − 2pt .. 总额左缘 − 1px」内的最右墨迹（px 右缘）。
+    /// 窗口右端紧贴总额左缘：别名一旦逼近总额，「右缘 + 2pt ≤ 总额左缘」的断言即失败（不空洞）。
     private func aliasWindowRightEdge(
         in bitmap: NSBitmapImageRep,
         groupLeft: CGFloat
@@ -1598,6 +1916,23 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         xRange: Range<Int>,
         yRange: Range<Int>
     ) throws -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
+        guard let bounds = contentBoundsIfPresent(in: bitmap, xRange: xRange, yRange: yRange) else {
+            throw NSError(
+                domain: "MinimalUsageCardRenderingTests",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "应能识别内容像素"]
+            )
+        }
+        return bounds
+    }
+
+    /// 与 `contentBounds` 同口径，但区域内无墨时返回 nil（用于断言「该区域必须为空」）。
+    private func contentBoundsIfPresent(
+        in bitmap: NSBitmapImageRep,
+        xRange: Range<Int>,
+        yRange: Range<Int>
+    ) -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat)? {
+        guard !xRange.isEmpty else { return nil }
         let backgroundX = Int((Spec.cardWidth - 6) * scale)
         var minX = Int.max
         var maxX = -1
@@ -1612,13 +1947,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 maxY = max(maxY, y + 1)
             }
         }
-        guard maxX >= 0 else {
-            throw NSError(
-                domain: "MinimalUsageCardRenderingTests",
-                code: 4,
-                userInfo: [NSLocalizedDescriptionKey: "应能识别内容像素"]
-            )
-        }
+        guard maxX >= 0 else { return nil }
         return (CGFloat(minX), CGFloat(maxX), CGFloat(minY), CGFloat(maxY))
     }
 
