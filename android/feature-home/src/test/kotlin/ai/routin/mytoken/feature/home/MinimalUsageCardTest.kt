@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import java.io.File
@@ -58,6 +60,7 @@ import java.time.Instant
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -394,28 +397,62 @@ class MinimalUsageCardTest {
         )
     }
 
+    /**
+     * 列几何：4 列及以上仍是固定窄列（[expectedColumnWidthDp]）；1–3 列走铺满模式——
+     * 进度区 = 卡片宽 − 右内距 14 − logo 触控宽 44 − 左右间距 − 别名槽 72，各列等分、
+     * 列距 [spacingDp]、右缘距卡片右边框 14dp、进度条与列等宽。
+     */
     private fun assertColumnGeometry(
         cardId: UUID,
         cardTag: String = "credential_card_$cardId",
         columnIds: List<String>,
         spacingDp: Float,
         expectedColumnWidthDp: Float = 52f,
+        fill: Boolean = false,
     ) {
         val card = bounds(cardTag)
         val cols = columnIds.map { id -> bounds("minimal_column_$id", cardTag) }
-        cols.forEachIndexed { index, col ->
+        val columnWidths = cols.map { width(it) }
+        val logoRight = bounds("minimal_logo_$cardId", cardTag).right.value
+        val nameWidth = width(bounds("credential_name_$cardId", cardTag))
+        // 等分落在像素网格上：列宽与理论值、最多相差 1px（真机 ≥2x 密度下 ≤0.5dp）。
+        val pixelTolerance = maxOf(0.5f, 1f / composeRule.density.density + 0.05f)
+        if (fill) {
+            val progressArea = card.right.value - 14f - (logoRight + 72f + spacingDp)
+            val expected = (progressArea - spacingDp * (columnIds.size - 1)) / columnIds.size
+            cols.forEachIndexed { index, col ->
+                assertEquals(
+                    "铺满列 ${columnIds[index]} 宽应等分进度区（≈${expected}dp，容差 ≤1px）",
+                    expected,
+                    width(col),
+                    pixelTolerance,
+                )
+            }
+            assertEquals("铺满模式别名槽应为 72dp", 72f, nameWidth, 0.6f)
             assertEquals(
-                "列 ${columnIds[index]} 宽应为 ${expectedColumnWidthDp}dp",
-                expectedColumnWidthDp,
-                width(col),
-                0.5f,
+                "进度区左缘应在 logo 右侧 72+${spacingDp}dp",
+                logoRight + 72f + spacingDp,
+                cols.first().left.value,
+                0.6f,
+            )
+            assertTrue(
+                "铺满列宽彼此相等（像素网格容差 ≤1px≈${pixelTolerance}dp），实际 $columnWidths",
+                columnWidths.max() - columnWidths.min() <= pixelTolerance,
+            )
+        } else {
+            cols.forEachIndexed { index, col ->
+                assertEquals(
+                    "列 ${columnIds[index]} 宽应为 ${expectedColumnWidthDp}dp",
+                    expectedColumnWidthDp,
+                    width(col),
+                    0.5f,
+                )
+            }
+            assertTrue(
+                "同卡所有窗格列宽应相等（容差 ≤0.1dp），实际 $columnWidths",
+                columnWidths.max() - columnWidths.min() <= 0.1f,
             )
         }
-        val columnWidths = cols.map { width(it) }
-        assertTrue(
-            "同卡所有窗格列宽应相等（容差 ≤0.1dp），实际 $columnWidths",
-            columnWidths.max() - columnWidths.min() <= 0.1f,
-        )
         cols.zipWithNext().forEach { (a, b) ->
             assertEquals("列间距应为 ${spacingDp}dp", spacingDp, b.left.value - a.right.value, 0.6f)
         }
@@ -429,12 +466,14 @@ class MinimalUsageCardTest {
             val barTag = "minimal_bar_$id"
             if (hasTextTag(barTag, cardTag)) {
                 val barWidth = width(bounds(barTag, cardTag))
-                assertEquals(
-                    "进度条 $id 宽应为 ${expectedColumnWidthDp}dp",
-                    expectedColumnWidthDp,
-                    barWidth,
-                    0.5f,
-                )
+                if (!fill) {
+                    assertEquals(
+                        "进度条 $id 宽应为 ${expectedColumnWidthDp}dp",
+                        expectedColumnWidthDp,
+                        barWidth,
+                        0.5f,
+                    )
+                }
                 barWidth
             } else {
                 null
@@ -442,8 +481,8 @@ class MinimalUsageCardTest {
         }
         if (barWidths.size > 1) {
             assertTrue(
-                "同一卡片内所有进度条宽度应相等（容差 ≤0.1dp），实际 $barWidths",
-                barWidths.max() - barWidths.min() <= 0.1f,
+                "同一卡片内所有进度条宽度应相等（像素网格容差 ≤1px），实际 $barWidths",
+                barWidths.max() - barWidths.min() <= pixelTolerance,
             )
         }
     }
@@ -490,26 +529,48 @@ class MinimalUsageCardTest {
         }
         columnBounds.forEach { (id, column) ->
             val labelTag = "minimal_label_$id"
-            assertNoVisualOverflow(labelTag, cardTag)
-            assertInside(bounds(labelTag, cardTag), column, "标签 $labelTag")
+            val percentTag = "minimal_percent_$id"
             val resetTag = "minimal_reset_$id"
-            if (hasTextTag(resetTag, cardTag)) {
-                assertNoVisualOverflow(resetTag, cardTag)
-                val label = bounds(labelTag, cardTag)
-                val reset = bounds(resetTag, cardTag)
-                assertInside(reset, column, "倒计时 $resetTag")
-                // 常规字体同一行左右排布；大字体两行表头时上下排布，两种都不得重叠。
-                val sideBySide = label.right.value <= reset.left.value + 0.5f
-                val stacked = label.bottom.value <= reset.top.value + 0.5f
-                assertTrue(
-                    "标签 $labelTag 与倒计时 $resetTag 不应重叠：label=$label reset=$reset",
-                    sideBySide || stacked,
-                )
-            }
             val valueTag = "minimal_value_$id"
-            if (hasTextTag(valueTag, cardTag)) {
-                assertNoVisualOverflow(valueTag, cardTag)
-                assertInside(bounds(valueTag, cardTag), column, "数值 $valueTag")
+            if (hasTextTag(percentTag, cardTag)) {
+                // P2 进度列：左簇 = 周期图标（或自定义短字）+ 百分比，右侧去「剩」倒计时。
+                val percent = bounds(percentTag, cardTag)
+                assertNoVisualOverflow(percentTag, cardTag)
+                assertInside(percent, column, "百分比 $percentTag")
+                val clusterRight = if (hasTextTag(labelTag, cardTag)) {
+                    assertNoVisualOverflow(labelTag, cardTag)
+                    val label = bounds(labelTag, cardTag)
+                    assertInside(label, column, "自定义周期短字 $labelTag")
+                    assertFalse("自定义周期短字列不应再画图标", hasTextTag("minimal_period_icon_$id", cardTag))
+                    label.right
+                } else {
+                    val iconTag = "minimal_period_icon_$id"
+                    assertTrue("图标列 $id 应有周期图标", hasTextTag(iconTag, cardTag))
+                    val icon = bounds(iconTag, cardTag)
+                    assertInside(icon, column, "周期图标 $iconTag")
+                    assertEquals("周期图标应为 12dp", 12f, width(icon), 0.5f)
+                    assertEquals("周期图标应为 12dp", 12f, height(icon), 0.5f)
+                    icon.right
+                }
+                if (hasTextTag(resetTag, cardTag)) {
+                    assertNoVisualOverflow(resetTag, cardTag)
+                    val reset = bounds(resetTag, cardTag)
+                    assertInside(reset, column, "倒计时 $resetTag")
+                    // 常规字体同一行左右排布；大字体两行表头时上下排布，两种都不得重叠。
+                    val sideBySide = clusterRight.value <= reset.left.value + 0.5f
+                    val stacked = percent.bottom.value <= reset.top.value + 0.5f
+                    assertTrue(
+                        "左簇与倒计时 $resetTag 不应重叠：clusterRight=$clusterRight reset=$reset",
+                        sideBySide || stacked,
+                    )
+                }
+            } else {
+                assertNoVisualOverflow(labelTag, cardTag)
+                assertInside(bounds(labelTag, cardTag), column, "标签 $labelTag")
+                if (hasTextTag(valueTag, cardTag)) {
+                    assertNoVisualOverflow(valueTag, cardTag)
+                    assertInside(bounds(valueTag, cardTag), column, "数值 $valueTag")
+                }
             }
         }
     }
@@ -554,7 +615,7 @@ class MinimalUsageCardTest {
     // ---- tests ----
 
     @Test
-    fun `single row layout logo alias right aligned columns no independent refresh and no percent`() {
+    fun `single row layout logo alias filled progress area with P2 icon cluster`() {
         val uriHandler = RecordingUriHandler()
         val credential = credential("主账号", ProviderId.Glm, website = "https://custom.example.com/console")
         val item = card(
@@ -619,41 +680,65 @@ class MinimalUsageCardTest {
             0.6f,
         )
 
-        // 无状态圆点、无分享/跳转按钮。
+        // 无状态圆点、无分享/跳转按钮；进度列不再渲染周期文字与紧凑值。
         assertEquals(0, composeRule.onAllNodesWithTag("credential_status_dot_${credential.id}", useUnmergedTree = true).fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("正常", useUnmergedTree = true).fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithText("%", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
         assertFalse(hasTextTag("minimal_value_five-hour"))
         assertFalse(hasTextTag("minimal_value_weekly"))
-        composeRule.onNodeWithTag("minimal_label_five-hour", useUnmergedTree = true).assertTextEquals("5h")
-        composeRule.onNodeWithTag("minimal_reset_five-hour", useUnmergedTree = true).assertTextEquals("剩 2h13m")
-        composeRule.onNodeWithTag("minimal_label_weekly", useUnmergedTree = true).assertTextEquals("周")
-        composeRule.onNodeWithTag("minimal_reset_weekly", useUnmergedTree = true).assertTextEquals("剩 4d02h")
+        assertFalse("图标列不再渲染周期短标题", hasTextTag("minimal_label_five-hour", cardTag))
+        assertFalse("图标列不再渲染周期短标题", hasTextTag("minimal_label_weekly", cardTag))
+        // P2 左簇：图标 + 百分比；右侧去「剩」倒计时。
+        composeRule.onNodeWithTag("minimal_period_icon_five-hour", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("minimal_period_icon_weekly", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("minimal_percent_five-hour", useUnmergedTree = true).assertTextEquals("68%")
+        composeRule.onNodeWithTag("minimal_reset_five-hour", useUnmergedTree = true).assertTextEquals("2h13m")
+        composeRule.onNodeWithTag("minimal_percent_weekly", useUnmergedTree = true).assertTextEquals("12%")
+        composeRule.onNodeWithTag("minimal_reset_weekly", useUnmergedTree = true).assertTextEquals("4d02h")
         composeRule.onNodeWithTag("minimal_bar_five-hour", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithTag("minimal_bar_weekly", useUnmergedTree = true).assertExists()
-        // 每列宽 52dp、列距 10dp、进度条 52×5dp 等长。
+        // 进度区铺满：两列等分，列距 10dp，别名槽 72dp，进度条与列等宽、等高 5dp。
+        assertColumnGeometry(
+            credential.id,
+            columnIds = listOf("five-hour", "weekly"),
+            spacingDp = 10f,
+            fill = true,
+        )
         val colA = bounds("minimal_column_five-hour", cardTag)
         val colB = bounds("minimal_column_weekly", cardTag)
-        assertEquals(52f, width(colA), 0.5f)
-        assertEquals(52f, width(colB), 0.5f)
+        assertTrue("铺满列应明显宽于旧 52dp 窄列，实际 ${width(colA)}", width(colA) > 80f)
         assertEquals(10f, colB.left.value - colA.right.value, 0.6f)
         val bars = listOf("five-hour", "weekly").map { id ->
             val bar = bounds("minimal_bar_$id", cardTag)
-            assertEquals("进度条 $id 宽应为 52dp", 52f, width(bar), 0.5f)
+            assertEquals("进度条 $id 宽应与列等宽", width(bounds("minimal_column_$id", cardTag)), width(bar), 0.5f)
             assertEquals("进度条 $id 高应为 5dp", 5f, height(bar), 0.5f)
             // 进度条直接复用简洁 / 完整档同一分段刻度条节点。
             val shared = nodeUnder("minimal_bar_$id", "usage_segment_meter")
-            assertEquals(52f, width(shared.getUnclippedBoundsInRoot()), 0.5f)
+            assertEquals(width(bar), width(shared.getUnclippedBoundsInRoot()), 0.5f)
             assertEquals(5f, height(shared.getUnclippedBoundsInRoot()), 0.5f)
             bar
         }
         // 同一卡多列的刻度条必须上下对齐（列顶对齐，而不是随字形行高中心漂移）。
         assertEquals("多列刻度条应在同一水平线", bars[0].top.value, bars[1].top.value, 0.5f)
 
-        // TalkBack：卡片总述含别名、供应商、状态、各周期百分比与倒计时。
+        // P2 顶行：左簇贴列左缘、倒计时贴列右缘，中间弹性间距。
+        listOf("five-hour" to colA, "weekly" to colB).forEach { (id, col) ->
+            val icon = bounds("minimal_period_icon_$id", cardTag)
+            val percent = bounds("minimal_percent_$id", cardTag)
+            val reset = bounds("minimal_reset_$id", cardTag)
+            assertEquals("左簇图标应贴列左缘", col.left.value, icon.left.value, 0.6f)
+            assertTrue("百分比应在图标右侧", percent.left.value >= icon.right.value)
+            assertEquals("倒计时应贴列右缘", col.right.value, reset.right.value, 0.6f)
+            assertTrue(
+                "左簇与倒计时之间应留弹性间距：percent=${percent.right} reset=${reset.left}",
+                reset.left.value - percent.right.value >= 1f,
+            )
+            assertEquals("顶行与进度条同列宽", width(col), col.right.value - col.left.value, 0.5f)
+        }
+
+        // TalkBack：卡片总述含别名、供应商、状态、各列合并朗读（周期全称 + 已用 + 口语化重置）。
         composeRule.onNodeWithTag(cardTag)
             .assertContentDescriptionContains(
-                "主账号，智谱 GLM，正常，5h 68%，剩 2h13m，周 12%，剩 4d02h",
+                "主账号，智谱 GLM，正常，5 小时，已用 68%，2 小时 13 分钟后重置，周，已用 12%，4 天 2 小时后重置",
                 substring = true,
             )
         assertEquals(
@@ -663,7 +748,7 @@ class MinimalUsageCardTest {
         )
         assertEquals(
             1,
-            composeRule.onAllNodesWithContentDescription("5h 68%", substring = true, useUnmergedTree = true)
+            composeRule.onAllNodesWithContentDescription("5 小时，已用 68%", substring = true, useUnmergedTree = true)
                 .fetchSemanticsNodes().size,
         )
         val mergedCard = composeRule.onNodeWithTag(cardTag).fetchSemanticsNode()
@@ -675,7 +760,15 @@ class MinimalUsageCardTest {
         assertTrue("合并节点不应携带重复子文本：$mergedTexts", mergedTexts.isEmpty())
         val mergedDescriptions = mergedCard.config[SemanticsProperties.ContentDescription]
         assertEquals("合并节点只应有卡片总述一条描述", 1, mergedDescriptions.size)
-        assertTrue(mergedDescriptions.single().contains("5h 68%"))
+        assertTrue(mergedDescriptions.single().contains("5 小时，已用 68%"))
+        // 装饰图标不单独朗读：合并树里没有任何图标节点，图标节点自身也没有描述。
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("minimal_period_icon_five-hour").fetchSemanticsNodes().size,
+        )
+        val iconNode = composeRule.onNodeWithTag("minimal_period_icon_five-hour", useUnmergedTree = true)
+            .fetchSemanticsNode()
+        assertFalse(iconNode.config.contains(SemanticsProperties.ContentDescription))
 
         // 点 logo = 刷新该凭证，不再打开官网；卡片其余区域进入详情。
         composeRule.onNodeWithTag("minimal_logo_${credential.id}")
@@ -1005,7 +1098,11 @@ class MinimalUsageCardTest {
         composeRule.onNodeWithTag("credential_card_${valueNull.id}")
             .assertContentDescriptionContains("今日 暂无数据", substring = true)
         composeRule.onNodeWithTag("credential_card_${progressNull.id}")
-            .assertContentDescriptionContains("5h 暂无数据", substring = true)
+            .assertContentDescriptionContains("5 小时，暂无数据", substring = true)
+        // 无数据时左簇百分比读作 `—`，仍保留周期图标。
+        composeRule.onNodeWithTag("minimal_percent_five-hour", useUnmergedTree = true)
+            .assertTextEquals("—")
+        composeRule.onNodeWithTag("minimal_period_icon_five-hour", useUnmergedTree = true).assertExists()
     }
 
     @Test
@@ -1057,11 +1154,11 @@ class MinimalUsageCardTest {
         )
         composeRule.onNodeWithTag("credential_card_${credential.id}")
             .assertContentDescriptionContains("接近上限", substring = true)
-            .assertContentDescriptionContains("5h 86%", substring = true)
+            .assertContentDescriptionContains("5 小时，已用 86%", substring = true)
     }
 
     @Test
-    fun `balance variant shows large amount composition and points unit right aligned`() {
+    fun `balance variant centers amount and puts composition bottom right`() {
         val deepSeek = credential("DeepSeek 主账号", ProviderId.DeepSeek)
         val miniMax = credential("MiniMax 按量", ProviderId.MiniMax)
         val grsai = credential("Grsai", ProviderId.Grsai)
@@ -1116,28 +1213,55 @@ class MinimalUsageCardTest {
             .assertContentDescriptionContains("余额 3,800 积分", substring = true)
         composeRule.onNodeWithTag("credential_card_${deepSeek.id}")
             .assertContentDescriptionContains("余额 ¥12.40，构成 充值 ¥10.00，赠金 ¥2.40", substring = true)
-        // 右侧余额整体右对齐，距卡片右边框 14dp。
+        // 总额在卡片内容区水平居中；构成小字贴内容区右下角并右对齐；二者水平恒有净距。
         listOf(deepSeek, miniMax, grsai).forEach { credential ->
             val cardTag = "credential_card_${credential.id}"
-            val row = bounds("minimal_balance_row", cardTag)
+            val card = bounds(cardTag)
+            val contentCenterX = card.left.value + (width(card) - 14f) / 2f
+            val contentRight = card.right.value - 14f
+            val amount = bounds("minimal_balance_amount", cardTag)
             assertEquals(
-                "余额型 ${credential.name} 应右对齐到 14dp",
-                14f,
-                bounds(cardTag).right.value - row.right.value,
-                0.6f,
+                "余额型 ${credential.name} 总额应在内容区水平居中",
+                contentCenterX,
+                (amount.left.value + amount.right.value) / 2f,
+                1f,
             )
-            // 内容本身（构成小字或纯积分金额）同样贴齐 14dp，而不是只靠容器右对齐。
-            val lastTag = if (credential == grsai) {
-                "minimal_balance_amount"
+            assertTrue(
+                "余额型 ${credential.name} 总额不应贴右",
+                contentRight - amount.right.value > 20f,
+            )
+            val name = bounds("credential_name_${credential.id}", cardTag)
+            assertTrue(
+                "别名不得进入总额区域：name=${name.right} amount=${amount.left}",
+                name.right.value <= amount.left.value - 10f + 0.6f,
+            )
+            if (credential != grsai) {
+                val composition = bounds("minimal_balance_composition", cardTag)
+                assertEquals(
+                    "余额型 ${credential.name} 构成小字应右对齐到内容区右缘",
+                    contentRight,
+                    composition.right.value,
+                    0.6f,
+                )
+                assertEquals(
+                    "余额型 ${credential.name} 构成小字应距内容区底边 8dp",
+                    card.bottom.value - 8f,
+                    composition.bottom.value,
+                    0.6f,
+                )
+                assertTrue(
+                    "构成小字不得压到总额：amount=${amount.right} composition=${composition.left}",
+                    composition.left.value >= amount.right.value + 10f - 0.6f,
+                )
+                assertTrue(
+                    "构成小字应在总额下方（右下角）",
+                    composition.top.value >= amount.top.value,
+                )
             } else {
-                "minimal_balance_composition"
+                assertFalse("纯积分卡无构成小字", hasTextTag("minimal_balance_composition", cardTag))
             }
-            assertEquals(
-                "余额型 ${credential.name} 内容应右对齐到 14dp",
-                14f,
-                bounds(cardTag).right.value - bounds(lastTag, cardTag).right.value,
-                0.6f,
-            )
+            // logo 仍是独立的刷新入口（余额布局不能把 logo 语义一起清掉）。
+            composeRule.onNodeWithTag("minimal_logo_${credential.id}").assertExists()
         }
         val grsaiMerged = composeRule.onNodeWithTag("credential_card_${grsai.id}").fetchSemanticsNode()
         val grsaiTexts = if (grsaiMerged.config.contains(SemanticsProperties.Text)) {
@@ -1168,10 +1292,10 @@ class MinimalUsageCardTest {
             ),
         )
         composeRule.onNodeWithTag("minimal_usage_columns", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithTag("minimal_label_five-hour", useUnmergedTree = true).assertTextEquals("5h")
-        composeRule.onNodeWithTag("minimal_label_weekly", useUnmergedTree = true).assertTextEquals("周")
-        composeRule.onNodeWithTag("minimal_reset_five-hour", useUnmergedTree = true).assertTextEquals("剩 1h58m")
-        composeRule.onNodeWithTag("minimal_reset_weekly", useUnmergedTree = true).assertTextEquals("剩 6d11h")
+        composeRule.onNodeWithTag("minimal_percent_five-hour", useUnmergedTree = true).assertTextEquals("2%")
+        composeRule.onNodeWithTag("minimal_percent_weekly", useUnmergedTree = true).assertTextEquals("7%")
+        composeRule.onNodeWithTag("minimal_reset_five-hour", useUnmergedTree = true).assertTextEquals("1h58m")
+        composeRule.onNodeWithTag("minimal_reset_weekly", useUnmergedTree = true).assertTextEquals("6d11h")
         // 主人确认：OpenDesign 去掉行尾余额，不渲染 tail，也不进总述。
         assertEquals(
             0,
@@ -1187,11 +1311,16 @@ class MinimalUsageCardTest {
             .fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
         assertFalse("聚合型总述不应包含行尾余额：$description", description.contains("余额"))
         assertFalse(description.contains("$1.20"))
-        // 仅两列宽度 52dp，右侧 14dp。
+        // 两列等分铺满进度区，列距 10dp，右侧 14dp。
         val cardTag = "credential_card_${openDesign.id}"
         val colA = bounds("minimal_column_five-hour", cardTag)
         val colB = bounds("minimal_column_weekly", cardTag)
-        assertEquals(52f, width(colB), 0.5f)
+        assertColumnGeometry(
+            openDesign.id,
+            columnIds = listOf("five-hour", "weekly"),
+            spacingDp = 10f,
+            fill = true,
+        )
         assertEquals(10f, colB.left.value - colA.right.value, 0.6f)
         assertEquals(14f, bounds(cardTag).right.value - colB.right.value, 0.6f)
     }
@@ -1224,10 +1353,12 @@ class MinimalUsageCardTest {
             composeRule.runOnIdle { dark = darkTheme }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("credential_card_${credential.id}").assertExists()
-            composeRule.onNodeWithTag("minimal_label_five-hour", useUnmergedTree = true)
-                .assertTextEquals("5h")
+            composeRule.onNodeWithTag("minimal_percent_five-hour", useUnmergedTree = true)
+                .assertTextEquals("68%")
             composeRule.onNodeWithTag("minimal_reset_five-hour", useUnmergedTree = true)
-                .assertTextEquals("剩 2h13m")
+                .assertTextEquals("2h13m")
+            composeRule.onNodeWithTag("minimal_period_icon_five-hour", useUnmergedTree = true)
+                .assertExists()
             composeRule.onNodeWithTag("minimal_bar_five-hour", useUnmergedTree = true).assertExists()
         }
     }
@@ -1314,6 +1445,17 @@ class MinimalUsageCardTest {
         assertEquals(8.dp, MinimalUsageCardMetrics.leftRightGapDense)
         assertEquals(28.dp, MinimalUsageCardMetrics.logoSpinnerSize)
         assertEquals(5.dp, MinimalUsageCardMetrics.barHeight)
+        // 铺满 + P2 左簇 + 余额卡新布局 token。
+        assertEquals(72.dp, MinimalUsageCardMetrics.aliasSlotWidth)
+        assertEquals(12.dp, MinimalUsageCardMetrics.periodIconSize)
+        assertEquals(1.25.dp, MinimalUsageCardMetrics.periodIconLineWidth)
+        assertEquals(2.5.dp, MinimalUsageCardMetrics.periodClusterSpacing)
+        assertEquals(1.dp, MinimalUsageCardMetrics.periodMinimumGap)
+        assertEquals(64.dp, MinimalUsageCardMetrics.balanceAliasMinSlot)
+        assertEquals(10.dp, MinimalUsageCardMetrics.balanceCompositionSpacing)
+        assertEquals(8.dp, MinimalUsageCardMetrics.balanceCompositionBottomInset)
+        assertEquals(11.6f, MinimalUsageCardMetrics.balanceAmountMinFontSp, 0.01f)
+        assertEquals(7.2f, MinimalUsageCardMetrics.balanceCompositionMinFontSp, 0.01f)
         val viewSource = sourceText("MinimalUsageCardView.kt")
         assertTrue(viewSource.contains("RoundedCornerShape(MinimalUsageCardMetrics.cardCornerRadius)"))
         assertFalse("不再有独立刷新按钮", viewSource.contains("credential_refresh_"))
@@ -1326,11 +1468,18 @@ class MinimalUsageCardTest {
         assertFalse("旧官网 URL 解析已移除", presentationSource.contains("logoDestination"))
         assertFalse("旧 logoAction 已移除", presentationSource.contains("logoAction"))
         assertTrue("点 logo 为刷新语义", presentationSource.contains("fun logoRefreshDescription("))
+        assertTrue("P2 周期映射", presentationSource.contains("fun period(metric: UsageMetric)"))
+        assertTrue("去「剩」展示变形", presentationSource.contains("fun displayRemainingText(remainingText: String)"))
+        assertTrue("口语化重置文案", presentationSource.contains("fun spokenResetText(displayText: String?)"))
+        assertTrue("进度列百分比读数", presentationSource.contains("fun percentText(metric: UsageMetric)"))
+        assertTrue("P2 图标", viewSource.contains("private fun MinimalPeriodIcon("))
+        assertTrue("自绘「7」日历页", viewSource.contains("private fun MinimalWeekCalendarIcon("))
+        assertTrue("余额总额居中 + 构成右下角", viewSource.contains("private fun MinimalBalanceContent("))
     }
 
     @Test
     @Config(qualifiers = "w411dp-h900dp")
-    fun `411dp alias shows naturally in at most two lines without truncating short names`() {
+    fun `411dp alias stays readable in bounded slot and columns fill progress area`() {
         val glm = credential("GLM 主账号", ProviderId.Glm)
         val openDesign = credential("OpenDesign 主账号", ProviderId.OpenDesign)
         val volcengine = credential("火山方舟 主账号", ProviderId.Volcengine)
@@ -1376,14 +1525,8 @@ class MinimalUsageCardTest {
         assertCardContained(deepSeek.id, columnIds = emptyList())
         listOf(glm, openDesign, volcengine, deepSeek).forEach { credential ->
             assertAliasRule(credential.id, minVisible = minOf(8, credential.name.length))
-            val layout = textLayouts("credential_name_${credential.id}").single()
-            val visible = visibleCharCount(credential.id)
-            // 411dp 下四个代表性名称都完整显示；DeepSeek 主账号必须单行，不再「主账 / 号」。
-            assertEquals(
-                "411dp 别名 ${credential.name} 应单行显示，实际 ${aliasLineTexts(credential.id)}",
-                1,
-                layout.lineCount,
-            )
+            // 411dp 下四个代表性名称都完整显示：进度卡别名槽 72dp（最多两行、整词不拆），
+            // 余额卡身份区随总额居中更宽。
             assertEquals(
                 "411dp 别名 ${credential.name} 应完整显示，实际行=${aliasLineTexts(credential.id)}",
                 nonWhitespaceLength(credential.name),
@@ -1393,25 +1536,39 @@ class MinimalUsageCardTest {
             assertAliasWordBoundaries(credential.id)
             assertNoVisualOverflow("credential_name_${credential.id}")
         }
-        // 列宽 / 间距 / 右对齐与别名→右区最小间距 10dp。
-        assertColumnGeometry(glm.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f)
-        assertColumnGeometry(openDesign.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f)
+        // 进度区铺满：2 列等分 / 3 列等分，列距 10dp，别名槽 72dp，右侧 14dp。
+        assertColumnGeometry(glm.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f, fill = true)
+        assertColumnGeometry(openDesign.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f, fill = true)
         assertColumnGeometry(
             volcengine.id,
             columnIds = listOf("fiveHour", "weekly", "monthly"),
             spacingDp = 10f,
+            fill = true,
         )
         assertAliasGapAtLeast(glm.id, rightTag = "minimal_column_five-hour", minGapDp = 10f)
         assertAliasGapAtLeast(openDesign.id, rightTag = "minimal_column_five-hour", minGapDp = 10f)
         assertAliasGapAtLeast(volcengine.id, rightTag = "minimal_column_fiveHour", minGapDp = 10f)
-        assertAliasGapAtLeast(deepSeek.id, rightTag = "minimal_balance_row", minGapDp = 10f)
         assertNoVisualOverflow("minimal_balance_composition", "credential_card_${deepSeek.id}")
-        // 411dp 余额仍保持大字 + 构成同一行右对齐，不靠压缩别名换空间。
+        // 411dp 余额卡：总额居中、构成右下角居右，别名不进入总额区域。
         val deepSeekCard = bounds("credential_card_${deepSeek.id}")
+        val deepSeekTag = "credential_card_${deepSeek.id}"
+        val amount = bounds("minimal_balance_amount", deepSeekTag)
         assertEquals(
-            14f,
-            deepSeekCard.right.value - bounds("minimal_balance_row", "credential_card_${deepSeek.id}").right.value,
+            "余额总额应在内容区水平居中",
+            deepSeekCard.left.value + (width(deepSeekCard) - 14f) / 2f,
+            (amount.left.value + amount.right.value) / 2f,
+            1f,
+        )
+        val composition = bounds("minimal_balance_composition", deepSeekTag)
+        assertEquals(
+            "构成小字应右对齐到内容区右缘",
+            deepSeekCard.right.value - 14f,
+            composition.right.value,
             0.6f,
+        )
+        assertTrue(
+            "别名不得进入总额区域",
+            bounds("credential_name_${deepSeek.id}", deepSeekTag).right.value <= amount.left.value - 10f + 0.6f,
         )
     }
 
@@ -1481,11 +1638,12 @@ class MinimalUsageCardTest {
         assertCardContained(newApi.id, columnIds = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token"))
         assertCardContained(openDesign.id, columnIds = listOf("five-hour", "weekly"))
         val newApiColumns = listOf("today-token", "one-day-token", "seven-day-token", "thirty-day-token")
-        assertColumnGeometry(glm.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f)
+        assertColumnGeometry(glm.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f, fill = true)
         assertColumnGeometry(
             volcengine.id,
             columnIds = listOf("fiveHour", "weekly", "monthly"),
             spacingDp = 10f,
+            fill = true,
         )
         assertColumnGeometry(
             newApi.id,
@@ -1493,12 +1651,22 @@ class MinimalUsageCardTest {
             spacingDp = 4f,
             expectedColumnWidthDp = 46f,
         )
-        assertColumnGeometry(openDesign.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f)
+        assertColumnGeometry(
+            openDesign.id,
+            columnIds = listOf("five-hour", "weekly"),
+            spacingDp = 10f,
+            fill = true,
+        )
         assertAliasGapAtLeast(glm.id, rightTag = "minimal_column_five-hour", minGapDp = 10f)
         assertAliasGapAtLeast(volcengine.id, rightTag = "minimal_column_fiveHour", minGapDp = 10f)
         assertAliasGapAtLeast(newApi.id, rightTag = "minimal_column_today-token", minGapDp = 8f)
         assertAliasGapAtLeast(openDesign.id, rightTag = "minimal_column_five-hour", minGapDp = 10f)
-        assertAliasGapAtLeast(miniMax.id, rightTag = "minimal_balance_row", minGapDp = 10f)
+        // 余额卡：别名右缘与居中总额左缘至少留 10dp。
+        assertTrue(
+            "余额卡别名不得进入总额区域",
+            bounds("credential_name_${miniMax.id}").right.value <=
+                bounds("minimal_balance_amount", "credential_card_${miniMax.id}").left.value - 10f + 0.6f,
+        )
         // 窄屏别名允许折两行：整词不拆、不孤字；混合名保留 ≥3 个汉字，纯中文 ≥6 字。
         listOf(glm, volcengine, newApi, miniMax, openDesign).forEach { credential ->
             assertAliasRule(credential.id, minVisible = 3)
@@ -1535,9 +1703,14 @@ class MinimalUsageCardTest {
         assertTrue("窄屏别名不挤出卡片", bounds("credential_name_${miniMax.id}").right.value <= miniMaxCard.right.value + 1f)
         composeRule.onNodeWithTag("minimal_balance_amount", useUnmergedTree = true).assertTextEquals("¥12.40")
         composeRule.onNodeWithTag("minimal_balance_composition", useUnmergedTree = true).assertExists()
-        assertNoVisualOverflow("minimal_balance_composition")
         assertInside(bounds("minimal_balance_amount"), miniMaxCard, "余额大字")
         assertInside(bounds("minimal_balance_composition"), miniMaxCard, "余额构成")
+        // 窄屏构成小字先缩字、不压总额；仍放不下时允许尾截断，但必须留在卡内。
+        assertTrue(
+            "窄屏构成小字不得压到总额",
+            bounds("minimal_balance_composition", "credential_card_${miniMax.id}").left.value >=
+                bounds("minimal_balance_amount", "credential_card_${miniMax.id}").right.value + 10f - 0.6f,
+        )
     }
 
     @Test
@@ -1647,8 +1820,32 @@ class MinimalUsageCardTest {
             }
             assertCardContained(miniMax.id, columnIds = emptyList())
             assertCardContained(deepSeek.id, columnIds = emptyList())
-            assertAliasGapAtLeast(miniMax.id, rightTag = "minimal_balance_row", minGapDp = 10f)
-            assertAliasGapAtLeast(deepSeek.id, rightTag = "minimal_balance_row", minGapDp = 10f)
+            listOf(miniMax, deepSeek).forEach { credential ->
+                val cardTag = "credential_card_${credential.id}"
+                val amount = bounds("minimal_balance_amount", cardTag)
+                val composition = bounds("minimal_balance_composition", cardTag)
+                val card = bounds(cardTag)
+                assertTrue(
+                    "fontScale=$scale ${credential.name} 别名不得进入总额区域",
+                    bounds("credential_name_${credential.id}", cardTag).right.value <= amount.left.value - 10f + 0.6f,
+                )
+                assertEquals(
+                    "fontScale=$scale ${credential.name} 总额应在内容区水平居中",
+                    card.left.value + (width(card) - 14f) / 2f,
+                    (amount.left.value + amount.right.value) / 2f,
+                    1f,
+                )
+                assertTrue(
+                    "fontScale=$scale ${credential.name} 构成小字不得压到总额：amount=$amount composition=$composition card=$card",
+                    composition.left.value >= amount.right.value + 10f - 0.6f,
+                )
+                assertEquals(
+                    "fontScale=$scale ${credential.name} 构成小字应右对齐到内容区右缘",
+                    card.right.value - 14f,
+                    composition.right.value,
+                    0.6f,
+                )
+            }
 
             listOf(glm, volcengine, openDesign, deepSeek).forEach { credential ->
                 val cardTag = "credential_card_${credential.id}"
@@ -1674,7 +1871,6 @@ class MinimalUsageCardTest {
                     "fontScale=$scale 余额构成",
                 )
                 assertNoVisualOverflow("minimal_balance_amount", cardTag)
-                assertNoVisualOverflow("minimal_balance_composition", cardTag)
             }
 
             // A1：大字体下按词换行、不拆英文单词、无孤字；混合名 ≥3 个全角汉字（纯中文见单独用例）。
@@ -1722,18 +1918,23 @@ class MinimalUsageCardTest {
                     val resetText = resetNode.config[SemanticsProperties.Text]
                         .joinToString("") { it.text }
                     assertTrue(
-                        "fontScale=$scale ${credential.name} 列 $id 倒计时不应为空：$resetText",
-                        resetText.isNotBlank() && resetText.contains("剩"),
+                        "fontScale=$scale ${credential.name} 列 $id 倒计时不应为空且已去「剩」：$resetText",
+                        resetText.isNotBlank() && !resetText.contains("剩"),
                     )
                     assertNoVisualOverflow(resetTag, cardTag)
-                    val label = bounds("minimal_label_$id", cardTag)
+                    val cluster = bounds("minimal_percent_$id", cardTag)
                     val reset = bounds(resetTag, cardTag)
                     assertTrue(
-                        "fontScale=$scale 倒计时 $resetTag 应在标签下方（两行表头）：label=$label reset=$reset",
-                        reset.top.value >= label.bottom.value - 0.5f,
+                        "fontScale=$scale 倒计时 $resetTag 应在左簇下方（两行表头）：cluster=$cluster reset=$reset",
+                        reset.top.value >= cluster.bottom.value - 0.5f,
                     )
                     val bar = bounds("minimal_bar_$id", cardTag)
-                    assertEquals(52f, width(bar), 0.5f)
+                    assertEquals(
+                        "fontScale=$scale 进度条 $id 应与列等宽",
+                        width(bounds("minimal_column_$id", cardTag)),
+                        width(bar),
+                        0.5f,
+                    )
                     barTops += bar.top.value
                 }
                 barTops.zipWithNext().forEach { (a, b) ->
@@ -2187,6 +2388,496 @@ class MinimalUsageCardTest {
         assertAliasGapAtLeast(mixed.id, rightTag = "minimal_column_today-token", minGapDp = 8f)
         assertTrue("4 列混排卡高度应 ≥52dp，实际 ${height(bounds(cardTag))}", height(bounds(cardTag)) in 51f..60f)
     }
+
+    // ---- 铺满 / P2 左簇 / 余额卡新布局的新增覆盖 ----
+
+    /** 直接渲染极简卡（可固定宽度与 now），用于几何与时间文案矩阵。 */
+    private fun renderMinimalCard(
+        card: CredentialCardUi,
+        width: Dp? = null,
+        darkTheme: Boolean = false,
+        fontScale: Float = 1f,
+        now: Instant = Instant.now(),
+    ) {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            MyTokenTheme(darkTheme = darkTheme) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(baseDensity.density, fontScale),
+                ) {
+                    Box(
+                        modifier = if (width != null) {
+                            Modifier.width(width)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                    ) {
+                        MinimalUsageCard(
+                            card = card,
+                            onOpen = {},
+                            onRefresh = {},
+                            now = now,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** 直接渲染任意周期列（覆盖真实供应商清单到不了的加油 / 自定义周期）。 */
+    private fun renderColumns(columns: List<MinimalColumn>, progressAreaWidth: Dp = 300.dp) {
+        composeRule.setContent {
+            val density = LocalDensity.current
+            MyTokenTheme {
+                MinimalWindowColumnsRow(
+                    columns = columns,
+                    fill = true,
+                    columnWidth = 52.dp,
+                    columnWidthPx = with(density) {
+                        (progressAreaWidth / columns.size).roundToPx()
+                    },
+                    progressAreaWidth = progressAreaWidth,
+                )
+            }
+        }
+    }
+
+    private fun minimalColumn(
+        id: String,
+        label: String,
+        percent: Double,
+        end: Instant?,
+        now: Instant,
+    ): MinimalColumn = MinimalUsageCardPresentation.column(
+        metric = progress(id, label, percent, end),
+        showsResetTime = true,
+        now = now,
+    )
+
+    @Test
+    fun `progress area fills content width for one two and three columns`() {
+        // 小米套餐：单列月周期且不展示重置时间。
+        val one = credential("单列", ProviderId.Xiaomi).copy(
+            metadata = mapOf(CredentialMetadataKey.UsageKind to "plan"),
+        )
+        val two = credential("双列", ProviderId.Glm)
+        val three = credential("三列", ProviderId.Volcengine)
+        renderMinimal(
+            listOf(
+                card(
+                    one,
+                    listOf(progress("plan-total", "套餐总量", 38.0, endInDaysHours(12, 0))),
+                ),
+                card(
+                    two,
+                    listOf(
+                        progress("five-hour", "5 小时用量", 68.0, endInMinutes(2 * 60 + 13)),
+                        progress("weekly", "每周用量", 12.0, endInDaysHours(4, 2)),
+                    ),
+                ),
+                card(
+                    three,
+                    listOf(
+                        progress("fiveHour", "近 5 小时", 45.0, endInMinutes(60)),
+                        progress("weekly", "周", 60.0, endInDaysHours(2, 0)),
+                        progress("monthly", "月", 30.0, endInDaysHours(18, 0)),
+                    ),
+                ),
+            ),
+        )
+        // 1 列：单条铺满整块进度区；2 列 / 3 列：等分铺满。
+        assertColumnGeometry(one.id, columnIds = listOf("plan-total"), spacingDp = 10f, fill = true)
+        assertColumnGeometry(two.id, columnIds = listOf("five-hour", "weekly"), spacingDp = 10f, fill = true)
+        assertColumnGeometry(
+            three.id,
+            columnIds = listOf("fiveHour", "weekly", "monthly"),
+            spacingDp = 10f,
+            fill = true,
+        )
+        listOf(
+            one.id to listOf("plan-total"),
+            two.id to listOf("five-hour", "weekly"),
+            three.id to listOf("fiveHour", "weekly", "monthly"),
+        ).forEach { (cardId, ids) ->
+            val cardTag = "credential_card_$cardId"
+            val card = bounds(cardTag)
+            val logoRight = bounds("minimal_logo_$cardId", cardTag).right.value
+            val columns = bounds("minimal_usage_columns", cardTag)
+            assertEquals(
+                "进度区左缘 = logo 右缘 + 72 + 10",
+                logoRight + 82f,
+                columns.left.value,
+                0.6f,
+            )
+            assertEquals("进度区右缘距卡片右边框 14dp", card.right.value - 14f, columns.right.value, 0.6f)
+            // 进度条与列等宽、等高 5dp，且全部落在进度区内。
+            ids.forEach { id ->
+                val bar = bounds("minimal_bar_$id", cardTag)
+                val column = bounds("minimal_column_$id", cardTag)
+                assertEquals("进度条 $id 与列等宽", width(column), width(bar), 0.5f)
+                assertEquals("进度条 $id 高 5dp", 5f, height(bar), 0.5f)
+                assertInside(bar, columns, "进度条 $id")
+            }
+        }
+        // 单列（小米套餐无重置时间）进度条铺满整块进度区，明显宽于双列 / 三列单条。
+        val oneBar = width(bounds("minimal_bar_plan-total", "credential_card_${one.id}"))
+        val twoBar = width(bounds("minimal_bar_five-hour", "credential_card_${two.id}"))
+        val threeBar = width(bounds("minimal_bar_fiveHour", "credential_card_${three.id}"))
+        assertTrue("单列条 $oneBar 应宽于双列条 $twoBar", oneBar > twoBar)
+        assertTrue("双列条 $twoBar 应宽于三列条 $threeBar", twoBar > threeBar)
+        // 各卡进度区总宽一致（都占满内容区可用宽度）。
+        listOf(one.id, two.id, three.id).forEach { cardId ->
+            assertEquals(
+                "各卡进度区总宽一致",
+                width(bounds("minimal_usage_columns", "credential_card_$cardId")),
+                width(bounds("minimal_usage_columns", "credential_card_${one.id}")),
+                0.6f,
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h900dp")
+    fun `412dp card gives three 84dp columns matching macOS C1 geometry`() {
+        val three = credential("三列", ProviderId.Volcengine)
+        renderMinimalCard(
+            card(
+                three,
+                listOf(
+                    progress("fiveHour", "近 5 小时", 45.0, endInMinutes(60)),
+                    progress("weekly", "周", 60.0, endInDaysHours(2, 0)),
+                    progress("monthly", "月", 30.0, endInDaysHours(18, 0)),
+                ),
+            ),
+            width = 412.dp,
+        )
+        val cardTag = "credential_card_${three.id}"
+        listOf("fiveHour", "weekly", "monthly").forEach { id ->
+            assertEquals(
+                "412dp 卡 3 列每列应为 84dp（macOS C1 口径）",
+                84f,
+                width(bounds("minimal_column_$id", cardTag)),
+                0.6f,
+            )
+        }
+        assertEquals(
+            "进度区总宽应为 272dp（3×84 + 2×10）",
+            272f,
+            width(bounds("minimal_usage_columns", cardTag)),
+            0.6f,
+        )
+    }
+
+    @Test
+    fun `P2 head renders macOS time formats with icon cluster left and reset right`() {
+        val now = Instant.parse("2027-01-15T08:00:00Z")
+        fun endIn(minutes: Long) = now.plusSeconds(minutes * 60 + 30)
+        val first = credential("时间一", ProviderId.Volcengine)
+        renderMinimalCard(
+            card(
+                first,
+                listOf(
+                    progress("fiveHour", "近 5 小时", 22.0, endIn(4 * 60 + 7)),
+                    progress("weekly", "周", 78.0, endIn((5 * 24 + 3) * 60)),
+                    progress("monthly", "月", 34.0, endIn((2 * 24 + 2) * 60)),
+                ),
+            ),
+            now = now,
+        )
+        listOf(
+            "fiveHour" to "4h07m",
+            "weekly" to "5d03h",
+            "monthly" to "2d02h",
+        ).forEach { (id, expected) ->
+            composeRule.onNodeWithTag("minimal_reset_$id", useUnmergedTree = true).assertTextEquals(expected)
+        }
+        // 第二组格式（3h / 38m / 2d）由纯函数矩阵覆盖；这里再验证「已结束」与无重置。
+        assertEquals("3h", MinimalUsageCardPresentation.displayRemainingText(endIn(3 * 60), now))
+        assertEquals("38m", MinimalUsageCardPresentation.displayRemainingText(endIn(38), now))
+        assertEquals("2d", MinimalUsageCardPresentation.displayRemainingText(endIn(2 * 24 * 60), now))
+        assertEquals("12d", MinimalUsageCardPresentation.displayRemainingText(endIn(12 * 24 * 60), now))
+        assertEquals("已结束", MinimalUsageCardPresentation.displayRemainingText(now.minusSeconds(60), now))
+        assertNull(MinimalUsageCardPresentation.displayRemainingText(null, now))
+
+        val cardTag = "credential_card_${first.id}"
+        val card = bounds(cardTag)
+        assertCardContained(first.id, columnIds = listOf("fiveHour", "weekly", "monthly"))
+        listOf("fiveHour", "weekly", "monthly").forEach { id ->
+            val column = bounds("minimal_column_$id", cardTag)
+            val icon = bounds("minimal_period_icon_$id", cardTag)
+            val percent = bounds("minimal_percent_$id", cardTag)
+            val reset = bounds("minimal_reset_$id", cardTag)
+            assertEquals("左簇图标贴列左缘", column.left.value, icon.left.value, 0.6f)
+            assertEquals("倒计时贴列右缘", column.right.value, reset.right.value, 0.6f)
+            assertTrue("百分比在图标右侧", percent.left.value >= icon.right.value)
+            assertTrue("左簇与倒计时之间留弹性间距", reset.left.value - percent.right.value >= 1f)
+            assertTrue("顶行不越出列", icon.left.value >= column.left.value - 0.5f)
+            assertTrue("倒计时不越出卡片", reset.right.value <= card.right.value - 14f + 0.6f)
+            assertNoVisualOverflow("minimal_reset_$id", cardTag)
+            assertNoVisualOverflow("minimal_percent_$id", cardTag)
+        }
+        // 图标映射：5h=时钟、周=「7」日历页、月=日历。
+        listOf("fiveHour", "weekly", "monthly").forEach { id ->
+            assertTrue("列 $id 应有周期图标", hasTextTag("minimal_period_icon_$id", cardTag))
+            assertFalse("图标列不再渲染周期短标题", hasTextTag("minimal_label_$id", cardTag))
+        }
+        // 合并朗读：周期全称 + 已用 + 口语化重置。
+        val description = cardDescriptionText(cardTag)
+        assertTrue(description, description.contains("5 小时，已用 22%，4 小时 7 分钟后重置"))
+        assertTrue(description, description.contains("周，已用 78%，5 天 3 小时后重置"))
+        assertTrue(description, description.contains("月，已用 34%，2 天 2 小时后重置"))
+        assertFalse("总述不含「剩」", description.contains("剩"))
+    }
+
+    @Test
+    fun `single column without reset shows only left cluster and ended text stays`() {
+        val now = Instant.parse("2027-01-15T08:00:00Z")
+        val ended = credential("已结束", ProviderId.Xiaomi).copy(
+            metadata = mapOf(CredentialMetadataKey.UsageKind to "plan"),
+        )
+        val noReset = credential("无重置", ProviderId.Xiaomi).copy(
+            metadata = mapOf(CredentialMetadataKey.UsageKind to "plan"),
+        )
+        composeRule.setContent {
+            MyTokenTheme {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MinimalUsageCard(
+                        card = card(ended, listOf(progress("plan-total", "套餐总量", 38.0, now.minusSeconds(60)))),
+                        onOpen = {},
+                        onRefresh = {},
+                        now = now,
+                    )
+                    MinimalUsageCard(
+                        card = card(noReset, listOf(progress("plan-total", "套餐总量", 38.0, null))),
+                        onOpen = {},
+                        onRefresh = {},
+                        now = now,
+                    )
+                }
+            }
+        }
+        // 小米套餐不展示倒计时：即使已结束也不渲染 reset，顶行仅左簇。
+        listOf(ended, noReset).forEach { credential ->
+            val cardTag = "credential_card_${credential.id}"
+            val column = bounds("minimal_column_plan-total", cardTag)
+            val icon = bounds("minimal_period_icon_plan-total", cardTag)
+            val percent = bounds("minimal_percent_plan-total", cardTag)
+            assertFalse("无重置列不应渲染倒计时", hasTextTag("minimal_reset_plan-total", cardTag))
+            assertEquals("左簇图标贴列左缘", column.left.value, icon.left.value, 0.6f)
+            assertTrue("百分比紧随图标", percent.left.value >= icon.right.value)
+            assertTrue("左簇在列内", percent.right.value <= column.right.value + 0.5f)
+            // 单条进度条仍铺满整块进度区。
+            val bar = bounds("minimal_bar_plan-total", cardTag)
+            assertEquals(width(column), width(bar), 0.5f)
+        }
+        // 「已结束」文案在有重置时间的供应商上原样保留。
+        val endedColumn = MinimalUsageCardPresentation.column(
+            metric = progress("five-hour", "5 小时用量", 50.0, now.minusSeconds(60)),
+            showsResetTime = true,
+            now = now,
+        )
+        assertEquals("已结束", endedColumn.resetText)
+        assertEquals(
+            "5 小时，已用 50%，已结束",
+            MinimalUsageCardPresentation.columnAccessibilityLabel(endedColumn),
+        )
+    }
+
+    @Test
+    fun `period icons map clock week calendar flame and custom short text`() {
+        val now = Instant.parse("2027-01-15T08:00:00Z")
+        val columns = listOf(
+            minimalColumn("five-hour", "5 小时用量", 54.0, now.plusSeconds(4 * 3600 + 7 * 60 + 30), now),
+            minimalColumn("weekly", "每周用量", 78.0, now.plusSeconds((5 * 24 + 3) * 3600 + 30), now),
+            minimalColumn("monthly", "月", 34.0, now.plusSeconds(11 * 86400 + 30), now),
+            minimalColumn("bonus-bonus", "加油包额度", 70.0, now.plusSeconds(9 * 86400 + 30), now),
+            minimalColumn("period-30", "30 天用量", 34.0, now.plusSeconds(11 * 86400 + 30), now),
+        )
+        renderColumns(columns)
+        // 图标列：图标 + 百分比，不再渲染周期短标题。
+        listOf("five-hour", "weekly", "monthly", "bonus-bonus").forEach { id ->
+            assertTrue("列 $id 应有周期图标", hasTextTag("minimal_period_icon_$id"))
+            assertFalse("图标列不应渲染周期短标题", hasTextTag("minimal_label_$id"))
+            assertTrue("图标列应有百分比", hasTextTag("minimal_percent_$id"))
+        }
+        composeRule.onNodeWithTag("minimal_percent_five-hour", useUnmergedTree = true).assertTextEquals("54%")
+        composeRule.onNodeWithTag("minimal_reset_five-hour", useUnmergedTree = true).assertTextEquals("4h07m")
+        composeRule.onNodeWithTag("minimal_percent_weekly", useUnmergedTree = true).assertTextEquals("78%")
+        composeRule.onNodeWithTag("minimal_reset_weekly", useUnmergedTree = true).assertTextEquals("5d03h")
+        composeRule.onNodeWithTag("minimal_percent_monthly", useUnmergedTree = true).assertTextEquals("34%")
+        composeRule.onNodeWithTag("minimal_reset_monthly", useUnmergedTree = true).assertTextEquals("11d")
+        composeRule.onNodeWithTag("minimal_percent_bonus-bonus", useUnmergedTree = true).assertTextEquals("70%")
+        composeRule.onNodeWithTag("minimal_reset_bonus-bonus", useUnmergedTree = true).assertTextEquals("9d")
+        // 自定义周期：无图标，左簇回退短字「30天」+ 百分比。
+        assertFalse("自定义周期不应画图标", hasTextTag("minimal_period_icon_period-30"))
+        composeRule.onNodeWithTag("minimal_label_period-30", useUnmergedTree = true).assertTextEquals("30天")
+        composeRule.onNodeWithTag("minimal_percent_period-30", useUnmergedTree = true).assertTextEquals("34%")
+        composeRule.onNodeWithTag("minimal_reset_period-30", useUnmergedTree = true).assertTextEquals("11d")
+        val label = bounds("minimal_label_period-30")
+        val percent = bounds("minimal_percent_period-30")
+        val column = bounds("minimal_column_period-30")
+        assertEquals("自定义短字贴列左缘", column.left.value, label.left.value, 0.6f)
+        assertTrue("百分比在短字右侧", percent.left.value >= label.right.value)
+        // 装饰图标不进入无障碍树。
+        listOf("five-hour", "weekly", "monthly", "bonus-bonus").forEach { id ->
+            val iconNode = composeRule.onNodeWithTag("minimal_period_icon_$id", useUnmergedTree = true)
+                .fetchSemanticsNode()
+            assertFalse(iconNode.config.contains(SemanticsProperties.ContentDescription))
+            assertFalse(iconNode.config.contains(SemanticsProperties.Text))
+        }
+        // 合并朗读用周期全称。
+        assertEquals(
+            "5 小时，已用 54%，4 小时 7 分钟后重置",
+            MinimalUsageCardPresentation.columnAccessibilityLabel(columns[0]),
+        )
+        assertEquals(
+            "加油包，已用 70%，9 天后重置",
+            MinimalUsageCardPresentation.columnAccessibilityLabel(columns[3]),
+        )
+        assertEquals(
+            "30 天，已用 34%，11 天后重置",
+            MinimalUsageCardPresentation.columnAccessibilityLabel(columns[4]),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h2400dp")
+    fun `balance amount stays centered and composition bottom right across alias amount and composition matrix`() {
+        val aliases = listOf("DS", "DeepSeek 主力号", "火山方舟团队主力凭证（华东节点）超长别名")
+        val amounts = listOf("12.40", "12345.67", "123456.78")
+        val compositions = listOf(
+            listOf(
+                currencyValue("toppedUpBalance", "充值余额", "10.00"),
+                currencyValue("grantedBalance", "赠金余额", "2.40"),
+            ),
+            listOf(
+                currencyValue("toppedUpBalance", "充值余额", "12345.00"),
+                currencyValue("grantedBalance", "赠金余额", "2345.67"),
+            ),
+            emptyList(),
+        )
+        val cards = mutableListOf<Pair<Credential, List<UsageMetric>>>()
+        aliases.forEach { alias ->
+            amounts.forEach { amount ->
+                compositions.forEach { composition ->
+                    val credential = credential(alias, ProviderId.DeepSeek)
+                    cards += credential to listOf(balance(amount)) + composition
+                }
+            }
+        }
+        renderMinimal(cards.map { (credential, metrics) -> card(credential, metrics) })
+
+        cards.forEach { (credential, metrics) ->
+            val cardTag = "credential_card_${credential.id}"
+            val card = bounds(cardTag)
+            val contentCenterX = card.left.value + (width(card) - 14f) / 2f
+            val contentRight = card.right.value - 14f
+            val amount = bounds("minimal_balance_amount", cardTag)
+            val name = bounds("credential_name_${credential.id}", cardTag)
+            // 总额水平居中、完整可读、不贴右。
+            assertEquals(
+                "${credential.name} / ${metrics.first().value} 总额应在内容区水平居中",
+                contentCenterX,
+                (amount.left.value + amount.right.value) / 2f,
+                1f,
+            )
+            assertNoVisualOverflow("minimal_balance_amount", cardTag)
+            assertInside(amount, card, "总额 ${credential.name}")
+            assertTrue("总额不贴右", contentRight - amount.right.value >= 10f)
+            // 别名不进入总额区域，且留在卡片内。
+            assertTrue(
+                "别名不得进入总额区域：name=${name.right} amount=${amount.left}",
+                name.right.value <= amount.left.value - 10f + 0.6f,
+            )
+            assertInside(name, card, "别名 ${credential.name}")
+            assertAliasWordBoundaries(credential.id)
+            val hasComposition = metrics.size > 1
+            if (hasComposition) {
+                val composition = bounds("minimal_balance_composition", cardTag)
+                assertEquals(
+                    "构成小字应右对齐到内容区右缘",
+                    contentRight,
+                    composition.right.value,
+                    0.6f,
+                )
+                assertEquals(
+                    "构成小字应距内容区底边 8dp",
+                    card.bottom.value - 8f,
+                    composition.bottom.value,
+                    0.6f,
+                )
+                assertTrue(
+                    "构成小字不得压到总额：amount=${amount.right} composition=${composition.left}",
+                    composition.left.value >= amount.right.value + 10f - 0.6f,
+                )
+                assertInside(composition, card, "构成 ${credential.name}")
+                // 构成可缩字或尾截断，但绝不换行、绝不越界。
+                val layout = textLayouts("minimal_balance_composition", cardTag).single()
+                assertEquals("构成小字应单行", 1, layout.lineCount)
+                assertTrue(
+                    "构成小字行宽不得超出节点宽",
+                    layout.getLineRight(0) - layout.getLineLeft(0) <= layout.size.width + 1f,
+                )
+            } else {
+                assertFalse("无构成时不渲染构成小字", hasTextTag("minimal_balance_composition", cardTag))
+            }
+        }
+    }
+
+    @Test
+    fun `filled columns stay inside card in light and dark themes and at large font scale`() {
+        val now = Instant.parse("2027-01-15T08:00:00Z")
+        val three = credential("三列", ProviderId.Volcengine)
+        val item = card(
+            three,
+            listOf(
+                progress("fiveHour", "近 5 小时", 100.0, now.plusSeconds(4 * 3600 + 7 * 60 + 30)),
+                progress("weekly", "周", 100.0, now.plusSeconds((5 * 24 + 3) * 3600 + 30)),
+                progress("monthly", "月", 100.0, now.plusSeconds(11 * 86400 + 30)),
+            ),
+        )
+        var dark by mutableStateOf(false)
+        var scale by mutableStateOf(1f)
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            MyTokenTheme(darkTheme = dark) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(baseDensity.density, scale),
+                ) {
+                    MinimalUsageCard(card = item, onOpen = {}, onRefresh = {}, now = now)
+                }
+            }
+        }
+        listOf(false to 1f, true to 1f, false to 1.5f).forEach { (darkTheme, fontScale) ->
+            composeRule.runOnIdle {
+                dark = darkTheme
+                scale = fontScale
+            }
+            composeRule.waitForIdle()
+            val dark = darkTheme
+            val scale = fontScale
+            val cardTag = "credential_card_${three.id}"
+            assertCardContained(three.id, columnIds = listOf("fiveHour", "weekly", "monthly"))
+            assertColumnGeometry(
+                three.id,
+                columnIds = listOf("fiveHour", "weekly", "monthly"),
+                spacingDp = 10f,
+                fill = true,
+            )
+            listOf("fiveHour", "weekly", "monthly").forEach { id ->
+                assertTrue("倒计时 $id 必须保留", hasTextTag("minimal_reset_$id", cardTag))
+                assertNoVisualOverflow("minimal_reset_$id", cardTag)
+                assertNoVisualOverflow("minimal_percent_$id", cardTag)
+                assertEquals("100%", textOf("minimal_percent_$id", cardTag))
+            }
+            val card = bounds(cardTag)
+            assertTrue("卡片高度不应异常（dark=$dark scale=$scale）", height(card) in 51f..90f)
+        }
+    }
+
+    private fun textOf(tag: String, cardTag: String): String =
+        nodeInCard(cardTag, tag).fetchSemanticsNode().config[SemanticsProperties.Text]
+            .joinToString("") { it.text }
 
     @Test
     fun `decorative progress bar exposes no extra semantics`() {

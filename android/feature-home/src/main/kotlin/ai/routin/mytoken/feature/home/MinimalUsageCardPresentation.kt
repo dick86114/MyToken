@@ -12,16 +12,44 @@ import java.time.Duration
 import java.time.Instant
 import kotlin.math.max
 
-/** 极简卡一列：周期标签 + 倒计时（可选）+ 短横条或数值。 */
+/** P2 周期图标类型：5h=时钟、周=「7」日历页、月=日历、加油=火焰、自定义周期=短字。 */
+internal enum class MinimalPeriodIcon {
+    Clock,
+    WeekCalendar,
+    Calendar,
+    Flame,
+
+    /** 自定义周期无专属图标，左簇回退短字（如 `30天`）。 */
+    Text,
+}
+
+/**
+ * P2「图标前置·左簇」周期表达：图标 + 短标题 + 全称（TalkBack 合并朗读）。
+ * 与 macOS `MinimalUsageCardPresentation.PeriodPresentation` 同口径。
+ */
+internal data class MinimalPeriod(
+    val icon: MinimalPeriodIcon,
+    /** 短标题 / 自定义短字回退（5h / 周 / 月 / 加油 / 30天）。 */
+    val title: String,
+    /** 周期全称，用于 TalkBack 合并 label。 */
+    val fullName: String,
+)
+
+/** 极简卡一列：P2 左簇（周期图标 + 百分比）+ 倒计时（可选）+ 短横条或数值。 */
 internal data class MinimalColumn(
     val id: String,
-    val title: String,
+    val period: MinimalPeriod,
     val metric: UsageMetric,
     val presentation: UsageMetricPresentation,
-    /** 进度列不显示百分比数字，这里恒为 null；其余列显示紧凑值。 */
+    /** 进度列不显示紧凑值，这里恒为 null；其余列显示紧凑值。 */
     val valueText: String?,
+    /** 进度列的百分比读数（如 `54%`）；无数据时为 `—`。数值列恒为 null。 */
+    val percentText: String?,
+    /** 去「剩」的极简展示倒计时（如 `4h07m` / `已结束`）；不适用时为 null。 */
     val resetText: String?,
-)
+) {
+    val title: String get() = period.title
+}
 
 internal data class MinimalBalancePart(
     val id: String,
@@ -57,7 +85,7 @@ internal sealed interface MinimalCardContent {
 /**
  * 极简卡片的纯展示规则（与 macOS `MinimalUsageCardPresentation` 同口径）：
  * 指标清单复用 [UsageCardCompactSpec]，余额构成复用 [CompactBalanceCompositionPolicy]，
- * 进度只交给条长与健康度颜色，界面不渲染百分比数字。
+ * 进度由 P2 左簇（周期图标 + 百分比读数）、条长与健康度颜色共同表达。
  */
 internal object MinimalUsageCardPresentation {
 
@@ -80,50 +108,115 @@ internal object MinimalUsageCardPresentation {
             return MinimalCardContent.Balance(balanceModel(balance, metrics))
         }
 
-        val columns = ordered.map { metric ->
-            val title = columnTitle(metric)
-            MinimalColumn(
-                id = metric.id,
-                title = title,
-                metric = metric,
-                presentation = metric.presentation,
-                valueText = if (metric.presentation == UsageMetricPresentation.Progress) {
-                    null
-                } else {
-                    valueText(metric, title)
-                },
-                resetText = if (
-                    metric.presentation == UsageMetricPresentation.Progress && showsResetTime
-                ) {
-                    remainingText(metric.windowEnd, now)
-                } else {
-                    null
-                },
-            )
-        }
         // 聚合型（OpenDesign 等）的行尾余额不再渲染，只保留周期指标列。
-        return MinimalCardContent.Windows(columns = columns)
+        return MinimalCardContent.Windows(
+            columns = ordered.map { metric -> column(metric, showsResetTime, now) },
+        )
     }
 
-    /** 周期列标题：与 macOS 极简卡相同的短标签（5h / 周 / 月 / 加油 …）。 */
-    fun columnTitle(metric: UsageMetric): String {
+    /** 单列展示模型：P2 左簇（周期 + 百分比）+ 去「剩」倒计时 + 数值列紧凑值。 */
+    fun column(metric: UsageMetric, showsResetTime: Boolean, now: Instant): MinimalColumn {
+        val period = period(metric)
+        val isProgress = metric.presentation == UsageMetricPresentation.Progress
+        return MinimalColumn(
+            id = metric.id,
+            period = period,
+            metric = metric,
+            presentation = metric.presentation,
+            valueText = if (isProgress) {
+                null
+            } else {
+                valueText(metric, period.title)
+            },
+            percentText = if (isProgress) percentText(metric) else null,
+            resetText = if (isProgress && showsResetTime) {
+                displayRemainingText(until = metric.windowEnd, now = now)
+            } else {
+                null
+            },
+        )
+    }
+
+    /** 进度列百分比读数（整数四舍五入）；无数据时读作 `—`。 */
+    fun percentText(metric: UsageMetric): String {
+        val percent = progressPercent(metric) ?: return "—"
+        return formatPercent(percent)
+    }
+
+    /**
+     * P2 周期映射：5h 时钟、周自绘「7」日历页、月日历、加油火焰，自定义周期回退短字。
+     * 与 macOS `MinimalUsageCardPresentation.period(for:)` 逐条对齐。
+     */
+    fun period(metric: UsageMetric): MinimalPeriod {
         val identifier = metric.id.lowercase()
         val label = metric.label
-        if (identifier.startsWith("bonus-") || label.contains("加油")) return "加油"
+        if (identifier.contains("bonus") || label.contains("加油")) {
+            return MinimalPeriod(MinimalPeriodIcon.Flame, "加油", "加油包")
+        }
         when (identifier) {
-            "five-hour", "fivehour" -> return "5h"
-            "weekly" -> return "周"
-            "monthly", "plan-total", "credit-progress" -> return "月"
-            "today-token" -> return "今日"
-            "one-day-token" -> return "24h"
-            "seven-day-token" -> return "7d"
-            "thirty-day-token" -> return "30d"
+            "five-hour", "fivehour" ->
+                return MinimalPeriod(MinimalPeriodIcon.Clock, "5h", "5 小时")
+            "weekly" ->
+                return MinimalPeriod(MinimalPeriodIcon.WeekCalendar, "周", "周")
+            "monthly", "plan-total", "credit-progress" ->
+                return MinimalPeriod(MinimalPeriodIcon.Calendar, "月", "月")
+            "today-token" ->
+                return MinimalPeriod(MinimalPeriodIcon.Text, "今日", "今日")
+            "one-day-token" ->
+                return MinimalPeriod(MinimalPeriodIcon.Text, "24h", "24 小时")
+            "seven-day-token" ->
+                return MinimalPeriod(MinimalPeriodIcon.WeekCalendar, "7d", "7 天")
+            "thirty-day-token" ->
+                return MinimalPeriod(MinimalPeriodIcon.Text, "30d", "30 天")
         }
         return when (val compactLabel = compactPeriodLabel(metric)) {
-            "5 小时", "5小时" -> "5h"
-            "周" -> "周"
-            "月" -> "月"
-            else -> compactLabel
+            "5 小时", "5小时" -> MinimalPeriod(MinimalPeriodIcon.Clock, "5h", "5 小时")
+            "周" -> MinimalPeriod(MinimalPeriodIcon.WeekCalendar, "周", "周")
+            "月" -> MinimalPeriod(MinimalPeriodIcon.Calendar, "月", "月")
+            else -> {
+                val shortText = customPeriodShortText(compactLabel)
+                if (shortText == "7d") {
+                    MinimalPeriod(MinimalPeriodIcon.WeekCalendar, "7d", "7 天")
+                } else if (shortText == "7天") {
+                    MinimalPeriod(MinimalPeriodIcon.WeekCalendar, "周", "周")
+                } else {
+                    MinimalPeriod(
+                        icon = MinimalPeriodIcon.Text,
+                        title = shortText,
+                        fullName = customPeriodFullName(metric.label, fallback = shortText),
+                    )
+                }
+            }
+        }
+    }
+
+    /** 周期列短标题：与 macOS 极简卡相同的短标签（5h / 周 / 月 / 加油 / 30天 …）。 */
+    fun columnTitle(metric: UsageMetric): String = period(metric).title
+
+    /** 自定义周期短字：去空白、去尾部「用量」，并归一 5小时 / 每周 / 每月。 */
+    private fun customPeriodShortText(raw: String): String {
+        var text = raw.replace(" ", "").replace("　", "").trim()
+        if (text.endsWith("用量")) text = text.dropLast(2)
+        return when (text) {
+            "5小时" -> "5h"
+            "每周" -> "周"
+            "每月" -> "月"
+            "" -> "—"
+            else -> text
+        }
+    }
+
+    /** 自定义周期全称（TalkBack）：去尾部「用量」、折叠空白，并归一 5 小时 / 周 / 月。 */
+    private fun customPeriodFullName(rawLabel: String, fallback: String): String {
+        var text = rawLabel.trim()
+        if (text.endsWith("用量")) text = text.dropLast(2)
+        val collapsed = text.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        if (collapsed.isEmpty()) return fallback
+        return when (collapsed) {
+            "5小时", "5 小时" -> "5 小时"
+            "每周" -> "周"
+            "每月" -> "月"
+            else -> collapsed
         }
     }
 
@@ -138,13 +231,87 @@ internal object MinimalUsageCardPresentation {
         val hours = remainingMinutes / 60
         val minutes = remainingMinutes - hours * 60
         return when {
-            days > 0 -> if (hours > 0) "剩 ${days}d${twoDigit(hours)}h" else "剩 ${days}d"
-            hours > 0 -> if (minutes > 0) "剩 ${hours}h${twoDigit(minutes)}m" else "剩 ${hours}h"
+            days > 0 -> if (hours > 0) "剩 ${days}d${twoDigit(hours.toInt())}h" else "剩 ${days}d"
+            hours > 0 -> if (minutes > 0) "剩 ${hours}h${twoDigit(minutes.toInt())}m" else "剩 ${hours}h"
             else -> "剩 ${minutes}m"
         }
     }
 
-    private fun twoDigit(value: Long): String = if (value < 10) "0$value" else "$value"
+    private fun twoDigit(value: Int): String = if (value < 10) "0$value" else "$value"
+
+    /**
+     * P2 时间展示变形（仅极简档）：去「剩」、0d 省略、单值去前导零、复合保留两位小单位。
+     * 非「剩 …」文案（如「已结束」）与无法解析的未知 / 负值输入原样回退。
+     */
+    fun displayRemainingText(remainingText: String): String {
+        val trimmed = remainingText.trim()
+        if (!trimmed.startsWith("剩")) return remainingText
+        val body = trimmed.drop(1).trimStart()
+        val parts = parseDuration(body) ?: return remainingText
+        val days = parts.first
+        val hours = parts.second
+        val minutes = parts.third
+        return when {
+            days > 0 -> if (hours > 0) "${days}d${twoDigit(hours)}h" else "${days}d"
+            hours > 0 -> if (minutes > 0) "${hours}h${twoDigit(minutes)}m" else "${hours}h"
+            else -> "${minutes}m"
+        }
+    }
+
+    /** 从截止时间直接产出极简档展示文案（null 保持 null）。 */
+    fun displayRemainingText(until: Instant?, now: Instant): String? {
+        val legacy = remainingText(until, now) ?: return null
+        return displayRemainingText(remainingText = legacy)
+    }
+
+    /** 将极简展示文案转成 TalkBack 口语化重置时间（`4h07m` → `4 小时 7 分钟后重置`）。 */
+    fun spokenResetText(displayText: String?): String? {
+        if (displayText == null) return null
+        val trimmed = displayText.trim()
+        if (trimmed == "已结束") return trimmed
+        val parts = parseDuration(trimmed) ?: return trimmed
+        val components = mutableListOf<String>()
+        if (parts.first > 0) components += "${parts.first} 天"
+        if (parts.second > 0) components += "${parts.second} 小时"
+        if (parts.third > 0 || components.isEmpty()) components += "${parts.third} 分钟"
+        return components.joinToString(" ") + "后重置"
+    }
+
+    /**
+     * 解析 `d` / `h` / `m`（按此顺序、可省略前项）的时长；顺序错乱、重复单位、
+     * 缺数字或含未知单位时返回 null（调用方安全回退为原字符串）。
+     */
+    private fun parseDuration(text: String): Triple<Int, Int, Int>? {
+        var index = 0
+        var days = 0
+        var hours = 0
+        var minutes = 0
+        val seen = mutableSetOf<Char>()
+        var lastOrder = -1
+        while (index < text.length) {
+            val numberStart = index
+            while (index < text.length && text[index] in '0'..'9') index++
+            if (index == numberStart || index >= text.length) return null
+            val unit = text[index]
+            val order = when (unit) {
+                'd' -> 0
+                'h' -> 1
+                'm' -> 2
+                else -> return null
+            }
+            val value = text.substring(numberStart, index).toIntOrNull() ?: return null
+            if (order <= lastOrder || !seen.add(unit)) return null
+            lastOrder = order
+            index++
+            when (unit) {
+                'd' -> days = value
+                'h' -> hours = value
+                else -> minutes = value
+            }
+        }
+        if (seen.isEmpty()) return null
+        return Triple(days, hours, minutes)
+    }
 
     /** 数值列文案；余额/币种沿用紧凑格式，未知单位（如「积分」）保留单位，空值统一读作「-」。 */
     fun valueText(metric: UsageMetric, context: String? = null): String = when (metric.presentation) {
@@ -242,16 +409,21 @@ internal object MinimalUsageCardPresentation {
         else -> "刷新 $name"
     }
 
-    /** 单列 TalkBack 文案：周期 + 百分比/数值（进度百分比仅朗读，不视觉渲染）+ 倒计时。 */
+    /**
+     * 单列 TalkBack 文案：进度列合并朗读「周期全称 + 已用百分比 + 口语化剩余时间」；
+     * 装饰图标不单独朗读。数值列读周期短标题 + 精确值。
+     */
     fun columnAccessibilityLabel(column: MinimalColumn): String {
         if (column.presentation == UsageMetricPresentation.Progress) {
-            val percent = progressPercent(column.metric)
-            val base = if (percent == null) {
-                "${column.title} 暂无数据"
+            val parts = mutableListOf(column.period.fullName)
+            val percentText = column.percentText
+            if (percentText != null && percentText != "—") {
+                parts += "已用 $percentText"
             } else {
-                "${column.title} ${formatPercent(percent)}"
+                parts += "暂无数据"
             }
-            return if (column.resetText != null) "$base，${column.resetText}" else base
+            spokenResetText(displayText = column.resetText)?.let { parts += it }
+            return parts.joinToString("，")
         }
         val value = exactValueText(column.metric, column.title)
         return when {

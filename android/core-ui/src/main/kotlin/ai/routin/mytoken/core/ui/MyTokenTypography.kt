@@ -49,6 +49,15 @@ object MyTokenType {
         letterSpacing = 0.sp,
     )
 
+    /** 极简模式 P2 左簇读数：百分比（54%）与自定义周期短字（30天）。 */
+    val minimalPeriodPercent = TextStyle(
+        fontSize = 9.5.sp,
+        lineHeight = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
+    )
+
     /** 极简模式重置倒计时。 */
     val minimalColumnReset = TextStyle(
         fontSize = 9.sp,
