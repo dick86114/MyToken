@@ -164,34 +164,32 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         )
         XCTAssertEqual(MinimalUsageCardMetrics.logoHitExpansion, 3, accuracy: 0.01)
 
-        // 右侧距卡片边 12–14pt，不顶右边框；极简 C1 多列进度列固定等宽 84pt 且列距 10pt。
+        // 右侧距卡片边 12–14pt，不顶右边框；进度区固定三列总宽 272pt（3×84 + 2×10），列距 10pt。
         XCTAssertGreaterThanOrEqual(MinimalUsageCardMetrics.cardHorizontalPadding, 12)
         XCTAssertLessThanOrEqual(MinimalUsageCardMetrics.cardHorizontalPadding, 14)
         XCTAssertEqual(MinimalUsageCardMetrics.cardHorizontalPadding, 12, accuracy: 0.01)
         XCTAssertEqual(MinimalUsageCardMetrics.columnWidth, 84, accuracy: 0.01)
         XCTAssertEqual(MinimalUsageCardMetrics.columnSpacing, 10, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressGroupWidth, 272, accuracy: 0.01)
+        // 1/2/3 列进度条都占满三列总宽 272pt：1 列 272、2 列各 131、3 列各 84。
+        XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 1), 272, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 2), 131, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 3), 84, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 0), 0, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(1), 272, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(2), 272, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(3), 272, accuracy: 0.01)
+        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(0), 0, accuracy: 0.01)
         // 紧凑数值列（NewAPI 4 列）保持 54pt，避免 4×84 挤掉左侧身份区。
         XCTAssertEqual(MinimalUsageCardMetrics.valueColumnWidth, 54, accuracy: 0.01)
         // P2 左右组最小间距固定为 1pt（非自引用对比）。
         XCTAssertEqual(MinimalUsageCardMetrics.periodMinimumGap, 1, accuracy: 0.01)
-        XCTAssertEqual(
-            MinimalUsageCardMetrics.usageAreaWidth(2),
-            2 * MinimalUsageCardMetrics.columnWidth + MinimalUsageCardMetrics.columnSpacing,
-            accuracy: 0.01
-        )
-        XCTAssertEqual(
-            MinimalUsageCardMetrics.usageAreaWidth(3),
-            3 * MinimalUsageCardMetrics.columnWidth
-                + 2 * MinimalUsageCardMetrics.columnSpacing,
-            accuracy: 0.01
-        )
-        XCTAssertEqual(MinimalUsageCardMetrics.usageAreaWidth(0), 0, accuracy: 0.01)
 
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "MinimalUsageCardView.swift"
         ])
-        // 左侧 logo + 别名占剩余宽度，右侧用量区以固定宽度整体右对齐；
-        // 单列进度卡例外：别名自然宽度、列铺满剩余宽度（约 264pt）。
+        // 左侧 logo + 别名占剩余宽度，右侧用量区整体右对齐；
+        // 余额/积分内容走独立居中 overlay，不挤占进度区几何。
         XCTAssertTrue(source.contains(
             "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing)"
         ))
@@ -199,11 +197,12 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerSpacing)"
         ))
         XCTAssertTrue(source.contains(
-            "maxWidth: isSingleProgressColumn ? nil : .infinity"
+            ".frame(maxWidth: .infinity, alignment: .leading)"
         ))
-        XCTAssertTrue(source.contains(
-            ".layoutPriority(isSingleProgressColumn ? 0 : 1)"
-        ))
+        XCTAssertTrue(source.contains("if balanceContent == nil"))
+        XCTAssertTrue(source.contains("contentRow"))
+        XCTAssertTrue(source.contains(".layoutPriority(1)"))
+        XCTAssertTrue(source.contains("if let balance = balanceContent"))
         XCTAssertTrue(source.contains(
             ".padding(.horizontal, MinimalUsageCardMetrics.cardHorizontalPadding)"
         ))
@@ -233,24 +232,67 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertFalse(source.contains(
             ".frame(width: MinimalUsageCardMetrics.nameWidth"
         ))
-        // 每列固定等宽（多列 84pt；单列进度卡铺满），列内进度条随列宽等长。
-        XCTAssertTrue(source.contains("minWidth: preferredWidth"))
-        XCTAssertTrue(source.contains(
-            "maxWidth: expandsHorizontally ? .infinity : preferredWidth"
-        ))
+        // 所有窗口列统一走 MinimalWindowColumnsRow：1/2/3 列进度条按三列总宽 272pt 分配（272/131/84）。
+        XCTAssertTrue(source.contains("struct MinimalWindowColumnsRow: View"))
+        XCTAssertTrue(source.contains("frame(width: preferredWidth, alignment: .leading)"))
         XCTAssertTrue(source.contains(
             "HStack(alignment: .center, spacing: MinimalUsageCardMetrics.columnSpacing)"
         ))
         XCTAssertTrue(source.contains(
-            ".fixedSize(horizontal: !expandsSingleColumn, vertical: false)"
+            ".fixedSize(horizontal: true, vertical: false)"
         ))
-        XCTAssertFalse(source.contains(".frame(maxWidth: .infinity, alignment: .leading)\n    }"))
+        XCTAssertTrue(source.contains(
+            "var progressWidth: CGFloat = MinimalUsageCardMetrics.columnWidth"
+        ))
+        XCTAssertTrue(source.contains(
+            "MinimalUsageCardMetrics.progressColumnWidth(for: progressCount)"
+        ))
+        XCTAssertTrue(source.contains(
+            "MinimalWindowColumn(column: column, progressWidth: progressColumnWidth)"
+        ))
+        XCTAssertFalse(source.contains("expandsHorizontally"))
+        XCTAssertFalse(source.contains("expandsSingleColumn"))
+        XCTAssertFalse(source.contains("isSingleProgressColumn"))
+        XCTAssertFalse(source.contains("MinimalSingleProgressRow"))
+        XCTAssertTrue(source.contains("MinimalWindowColumnsRow(columns: columns)"))
+        let multiRowStart = try XCTUnwrap(
+            source.range(of: "struct MinimalWindowColumnsRow: View")
+        ).lowerBound
+        let multiRowEnd = try XCTUnwrap(
+            source.range(of: "struct MinimalWindowColumn: View")
+        ).lowerBound
+        let multiRowSource = source[multiRowStart..<multiRowEnd]
+        XCTAssertTrue(multiRowSource.contains("progressCount"))
+        XCTAssertTrue(multiRowSource.contains(
+            "MinimalUsageCardMetrics.progressColumnWidth(for: progressCount)"
+        ))
+        XCTAssertTrue(multiRowSource.contains(
+            "MinimalWindowColumn(column: column, progressWidth: progressColumnWidth)"
+        ))
+        XCTAssertTrue(multiRowSource.contains(".fixedSize(horizontal: true, vertical: false)"))
+        XCTAssertFalse(multiRowSource.contains("maxWidth: .infinity"))
+        XCTAssertFalse(multiRowSource.contains("expandsHorizontally"))
+        let columnStart = try XCTUnwrap(
+            source.range(of: "struct MinimalWindowColumn: View")
+        ).lowerBound
+        let balanceRowStart = try XCTUnwrap(
+            source.range(of: "struct MinimalBalanceRow: View")
+        ).lowerBound
+        let multiColumnSource = source[columnStart..<balanceRowStart]
+        XCTAssertTrue(multiColumnSource.contains("UsageMetricProgressBar("))
+        XCTAssertTrue(multiColumnSource.contains("progressWidth"))
+        XCTAssertTrue(multiColumnSource.contains(".accessibilityElement(children: .ignore)"))
+        XCTAssertTrue(multiColumnSource.contains(
+            "MinimalUsageCardPresentation.columnAccessibilityLabel(column)"
+        ))
+        XCTAssertTrue(multiColumnSource.contains(".accessibilityLabel(accessibilityLabel)"))
+        XCTAssertTrue(multiColumnSource.contains(".help(column.period.helpText)"))
         XCTAssertFalse(source.contains("statusDot"))
         XCTAssertFalse(source.contains("statusDotSize"))
         // 列内：P2 顶行「左簇（图标 + 百分比）… 右侧去『剩』时间」，下方进度条。
         XCTAssertTrue(source.contains("periodClusterSpacing"))
         XCTAssertTrue(source.contains("percentText"))
-        XCTAssertTrue(source.contains("periodLeading"))
+        XCTAssertTrue(source.contains("MinimalPeriodLeadingView"))
         XCTAssertTrue(source.contains(".help(column.period.helpText)"))
         XCTAssertTrue(source.contains("height: MinimalUsageCardMetrics.barHeight"))
         let progressColumn = try XCTUnwrap(
@@ -264,12 +306,15 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             progressSlice.range(of: "UsageMetricProgressBar(")
         ).lowerBound
         XCTAssertTrue(resetIndex < barIndex)
-        // 余额型行同样跟随右侧用量区右对齐，不强制左对齐铺满。
+        // 余额/积分型行整体在卡片内容区水平居中（不贴右、不强制左对齐铺满）。
         let balanceRow = try XCTUnwrap(
             source.range(of: "struct MinimalBalanceRow: View")
         )
         let balanceSlice = source[balanceRow.lowerBound...]
+        XCTAssertTrue(balanceSlice.contains(".frame(maxWidth: .infinity, alignment: .center)"))
         XCTAssertFalse(balanceSlice.contains("frame(maxWidth: .infinity, alignment: .leading)"))
+        XCTAssertTrue(source.contains("if let balance = balanceContent"))
+        XCTAssertTrue(source.contains("MinimalBalanceRow(model: balance)"))
     }
 
     func test极简CommandCode在窗口指标存在时展示三列且缺失时退回月度() {
@@ -1109,7 +1154,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertFalse(source.contains("isHovered"))
         // P2 顶行左簇：周期图标 / 自定义短字 + 百分比，右侧去「剩」时间；图标隐藏语义。
         XCTAssertTrue(source.contains("Text(column.percentText ?? \"—\")"))
-        XCTAssertTrue(source.contains("periodLeading"))
+        XCTAssertTrue(source.contains("MinimalPeriodLeadingView"))
         XCTAssertTrue(source.contains("periodClusterSpacing"))
         XCTAssertTrue(source.contains("symbolIcon(\"clock\")"))
         XCTAssertTrue(source.contains("symbolIcon(\"calendar\")"))
@@ -1119,21 +1164,18 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertTrue(source.contains("periodIconLineWidth"))
         XCTAssertTrue(source.contains(".help(column.period.helpText)"))
         // 逐图标 / 回退短字分别隐藏，避免单处删除被其它同串掩盖。
-        let periodLeadingSlice = try XCTUnwrap(
-            source.range(of: "private var periodLeading: some View")
+        let periodLeadingStart = try XCTUnwrap(
+            source.range(of: "private struct MinimalPeriodLeadingView: View")
         ).lowerBound
-        let valueColumnStart = try XCTUnwrap(
-            source.range(of: "private var valueColumn: some View")
-        ).lowerBound
-        let periodLeadingSource = source[periodLeadingSlice..<valueColumnStart]
-        XCTAssertEqual(
-            periodLeadingSource.components(separatedBy: ".accessibilityHidden(true)").count - 1,
-            2,
-            "periodLeading 的短字回退与图标视图都应 .accessibilityHidden(true)"
-        )
         let iconViewStart = try XCTUnwrap(
             source.range(of: "private struct MinimalPeriodIconView: View")
         ).lowerBound
+        let periodLeadingSource = source[periodLeadingStart..<iconViewStart]
+        XCTAssertEqual(
+            periodLeadingSource.components(separatedBy: ".accessibilityHidden(true)").count - 1,
+            2,
+            "MinimalPeriodLeadingView 的短字回退与图标视图都应 .accessibilityHidden(true)"
+        )
         let canvasStart = try XCTUnwrap(
             source.range(of: "private struct MinimalWeekCalendarIcon: View")
         ).lowerBound

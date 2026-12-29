@@ -15,14 +15,29 @@ enum MinimalUsageCardMetrics {
     static let logoSpinnerSize: CGFloat = 24
     static let logoSpinnerLineWidth: CGFloat = 1.6
     static let headerContentSpacing: CGFloat = 10
-    /// 多列进度列的进度条使用同一固定列宽（C1：84pt），条长跨卡/跨列一致。
+    /// 三列进度列时的每列固定宽度（C1：84pt）；1/2 列按三列总宽重新均分。
     static let columnWidth: CGFloat = 84
     static let columnSpacing: CGFloat = 10
+    /// 进度区固定三列总宽（3×84 + 2×10 = 272pt）：1/2/3 列都占满该总宽，保持右侧 12pt 安全边距。
+    static let progressGroupWidth: CGFloat = 3 * columnWidth + 2 * columnSpacing
     /// 紧凑数值列（如 NewAPI 的 4 个 Token 统计）沿用原 54pt，避免四列挤掉左侧身份区。
     static let valueColumnWidth: CGFloat = 54
-    static let usageAreaWidth: (CGFloat) -> CGFloat = { columnCount in
+    /// 进度列宽：1 列 272pt 铺满；2 列各均分 (272-10)/2 = 131pt；3 列各 84pt；超 3 列回退 84pt。
+    static func progressColumnWidth(for progressCount: Int) -> CGFloat {
+        switch progressCount {
+        case 0:
+            return 0
+        case 1:
+            return progressGroupWidth
+        case 2:
+            return (progressGroupWidth - columnSpacing) / 2
+        default:
+            return columnWidth
+        }
+    }
+    static func usageAreaWidth(_ columnCount: Int) -> CGFloat {
         guard columnCount > 0 else { return 0 }
-        return CGFloat(columnCount) * columnWidth
+        return CGFloat(columnCount) * progressColumnWidth(for: columnCount)
             + CGFloat(columnCount - 1) * columnSpacing
     }
     static let columnTopHeight: CGFloat = 13
@@ -551,36 +566,23 @@ struct MinimalUsageCardView: View {
         )
     }
 
-    private var isSingleProgressColumn: Bool {
-        guard state.snapshot != nil, case let .windows(columns) = content else { return false }
-        return columns.count == 1 && columns[0].presentation == .progress
-    }
-
     var body: some View {
-        // 单行极简卡：左侧 logo（点击刷新）+ 按可用宽度自适应的别名，右侧用量区整体右对齐；
-        // 单列进度卡让列铺满别名之后的剩余宽度。
-        HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
-            HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerSpacing) {
-                logoButton
+        // 单行极简卡：左侧 logo（点击刷新）+ 按可用宽度自适应的别名；
+        // 进度/数值用量区整体右对齐；余额/积分总值单独在卡片内容区水平居中。
+        ZStack {
+            HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
+                identityHeader
 
-                Text(state.configuration.displayName)
-                    .font(.system(size: MinimalUsageCardMetrics.nameSize, weight: .semibold))
-                    .tracking(-0.01)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-                    .truncationMode(.tail)
-                    .frame(
-                        maxWidth: isSingleProgressColumn ? nil : .infinity,
-                        alignment: .leading
-                    )
+                if balanceContent == nil {
+                    contentRow
+                        .layoutPriority(1)
+                }
             }
-            .frame(
-                maxWidth: isSingleProgressColumn ? nil : .infinity,
-                alignment: .leading
-            )
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            contentRow
-                .layoutPriority(isSingleProgressColumn ? 0 : 1)
+            if let balance = balanceContent {
+                MinimalBalanceRow(model: balance)
+            }
         }
         .frame(height: MinimalUsageCardMetrics.cardContentHeight)
         .padding(.horizontal, MinimalUsageCardMetrics.cardHorizontalPadding)
@@ -590,6 +592,30 @@ struct MinimalUsageCardView: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
+    }
+
+    private var identityHeader: some View {
+        HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerSpacing) {
+            logoButton
+
+            Text(state.configuration.displayName)
+                .font(.system(size: MinimalUsageCardMetrics.nameSize, weight: .semibold))
+                .tracking(-0.01)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 余额/积分型内容（有快照时）：总值与构成作为独立行在卡片内容区居中。
+    private var balanceContent: MinimalUsageCardPresentation.Balance? {
+        guard state.snapshot != nil else { return nil }
+        if case let .balance(balance) = content {
+            return balance
+        }
+        return nil
     }
 
     @ViewBuilder
@@ -750,40 +776,35 @@ private struct MinimalLogoRefreshRing: View {
     }
 }
 
-private struct MinimalWindowColumnsRow: View {
-    @Environment(\.colorScheme) private var colorScheme
+/// 进度/数值列行：1/2/3 列进度条都占满三列总宽 272pt（1 列 272、2 列各 131、3 列各 84），
+/// 每列 P2 顶行「左簇 + 百分比 … 右侧去『剩』时间」+ 下方 12 段进度条；整体右对齐保留 12pt 安全边距。
+struct MinimalWindowColumnsRow: View {
     let columns: [MinimalUsageCardPresentation.Column]
 
-    private var expandsSingleColumn: Bool {
-        columns.count == 1 && columns[0].presentation == .progress
+    private var progressColumnWidth: CGFloat {
+        let progressCount = columns.filter { $0.presentation == .progress }.count
+        return MinimalUsageCardMetrics.progressColumnWidth(for: progressCount)
     }
 
     var body: some View {
         HStack(alignment: .center, spacing: MinimalUsageCardMetrics.columnSpacing) {
             ForEach(columns) { column in
-                MinimalWindowColumn(
-                    column: column,
-                    expandsHorizontally: expandsSingleColumn
-                )
+                MinimalWindowColumn(column: column, progressWidth: progressColumnWidth)
             }
         }
-        .frame(
-            maxWidth: expandsSingleColumn ? .infinity : nil,
-            alignment: .trailing
-        )
         .frame(height: MinimalUsageCardMetrics.cardContentHeight)
-        .fixedSize(horizontal: !expandsSingleColumn, vertical: false)
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
 struct MinimalWindowColumn: View {
     @Environment(\.colorScheme) private var colorScheme
     let column: MinimalUsageCardPresentation.Column
-    var expandsHorizontally: Bool = false
+    var progressWidth: CGFloat = MinimalUsageCardMetrics.columnWidth
 
     private var preferredWidth: CGFloat {
         column.presentation == .progress
-            ? MinimalUsageCardMetrics.columnWidth
+            ? progressWidth
             : MinimalUsageCardMetrics.valueColumnWidth
     }
 
@@ -800,11 +821,7 @@ struct MinimalWindowColumn: View {
                 valueColumn
             }
         }
-        .frame(
-            minWidth: preferredWidth,
-            maxWidth: expandsHorizontally ? .infinity : preferredWidth,
-            alignment: .leading
-        )
+        .frame(width: preferredWidth, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
     }
@@ -818,7 +835,10 @@ struct MinimalWindowColumn: View {
                     alignment: .center,
                     spacing: MinimalUsageCardMetrics.periodClusterSpacing
                 ) {
-                    periodLeading
+                    MinimalPeriodLeadingView(
+                        period: column.period,
+                        color: subtitleColor
+                    )
 
                     Text(column.percentText ?? "—")
                         .font(.system(
@@ -853,29 +873,6 @@ struct MinimalWindowColumn: View {
             )
         }
         .help(column.period.helpText)
-    }
-
-    @ViewBuilder
-    private var periodLeading: some View {
-        switch column.period.icon {
-        case .text:
-            Text(column.period.title)
-                .font(.system(
-                    size: MinimalUsageCardMetrics.periodFallbackSize,
-                    weight: .semibold
-                ))
-                .monospacedDigit()
-                .foregroundStyle(subtitleColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .accessibilityHidden(true)
-        case .clock, .weekCalendar, .calendar, .flame:
-            MinimalPeriodIconView(
-                period: column.period,
-                color: subtitleColor
-            )
-            .accessibilityHidden(true)
-        }
     }
 
     /// 数值列与进度列共享同一小字行基线：周期居左、数值居右，保持跨列对齐。
@@ -920,6 +917,35 @@ struct MinimalWindowColumn: View {
 
     private var accessibilityLabel: String {
         MinimalUsageCardPresentation.columnAccessibilityLabel(column)
+    }
+}
+
+/// P2 左簇周期前导：图标（clock / 自绘 7 日历 / calendar / flame）或自定义短字回退。
+private struct MinimalPeriodLeadingView: View {
+    let period: MinimalUsageCardPresentation.PeriodPresentation
+    let color: Color
+
+    @ViewBuilder
+    var body: some View {
+        switch period.icon {
+        case .text:
+            Text(period.title)
+                .font(.system(
+                    size: MinimalUsageCardMetrics.periodFallbackSize,
+                    weight: .semibold
+                ))
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .accessibilityHidden(true)
+        case .clock, .weekCalendar, .calendar, .flame:
+            MinimalPeriodIconView(
+                period: period,
+                color: color
+            )
+            .accessibilityHidden(true)
+        }
     }
 }
 
@@ -1030,6 +1056,7 @@ struct MinimalBalanceRow: View {
     let model: MinimalUsageCardPresentation.Balance
 
     var body: some View {
+        // 总值（14pt bold 绿）+ 构成（10pt 次要色）同排整体居中，保持 32pt 单行卡高与余额构成可读性。
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(model.amountText)
                 .font(.system(
@@ -1051,6 +1078,7 @@ struct MinimalBalanceRow: View {
                     .minimumScaleFactor(0.72)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
     }

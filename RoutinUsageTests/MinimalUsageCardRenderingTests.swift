@@ -7,13 +7,27 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
     /// 验收规格硬编码（不引用 `MinimalUsageCardMetrics`，避免实现常量变更时测试自引用仍通过）。
     private enum Spec {
         static let cardWidth: CGFloat = 412
+        static let cardCenterX: CGFloat = 206
         static let cardHeight: CGFloat = 32
         static let cardHorizontalPadding: CGFloat = 12
+        static let progressGroupLeft: CGFloat = 128
+        static let progressGroupRight: CGFloat = 400
+        static let progressGroupWidth: CGFloat = 272
         static let progressColumnWidth: CGFloat = 84
+        static let oneColumnProgressWidth: CGFloat = 272
+        static let twoColumnProgressWidth: CGFloat = 131
         static let valueColumnWidth: CGFloat = 54
         static let columnSpacing: CGFloat = 10
         static let segmentBarHeight: CGFloat = 8
         static let segmentCount = 12
+
+        static func progressWidth(for columnCount: Int) -> CGFloat {
+            switch columnCount {
+            case 1: return oneColumnProgressWidth
+            case 2: return twoColumnProgressWidth
+            default: return progressColumnWidth
+            }
+        }
     }
 
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -21,13 +35,43 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
     private let scale: CGFloat = 2
 
     @MainActor
-    func test极简窗口列实际渲染右对齐且各列条宽相等() throws {
-        let cases: [(name: String, provider: ProviderID, metrics: [NormalizedUsageMetric], expectedColumns: Int)] = [
-            ("亮-qq", .opencode, openCodeMetrics(), 3),
-            ("GLM", .glm, glmMetrics(), 2),
-            ("这是一段很长的凭证别名示例文本", .glm, glmMetrics(), 2),
-            ("火山方舟", .volcengine, volcengineMetrics(), 3),
-            ("OpenDesign", .opendesign, openDesignMetrics(), 2)
+    func test极简窗口列实际渲染占满三列总宽且右对齐() throws {
+        let commandCodeMetrics = [
+            progressMetric(
+                id: "five-hour",
+                label: "5 小时用量",
+                used: 25,
+                windowEnd: now.addingTimeInterval(2 * 3600)
+            ),
+            progressMetric(
+                id: "weekly",
+                label: "每周用量",
+                used: 40,
+                windowEnd: now.addingTimeInterval(5 * 86400)
+            ),
+            progressMetric(
+                id: "credit-progress",
+                label: "月",
+                used: 50,
+                windowEnd: now.addingTimeInterval(20 * 86400)
+            )
+        ]
+        let cases: [
+            (
+                name: String,
+                provider: ProviderID,
+                metrics: [NormalizedUsageMetric],
+                metadata: [String: String],
+                expectedColumns: Int
+            )
+        ] = [
+            ("亮-qq", .opencode, openCodeMetrics(), [:], 3),
+            ("火山方舟", .volcengine, volcengineMetrics(), [:], 3),
+            ("Command Code", .commandCode, commandCodeMetrics, [:], 3),
+            ("GLM", .glm, glmMetrics(), [:], 2),
+            ("StepFun-套餐", .stepfun, stepfunMetrics(), ["usageKind": "plan"], 2),
+            ("这是一段很长的凭证别名示例文本", .glm, glmMetrics(), [:], 2),
+            ("OpenDesign", .opendesign, openDesignMetrics(), [:], 2)
         ]
 
         for colorScheme in [ColorScheme.light, .dark] {
@@ -35,21 +79,18 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 let state = makeState(
                     name: testCase.name,
                     providerID: testCase.provider,
-                    metrics: testCase.metrics
+                    metrics: testCase.metrics,
+                    metadata: testCase.metadata
                 )
                 let image = try renderCard(state: state, colorScheme: colorScheme)
                 let runs = try barRuns(
                     in: image,
                     expectedColumns: testCase.expectedColumns
                 )
-                let expectedWidth = Spec.progressColumnWidth * scale
+                let expectedWidth = Spec.progressWidth(for: testCase.expectedColumns) * scale
                 let expectedGap = Spec.columnSpacing * scale
-                let expectedRight = (Spec.cardWidth - Spec.cardHorizontalPadding) * scale
-                let expectedFirstLeft = expectedRight
-                    - (
-                        CGFloat(testCase.expectedColumns) * Spec.progressColumnWidth
-                            + CGFloat(testCase.expectedColumns - 1) * Spec.columnSpacing
-                    ) * scale
+                let expectedRight = Spec.progressGroupRight * scale
+                let expectedFirstLeft = Spec.progressGroupLeft * scale
 
                 XCTAssertEqual(runs.count, testCase.expectedColumns, "\(testCase.name) 列数应与 compactSpec 一致")
                 for (index, run) in runs.enumerated() {
@@ -58,7 +99,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                         width,
                         expectedWidth,
                         accuracy: 4,
-                        "\(testCase.name) \(colorScheme) 第 \(index) 列进度条应等长"
+                        "\(testCase.name) \(colorScheme) 第 \(index) 列进度条应等宽 \(expectedWidth / scale)pt"
                     )
                     if index > 0 {
                         let gap = CGFloat(run.start - runs[index - 1].end - 1)
@@ -84,39 +125,132 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                     firstLeft,
                     expectedFirstLeft,
                     accuracy: 4,
-                    "\(testCase.name) \(colorScheme) 用量区应整体贴右"
+                    "\(testCase.name) \(colorScheme) 用量区应整体贴右并占满 272pt 三列总宽"
+                )
+                let topRow = try topRowContentBounds(
+                    in: image,
+                    scanStartX: Int((Spec.progressGroupLeft - 4) * scale),
+                    scanEndX: image.pixelsWide - Int(4 * scale),
+                    yRange: Int(7 * scale)..<Int(18 * scale)
+                )
+                XCTAssertEqual(
+                    topRow.minX,
+                    expectedFirstLeft,
+                    accuracy: 8,
+                    "\(testCase.name) \(colorScheme) 首列 P2 顶行左簇应贴三列总宽左缘"
+                )
+                XCTAssertEqual(
+                    topRow.maxX,
+                    expectedRight,
+                    accuracy: 8,
+                    "\(testCase.name) \(colorScheme) 末列顶行重置时间应贴 12pt 安全边距"
                 )
                 print(
-                    "MINIMAL_RENDER_METRIC provider=\(testCase.provider.rawValue) scheme=\(colorScheme == .dark ? "dark" : "light") runs=\(runs.map { "\($0.start)..\($0.end)" }.joined(separator: ",")) width=\(expectedWidth) gap=\(expectedGap) right=\(lastRight) expectedRight=\(expectedRight)"
+                    "MINIMAL_RENDER_METRIC provider=\(testCase.provider.rawValue) name=\(testCase.name) scheme=\(colorScheme == .dark ? "dark" : "light") columns=\(testCase.expectedColumns) runs=\(runs.map { "\($0.start)..\($0.end)" }.joined(separator: ",")) widthPt=\(expectedWidth / scale) gap=\(expectedGap / scale) group=\(firstLeft / scale)..\(lastRight / scale) topRow=\(topRow.minX / scale)..\(topRow.maxX / scale)"
                 )
             }
         }
     }
 
     @MainActor
-    func test极简余额型实际渲染同样右对齐() throws {
-        let cases: [(name: String, provider: ProviderID, metrics: [NormalizedUsageMetric])] = [
-            ("DeepSeek", .deepseek, deepseekMetrics()),
-            ("Grsai", .grsai, grsaiMetrics())
+    func test极简余额型实际渲染总值与构成居中且不贴右() throws {
+        let openDesignBalance = deepseekMetrics().filter { $0.id == "balance" }
+        let cases: [
+            (
+                name: String,
+                provider: ProviderID,
+                metrics: [NormalizedUsageMetric],
+                metadata: [String: String],
+                expectedComposition: String?
+            )
+        ] = [
+            ("DeepSeek", .deepseek, deepseekMetrics(), [:], "充值 ¥10.00 / 赠金 ¥2.40"),
+            ("Grsai", .grsai, grsaiMetrics(), [:], nil),
+            ("OpenDesign", .opendesign, openDesignBalance, [:], nil)
         ]
         for testCase in cases {
+            let model = MinimalUsageCardPresentation.content(
+                providerID: testCase.provider,
+                metadata: testCase.metadata,
+                metrics: testCase.metrics,
+                now: now
+            )
+            guard case let .balance(balance) = model else {
+                XCTFail("\(testCase.name) 应为余额行")
+                continue
+            }
+            XCTAssertEqual(balance.compositionText, testCase.expectedComposition)
             let state = makeState(
                 name: testCase.name,
                 providerID: testCase.provider,
-                metrics: testCase.metrics
+                metrics: testCase.metrics,
+                metadata: testCase.metadata
             )
-            let image = try renderCard(state: state, colorScheme: .light)
-            let rightmost = try rightmostContentPixel(in: image)
-            let expectedRight = (Spec.cardWidth - Spec.cardHorizontalPadding) * scale
-            XCTAssertEqual(
-                rightmost,
-                expectedRight,
-                accuracy: 14,
-                "\(testCase.name) 余额内容应贴右对齐"
-            )
-            print(
-                "MINIMAL_RENDER_METRIC provider=\(testCase.provider.rawValue) scheme=light balanceRight=\(rightmost) expectedRight=\(expectedRight)"
-            )
+            let aliasEndPt = Spec.cardHorizontalPadding
+                + MinimalUsageCardMetrics.avatarSize
+                + MinimalUsageCardMetrics.headerSpacing
+                + textWidth(
+                    testCase.name,
+                    size: MinimalUsageCardMetrics.nameSize,
+                    weight: .semibold
+                )
+                + 4
+            let scanStartX = Int(aliasEndPt * scale)
+            let scanEndX = Int((Spec.cardWidth - 4) * scale)
+            let yRange = Int(7 * scale)..<Int(25 * scale)
+            let expectedCenterX = Spec.cardCenterX * scale
+            let expectedRight = Spec.progressGroupRight * scale
+            for colorScheme in [ColorScheme.light, .dark] {
+                let image = try renderCard(state: state, colorScheme: colorScheme)
+                let group = try contentBounds(
+                    in: image,
+                    xRange: scanStartX..<scanEndX,
+                    yRange: yRange
+                )
+                let centerX = (group.minX + group.maxX) / 2
+                XCTAssertEqual(
+                    centerX,
+                    expectedCenterX,
+                    accuracy: 8,
+                    "\(testCase.name) \(colorScheme) 余额行整体应在卡片内容区水平居中"
+                )
+                XCTAssertLessThan(
+                    group.maxX,
+                    expectedRight - 40 * scale,
+                    "\(testCase.name) \(colorScheme) 余额行不应贴右对齐"
+                )
+                let amount = try greenPixelBounds(
+                    in: image,
+                    xRange: Int(group.minX)..<Int(group.maxX),
+                    yRange: yRange
+                )
+                XCTAssertGreaterThan(
+                    amount.maxX - amount.minX,
+                    20 * scale,
+                    "\(testCase.name) \(colorScheme) 应实际绘制 14pt 绿色总金额"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    amount.minX,
+                    group.minX - 2 * scale,
+                    "\(testCase.name) 总值应位于居中组内"
+                )
+                if testCase.expectedComposition != nil {
+                    XCTAssertGreaterThan(
+                        group.maxX - amount.maxX,
+                        8 * scale,
+                        "\(testCase.name) \(colorScheme) 构成应排在总值之后且整体居中"
+                    )
+                } else {
+                    XCTAssertLessThan(
+                        abs(group.maxX - amount.maxX),
+                        4 * scale,
+                        "\(testCase.name) \(colorScheme) 无构成时居中组仅包含总值"
+                    )
+                }
+                print(
+                    "MINIMAL_BALANCE_METRIC name=\(testCase.name) scheme=\(colorScheme == .dark ? "dark" : "light") centerPt=\(centerX / scale) expectedCenterPt=\(expectedCenterX / scale) groupPt=\(group.minX / scale)..\(group.maxX / scale) amountPt=\(amount.minX / scale)..\(amount.maxX / scale) rightMarginPt=\((Spec.cardWidth * scale - group.maxX) / scale)"
+                )
+            }
         }
     }
 
@@ -156,36 +290,136 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
     }
 
     @MainActor
-    func test极简单列进度列实际渲染铺满可用宽度() throws {
-        let state = makeState(
-            name: "Command Code",
-            providerID: .commandCode,
-            metrics: commandCodeMonthlyMetrics()
-        )
-        for colorScheme in [ColorScheme.light, .dark] {
-            let image = try renderCard(state: state, colorScheme: colorScheme)
-            let runs = try barRuns(in: image, expectedColumns: 1)
-            XCTAssertEqual(runs.count, 1, "单列月卡应只有一条进度条")
-            let run = try XCTUnwrap(runs.first)
-            let expectedRight = (Spec.cardWidth - Spec.cardHorizontalPadding) * scale
-            let lastRight = CGFloat(run.end + 1)
-            XCTAssertEqual(
-                lastRight,
-                expectedRight,
-                accuracy: 4,
-                "单列进度条右缘应保持 12pt 安全边距"
+    func test极简单列进度列占满三列总宽272pt并保持P2顶行() throws {
+        let stepfunSingle = stepfunMetrics().filter { $0.id == "plan-total" }
+        let openDesignSingle = openDesignMetrics().filter { $0.id == "weekly" }
+        let cases: [
+            (
+                name: String,
+                provider: ProviderID,
+                metrics: [NormalizedUsageMetric],
+                metadata: [String: String],
+                expectedReset: String?
             )
-            let widthPt = CGFloat(run.end - run.start + 1) / scale
-            XCTAssertGreaterThan(widthPt, Spec.progressColumnWidth, "单列进度条应宽于多列固定列宽")
-            XCTAssertEqual(
-                widthPt,
-                264.17,
-                accuracy: 6,
-                "单列月卡应铺满可用宽度（约 264.17pt）"
+        ] = [
+            (
+                "Command Code",
+                .commandCode,
+                commandCodeMonthlyMetrics(),
+                [:],
+                "11d"
+            ),
+            (
+                "小米 MiMo",
+                .xiaomi,
+                xiaomiMetrics(),
+                ["usageKind": "plan"],
+                nil
+            ),
+            (
+                "StepFun-套餐-单列",
+                .stepfun,
+                stepfunSingle,
+                ["usageKind": "plan"],
+                "25d"
+            ),
+            (
+                "OpenDesign-单列",
+                .opendesign,
+                openDesignSingle,
+                [:],
+                "6d11h"
+            ),
+            (
+                "这是一段很长的凭证别名示例文本",
+                .commandCode,
+                commandCodeMonthlyMetrics(),
+                [:],
+                "11d"
             )
-            print(
-                "MINIMAL_P2_METRIC singleColumn scheme=\(colorScheme == .dark ? "dark" : "light") widthPt=\(widthPt) right=\(lastRight)"
+        ]
+        let expectedLeft = Spec.progressGroupLeft * scale
+        let expectedRight = Spec.progressGroupRight * scale
+        for testCase in cases {
+            let model = MinimalUsageCardPresentation.content(
+                providerID: testCase.provider,
+                metadata: testCase.metadata,
+                metrics: testCase.metrics,
+                now: now
             )
+            guard case let .windows(columns) = model else {
+                XCTFail("\(testCase.name) 应为窗口列")
+                continue
+            }
+            XCTAssertEqual(columns.count, 1, "\(testCase.name) 应只有一列进度条")
+            XCTAssertEqual(columns[0].resetText, testCase.expectedReset)
+            let state = makeState(
+                name: testCase.name,
+                providerID: testCase.provider,
+                metrics: testCase.metrics,
+                metadata: testCase.metadata
+            )
+            for colorScheme in [ColorScheme.light, .dark] {
+                let image = try renderCard(state: state, colorScheme: colorScheme)
+                let runs = try barRuns(in: image, expectedColumns: 1)
+                XCTAssertEqual(runs.count, 1, "\(testCase.name) 应只有一条进度条")
+                let run = try XCTUnwrap(runs.first)
+                let widthPt = CGFloat(run.end - run.start + 1) / scale
+                XCTAssertEqual(
+                    widthPt,
+                    Spec.oneColumnProgressWidth,
+                    accuracy: 2,
+                    "\(testCase.name) 单列条宽应为 272pt 三列总宽（不回到 84pt / 261pt）"
+                )
+                let barLeft = CGFloat(run.start)
+                let barRight = CGFloat(run.end + 1)
+                XCTAssertEqual(
+                    barLeft,
+                    expectedLeft,
+                    accuracy: 4,
+                    "\(testCase.name) \(colorScheme) 单列条左缘应贴三列总宽左缘 128pt"
+                )
+                XCTAssertEqual(
+                    barRight,
+                    expectedRight,
+                    accuracy: 4,
+                    "\(testCase.name) \(colorScheme) 单列条右缘应保留 12pt 安全边距"
+                )
+                let topRow = try topRowContentBounds(
+                    in: image,
+                    scanStartX: Int((Spec.progressGroupLeft - 4) * scale),
+                    scanEndX: image.pixelsWide - Int(4 * scale),
+                    yRange: Int(7 * scale)..<Int(18 * scale)
+                )
+                XCTAssertEqual(
+                    topRow.minX,
+                    expectedLeft,
+                    accuracy: 8,
+                    "\(testCase.name) \(colorScheme) 单列 P2 顶行左簇应贴总宽左缘"
+                )
+                if testCase.expectedReset != nil {
+                    XCTAssertEqual(
+                        topRow.maxX,
+                        expectedRight,
+                        accuracy: 8,
+                        "\(testCase.name) \(colorScheme) 重置时间应位于顶行右侧并贴 12pt 安全边距"
+                    )
+                } else {
+                    XCTAssertLessThan(
+                        topRow.maxX,
+                        expectedRight - 30 * scale,
+                        "\(testCase.name) \(colorScheme) 无重置时间时顶行以左簇收尾"
+                    )
+                    XCTAssertGreaterThanOrEqual(
+                        topRow.maxX - topRow.minX,
+                        20 * scale,
+                        "\(testCase.name) \(colorScheme) 无重置时仍应显示周期图标与百分比左簇"
+                    )
+                }
+                print(
+                    "MINIMAL_P2_METRIC singleColumn name=\(testCase.name) scheme=\(colorScheme == .dark ? "dark" : "light") barLeftPt=\(barLeft / scale) barRightPt=\(barRight / scale) widthPt=\(widthPt) topRowPt=\(topRow.minX / scale)..\(topRow.maxX / scale) hasReset=\(testCase.expectedReset != nil)"
+                )
+            }
         }
     }
 
@@ -370,7 +604,6 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             XCTAssertEqual(bonusCard.pixelsWide, Int(renderedCardWidth * scale))
             let customColumnImage = try renderColumn(
                 customColumn,
-                expandsHorizontally: false,
                 colorScheme: colorScheme
             )
             let customStats = iconRegionStats(in: customColumnImage)
@@ -382,7 +615,6 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             for iconColumn in columnsForAllPeriodIcons() {
                 let image = try renderColumn(
                     iconColumn,
-                    expandsHorizontally: false,
                     colorScheme: colorScheme
                 )
                 let stats = iconRegionStats(in: image)
@@ -527,6 +759,12 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 providerID: .stepfun,
                 metrics: stepfunMetrics(),
                 metadata: ["usageKind": "plan"]
+            ),
+            makeState(
+                name: "小米 MiMo",
+                providerID: .xiaomi,
+                metrics: xiaomiMetrics(),
+                metadata: ["usageKind": "plan"]
             )
         ]
         let customMetric = progressMetric(
@@ -564,14 +802,14 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             let boundaryImage = try writeScreenshot(
                 content: boundarySheet,
                 width: 440,
-                height: 138,
+                height: 177,
                 directoryURL: directoryURL,
                 fileName: colorScheme == .dark
                     ? "minimal-p2-boundary-dark.png"
                     : "minimal-p2-boundary-light.png"
             )
             XCTAssertEqual(boundaryImage.pixelsWide, 880)
-            XCTAssertEqual(boundaryImage.pixelsHigh, 276)
+            XCTAssertEqual(boundaryImage.pixelsHigh, 354)
             print(
                 "MINIMAL_RENDER_SCREENSHOT scheme=\(colorScheme == .dark ? "dark" : "light") dir=\(directoryURL.path)"
             )
@@ -646,7 +884,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             boundaryCustomCard(column: customColumn, state: customState)
         }
         .padding(14)
-        .frame(width: 440, height: 138, alignment: .top)
+        .frame(width: 440, height: 177, alignment: .top)
         .background(
             colorScheme == .dark
                 ? CompactPopoverPalette.darkCanvas
@@ -682,11 +920,12 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                     .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            MinimalWindowColumn(
-                column: column,
-                expandsHorizontally: true
-            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            MinimalWindowColumnsRow(columns: [column])
+                .layoutPriority(1)
         }
         .frame(height: MinimalUsageCardMetrics.cardContentHeight)
         .padding(.horizontal, MinimalUsageCardMetrics.cardHorizontalPadding)
@@ -720,15 +959,11 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
     @MainActor
     private func renderColumn(
         _ column: MinimalUsageCardPresentation.Column,
-        expandsHorizontally: Bool,
         colorScheme: ColorScheme
     ) throws -> NSBitmapImageRep {
         let width = Spec.progressColumnWidth
         let height = Spec.cardHeight
-        let view = MinimalWindowColumn(
-            column: column,
-            expandsHorizontally: expandsHorizontally
-        )
+        let view = MinimalWindowColumn(column: column)
         .frame(width: width, height: height)
         .background(CompactPopoverPalette.surface(.card, colorScheme))
         .environment(\.colorScheme, colorScheme)
@@ -991,9 +1226,10 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             if let runStart = start, scanEndX - runStart >= 30 {
                 runs.append((runStart, scanEndX - 1))
             }
+            let expectedBarWidthPx = Int(Spec.progressWidth(for: expectedColumns) * scale)
+            runs = runs.filter { abs(($0.end - $0.start + 1) - expectedBarWidthPx) <= 8 }
             guard runs.count == expectedColumns else { continue }
             let widths = runs.map { $0.end - $0.start + 1 }
-            guard widths.allSatisfy({ $0 >= 60 && $0 <= 600 }) else { continue }
             let total = widths.reduce(0, +)
             if total > bestTotal {
                 bestTotal = total
@@ -1010,6 +1246,65 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             )
         }
         return bestRuns
+    }
+
+    private func contentBounds(
+        in bitmap: NSBitmapImageRep,
+        xRange: Range<Int>,
+        yRange: Range<Int>
+    ) throws -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
+        let backgroundX = Int((Spec.cardWidth - 6) * scale)
+        var minX = Int.max
+        var maxX = -1
+        var minY = Int.max
+        var maxY = -1
+        for y in yRange {
+            let background = rgb(bitmap, x: backgroundX, y: y)
+            for x in xRange where colorDistance(rgb(bitmap, x: x, y: y), background) > 0.04 {
+                minX = min(minX, x)
+                maxX = max(maxX, x + 1)
+                minY = min(minY, y)
+                maxY = max(maxY, y + 1)
+            }
+        }
+        guard maxX >= 0 else {
+            throw NSError(
+                domain: "MinimalUsageCardRenderingTests",
+                code: 4,
+                userInfo: [NSLocalizedDescriptionKey: "应能识别内容像素"]
+            )
+        }
+        return (CGFloat(minX), CGFloat(maxX), CGFloat(minY), CGFloat(maxY))
+    }
+
+    private func greenPixelBounds(
+        in bitmap: NSBitmapImageRep,
+        xRange: Range<Int>,
+        yRange: Range<Int>
+    ) throws -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
+        var minX = Int.max
+        var maxX = -1
+        var minY = Int.max
+        var maxY = -1
+        for y in yRange {
+            for x in xRange {
+                let color = rgb(bitmap, x: x, y: y)
+                guard color.1 - color.0 > 0.06,
+                      color.1 - color.2 > 0.03 else { continue }
+                minX = min(minX, x)
+                maxX = max(maxX, x + 1)
+                minY = min(minY, y)
+                maxY = max(maxY, y + 1)
+            }
+        }
+        guard maxX >= 0 else {
+            throw NSError(
+                domain: "MinimalUsageCardRenderingTests",
+                code: 5,
+                userInfo: [NSLocalizedDescriptionKey: "应能识别余额总值绿色像素"]
+            )
+        }
+        return (CGFloat(minX), CGFloat(maxX), CGFloat(minY), CGFloat(maxY))
     }
 
     private func rightmostContentPixel(in bitmap: NSBitmapImageRep) throws -> CGFloat {
@@ -1295,6 +1590,17 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 label: "加油包额度",
                 used: 70,
                 windowEnd: now.addingTimeInterval(9 * 86400)
+            )
+        ]
+    }
+
+    private func xiaomiMetrics() -> [NormalizedUsageMetric] {
+        [
+            progressMetric(
+                id: "plan-total",
+                label: "套餐总量",
+                used: 38,
+                windowEnd: now.addingTimeInterval(12 * 86400)
             )
         ]
     }
