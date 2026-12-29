@@ -4,6 +4,18 @@ import XCTest
 @testable import RoutinUsage
 
 final class MinimalUsageCardRenderingTests: XCTestCase {
+    /// 验收规格硬编码（不引用 `MinimalUsageCardMetrics`，避免实现常量变更时测试自引用仍通过）。
+    private enum Spec {
+        static let cardWidth: CGFloat = 412
+        static let cardHeight: CGFloat = 32
+        static let cardHorizontalPadding: CGFloat = 12
+        static let progressColumnWidth: CGFloat = 84
+        static let valueColumnWidth: CGFloat = 54
+        static let columnSpacing: CGFloat = 10
+        static let segmentBarHeight: CGFloat = 8
+        static let segmentCount = 12
+    }
+
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let renderedCardWidth: CGFloat = 412
     private let scale: CGFloat = 2
@@ -30,13 +42,14 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                     in: image,
                     expectedColumns: testCase.expectedColumns
                 )
-                let expectedWidth = MinimalUsageCardMetrics.columnWidth * scale
-                let expectedGap = MinimalUsageCardMetrics.columnSpacing * scale
-                let expectedRight = (
-                    renderedCardWidth - MinimalUsageCardMetrics.cardHorizontalPadding
-                ) * scale
+                let expectedWidth = Spec.progressColumnWidth * scale
+                let expectedGap = Spec.columnSpacing * scale
+                let expectedRight = (Spec.cardWidth - Spec.cardHorizontalPadding) * scale
                 let expectedFirstLeft = expectedRight
-                    - MinimalUsageCardMetrics.usageAreaWidth(CGFloat(testCase.expectedColumns)) * scale
+                    - (
+                        CGFloat(testCase.expectedColumns) * Spec.progressColumnWidth
+                            + CGFloat(testCase.expectedColumns - 1) * Spec.columnSpacing
+                    ) * scale
 
                 XCTAssertEqual(runs.count, testCase.expectedColumns, "\(testCase.name) 列数应与 compactSpec 一致")
                 for (index, run) in runs.enumerated() {
@@ -57,14 +70,16 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                         )
                     }
                 }
-                let lastRight = CGFloat(runs.last!.end + 1)
+                let firstRun = try XCTUnwrap(runs.first)
+                let lastRun = try XCTUnwrap(runs.last)
+                let lastRight = CGFloat(lastRun.end + 1)
                 XCTAssertEqual(
                     lastRight,
                     expectedRight,
                     accuracy: 4,
                     "\(testCase.name) \(colorScheme) 用量区应距卡片右边 12pt"
                 )
-                let firstLeft = CGFloat(runs.first!.start)
+                let firstLeft = CGFloat(firstRun.start)
                 XCTAssertEqual(
                     firstLeft,
                     expectedFirstLeft,
@@ -92,9 +107,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             )
             let image = try renderCard(state: state, colorScheme: .light)
             let rightmost = try rightmostContentPixel(in: image)
-            let expectedRight = (
-                renderedCardWidth - MinimalUsageCardMetrics.cardHorizontalPadding
-            ) * scale
+            let expectedRight = (Spec.cardWidth - Spec.cardHorizontalPadding) * scale
             XCTAssertEqual(
                 rightmost,
                 expectedRight,
@@ -153,18 +166,17 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             let image = try renderCard(state: state, colorScheme: colorScheme)
             let runs = try barRuns(in: image, expectedColumns: 1)
             XCTAssertEqual(runs.count, 1, "单列月卡应只有一条进度条")
-            let expectedRight = (
-                renderedCardWidth - MinimalUsageCardMetrics.cardHorizontalPadding
-            ) * scale
-            let lastRight = CGFloat(runs[0].end + 1)
+            let run = try XCTUnwrap(runs.first)
+            let expectedRight = (Spec.cardWidth - Spec.cardHorizontalPadding) * scale
+            let lastRight = CGFloat(run.end + 1)
             XCTAssertEqual(
                 lastRight,
                 expectedRight,
                 accuracy: 4,
                 "单列进度条右缘应保持 12pt 安全边距"
             )
-            let widthPt = CGFloat(runs[0].end - runs[0].start + 1) / scale
-            XCTAssertGreaterThan(widthPt, MinimalUsageCardMetrics.columnWidth, "单列进度条应宽于多列固定列宽")
+            let widthPt = CGFloat(run.end - run.start + 1) / scale
+            XCTAssertGreaterThan(widthPt, Spec.progressColumnWidth, "单列进度条应宽于多列固定列宽")
             XCTAssertEqual(
                 widthPt,
                 264.17,
@@ -353,7 +365,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             // 边界组合：最坏 22% 5h 4h07m（真实卡）、加油火焰（真实卡）、自定义 30 天短字回退列。
             let worstCard = try renderCard(state: worstGLM, colorScheme: colorScheme)
             XCTAssertEqual(worstCard.pixelsWide, Int(renderedCardWidth * scale))
-            XCTAssertEqual(worstCard.pixelsHigh, Int(MinimalUsageCardMetrics.cardHeight * scale))
+            XCTAssertEqual(worstCard.pixelsHigh, Int(Spec.cardHeight * scale))
             let bonusCard = try renderCard(state: stepfun, colorScheme: colorScheme)
             XCTAssertEqual(bonusCard.pixelsWide, Int(renderedCardWidth * scale))
             let customColumnImage = try renderColumn(
@@ -361,10 +373,11 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 expandsHorizontally: false,
                 colorScheme: colorScheme
             )
-            XCTAssertGreaterThan(
-                nonBackgroundPixelCount(in: customColumnImage),
-                20,
-                "自定义 30 天短字回退列应有可见内容"
+            let customStats = iconRegionStats(in: customColumnImage)
+            XCTAssertGreaterThanOrEqual(
+                customStats.pixelCount,
+                80,
+                "自定义 30 天短字回退首 12pt 窗应有可见字形像素"
             )
             for iconColumn in columnsForAllPeriodIcons() {
                 let image = try renderColumn(
@@ -372,12 +385,112 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                     expandsHorizontally: false,
                     colorScheme: colorScheme
                 )
-                XCTAssertGreaterThan(
-                    nonBackgroundPixelCount(in: image),
-                    20,
-                    "\(iconColumn.period.title) 周期图标与读数应可渲染"
+                let stats = iconRegionStats(in: image)
+                print(
+                    "MINIMAL_ICON_METRIC icon=\(iconColumn.period.icon) title=\(iconColumn.period.title) scheme=\(colorScheme == .dark ? "dark" : "light") pixels=\(stats.pixelCount) bboxPt=\(stats.widthPt)x\(stats.heightPt)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    stats.pixelCount,
+                    80,
+                    "\(iconColumn.period.title) 图标 / 短字区域应实际绘制像素"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    stats.widthPt,
+                    8,
+                    "\(iconColumn.period.title) 图标 / 首 12pt 窗宽度"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    stats.heightPt,
+                    7,
+                    "\(iconColumn.period.title) 图标 / 首 12pt 窗高度"
                 )
             }
+        }
+    }
+
+    @MainActor
+    func test极简segment样式进度条实际渲染为12段8pt高() throws {
+        let state = makeState(name: "GLM", providerID: .glm, metrics: glmMetrics())
+        for colorScheme in [ColorScheme.light, .dark] {
+            let image = try renderCard(state: state, colorScheme: colorScheme)
+            let runs = try barRuns(in: image, expectedColumns: 2)
+            XCTAssertEqual(runs.count, 2)
+            for (index, run) in runs.enumerated() {
+                let band = try barBandRows(in: image, xStart: run.start, xEnd: run.end)
+                let heightPt = CGFloat(band.upperBound - band.lowerBound + 1) / scale
+                XCTAssertEqual(
+                    heightPt,
+                    Spec.segmentBarHeight,
+                    accuracy: 0.5,
+                    "极简第 \(index + 1) 列分段条高度应为 8pt（segment 样式解析后）"
+                )
+                let midRow = (band.lowerBound + band.upperBound) / 2
+                let segments = try segmentCellRuns(
+                    in: image,
+                    row: midRow,
+                    xStart: run.start,
+                    xEnd: run.end
+                )
+                XCTAssertEqual(
+                    segments.count,
+                    Spec.segmentCount,
+                    "极简第 \(index + 1) 列应渲染 12 段刻度"
+                )
+                XCTAssertTrue(
+                    segments.allSatisfy { $0.count >= Int(2 * scale) },
+                    "每段刻度应有可见宽度"
+                )
+                print(
+                    "MINIMAL_SEGMENT_METRIC scheme=\(colorScheme == .dark ? "dark" : "light") col=\(index) barHeightPt=\(heightPt) segments=\(segments.count) widthsPx=\(segments.map { $0.count })"
+                )
+            }
+        }
+    }
+
+    @MainActor
+    func test极简NewAPI四个数值列保持54pt且右对齐() throws {
+        let state = makeState(name: "NewAPI", providerID: .newAPI, metrics: newAPIMetrics())
+        let model = MinimalUsageCardPresentation.content(
+            providerID: .newAPI,
+            metadata: [:],
+            metrics: newAPIMetrics(),
+            now: now
+        )
+        guard case let .windows(columns) = model else {
+            return XCTFail("NewAPI 应渲染为数值窗口列")
+        }
+        XCTAssertEqual(columns.map(\.title), ["今日", "24h", "7d", "30d"])
+        XCTAssertEqual(columns.map(\.presentation), [.value, .value, .value, .value])
+        XCTAssertTrue(columns.allSatisfy { $0.valueText != nil && $0.percentText == nil && $0.resetText == nil })
+
+        let expectedRight = (Spec.cardWidth - Spec.cardHorizontalPadding) * scale
+        let expectedFirstLeft = expectedRight
+            - (
+                4 * Spec.valueColumnWidth + 3 * Spec.columnSpacing
+            ) * scale
+        for colorScheme in [ColorScheme.light, .dark] {
+            let image = try renderCard(state: state, colorScheme: colorScheme)
+            let bounds = try topRowContentBounds(
+                in: image,
+                scanStartX: Int(130 * scale),
+                scanEndX: image.pixelsWide - Int(4 * scale),
+                yRange: Int(7 * scale)..<Int(18 * scale)
+            )
+            XCTAssertEqual(
+                bounds.minX,
+                expectedFirstLeft,
+                accuracy: 6,
+                "4 列数值列总宽应为 4×54+3×10=246pt，首列左缘 154pt"
+            )
+            XCTAssertEqual(
+                bounds.maxX,
+                expectedRight,
+                accuracy: 4,
+                "4 列数值列右缘应贴 12pt 安全边距"
+            )
+            print(
+                "MINIMAL_VALUE_COLUMNS_METRIC scheme=\(colorScheme == .dark ? "dark" : "light") minX=\(bounds.minX) maxX=\(bounds.maxX) expectedFirstLeft=\(expectedFirstLeft) expectedRight=\(expectedRight)"
+            )
         }
     }
 
@@ -473,18 +586,19 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         colorScheme: ColorScheme
     ) throws -> NSBitmapImageRep {
         let card = MinimalUsageCardView(state: state, now: now)
-            .frame(width: renderedCardWidth, height: MinimalUsageCardMetrics.cardHeight)
+            .frame(width: Spec.cardWidth, height: Spec.cardHeight)
             .background(
                 colorScheme == .dark
                     ? CompactPopoverPalette.darkCanvas
                     : CompactPopoverPalette.lightCanvas
             )
             .environment(\.colorScheme, colorScheme)
+            .environment(\.appProgressStyle, .segment)
         let renderer = ImageRenderer(content: card)
         renderer.scale = scale
         renderer.proposedSize = ProposedViewSize(
-            width: renderedCardWidth,
-            height: MinimalUsageCardMetrics.cardHeight
+            width: Spec.cardWidth,
+            height: Spec.cardHeight
         )
         let cgImage = try XCTUnwrap(renderer.cgImage)
         return NSBitmapImageRep(cgImage: cgImage)
@@ -510,6 +624,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 : CompactPopoverPalette.lightCanvas
         )
         .environment(\.colorScheme, colorScheme)
+        .environment(\.appProgressStyle, .segment)
     }
 
     @MainActor
@@ -538,6 +653,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 : CompactPopoverPalette.lightCanvas
         )
         .environment(\.colorScheme, colorScheme)
+        .environment(\.appProgressStyle, .segment)
     }
 
     @MainActor
@@ -562,6 +678,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                         size: MinimalUsageCardMetrics.nameSize,
                         weight: .semibold
                     ))
+                    .tracking(-0.01)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                     .truncationMode(.tail)
@@ -606,8 +723,8 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         expandsHorizontally: Bool,
         colorScheme: ColorScheme
     ) throws -> NSBitmapImageRep {
-        let width = MinimalUsageCardMetrics.columnWidth
-        let height = MinimalUsageCardMetrics.cardContentHeight
+        let width = Spec.progressColumnWidth
+        let height = Spec.cardHeight
         let view = MinimalWindowColumn(
             column: column,
             expandsHorizontally: expandsHorizontally
@@ -615,6 +732,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         .frame(width: width, height: height)
         .background(CompactPopoverPalette.surface(.card, colorScheme))
         .environment(\.colorScheme, colorScheme)
+        .environment(\.appProgressStyle, .segment)
         let renderer = ImageRenderer(content: view)
         renderer.scale = scale
         renderer.proposedSize = ProposedViewSize(width: width, height: height)
@@ -622,17 +740,142 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         return NSBitmapImageRep(cgImage: cgImage)
     }
 
-    private func nonBackgroundPixelCount(in bitmap: NSBitmapImageRep) -> Int {
-        let background = rgb(bitmap, x: 0, y: 0)
-        var count = 0
-        for y in 0..<bitmap.pixelsHigh {
-            for x in 0..<bitmap.pixelsWide {
-                if colorDistance(rgb(bitmap, x: x, y: y), background) > 0.04 {
-                    count += 1
-                }
+    private func topRowContentBounds(
+        in bitmap: NSBitmapImageRep,
+        scanStartX: Int,
+        scanEndX: Int,
+        yRange: Range<Int>
+    ) throws -> (minX: CGFloat, maxX: CGFloat) {
+        let backgroundX = Int((Spec.cardWidth - 6) * scale)
+        var minX = Int.max
+        var maxX = -1
+        for y in yRange {
+            let background = rgb(bitmap, x: backgroundX, y: y)
+            for x in scanStartX..<scanEndX where colorDistance(rgb(bitmap, x: x, y: y), background) > 0.04 {
+                minX = min(minX, x)
+                maxX = max(maxX, x + 1)
             }
         }
-        return count
+        guard maxX >= 0 else {
+            throw NSError(
+                domain: "MinimalUsageCardRenderingTests",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "应能识别顶行内容像素"]
+            )
+        }
+        return (CGFloat(minX), CGFloat(maxX))
+    }
+
+    private func barBandRows(
+        in bitmap: NSBitmapImageRep,
+        xStart: Int,
+        xEnd: Int
+    ) throws -> ClosedRange<Int> {
+        let height = bitmap.pixelsHigh
+        let backgroundX = Int((Spec.cardWidth - 6) * scale)
+        var bands: [ClosedRange<Int>] = []
+        var start: Int?
+        let xFrom = max(0, xStart + Int(1 * scale))
+        let xTo = min(bitmap.pixelsWide, xEnd - Int(1 * scale))
+        for y in 0..<height {
+            let background = rgb(bitmap, x: backgroundX, y: y)
+            var onCount = 0
+            var total = 0
+            for x in xFrom..<xTo {
+                total += 1
+                if colorDistance(rgb(bitmap, x: x, y: y), background) > 0.04 {
+                    onCount += 1
+                }
+            }
+            let ratio = total > 0 ? Double(onCount) / Double(total) : 0
+            if ratio >= 0.72 {
+                if start == nil { start = y }
+            } else if let bandStart = start {
+                if y - bandStart >= 3 {
+                    bands.append(bandStart...(y - 1))
+                }
+                start = nil
+            }
+        }
+        if let bandStart = start, height - bandStart >= 3 {
+            bands.append(bandStart...(height - 1))
+        }
+        guard let band = bands.max(by: { $0.count < $1.count }) else {
+            throw NSError(
+                domain: "MinimalUsageCardRenderingTests",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: "应能识别进度条垂直像素带"]
+            )
+        }
+        return band
+    }
+
+    private func segmentCellRuns(
+        in bitmap: NSBitmapImageRep,
+        row: Int,
+        xStart: Int,
+        xEnd: Int
+    ) throws -> [ClosedRange<Int>] {
+        let containerBackground = rgb(
+            bitmap,
+            x: min(bitmap.pixelsWide - 1, xStart + Int(1.5 * scale)),
+            y: row
+        )
+        let inset = Int(2 * scale)
+        let from = xStart + inset
+        let to = xEnd - inset + 1
+        var runs: [ClosedRange<Int>] = []
+        var start: Int?
+        for x in from..<to {
+            let on = colorDistance(
+                rgb(bitmap, x: x, y: row),
+                containerBackground
+            ) > 0.04
+            if on {
+                if start == nil { start = x }
+            } else if let runStart = start {
+                if x - runStart >= 3 {
+                    runs.append(runStart...(x - 1))
+                }
+                start = nil
+            }
+        }
+        if let runStart = start, to - runStart >= 3 {
+            runs.append(runStart...(to - 1))
+        }
+        return runs
+    }
+
+    private struct IconRegionStats {
+        let pixelCount: Int
+        let widthPt: CGFloat
+        let heightPt: CGFloat
+    }
+
+    private func iconRegionStats(
+        in bitmap: NSBitmapImageRep,
+        iconWidthPt: CGFloat = 12
+    ) -> IconRegionStats {
+        let background = rgb(bitmap, x: 0, y: 0)
+        let xMax = min(bitmap.pixelsWide, Int(iconWidthPt * scale))
+        let yMax = min(bitmap.pixelsHigh, Int(18 * scale))
+        var count = 0
+        var minX = Int.max
+        var maxX = -1
+        var minY = Int.max
+        var maxY = -1
+        for y in 0..<yMax {
+            for x in 0..<xMax where colorDistance(rgb(bitmap, x: x, y: y), background) > 0.04 {
+                count += 1
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        let widthPt = maxX >= 0 ? CGFloat(maxX - minX + 1) / scale : 0
+        let heightPt = maxY >= 0 ? CGFloat(maxY - minY + 1) / scale : 0
+        return IconRegionStats(pixelCount: count, widthPt: widthPt, heightPt: heightPt)
     }
 
     private func textWidth(
@@ -757,7 +1000,15 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
                 bestRuns = runs
             }
         }
-        XCTAssertFalse(bestRuns.isEmpty, "应能识别出与列数一致的进度条像素段")
+        guard !bestRuns.isEmpty else {
+            throw NSError(
+                domain: "MinimalUsageCardRenderingTests",
+                code: 1,
+                userInfo: [
+                    NSLocalizedDescriptionKey: "应能识别出与列数一致的进度条像素段"
+                ]
+            )
+        }
         return bestRuns
     }
 
@@ -913,6 +1164,31 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             currencyCode: currencyCode,
             healthState: .normal
         )
+    }
+
+    private func tokenValueMetric(
+        id: String,
+        label: String,
+        value: Decimal
+    ) -> NormalizedUsageMetric {
+        NormalizedUsageMetric(
+            id: id,
+            label: label,
+            value: value,
+            unit: .token,
+            presentation: .value,
+            semantic: .value,
+            healthState: .normal
+        )
+    }
+
+    private func newAPIMetrics() -> [NormalizedUsageMetric] {
+        [
+            tokenValueMetric(id: "today-token", label: "今日 Token", value: 1200),
+            tokenValueMetric(id: "one-day-token", label: "近 24 小时 Token", value: 3400),
+            tokenValueMetric(id: "seven-day-token", label: "近 7 天 Token", value: 12300),
+            tokenValueMetric(id: "thirty-day-token", label: "近 30 天 Token", value: 45600)
+        ]
     }
 
     private func glmMetrics() -> [NormalizedUsageMetric] {

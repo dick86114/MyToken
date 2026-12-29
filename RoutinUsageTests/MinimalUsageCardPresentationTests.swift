@@ -172,6 +172,8 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertEqual(MinimalUsageCardMetrics.columnSpacing, 10, accuracy: 0.01)
         // 紧凑数值列（NewAPI 4 列）保持 54pt，避免 4×84 挤掉左侧身份区。
         XCTAssertEqual(MinimalUsageCardMetrics.valueColumnWidth, 54, accuracy: 0.01)
+        // P2 左右组最小间距固定为 1pt（非自引用对比）。
+        XCTAssertEqual(MinimalUsageCardMetrics.periodMinimumGap, 1, accuracy: 0.01)
         XCTAssertEqual(
             MinimalUsageCardMetrics.usageAreaWidth(2),
             2 * MinimalUsageCardMetrics.columnWidth + MinimalUsageCardMetrics.columnSpacing,
@@ -695,6 +697,9 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
 
         // 非「剩 …」、负数与未知输入安全回退原样，不崩溃。
         XCTAssertEqual(MinimalUsageCardPresentation.displayRemainingText(from: "已结束"), "已结束")
+        XCTAssertEqual(MinimalUsageCardPresentation.displayRemainingText(from: "剩"), "剩")
+        XCTAssertEqual(MinimalUsageCardPresentation.displayRemainingText(from: "剩 "), "剩 ")
+        XCTAssertEqual(MinimalUsageCardPresentation.displayRemainingText(from: "剩　"), "剩　")
         XCTAssertEqual(
             MinimalUsageCardPresentation.displayRemainingText(from: "剩余 2h"),
             "剩余 2h"
@@ -890,6 +895,26 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             (
                 progressMetric(id: "period-2592000", label: "30 天用量", percent: 34, windowEnd: nil),
                 .text, "30天", "30 天", nil
+            ),
+            (
+                progressMetric(id: "custom-extra", label: "加油", percent: 70, windowEnd: nil),
+                .flame, "加油", "加油包", "flame"
+            ),
+            (
+                progressMetric(id: "period-604800", label: "7 天用量", percent: 40, windowEnd: nil),
+                .weekCalendar, "周", "周", nil
+            ),
+            (
+                progressMetric(id: "custom-seven-label", label: "7d", percent: 40, windowEnd: nil),
+                .weekCalendar, "7d", "7 天", nil
+            ),
+            (
+                progressMetric(id: "custom-seven-day", label: "7天", percent: 40, windowEnd: nil),
+                .weekCalendar, "周", "周", nil
+            ),
+            (
+                progressMetric(id: "period-empty", label: "", percent: 0, windowEnd: nil),
+                .text, "—", "—", nil
             )
         ]
         for item in cases {
@@ -900,7 +925,138 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             XCTAssertEqual(period.systemImageName, item.systemImage, "\(item.metric.id) SF Symbol")
             XCTAssertEqual(MinimalUsageCardPresentation.columnTitle(for: item.metric), item.title)
         }
+
+        // 进度列：valueText 为 nil（不再走数值列），百分比 / 重置文案直接产出。
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let progressModel = MinimalUsageCardPresentation.content(
+            providerID: .glm,
+            metadata: [:],
+            metrics: [
+                progressMetric(
+                    id: "five-hour",
+                    label: "5 小时用量",
+                    percent: 68,
+                    windowEnd: now.addingTimeInterval(2 * 3600)
+                )
+            ],
+            now: now
+        )
+        guard case let .windows(progressColumns) = progressModel else {
+            return XCTFail("应渲染为窗口列")
+        }
+        XCTAssertNil(progressColumns[0].valueText)
+        XCTAssertEqual(progressColumns[0].percentText, "68%")
+        XCTAssertEqual(progressColumns[0].resetText, "2h")
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.columnAccessibilityLabel(progressColumns[0]),
+            "5 小时，已用 68%，2 小时后重置"
+        )
     }
+
+    func test极简VoiceOver百分比缺失已结束与无倒计时精确文案() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // 已结束：倒计时原样保留，不再追加「后重置」。
+        let endedModel = MinimalUsageCardPresentation.content(
+            providerID: .glm,
+            metadata: [:],
+            metrics: [
+                progressMetric(
+                    id: "five-hour",
+                    label: "5 小时用量",
+                    percent: 100,
+                    windowEnd: now.addingTimeInterval(-60)
+                )
+            ],
+            now: now
+        )
+        guard case let .windows(endedColumns) = endedModel else {
+            return XCTFail("应渲染为窗口列")
+        }
+        XCTAssertEqual(endedColumns[0].resetText, "已结束")
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.columnAccessibilityLabel(endedColumns[0]),
+            "5 小时，已用 100%，已结束"
+        )
+
+        // 周列完整精确 label。
+        let weeklyModel = MinimalUsageCardPresentation.content(
+            providerID: .glm,
+            metadata: [:],
+            metrics: [
+                progressMetric(
+                    id: "weekly",
+                    label: "每周用量",
+                    percent: 78,
+                    windowEnd: now.addingTimeInterval((5 * 24 + 3) * 3600)
+                )
+            ],
+            now: now
+        )
+        guard case let .windows(weeklyColumns) = weeklyModel else {
+            return XCTFail("应渲染为窗口列")
+        }
+        XCTAssertEqual(weeklyColumns[0].period.icon, .weekCalendar)
+        XCTAssertEqual(weeklyColumns[0].resetText, "5d03h")
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.columnAccessibilityLabel(weeklyColumns[0]),
+            "周，已用 78%，5 天 3 小时后重置"
+        )
+
+        // 百分比缺失（used 为 nil）→ 视觉「—」，VoiceOver 省略「已用」片段。
+        let missingPercentMetric = NormalizedUsageMetric(
+            id: "five-hour",
+            label: "5 小时用量",
+            used: nil,
+            limit: 100,
+            remaining: nil,
+            unit: .request,
+            windowEnd: now.addingTimeInterval(2 * 3600),
+            presentation: .progress,
+            semantic: .usedQuota,
+            healthState: .normal
+        )
+        let missingPercentModel = MinimalUsageCardPresentation.content(
+            providerID: .glm,
+            metadata: [:],
+            metrics: [missingPercentMetric],
+            now: now
+        )
+        guard case let .windows(missingPercentColumns) = missingPercentModel else {
+            return XCTFail("应渲染为窗口列")
+        }
+        XCTAssertEqual(missingPercentColumns[0].percentText, "—")
+        XCTAssertNil(missingPercentColumns[0].valueText)
+        XCTAssertEqual(missingPercentColumns[0].resetText, "2h")
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.columnAccessibilityLabel(missingPercentColumns[0]),
+            "5 小时，2 小时后重置"
+        )
+
+        // 小米套餐不展示倒计时（showsResetTime false）：label 只有周期 + 百分比。
+        let noResetModel = MinimalUsageCardPresentation.content(
+            providerID: .xiaomi,
+            metadata: ["usageKind": "plan"],
+            metrics: [
+                progressMetric(
+                    id: "plan-total",
+                    label: "套餐总量",
+                    percent: 38,
+                    windowEnd: now.addingTimeInterval(12 * 86400)
+                )
+            ],
+            now: now
+        )
+        guard case let .windows(noResetColumns) = noResetModel else {
+            return XCTFail("小米套餐应渲染为单列")
+        }
+        XCTAssertNil(noResetColumns[0].resetText)
+        XCTAssertEqual(
+            MinimalUsageCardPresentation.columnAccessibilityLabel(noResetColumns[0]),
+            "月，已用 38%"
+        )
+    }
+
     func test极简视图无独立刷新按钮且P2图标百分比与无障碍语义完整() throws {
         let source = try TestSourceReader.read([
             "RoutinUsage", "Views", "MinimalUsageCardView.swift"
@@ -961,8 +1117,41 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertTrue(source.contains("MinimalWeekCalendarIcon"))
         XCTAssertTrue(source.contains("Canvas { context, size in"))
         XCTAssertTrue(source.contains("periodIconLineWidth"))
-        XCTAssertTrue(source.contains(".accessibilityHidden(true)"))
         XCTAssertTrue(source.contains(".help(column.period.helpText)"))
+        // 逐图标 / 回退短字分别隐藏，避免单处删除被其它同串掩盖。
+        let periodLeadingSlice = try XCTUnwrap(
+            source.range(of: "private var periodLeading: some View")
+        ).lowerBound
+        let valueColumnStart = try XCTUnwrap(
+            source.range(of: "private var valueColumn: some View")
+        ).lowerBound
+        let periodLeadingSource = source[periodLeadingSlice..<valueColumnStart]
+        XCTAssertEqual(
+            periodLeadingSource.components(separatedBy: ".accessibilityHidden(true)").count - 1,
+            2,
+            "periodLeading 的短字回退与图标视图都应 .accessibilityHidden(true)"
+        )
+        let iconViewStart = try XCTUnwrap(
+            source.range(of: "private struct MinimalPeriodIconView: View")
+        ).lowerBound
+        let canvasStart = try XCTUnwrap(
+            source.range(of: "private struct MinimalWeekCalendarIcon: View")
+        ).lowerBound
+        let balanceStart = try XCTUnwrap(
+            source.range(of: "struct MinimalBalanceRow: View")
+        ).lowerBound
+        let iconViewSource = source[iconViewStart..<canvasStart]
+        XCTAssertEqual(
+            iconViewSource.components(separatedBy: ".accessibilityHidden(true)").count - 1,
+            1,
+            "MinimalPeriodIconView（clock/calendar/flame）应 .accessibilityHidden(true)"
+        )
+        let canvasSource = source[canvasStart..<balanceStart]
+        XCTAssertEqual(
+            canvasSource.components(separatedBy: ".accessibilityHidden(true)").count - 1,
+            1,
+            "MinimalWeekCalendarIcon（自绘 7 日历）应 .accessibilityHidden(true)"
+        )
         XCTAssertTrue(source.contains(".accessibilityElement(children: .ignore)"))
         XCTAssertTrue(source.contains("MinimalUsageCardPresentation.columnAccessibilityLabel(column)"))
         XCTAssertTrue(source.contains("displayRemainingText(until:"))
