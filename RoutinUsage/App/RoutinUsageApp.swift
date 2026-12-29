@@ -78,6 +78,7 @@ struct RoutinUsageApp: App {
         let controller = StatusBarController(environment: environment)
         retainedStatusBarController = controller
         controller.start()
+        environment.presentPendingNotificationPresentationIfNeeded()
     }
 
     var body: some Scene {

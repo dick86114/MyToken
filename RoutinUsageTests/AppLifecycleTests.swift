@@ -838,6 +838,19 @@ final class AppLifecycleTests: XCTestCase {
         XCTAssertEqual(requestCount, 0)
     }
 
+    func test通知点击凭证在状态栏未安装时暂存路由() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let key = try context.repository.add(name: "主账号", secret: "plan-notify-route-0001")
+        let environment = context.makeEnvironment()
+
+        environment.presentCredentialFromNotification(key.id)
+
+        XCTAssertEqual(environment.pendingSettingsCredentialID, key.id)
+        environment.presentPendingNotificationPresentationIfNeeded()
+        XCTAssertEqual(environment.pendingSettingsCredentialID, key.id)
+    }
+
 }
 
 private extension AppLifecycleTests {

@@ -119,6 +119,7 @@ final class AppEnvironment {
     @ObservationIgnored private var popoverOrderingController: CredentialOrderingController?
     @ObservationIgnored private let applicationNotificationCenter: NotificationCenter
     @ObservationIgnored private var terminationObservation: ApplicationTerminationObservation?
+    @ObservationIgnored private var pendingNotificationPresentation: PendingNotificationPresentation?
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var hasRequestedNotificationAuthorization = false
     @ObservationIgnored private var notificationAuthorizationTask: Task<Void, Never>?
@@ -205,8 +206,16 @@ final class AppEnvironment {
         let cache = UsageCache(defaults: defaults)
         let apiClient = UsageAPIClient(session: .shared, mapper: UsageMapper())
         let alertEvaluator = AlertEvaluator(defaults: defaults)
+        let notificationEventBridge = NotificationEventBridge()
         let notificationSender = AuthorizationCachingNotificationSender(
-            sender: UserNotificationSender()
+            sender: UserNotificationSender(
+                onAcknowledge: { payload in
+                    alertEvaluator.acknowledge(notificationPayload: payload)
+                },
+                onOpen: { keyID in
+                    await notificationEventBridge.open(keyID)
+                }
+            )
         )
         let gitHubTokenStore = AppLocalGitHubTokenStore(secretFileStore: secretFileStore)
         let serverSyncPasswordStore = AppLocalServerSyncPasswordStore(secretFileStore: secretFileStore)
@@ -306,7 +315,7 @@ final class AppEnvironment {
             logWriter: logWriter
         )
         let usageAnalyticsPromptController = UsageAnalyticsPromptController(defaults: defaults)
-        return AppEnvironment(
+        let environment = AppEnvironment(
             settings: settings,
             store: store,
             refreshScheduler: RefreshScheduler(),
@@ -337,6 +346,10 @@ final class AppEnvironment {
             usageAnalyticsReporter: usageAnalyticsReporter,
             usageAnalyticsPromptController: usageAnalyticsPromptController
         )
+        notificationEventBridge.setOpenHandler { [weak environment] keyID in
+            environment?.presentCredentialFromNotification(keyID)
+        }
+        return environment
     }
 
     func start() async {
@@ -944,6 +957,46 @@ final class AppEnvironment {
         pendingSettingsCredentialID = nil
     }
 
+    /// 通知默认点击：打开设置并定位凭证；不写入确认状态。
+    func presentCredentialFromNotification(_ keyID: UUID?) {
+        guard let keyID else {
+            guard let controller = StatusBarController.shared else {
+                pendingNotificationPresentation = .settings
+                return
+            }
+            pendingNotificationPresentation = nil
+            controller.presentSettings()
+            return
+        }
+        guard let controller = StatusBarController.shared else {
+            // 冷启动时通知响应可能早于状态栏控制器安装，暂存路由待安装后补发。
+            pendingNotificationPresentation = .credential(keyID)
+            pendingSettingsCredentialID = keyID
+            return
+        }
+        pendingNotificationPresentation = nil
+        guard store.state(for: keyID) != nil else {
+            controller.presentSettings()
+            return
+        }
+        pendingSettingsCredentialID = keyID
+        controller.presentCredential(keyID)
+    }
+
+    /// 状态栏控制器安装完成后补发冷启动期间暂存的通知点击路由。
+    func presentPendingNotificationPresentationIfNeeded() {
+        guard let pending = pendingNotificationPresentation, StatusBarController.shared != nil else {
+            return
+        }
+        pendingNotificationPresentation = nil
+        switch pending {
+        case let .credential(keyID):
+            presentCredentialFromNotification(keyID)
+        case .settings:
+            presentCredentialFromNotification(nil)
+        }
+    }
+
     /// 请求设置窗口切到「帮助与更新」并高亮「匿名使用统计」开关。
     @discardableResult
     func requestAnalyticsSettingHighlight() -> UUID {
@@ -1358,6 +1411,33 @@ private extension AppEnvironment {
             return "更新包完整性校验失败：\(reason)。已取消安装，请前往 GitHub 手动下载"
         case let .installFailed(message):
             return "安装更新失败：\(message)。请从 GitHub 手动安装"
+        }
+    }
+}
+
+private enum PendingNotificationPresentation {
+    case credential(UUID)
+    case settings
+}
+
+/// 把非主线程的通知响应切回主线程并交给已创建好的 AppEnvironment。
+private final class NotificationEventBridge: @unchecked Sendable {
+    private let lock = NSLock()
+    private var openHandler: (@MainActor @Sendable (UUID?) -> Void)?
+
+    func setOpenHandler(_ handler: (@MainActor @Sendable (UUID?) -> Void)?) {
+        lock.lock()
+        defer { lock.unlock() }
+        openHandler = handler
+    }
+
+    func open(_ keyID: UUID?) async {
+        lock.lock()
+        let handler = openHandler
+        lock.unlock()
+        guard let handler else { return }
+        await MainActor.run {
+            handler(keyID)
         }
     }
 }

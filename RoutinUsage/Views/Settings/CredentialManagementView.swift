@@ -688,7 +688,14 @@ private extension CredentialManagementView {
             credentialID: state.configuration.id,
             preferences: environment.settings.usagePreferences(for: state.configuration.id),
             metrics: state.snapshot?.normalizedMetrics ?? [],
-            capabilities: environment.providerRegistry?.metricCapabilities(for: state.configuration) ?? []
+            capabilities: environment.providerRegistry?.metricCapabilities(for: state.configuration) ?? [],
+            acknowledgements: environment.store.alertAcknowledgements(for: state.configuration.id),
+            clearAcknowledgement: { metricID in
+                environment.store.clearAlertAcknowledgement(
+                    for: state.configuration.id,
+                    metricID: metricID
+                )
+            }
         ) { preferences in
             environment.settings.setUsagePreferences(preferences, for: state.configuration.id)
         }

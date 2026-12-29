@@ -1,5 +1,37 @@
 import SwiftUI
 
+/// 提醒设置弹窗中「已确认」状态的文案；窗口类展示最新窗口结束时间，无窗口类说明恢复条件。
+enum AlertAcknowledgementPresentation {
+    static func summary(
+        for acknowledgement: AlertAcknowledgement,
+        rule: MetricAlertRule,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        if let windowEnd = acknowledgement.lastSeenWindowEnd ?? acknowledgement.windowEnd {
+            return "本窗口已确认，至 \(timeText(for: windowEnd, timeZone: timeZone)) 前不再提醒"
+        }
+        switch rule.valueSource {
+        case .healthState:
+            return "已确认，状态恢复正常前不再提醒"
+        case .absoluteValue:
+            return "已确认，余额回到预警值以上前不再提醒"
+        case .usedPercent:
+            return "已确认，回落到阈值以下前不再提醒"
+        case .remainingPercent:
+            return "已确认，回到阈值以上前不再提醒"
+        }
+    }
+
+    static func timeText(for date: Date, timeZone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+}
+
 struct CredentialAlertSettingsView: View {
     let title: String
     @Bindable var model: CredentialAlertSettingsModel
@@ -88,7 +120,9 @@ struct CredentialAlertSettingsView: View {
                         get: { rule },
                         set: { model.updateRule($0) }
                     ),
-                    metric: model.metric(for: rule)
+                    metric: model.metric(for: rule),
+                    acknowledgementSummary: model.acknowledgementSummary(for: rule),
+                    onResumeAlerts: { model.resumeAlerts(for: rule) }
                 )
             }
         }
@@ -126,7 +160,10 @@ struct CredentialAlertSettingsView: View {
 private struct MetricAlertRuleEditor: View {
     @Binding var rule: MetricAlertRule
     let metric: NormalizedUsageMetric?
+    let acknowledgementSummary: String?
+    let onResumeAlerts: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         SettingsPanel {
@@ -158,6 +195,10 @@ private struct MetricAlertRuleEditor: View {
                         systemImage: "pause.circle.fill"
                     )
                 }
+
+                if let acknowledgementSummary {
+                    acknowledgementRow(acknowledgementSummary)
+                }
             }
         }
         .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
@@ -167,6 +208,42 @@ private struct MetricAlertRuleEditor: View {
                 : .spring(response: 0.28, dampingFraction: 0.9),
             value: rule.isEnabled
         )
+    }
+
+    private func acknowledgementRow(_ summary: String) -> some View {
+        let color = CompactPopoverPalette.positive(colorScheme)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return HStack(spacing: 9) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+
+            Text(summary)
+                .font(SettingsTypography.secondary)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 8)
+
+            Button("恢复提醒", action: onResumeAlerts)
+                .buttonStyle(SettingsPressFeedbackButtonStyle(pressedScale: 0.97))
+                .font(SettingsTypography.secondary.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+                .accessibilityLabel("恢复提醒")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            shape.fill(color.opacity(colorScheme == .dark ? 0.12 : 0.07))
+        }
+        .overlay {
+            shape.strokeBorder(
+                color.opacity(colorScheme == .dark ? 0.22 : 0.14),
+                lineWidth: 0.8
+            )
+        }
     }
 
     private func metricSummary(_ metric: NormalizedUsageMetric) -> String {

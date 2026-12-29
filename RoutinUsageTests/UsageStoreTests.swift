@@ -1691,6 +1691,99 @@ final class UsageStoreTests: XCTestCase {
         XCTAssertEqual(storedPreferences.preferences[key.id]?.menuBarStyleOwnership, .automatic)
     }
 
+    func test删除Key同时清除窗口确认记录() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-delete-ack-0001"
+        let key = try context.addKey(name: "待删除确认", secret: secret)
+        let snapshot = makeSnapshot(planName: "Pro", percent: 96, fetchedAt: context.now)
+        let fetcher = ScriptedUsageFetcher(responses: [secret: .success(snapshot)])
+        let store = context.makeStore(fetcher: fetcher, notificationsEnabled: true)
+        await store.refresh(keyID: key.id)
+        let didSendAlert = await waitUntilAsync {
+            await context.sender.sentAlerts().count == 1
+        }
+        XCTAssertTrue(didSendAlert)
+        context.evaluator.acknowledge(keyID: key.id, metricID: "token", windowEnd: nil)
+        XCTAssertEqual(store.alertAcknowledgements(for: key.id).map(\.metricID), ["token"])
+        XCTAssertTrue(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot,
+                rules: context.evaluationRules
+            ).isEmpty
+        )
+
+        try store.deleteKey(key.id)
+
+        XCTAssertTrue(store.alertAcknowledgements(for: key.id).isEmpty)
+        XCTAssertNil(context.evaluator.acknowledgement(for: key.id, metricID: "token"))
+        XCTAssertEqual(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot,
+                rules: context.evaluationRules
+            ).map(\.level),
+            [.high]
+        )
+    }
+
+    func test同步移除凭证同时清除窗口确认记录() throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let key = try context.addKey(name: "待同步移除", secret: "plan-sync-remove-ack-0001")
+        let store = context.makeStore()
+        context.evaluator.acknowledge(
+            keyID: key.id,
+            metricID: "token",
+            windowEnd: Date(timeIntervalSince1970: 10_000)
+        )
+        XCTAssertEqual(store.alertAcknowledgements(for: key.id).map(\.metricID), ["token"])
+
+        XCTAssertNoThrow(try context.repository.delete(id: key.id))
+        store.reloadConfigurations()
+
+        XCTAssertTrue(store.alertAcknowledgements(for: key.id).isEmpty)
+        XCTAssertNil(context.evaluator.acknowledgement(for: key.id, metricID: "token"))
+    }
+
+    func test手动刷新不清除确认且不重复发送() async throws {
+        let context = try makeContext()
+        defer { context.cleanUp() }
+        let secret = "plan-refresh-ack-0001"
+        let key = try context.addKey(name: "确认保留", secret: secret)
+        let snapshot = makeSnapshot(planName: "Pro", percent: 96, fetchedAt: context.now)
+        let fetcher = ScriptedUsageFetcher(responses: [secret: .success(snapshot)])
+        let store = context.makeStore(fetcher: fetcher, notificationsEnabled: true)
+        await store.refresh(keyID: key.id)
+        let firstSent = await waitUntilAsync { await context.sender.sentAlerts().count == 1 }
+        XCTAssertTrue(firstSent)
+        let sentAlerts = await context.sender.sentAlerts()
+        let alert = try XCTUnwrap(sentAlerts.first)
+        context.evaluator.acknowledge(
+            keyID: key.id,
+            metricID: alert.metricID,
+            windowEnd: alert.windowEnd
+        )
+
+        await store.refresh(keyID: key.id)
+        for _ in 0..<50 {
+            await Task.yield()
+        }
+
+        let alerts = await context.sender.sentAlerts()
+        XCTAssertEqual(alerts.count, 1)
+        XCTAssertEqual(store.alertAcknowledgements(for: key.id).map(\.metricID), ["token"])
+        XCTAssertNotNil(context.evaluator.acknowledgement(for: key.id, metricID: "token"))
+        XCTAssertTrue(
+            context.evaluator.evaluate(
+                key: key,
+                snapshot: snapshot,
+                rules: context.evaluationRules
+            ).isEmpty
+        )
+    }
+
 }
 
 private extension UsageStoreTests {
