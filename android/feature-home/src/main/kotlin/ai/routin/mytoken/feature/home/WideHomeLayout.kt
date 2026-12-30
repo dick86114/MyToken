@@ -998,41 +998,50 @@ private fun WideCardsPage(
     Box(modifier = Modifier.fillMaxSize()) {
         when (mode) {
             // 极简单列单行列表：宽屏/平板保持单列限宽居中，不铺成多列瀑布流。
+            // 别名列宽按当前可见列表最长别名自适应（同帧所有进度卡共用同一 M）。
             HomeScrollMode.MinimalList -> Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                LazyColumn(
-                    state = scrollStates.minimal,
+                MinimalAliasLayoutHost(
+                    cards = cards,
                     modifier = Modifier
                         .widthIn(max = WideHomeSpec.minimalListMaxWidth)
                         .fillMaxWidth()
-                        .fillMaxHeight()
-                        .testTag(homeGridTag(mode, 1)),
-                    contentPadding = contentPadding,
-                    verticalArrangement = Arrangement.spacedBy(spacing),
+                        .fillMaxHeight(),
                 ) {
-                    itemsIndexed(
-                        items = cards,
-                        key = { _, card -> card.credential.id },
-                        contentType = { _, _ -> "credential-usage-card" },
-                    ) { _, card ->
-                        CredentialUsageCard(
-                            card = card,
-                            metricColumns = 2,
-                            layoutMode = layoutMode,
-                            usageCardDensity = density,
-                            selected = selectedDetailId == card.credential.id,
-                            highlightSignal =
-                                if (highlightedCredentialId == card.credential.id) flashTick else 0,
-                            flat = true,
-                            onOpen = { onOpenCard(card.credential.id) },
-                            onRefresh = { onRefreshCard(card.credential.id) },
-                            onRetry = { onRetryCard(card.credential.id) },
-                        )
-                    }
-                    item(key = "credential_end", contentType = "credential-end") {
-                        CredentialEndActions(onManage = onManageCredentials)
+                    LazyColumn(
+                        state = scrollStates.minimal,
+                        modifier = Modifier
+                            .widthIn(max = WideHomeSpec.minimalListMaxWidth)
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                            .testTag(homeGridTag(mode, 1)),
+                        contentPadding = contentPadding,
+                        verticalArrangement = Arrangement.spacedBy(spacing),
+                    ) {
+                        itemsIndexed(
+                            items = cards,
+                            key = { _, card -> card.credential.id },
+                            contentType = { _, _ -> "credential-usage-card" },
+                        ) { _, card ->
+                            CredentialUsageCard(
+                                card = card,
+                                metricColumns = 2,
+                                layoutMode = layoutMode,
+                                usageCardDensity = density,
+                                selected = selectedDetailId == card.credential.id,
+                                highlightSignal =
+                                    if (highlightedCredentialId == card.credential.id) flashTick else 0,
+                                flat = true,
+                                onOpen = { onOpenCard(card.credential.id) },
+                                onRefresh = { onRefreshCard(card.credential.id) },
+                                onRetry = { onRetryCard(card.credential.id) },
+                            )
+                        }
+                        item(key = "credential_end", contentType = "credential-end") {
+                            CredentialEndActions(onManage = onManageCredentials)
+                        }
                     }
                 }
             }

@@ -216,7 +216,23 @@ cd android
   **进度区占满内容区可用宽度**——进度区 = 内容宽 − Logo 触控宽 `44dp` − 左右间距
   `10dp` − 别名槽 `72dp`，3 列等分、2 列等分、1 列单条铺满（不再固定 `52dp` 窄列
   贴右），列距 `10dp`、右缘距卡片右边框 `14dp`；卡片宽 `412dp` 时 3 列各 `84dp`、
-  进度区 `272dp`（与 macOS C1 几何一致）。每列顶行为 P2 左簇：左侧 `12dp` 周期
+  进度区 `272dp`（与 macOS C1 几何一致）。1–3 列进度卡的别名列宽按**当前可见列表最长
+  别名自适应**（对齐 macOS PR #159）：用 `13.5sp` 半粗别名样式单行实测可见凭证别名自然宽
+  （按别名缓存，仅在列表 / 别名 / 字体缩放变化时重算），
+  `M = clamp(ceil(maxAliasWidth + 1dp), 48dp, MAX_ALIAS(K))`，
+  `MAX_ALIAS(K) = contentWidth − Logo 44dp − 间距 10dp − progressMin(K)`：
+  `progressMin(K)` 以现网固定 `72dp` 别名槽的进度区为基准（K=3 保持不变 →
+  `MAX_ALIAS(3) = 72dp`；K=2 较现网 −32dp → `104dp`；K=1 较现网 −72dp → `144dp`，
+  并保底每列 ≥ `56dp`）；同帧所有进度卡共用同一 `M`、进度区左缘统一在 `54dp + M`
+  （相对卡左缘）；`remaining = contentWidth − 44dp − 10dp − M`，n 列各
+  `(remaining − 10dp×(n−1)) / n`（1 列占满）。以下均为实测：411dp 屏卡宽 `379dp`（内容宽
+  `365dp`）全短别名 `M=48` → 进度区 `263dp`、3 列 `81dp`、x=`102dp`，触顶 `M=72` 保持现网
+  `239dp`、3 列 `73dp`、x=`126dp`，K=1 长别名（`MiMo-办公室主力账号` 133.67dp）→ `M=135`、
+  1 列 `176dp`，K=2 长别名（`StepFun 团队套餐-备用` 139dp）→ `M=104`、2 列 `98.5dp`；
+  412dp 卡（内容宽 `398dp`）上 K=3/2/1 进度区与 macOS 同为 `272/240/200`（3 列 `84` /
+  2 列 `115` / 1 列 `200`）。超 `M` 的别名沿用既有两行缩字 / 截断、不压进度区，完整别名
+  仍由卡片 TalkBack 总述读出；纯余额 / 纯数值 / 4 列密排 / 空列表回退现状固定 `72dp` 槽；
+  余额 / 积分卡别名槽取 `min(M, 余额可用左槽)`，总额居中与构成右下角不变。每列顶行为 P2 左簇：左侧 `12dp` 周期
   图标 + `9.5sp` 半粗百分比读数（间距 `2.5dp`），右侧去「剩」重置时间右对齐
   （`4h07m` / `5d03h` / `2d02h` / `3h` / `38m` / `2d`：0 天省略、单值去前导零、
   复合保留两位小单位，`已结束` 原样），中间弹性间距；无重置时间时顶行仅左簇。
@@ -252,8 +268,10 @@ cd android
   旧「简洁/完整」存储值保持兼容，损坏密度值回退完整，全新安装默认仍为简洁，
   既有升级用户保持完整。新增 `MinimalUsageCardPresentationTest`、
   `MinimalUsageCardTest`、`MinimalHomeScreenTest` 与 `MinimalModePreferenceTest`
-  覆盖；铺满 / P2 左簇 / 余额卡新布局另由 `MinimalUsageCardScreenshotTest` 出
-  浅 / 深色与边界卡型截图并写 `verify.json` 几何自检。
+  覆盖；铺满 / P2 左簇 / 余额卡新布局与别名列宽自适应另由
+  `MinimalUsageCardAliasLayoutTest`、`MinimalAliasAdaptiveCardTest`、
+  `MinimalUsageCardScreenshotTest` 覆盖（A–F 场景浅 / 深色与边界卡型截图并写
+  `verify.json` 几何自检）。
 - 每张卡第一行右上角常驻刷新按钮，图标右对齐到卡片内容右缘（48dp 触控热区
   内 TopEnd 对齐，图标 15dp、顶部仅 2dp 内边距），不会落到副标题行；图标即状态
   色：异常红、告警琥珀、其余常规；不再显示状态圆点。状态正常时不再显示「正常」
