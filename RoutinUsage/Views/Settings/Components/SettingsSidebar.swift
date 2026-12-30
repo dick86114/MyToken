@@ -58,7 +58,7 @@ struct SettingsSidebar: View {
 
     private var brandHeader: some View {
         HStack(spacing: 10) {
-            Image(nsImage: NSImage(named: "PopoverColorBrandLogo") ?? NSApp.applicationIconImage)
+            Image("PopoverColorBrandLogo")
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
