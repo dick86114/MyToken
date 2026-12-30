@@ -28,7 +28,7 @@ cd android
 
 | 模块 | 职责 |
 | --- | --- |
-| `:app` | MainActivity、首页主轴与左右工具抽屉（左凭证/右设置）、子路由（详情/编辑器/迁移）、多主题/自定义尺寸的凭证与总览桌面小组件、手写依赖图 `AppGraph`、凭证变更后的组件同步与用量提醒分发 |
+| `:app` | MainActivity、首页主轴与左右工具抽屉（左凭证/右设置）、子路由（详情/编辑器/迁移）、多主题、按桌面实际尺寸自动排版的凭证与总览桌面小组件、手写依赖图 `AppGraph`、凭证变更后的组件同步与用量提醒分发 |
 | `:domain` | 纯 Kotlin 模型与用例：`Credential`、`CredentialSecret`、`CredentialRepository`、`RefreshCredentialsUseCase`（含快照缓存读写与启动恢复） |
 | `:data` | Room（凭证元数据 + usage snapshot 缓存）、Keystore 加密 secret 存储、DataStore 偏好/提醒状态 |
 | `:core` | 传输加密原语（X25519+HKDF+AES-GCM）、AndroidKeystoreSecretStore、提醒评估器、通知渠道、旧版后台刷新任务清理（`LegacyRefreshCleanup`） |
