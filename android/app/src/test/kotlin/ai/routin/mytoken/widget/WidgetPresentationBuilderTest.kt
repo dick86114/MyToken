@@ -36,7 +36,7 @@ class WidgetPresentationBuilderTest {
     }
 
     @Test
-    fun `risk-first ordering puts critical then warning metric as the hero`() {
+    fun `canonical period order keeps risk colour but not position`() {
         val credential = WidgetTestFixtures.credential(ProviderId.Volcengine)
         val content = WidgetPresentationBuilder.contentFromSnapshot(
             ProviderId.Volcengine,
@@ -50,8 +50,33 @@ class WidgetPresentationBuilderTest {
             ),
         )
 
-        assertEquals(listOf("月", "5h", "周"), content.metrics.map { it.label })
-        assertEquals(WidgetMetricSeverity.Critical, content.metrics.first().severity)
+        // 规范周期顺序 5h → 周 → 月；月虽为 Critical 也只换告警色，不再挪到首位。
+        assertEquals(listOf("5h", "周", "月"), content.metrics.map { it.label })
+        assertEquals(WidgetMetricSeverity.Critical, content.metrics.last().severity)
+        assertEquals(WidgetPeriodKind.Clock, content.metrics.first().period)
+    }
+
+    @Test
+    fun `canonical order places fuel and custom periods after month without a clock metric`() {
+        val credential = WidgetTestFixtures.credential(ProviderId.StepFun)
+        val content = WidgetPresentationBuilder.contentFromSnapshot(
+            ProviderId.StepFun,
+            WidgetTestFixtures.snapshot(
+                credential,
+                listOf(
+                    WidgetTestFixtures.progress("period-2592000", "30 天用量", 73),
+                    WidgetTestFixtures.progress("bonus-bonus", "加油包额度", 12),
+                    WidgetTestFixtures.progress("monthly", "每月用量", 31),
+                    WidgetTestFixtures.progress("weekly", "每周用量", 54),
+                ),
+            ),
+        )
+        // 无 5h：周做主排，月、加油按规范顺序取前 2 个进次排；自定义（第 4 个）被 3 条上限裁掉。
+        assertEquals(listOf("周", "月", "加油"), content.metrics.map { it.label })
+        assertEquals(
+            listOf(WidgetPeriodKind.Week, WidgetPeriodKind.Calendar, WidgetPeriodKind.Flame),
+            content.metrics.map { it.period },
+        )
     }
 
     @Test

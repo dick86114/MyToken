@@ -52,12 +52,17 @@ data class WidgetRenderRequest(
     val theme: WidgetVisualTheme,
     val fontScale: Float,
     val nowMs: Long,
+    /** 卡片真实宽度（dp）；≤ 0 时退回该档设计画布宽。 */
+    val widthDp: Int = tier.designWidthDp,
+    /** 卡片真实高度（dp）；≤ 0 时退回该档设计画布高。 */
+    val heightDp: Int = tier.designHeightDp,
 )
 
 /**
  * 方案 B 渲染层：纯函数式生成 RemoteViews。
- * - 单凭证 = 方向 C「信号卡 Signal Grid」（12 格点阵 + 3dp 票头细线）
- * - 总览 = 方向 A「极简行 Icon-first Ribbon」（logo + 别名 + 连续细条，无点阵/无票头线）
+ * - 单凭证 = 方向 C「信号卡 Signal Grid」：12 格点阵信号排（无票头线）；非 Micro 档统一一套模板
+ *   `widget_credential_signal.xml`，缩小尺寸只让点阵排变短（仅 2×2 Card 主百分比轻降 2sp）；
+ * - 总览 = 方向 A「极简行」：展示全部所选凭证（无 `+N`），每项 12 段刻度，按可用高度自动压缩/换列。
  * 所有颜色用显式 ARGB 传入，XML 不出现 `?attr`；位图全部经 [WidgetBitmapFactory] 缓存复用。
  */
 object WidgetRenderer {
@@ -72,15 +77,18 @@ object WidgetRenderer {
         val context = request.context
         val theme = request.theme
         val tier = request.tier
-        val layout = when (tier) {
-            WidgetTier.Micro -> R.layout.widget_credential_micro
-            WidgetTier.Strip -> R.layout.widget_credential_strip
-            WidgetTier.Card -> R.layout.widget_credential_card
-            WidgetTier.Grid2 -> R.layout.widget_credential_grid2
-            WidgetTier.Grid4 -> R.layout.widget_credential_grid4
+        val fontScale = request.fontScale
+        val layout = if (tier == WidgetTier.Micro) {
+            R.layout.widget_credential_micro
+        } else {
+            R.layout.widget_credential_signal
         }
         val rv = RemoteViews(context.packageName, layout)
         rv.setInt(R.id.widget_root, "setBackgroundResource", cardBackgroundRes(theme, tier))
+        if (tier != WidgetTier.Micro) {
+            val pad = WidgetSizePolicy.credentialPadding(tier)
+            rv.setViewPadding(R.id.widget_content, dp(context, pad[0]), dp(context, pad[1]), dp(context, pad[2]), dp(context, pad[3]))
+        }
 
         val credentialId = request.config.credentialId?.toString()
         val credential = request.snapshot.credential(credentialId)
@@ -103,16 +111,21 @@ object WidgetRenderer {
                 WidgetPendingIntents.openCredential(context, credentialId),
             )
         }
-        rv.setContentDescription(R.id.widget_root, credentialDescription(credential, visual, tier, request.nowMs))
+        rv.setContentDescription(R.id.widget_root, credentialDescription(credential, visual, tier, request.fontScale, request.nowMs))
 
+        // logo 与别名在所有档（含 Micro）都保持可见（不因尺寸变小而隐藏元素）。
         bindLogo(rv, request, credential?.providerId, credentialLogoSizes(tier), show = credential != null)
-        if (tier != WidgetTier.Micro) {
-            rv.setTextViewText(R.id.alias, credential?.name.orEmpty())
-            rv.setTextColor(R.id.alias, theme.ink)
-        }
-        if (tier == WidgetTier.Card || tier == WidgetTier.Grid2 || tier == WidgetTier.Grid4) {
-            bindHeaderLine(rv, request, dim = visual.dimValues)
-        }
+        rv.setTextViewText(R.id.alias, credential?.name.orEmpty())
+        rv.setTextColor(R.id.alias, theme.ink)
+        rv.setTextViewTextSize(
+            R.id.alias,
+            TypedValue.COMPLEX_UNIT_DIP,
+            if (tier == WidgetTier.Micro) {
+                WidgetSizePolicy.MICRO_ALIAS_SP
+            } else {
+                WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_ALIAS_SP, fontScale)
+            },
+        )
         bindRefresh(rv, request, visual.refreshKind, refreshDescription(visual, credential?.name))
 
         val hasData = credential?.hasData == true
@@ -137,15 +150,15 @@ object WidgetRenderer {
         val alpha = if (dim) 0.5f else 1f
         when (credential?.contentKind ?: WidgetCredentialContentKind.Windows) {
             WidgetCredentialContentKind.Windows -> {
-                bindCredentialWindows(rv, request, credential, tier, dim)
+                bindCredentialWindows(rv, request, credential, tier, fontScale, dim)
                 setBlockAlpha(rv, R.id.win_block, alpha)
             }
             WidgetCredentialContentKind.Balance -> {
-                bindCredentialBalance(rv, request, credential?.balance, tier, dim)
+                bindCredentialBalance(rv, request, credential?.balance, tier, fontScale, dim)
                 setBlockAlpha(rv, R.id.balance_block, alpha)
             }
             WidgetCredentialContentKind.Values -> {
-                bindCredentialValues(rv, request, credential?.values.orEmpty(), tier, dim)
+                bindCredentialValues(rv, request, credential?.values.orEmpty(), tier, fontScale, dim)
                 setBlockAlpha(rv, R.id.values_block, alpha)
             }
         }
@@ -153,13 +166,9 @@ object WidgetRenderer {
         return rv
     }
 
-    private fun credentialLogoSizes(tier: WidgetTier): Float = when (tier) {
-        WidgetTier.Micro -> 15f
-        WidgetTier.Strip -> 20f
-        WidgetTier.Card -> 20f
-        WidgetTier.Grid2 -> 24f
-        WidgetTier.Grid4 -> 26f
-    }
+    /** logo 尺寸：非 Micro 档全部 20dp；Micro（1×1）15dp。 */
+    private fun credentialLogoSizes(tier: WidgetTier): Float =
+        if (tier == WidgetTier.Micro) WidgetSizePolicy.MICRO_LOGO_DP else WidgetSizePolicy.CREDENTIAL_LOGO_DP
 
     private fun hideDataBlocks(rv: RemoteViews) {
         rv.setViewVisibility(R.id.win_block, View.GONE)
@@ -177,149 +186,87 @@ object WidgetRenderer {
         request: WidgetRenderRequest,
         credential: WidgetSnapshotCredential?,
         tier: WidgetTier,
+        fontScale: Float,
         dim: Boolean,
     ) {
-        val metrics = credential?.metrics.orEmpty()
+        // 周期位置固定按规范顺序 5h → 周 → 月 → 加油 → 自定义（老快照里风险优先的顺序也在此归一）。
+        val metrics = WidgetSizePolicy.sortedByPeriod(credential?.metrics.orEmpty())
+            .take(WidgetSizePolicy.credentialMaxMetrics(tier, fontScale))
         val nowMs = request.nowMs
         rv.setViewVisibility(R.id.win_block, View.VISIBLE)
         rv.setViewVisibility(R.id.balance_block, View.GONE)
         rv.setViewVisibility(R.id.values_block, View.GONE)
-        when (tier) {
-            WidgetTier.Micro -> {
-                val metric = metrics.firstOrNull()
-                val tone = WidgetTonePolicy.of(metric?.severity ?: WidgetMetricSeverity.Normal, dim)
-                val textColor = WidgetTonePolicy.textColor(request.theme, tone)
-                if (metric == null) {
-                    rv.setViewVisibility(R.id.micro_icon, View.GONE)
-                    rv.setViewVisibility(R.id.micro_label, View.GONE)
-                } else {
-                    bindPeriod(
-                        rv = rv,
-                        iconId = R.id.micro_icon,
-                        labelId = R.id.micro_label,
-                        metric = metric,
-                        iconColor = request.theme.muted,
-                        labelColor = request.theme.muted,
-                    )
-                }
-                rv.setTextViewText(R.id.micro_pct, percentText(metric))
-                rv.setTextColor(R.id.micro_pct, textColor)
-                bindDots(
-                    rv = rv,
-                    dotsId = R.id.micro_dots,
-                    request = request,
-                    percent = metric?.percent,
-                    tone = tone,
-                    cells = 10,
-                    heightDp = 8f,
-                    widthDp = 56f,
-                    gapDp = 1.8f,
-                )
-            }
-            WidgetTier.Strip -> {
-                val primary = metrics.firstOrNull()
-                rv.removeAllViews(R.id.main_row_slot)
-                rv.removeAllViews(R.id.others_row)
-                if (primary != null) {
-                    val tone = WidgetTonePolicy.of(primary.severity, dim)
-                    val row = buildStripMainRow(request, primary, tone)
-                    rv.addView(R.id.main_row_slot, row)
-                }
-                val others = metrics.drop(1).take(2)
-                rv.setViewVisibility(R.id.others_row, if (others.isEmpty()) View.GONE else View.VISIBLE)
-                others.forEach { metric ->
-                    val tone = WidgetTonePolicy.of(metric.severity, dim)
-                    rv.addView(R.id.others_row, buildStripOtherRow(request, metric, tone))
-                }
-            }
-            WidgetTier.Card -> {
-                rv.removeAllViews(R.id.signal_container)
-                metrics.take(3).forEach { metric ->
-                    val tone = WidgetTonePolicy.of(metric.severity, dim)
-                    rv.addView(R.id.signal_container, buildCardRow(request, metric, tone))
-                }
-            }
-            WidgetTier.Grid2 -> {
-                val primary = metrics.firstOrNull()
-                val heroTone = WidgetTonePolicy.of(primary?.severity ?: WidgetMetricSeverity.Normal, dim)
-                if (primary == null) {
-                    rv.setViewVisibility(R.id.hero, View.GONE)
-                } else {
-                    rv.setViewVisibility(R.id.hero, View.VISIBLE)
-                    bindPeriod(
-                        rv = rv,
-                        iconId = R.id.hero_icon,
-                        labelId = R.id.hero_label,
-                        metric = primary,
-                        iconColor = request.theme.muted,
-                        labelColor = request.theme.muted,
-                    )
-                    val reset = WidgetTimeFormatter.countdown(primary.resetAtEpochMs, nowMs)
-                    rv.setViewVisibility(
-                        R.id.hero_reset,
-                        if (reset.isNullOrEmpty()) View.GONE else View.VISIBLE,
-                    )
-                    if (!reset.isNullOrEmpty()) {
-                        rv.setTextViewText(R.id.hero_reset, reset)
-                        rv.setTextColor(R.id.hero_reset, request.theme.muted)
-                    }
-                    rv.setTextViewText(R.id.hero_pct, percentText(primary))
-                    rv.setTextColor(R.id.hero_pct, WidgetTonePolicy.textColor(request.theme, heroTone))
-                    bindDots(
-                        rv = rv,
-                        dotsId = R.id.hero_dots,
-                        request = request,
-                        percent = primary.percent,
-                        tone = heroTone,
-                        cells = 12,
-                        heightDp = 14f,
-                        widthDp = 264f,
-                        gapDp = 4f,
-                    )
-                }
-                val columns = WidgetSizePolicy.grid2SecondaryColumns(request.fontScale)
-                val secondary = metrics.drop(1).take(columns)
-                rv.removeAllViews(R.id.sec_slot1)
-                rv.removeAllViews(R.id.sec_slot2)
-                rv.setViewVisibility(R.id.others_row, if (secondary.isEmpty()) View.GONE else View.VISIBLE)
-                secondary.forEachIndexed { index, metric ->
-                    val slot = if (index == 0) R.id.sec_slot1 else R.id.sec_slot2
-                    val tone = WidgetTonePolicy.of(metric.severity, dim)
-                    val row = buildSecondaryGrid2(
-                        request = request,
-                        metric = metric,
-                        tone = tone,
-                        nowMs = nowMs,
-                        singleColumn = columns == 1,
-                    )
-                    rv.setViewVisibility(slot, View.VISIBLE)
-                    rv.addView(slot, row)
-                }
-                rv.setViewVisibility(R.id.sec_slot2, if (secondary.size >= 2) View.VISIBLE else View.GONE)
-            }
-            WidgetTier.Grid4 -> {
-                rv.removeAllViews(R.id.signal_container)
-                // 大字体下 3 排大信号排会超出 300dp 高度：放大时逐条减排（2.0× 只保留风险最高 1 排）。
-                val maxRows = when {
-                    request.fontScale >= 2.0f -> 1
-                    request.fontScale >= 1.5f -> 2
-                    else -> 3
-                }
-                metrics.take(maxRows).forEach { metric ->
-                    val tone = WidgetTonePolicy.of(metric.severity, dim)
-                    rv.addView(R.id.signal_container, buildGrid4Row(request, metric, tone, nowMs))
-                }
-            }
+        if (tier == WidgetTier.Micro) {
+            bindMicroWindows(rv, request, metrics.firstOrNull(), dim)
+            return
+        }
+        rv.removeAllViews(R.id.main_slot)
+        rv.removeAllViews(R.id.secondary_slot)
+        val primary = metrics.firstOrNull()
+        if (primary != null) {
+            val tone = WidgetTonePolicy.of(primary.severity, dim)
+            rv.addView(R.id.main_slot, buildMainRow(request, primary, tone, tier))
+        }
+        val secondary = metrics.drop(1).take(2)
+        rv.setViewVisibility(
+            R.id.secondary_slot,
+            if (secondary.isEmpty()) View.GONE else View.VISIBLE,
+        )
+        secondary.forEach { metric ->
+            val tone = WidgetTonePolicy.of(metric.severity, dim)
+            rv.addView(R.id.secondary_slot, buildSecondaryCell(request, metric, tone, tier))
         }
     }
 
-    private fun buildStripMainRow(
+    private fun bindMicroWindows(
+        rv: RemoteViews,
+        request: WidgetRenderRequest,
+        metric: WidgetMetricData?,
+        dim: Boolean,
+    ) {
+        val tone = WidgetTonePolicy.of(metric?.severity ?: WidgetMetricSeverity.Normal, dim)
+        val textColor = WidgetTonePolicy.textColor(request.theme, tone)
+        if (metric == null) {
+            rv.setViewVisibility(R.id.micro_icon, View.GONE)
+            rv.setViewVisibility(R.id.micro_label, View.GONE)
+        } else {
+            bindPeriod(
+                rv = rv,
+                iconId = R.id.micro_icon,
+                labelId = R.id.micro_label,
+                metric = metric,
+                iconColor = request.theme.muted,
+                labelColor = request.theme.muted,
+            )
+        }
+        rv.setTextViewText(R.id.micro_pct, percentText(metric))
+        rv.setTextColor(R.id.micro_pct, textColor)
+        bindDots(
+            rv = rv,
+            dotsId = R.id.micro_dots,
+            request = request,
+            percent = metric?.percent,
+            tone = tone,
+            cells = WidgetSizePolicy.MICRO_DOTS_CELLS,
+            heightDp = WidgetSizePolicy.MICRO_DOTS_HEIGHT_DP,
+            widthDp = WidgetSizePolicy.MICRO_DOTS_WIDTH_DP,
+            gapDp = WidgetSizePolicy.MICRO_DOTS_GAP_DP,
+        )
+        // Micro 1×1 物理极限：主百分比固定 17dp（布局 autoSize 在 12..17 间适配宽度，不随系统大字体放大）。
+        rv.setTextViewTextSize(R.id.micro_pct, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.MICRO_MAIN_PCT_SP)
+    }
+
+    /** 主排信号行（非 Micro）：周期头（图标/短名/倒计时 + 大百分比）+ 12 格满宽点阵排。 */
+    private fun buildMainRow(
         request: WidgetRenderRequest,
         metric: WidgetMetricData,
         tone: WidgetTone,
+        tier: WidgetTier,
     ): RemoteViews {
         val theme = request.theme
-        val row = RemoteViews(request.context.packageName, R.layout.widget_signal_row_strip_main)
+        val context = request.context
+        val row = RemoteViews(context.packageName, R.layout.widget_signal_row)
+        val contentWidth = WidgetSizePolicy.credentialContentWidthDp(tier, request.widthDp)
         bindPeriod(
             rv = row,
             iconId = R.id.row_icon,
@@ -327,168 +274,86 @@ object WidgetRenderer {
             metric = metric,
             iconColor = theme.muted,
             labelColor = theme.muted,
+            alwaysShowName = true,
         )
         val reset = WidgetTimeFormatter.countdown(metric.resetAtEpochMs, request.nowMs)
-        row.setViewVisibility(R.id.row_reset, if (reset.isNullOrEmpty()) View.GONE else View.VISIBLE)
-        if (!reset.isNullOrEmpty()) {
+        val showReset = !reset.isNullOrEmpty() && contentWidth >= WidgetSizePolicy.MAIN_RESET_MIN_WIDTH_DP
+        row.setViewVisibility(R.id.row_reset, if (showReset) View.VISIBLE else View.INVISIBLE)
+        if (showReset) {
             row.setTextViewText(R.id.row_reset, reset)
             row.setTextColor(R.id.row_reset, theme.muted)
         }
+        row.setTextViewTextSize(R.id.row_name, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_MAIN_NAME_SP, request.fontScale))
+        row.setTextViewTextSize(R.id.row_reset, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_MAIN_RESET_SP, request.fontScale))
         row.setTextViewText(R.id.row_pct, percentText(metric))
         row.setTextColor(R.id.row_pct, WidgetTonePolicy.textColor(theme, tone))
+        // 主百分比：全档统一 22sp，仅 2×2 Card 允许轻降 2sp。
+        row.setTextViewTextSize(
+            R.id.row_pct,
+            TypedValue.COMPLEX_UNIT_DIP,
+            WidgetSizePolicy.textDp(WidgetSizePolicy.credentialMainPctSp(tier), request.fontScale),
+        )
+        val dotsWidth = WidgetSizePolicy.credentialMainDotsWidthDp(tier, request.widthDp)
         bindDots(
             rv = row,
             dotsId = R.id.row_dots,
             request = request,
             percent = metric.percent,
             tone = tone,
-            cells = 12,
-            heightDp = 7f,
-            widthDp = 272f,
-            gapDp = 2f,
+            cells = WidgetSizePolicy.CREDENTIAL_DOTS_CELLS,
+            heightDp = WidgetSizePolicy.CREDENTIAL_MAIN_DOTS_HEIGHT_DP,
+            widthDp = dotsWidth,
+            gapDp = WidgetSizePolicy.CREDENTIAL_MAIN_DOTS_GAP_DP,
         )
         return row
     }
 
-    private fun buildStripOtherRow(
+    /** 次排小格（非 Micro）：第 2、3 个周期按规范顺序从左到右并排，每格周期头 + 12 格点阵排。 */
+    private fun buildSecondaryCell(
         request: WidgetRenderRequest,
         metric: WidgetMetricData,
         tone: WidgetTone,
+        tier: WidgetTier,
     ): RemoteViews {
         val theme = request.theme
-        val row = RemoteViews(request.context.packageName, R.layout.widget_signal_other_strip)
+        val context = request.context
+        val cell = RemoteViews(context.packageName, R.layout.widget_signal_cell)
+        val cellWidth = WidgetSizePolicy.credentialSecondaryCellWidthDp(tier, request.widthDp)
+        val showName = cellWidth >= WidgetSizePolicy.SECONDARY_NAME_MIN_WIDTH_DP
+        val showReset = cellWidth >= WidgetSizePolicy.SECONDARY_RESET_MIN_WIDTH_DP
         bindPeriod(
-            rv = row,
-            iconId = R.id.row_icon,
-            labelId = R.id.row_label,
-            metric = metric,
-            iconColor = theme.muted,
-            labelColor = theme.muted,
-        )
-        row.setTextViewText(R.id.row_pct, percentText(metric))
-        row.setTextColor(R.id.row_pct, WidgetTonePolicy.textColor(theme, tone))
-        bindDots(
-            rv = row,
-            dotsId = R.id.row_dots,
-            request = request,
-            percent = metric.percent,
-            tone = tone,
-            cells = 8,
-            heightDp = 5f,
-            widthDp = 30f,
-            gapDp = 1.4f,
-        )
-        return row
-    }
-
-    private fun buildCardRow(
-        request: WidgetRenderRequest,
-        metric: WidgetMetricData,
-        tone: WidgetTone,
-    ): RemoteViews {
-        val theme = request.theme
-        val row = RemoteViews(request.context.packageName, R.layout.widget_signal_row_card)
-        bindPeriod(
-            rv = row,
+            rv = cell,
             iconId = R.id.row_icon,
             labelId = R.id.row_name,
             metric = metric,
             iconColor = theme.muted,
             labelColor = theme.muted,
+            alwaysShowName = showName,
         )
-        row.setTextViewText(R.id.row_pct, percentText(metric))
-        row.setTextColor(R.id.row_pct, WidgetTonePolicy.textColor(theme, tone))
-        bindDots(
-            rv = row,
-            dotsId = R.id.row_dots,
-            request = request,
-            percent = metric.percent,
-            tone = tone,
-            cells = 12,
-            heightDp = 6f,
-            widthDp = 121f,
-            gapDp = 2f,
-        )
-        return row
-    }
-
-    private fun buildSecondaryGrid2(
-        request: WidgetRenderRequest,
-        metric: WidgetMetricData,
-        tone: WidgetTone,
-        nowMs: Long,
-        singleColumn: Boolean,
-    ): RemoteViews {
-        val theme = request.theme
-        val row = RemoteViews(request.context.packageName, R.layout.widget_signal_secondary_grid2)
-        bindPeriod(
-            rv = row,
-            iconId = R.id.row_icon,
-            labelId = R.id.row_name,
-            metric = metric,
-            iconColor = theme.muted,
-            labelColor = theme.muted,
-            alwaysShowName = true,
-        )
-        val reset = WidgetTimeFormatter.countdown(metric.resetAtEpochMs, nowMs)
-        row.setViewVisibility(R.id.row_reset, if (reset.isNullOrEmpty()) View.GONE else View.VISIBLE)
-        if (!reset.isNullOrEmpty()) {
-            row.setTextViewText(R.id.row_reset, reset)
-            row.setTextColor(R.id.row_reset, theme.muted)
+        val reset = WidgetTimeFormatter.countdown(metric.resetAtEpochMs, request.nowMs)
+        val resetVisible = showReset && !reset.isNullOrEmpty()
+        cell.setViewVisibility(R.id.row_reset, if (resetVisible) View.VISIBLE else View.INVISIBLE)
+        if (resetVisible) {
+            cell.setTextViewText(R.id.row_reset, reset)
+            cell.setTextColor(R.id.row_reset, theme.muted)
         }
-        row.setTextViewText(R.id.row_pct, percentText(metric))
-        row.setTextColor(R.id.row_pct, WidgetTonePolicy.textColor(theme, tone))
+        cell.setTextViewTextSize(R.id.row_name, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_SECONDARY_NAME_SP, request.fontScale))
+        cell.setTextViewTextSize(R.id.row_reset, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_SECONDARY_RESET_SP, request.fontScale))
+        cell.setTextViewText(R.id.row_pct, percentText(metric))
+        cell.setTextColor(R.id.row_pct, WidgetTonePolicy.textColor(theme, tone))
+        cell.setTextViewTextSize(R.id.row_pct, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_SECONDARY_PCT_SP, request.fontScale))
         bindDots(
-            rv = row,
+            rv = cell,
             dotsId = R.id.row_dots,
             request = request,
             percent = metric.percent,
             tone = tone,
-            cells = 12,
-            heightDp = 8f,
-            widthDp = if (singleColumn) 264f else 120f,
-            gapDp = 2.2f,
+            cells = WidgetSizePolicy.CREDENTIAL_DOTS_CELLS,
+            heightDp = WidgetSizePolicy.CREDENTIAL_SECONDARY_DOTS_HEIGHT_DP,
+            widthDp = cellWidth,
+            gapDp = WidgetSizePolicy.CREDENTIAL_SECONDARY_DOTS_GAP_DP,
         )
-        return row
-    }
-
-    private fun buildGrid4Row(
-        request: WidgetRenderRequest,
-        metric: WidgetMetricData,
-        tone: WidgetTone,
-        nowMs: Long,
-    ): RemoteViews {
-        val theme = request.theme
-        val row = RemoteViews(request.context.packageName, R.layout.widget_signal_row_grid4)
-        bindPeriod(
-            rv = row,
-            iconId = R.id.row_icon,
-            labelId = R.id.row_name,
-            metric = metric,
-            iconColor = theme.muted,
-            labelColor = theme.muted,
-            alwaysShowName = true,
-        )
-        val reset = WidgetTimeFormatter.countdown(metric.resetAtEpochMs, nowMs)
-        row.setViewVisibility(R.id.row_reset, if (reset.isNullOrEmpty()) View.GONE else View.VISIBLE)
-        if (!reset.isNullOrEmpty()) {
-            row.setTextViewText(R.id.row_reset, reset)
-            row.setTextColor(R.id.row_reset, theme.muted)
-        }
-        row.setTextViewText(R.id.row_pct, percentText(metric))
-        row.setTextColor(R.id.row_pct, WidgetTonePolicy.textColor(theme, tone))
-        bindDots(
-            rv = row,
-            dotsId = R.id.row_dots,
-            request = request,
-            percent = metric.percent,
-            tone = tone,
-            cells = 12,
-            heightDp = 18f,
-            widthDp = 264f,
-            gapDp = 5f,
-        )
-        return row
+        return cell
     }
 
     private fun bindCredentialBalance(
@@ -496,6 +361,7 @@ object WidgetRenderer {
         request: WidgetRenderRequest,
         balance: WidgetBalanceData?,
         tier: WidgetTier,
+        fontScale: Float,
         dim: Boolean,
     ) {
         val theme = request.theme
@@ -518,12 +384,9 @@ object WidgetRenderer {
             )
             rv.setTextViewText(R.id.balance_comp, composition)
             rv.setTextColor(R.id.balance_comp, theme.muted)
+            rv.setTextViewTextSize(R.id.balance_comp, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_BALANCE_COMP_SP, fontScale))
         }
-        if (dim) {
-            rv.setFloat(R.id.balance_block, "setAlpha", 0.5f)
-        } else {
-            rv.setFloat(R.id.balance_block, "setAlpha", 1f)
-        }
+        rv.setFloat(R.id.balance_block, "setAlpha", if (dim) 0.5f else 1f)
     }
 
     private fun bindCredentialValues(
@@ -531,49 +394,37 @@ object WidgetRenderer {
         request: WidgetRenderRequest,
         values: List<WidgetValueData>,
         tier: WidgetTier,
+        fontScale: Float,
         dim: Boolean,
     ) {
         val theme = request.theme
         rv.setViewVisibility(R.id.win_block, View.GONE)
         rv.setViewVisibility(R.id.balance_block, View.GONE)
         rv.setViewVisibility(R.id.values_block, View.VISIBLE)
-        when (tier) {
-            WidgetTier.Micro -> {
-                val first = values.firstOrNull()
-                rv.setTextViewText(R.id.value_label, first?.label.orEmpty())
-                rv.setTextColor(R.id.value_label, theme.muted)
-                rv.setTextViewText(R.id.value_value, first?.value ?: "—")
-                rv.setTextColor(R.id.value_value, theme.ink)
+        if (tier == WidgetTier.Micro) {
+            val first = values.firstOrNull()
+            rv.setTextViewText(R.id.value_label, first?.label.orEmpty())
+            rv.setTextColor(R.id.value_label, theme.muted)
+            rv.setTextViewTextSize(R.id.value_label, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.MICRO_VALUE_LABEL_SP)
+            rv.setTextViewText(R.id.value_value, first?.value ?: "—")
+            rv.setTextColor(R.id.value_value, theme.ink)
+            rv.setTextViewTextSize(R.id.value_value, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.MICRO_VALUE_SP)
+            rv.setFloat(R.id.values_block, "setAlpha", if (dim) 0.5f else 1f)
+            return
+        }
+        // 通用模板：数值列最多 4 格，按宽度 1 行或 2 行×2 列。
+        rv.removeAllViews(R.id.values_block)
+        val columns = if (tier == WidgetTier.Strip) 4 else 2
+        val shown = values.take(4)
+        val valueDp = WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_VALUE_SP, fontScale)
+        val labelDp = WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_VALUE_LABEL_SP, fontScale)
+        shown.chunked(columns).forEach { chunk ->
+            val row = RemoteViews(request.context.packageName, R.layout.widget_values_row)
+            row.removeAllViews(R.id.values_row)
+            chunk.forEach { value ->
+                row.addView(R.id.values_row, buildValueCell(request, value, valueDp, labelDp))
             }
-            WidgetTier.Strip, WidgetTier.Grid2 -> {
-                rv.removeAllViews(R.id.values_container)
-                val valueSp = if (tier == WidgetTier.Strip) 16f else 22f
-                val labelSp = if (tier == WidgetTier.Strip) 10f else 10.5f
-                values.take(4).forEach { value ->
-                    rv.addView(
-                        R.id.values_container,
-                        buildValueCell(request, value, valueSp, labelSp, horizontal = true),
-                    )
-                }
-            }
-            WidgetTier.Card, WidgetTier.Grid4 -> {
-                val valueSp = if (tier == WidgetTier.Card) 17f else 30f
-                val labelSp = if (tier == WidgetTier.Card) 9.5f else 11f
-                val slots = intArrayOf(R.id.value_slot1, R.id.value_slot2, R.id.value_slot3, R.id.value_slot4)
-                slots.forEachIndexed { index, slot ->
-                    rv.removeAllViews(slot)
-                    val value = values.getOrNull(index)
-                    if (value == null) {
-                        rv.setViewVisibility(slot, View.GONE)
-                    } else {
-                        rv.setViewVisibility(slot, View.VISIBLE)
-                        rv.addView(
-                            slot,
-                            buildValueCell(request, value, valueSp, labelSp, horizontal = false),
-                        )
-                    }
-                }
-            }
+            rv.addView(R.id.values_block, row)
         }
         rv.setFloat(R.id.values_block, "setAlpha", if (dim) 0.5f else 1f)
     }
@@ -581,22 +432,16 @@ object WidgetRenderer {
     private fun buildValueCell(
         request: WidgetRenderRequest,
         value: WidgetValueData,
-        valueSp: Float,
-        labelSp: Float,
-        horizontal: Boolean,
+        valueDp: Float,
+        labelDp: Float,
     ): RemoteViews {
-        val layout = if (horizontal) {
-            R.layout.widget_value_cell_horizontal
-        } else {
-            R.layout.widget_value_cell
-        }
-        val cell = RemoteViews(request.context.packageName, layout)
+        val cell = RemoteViews(request.context.packageName, R.layout.widget_value_cell)
         cell.setTextViewText(R.id.value_value, value.value)
         cell.setTextColor(R.id.value_value, request.theme.ink)
-        cell.setTextViewTextSize(R.id.value_value, TypedValue.COMPLEX_UNIT_SP, valueSp)
+        cell.setTextViewTextSize(R.id.value_value, TypedValue.COMPLEX_UNIT_DIP, valueDp)
         cell.setTextViewText(R.id.value_label, value.label)
         cell.setTextColor(R.id.value_label, request.theme.muted)
-        cell.setTextViewTextSize(R.id.value_label, TypedValue.COMPLEX_UNIT_SP, labelSp)
+        cell.setTextViewTextSize(R.id.value_label, TypedValue.COMPLEX_UNIT_DIP, labelDp)
         cell.setContentDescription(R.id.value_value, "${value.label} ${value.value}")
         return cell
     }
@@ -606,12 +451,7 @@ object WidgetRenderer {
         request: WidgetRenderRequest,
         visual: WidgetCredentialVisual,
     ) {
-        if (request.tier != WidgetTier.Card &&
-            request.tier != WidgetTier.Grid2 &&
-            request.tier != WidgetTier.Grid4
-        ) {
-            return
-        }
+        if (!WidgetSizePolicy.credentialFootVisible(request.tier)) return
         val foot = visual.footText
         if (foot.isNullOrBlank()) {
             rv.setViewVisibility(R.id.foot, View.GONE)
@@ -621,6 +461,11 @@ object WidgetRenderer {
         rv.setTextViewText(R.id.foot, foot)
         // 停用/过期不触发告警色（中性 muted），与设计稿「过期 50% 透明（中性色）」一致。
         rv.setTextColor(R.id.foot, request.theme.muted)
+        rv.setTextViewTextSize(
+            R.id.foot,
+            TypedValue.COMPLEX_UNIT_DIP,
+            WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_FOOT_SP, request.fontScale),
+        )
     }
 
     private fun bindStateBlock(
@@ -648,6 +493,8 @@ object WidgetRenderer {
         rv.setInt(R.id.state_icon, "setColorFilter", color)
         rv.setTextViewText(R.id.state_text, text)
         rv.setTextColor(R.id.state_text, color)
+        val baseSp = if (micro) WidgetSizePolicy.MICRO_STATE_TEXT_SP else WidgetSizePolicy.CREDENTIAL_STATE_TEXT_SP
+        rv.setTextViewTextSize(R.id.state_text, TypedValue.COMPLEX_UNIT_DIP, if (micro) baseSp else WidgetSizePolicy.textDp(baseSp, request.fontScale))
         rv.setFloat(R.id.state_block, "setAlpha", if (display == WidgetDisplayState.Disabled) 0.6f else 1f)
         rv.setContentDescription(R.id.state_text, text)
     }
@@ -657,29 +504,25 @@ object WidgetRenderer {
     private fun renderOverview(request: WidgetRenderRequest): RemoteViews {
         val context = request.context
         val theme = request.theme
-        val tier = request.tier
-        val layout = when (tier) {
-            WidgetTier.Micro -> R.layout.widget_overview_micro
-            WidgetTier.Strip -> R.layout.widget_overview_strip
-            WidgetTier.Card -> R.layout.widget_overview_card
-            WidgetTier.Grid2 -> R.layout.widget_overview_grid2
-            WidgetTier.Grid4 -> R.layout.widget_overview_grid4
-        }
-        val rv = RemoteViews(context.packageName, layout)
-        rv.setInt(R.id.widget_root, "setBackgroundResource", cardBackgroundRes(theme, tier))
+        val rv = RemoteViews(context.packageName, R.layout.widget_overview)
+        rv.setInt(R.id.widget_root, "setBackgroundResource", cardBackgroundRes(theme, request.tier))
 
+        // 总览固定展示全部所选凭证（配置最多 8 项；全部启用模式下为全部启用凭证），不截断、不出现 +N。
         val candidates = overviewCandidates(request)
-        val capacity = WidgetSizePolicy.overviewCapacity(tier, request.fontScale)
-        val visible = candidates.take(capacity)
         val total = candidates.size
-        val overflow = (total - visible.size).coerceAtLeast(0)
+        val plan = WidgetSizePolicy.overviewPlan(
+            itemCount = total.coerceAtLeast(1),
+            widthDp = request.widthDp,
+            heightDp = request.heightDp,
+            fontScale = request.fontScale,
+        )
         val refreshing = request.snapshot.isRefreshing(request.nowMs)
-        val itemStates = visible.associate { credential ->
+        val itemStates = candidates.associate { credential ->
             credential.id to WidgetStateResolver.overviewItemState(request.snapshot, credential, request.nowMs)
         }
-        val unconfigured = request.config.overviewSource == WidgetOverviewSource.Manual && visible.isEmpty()
+        val unconfigured = request.config.overviewSource == WidgetOverviewSource.Manual && candidates.isEmpty()
         val refreshKind = WidgetStateResolver.overviewRefreshKind(
-            visible = visible,
+            visible = candidates,
             states = itemStates,
             refreshing = refreshing,
             unconfigured = unconfigured,
@@ -693,19 +536,6 @@ object WidgetRenderer {
             WidgetRefreshKind.Idle -> "刷新"
         }
 
-        if (tier == WidgetTier.Micro) {
-            renderOverviewMicro(
-                rv = rv,
-                request = request,
-                credential = visible.firstOrNull(),
-                state = visible.firstOrNull()?.let { itemStates[it.id] },
-                refreshKind = refreshKind,
-                refreshDesc = refreshDesc,
-                unconfigured = unconfigured,
-            )
-            return rv
-        }
-
         if (unconfigured) {
             rv.setOnClickPendingIntent(
                 R.id.widget_root,
@@ -718,22 +548,35 @@ object WidgetRenderer {
             )
         }
         bindRefresh(rv, request, refreshKind, refreshDesc)
+        rv.setViewPadding(
+            R.id.widget_content,
+            dp(context, plan.padStartDp),
+            dp(context, plan.padTopDp),
+            dp(context, plan.padEndDp),
+            dp(context, plan.padBottomDp),
+        )
+        rv.setViewVisibility(R.id.header, if (request.widthDp >= 110) View.VISIBLE else View.GONE)
         rv.setTextViewText(R.id.overview_title, "总览")
         rv.setTextColor(R.id.overview_title, theme.muted)
-        val countText = if (unconfigured) {
-            "0 项"
-        } else {
-            buildString {
-                append(total).append(" 项")
-                if (overflow > 0) append(" · +").append(overflow)
-            }
-        }
-        rv.setTextViewText(R.id.overview_count, countText)
+        rv.setTextViewTextSize(R.id.overview_title, TypedValue.COMPLEX_UNIT_DIP, plan.titleDp)
+        rv.setTextViewText(R.id.overview_count, if (unconfigured) "0 项" else "$total 项")
         rv.setTextColor(R.id.overview_count, theme.muted)
-        rv.setContentDescription(R.id.widget_root, overviewDescription(visible, itemStates, total, request.nowMs))
+        rv.setTextViewTextSize(R.id.overview_count, TypedValue.COMPLEX_UNIT_DIP, plan.countDp)
+        rv.setViewPadding(
+            R.id.overview_rows,
+            dp(context, WidgetSizePolicy.OVERVIEW_ROW_START_PAD_DP),
+            dp(context, if (request.widthDp >= 110) plan.headerGapDp else 0),
+            dp(context, WidgetSizePolicy.OVERVIEW_ROW_END_PAD_DP),
+            0,
+        )
+        rv.setContentDescription(
+            R.id.widget_root,
+            overviewDescription(candidates, itemStates, total, request.nowMs),
+        )
 
-        if (visible.isEmpty()) {
-            rv.setViewVisibility(R.id.items_container, View.GONE)
+        if (candidates.isEmpty()) {
+            rv.setViewVisibility(R.id.overview_rows, View.GONE)
+            rv.removeAllViews(R.id.overview_rows)
             bindStateBlock(
                 rv = rv,
                 request = request,
@@ -743,259 +586,106 @@ object WidgetRenderer {
             return rv
         }
         rv.setViewVisibility(R.id.state_block, View.GONE)
-        rv.setViewVisibility(R.id.items_container, View.VISIBLE)
-        val itemLayout = when (tier) {
-            WidgetTier.Strip -> R.layout.widget_overview_item_strip
-            WidgetTier.Card -> R.layout.widget_overview_item_card
-            WidgetTier.Grid2 -> R.layout.widget_overview_item_grid2
-            WidgetTier.Grid4 -> R.layout.widget_overview_item_grid4
-            WidgetTier.Micro -> R.layout.widget_overview_item_strip
-        }
-        val slotIds = overviewSlotIds(tier)
-        val maxCells = WidgetSizePolicy.maxOverviewCells(tier, request.fontScale)
-        val logoSize = if (tier == WidgetTier.Strip) 18f else 20f
-        slotIds.forEachIndexed { index, slot ->
-            rv.removeAllViews(slot)
-            val credential = visible.getOrNull(index)
-            if (credential == null) {
-                rv.setViewVisibility(slot, View.GONE)
-            } else {
-                rv.setViewVisibility(slot, View.VISIBLE)
-                val item = buildOverviewItem(
-                    request = request,
-                    itemLayout = itemLayout,
-                    tier = tier,
-                    credential = credential,
-                    state = itemStates.getValue(credential.id),
-                    maxCells = maxCells,
-                    logoSize = logoSize,
+        rv.setViewVisibility(R.id.overview_rows, View.VISIBLE)
+        rv.removeAllViews(R.id.overview_rows)
+        val rows = candidates.chunked(plan.columns)
+        rows.forEachIndexed { rowIndex, rowItems ->
+            val row = RemoteViews(context.packageName, R.layout.widget_overview_row)
+            row.setViewPadding(
+                R.id.overview_row_root,
+                0,
+                dp(context, if (rowIndex == 0) 0 else plan.rowGapDp),
+                0,
+                0,
+            )
+            rowItems.forEach { credential ->
+                row.addView(
+                    R.id.overview_row_root,
+                    buildOverviewItem(
+                        request = request,
+                        plan = plan,
+                        credential = credential,
+                        state = itemStates.getValue(credential.id),
+                    ),
                 )
-                rv.addView(slot, item)
             }
+            // 不满一行的最后一行：补空列占位（0dp + weight=1，同 padding），使已有条目列宽与其他行一致。
+            repeat(plan.columns - rowItems.size) {
+                val placeholder = RemoteViews(context.packageName, R.layout.widget_overview_spacer)
+                placeholder.setViewPadding(R.id.overview_spacer, dp(context, plan.itemMarginStartDp), 0, 0, 0)
+                row.addView(R.id.overview_row_root, placeholder)
+            }
+            rv.addView(R.id.overview_rows, row)
         }
         return rv
     }
 
-    private fun renderOverviewMicro(
-        rv: RemoteViews,
-        request: WidgetRenderRequest,
-        credential: WidgetSnapshotCredential?,
-        state: WidgetDisplayState?,
-        refreshKind: WidgetRefreshKind,
-        refreshDesc: String,
-        unconfigured: Boolean,
-    ) {
-        val context = request.context
-        val theme = request.theme
-        if (unconfigured) {
-            rv.setOnClickPendingIntent(
-                R.id.widget_root,
-                WidgetPendingIntents.configure(context, request.appWidgetId),
-            )
-        } else if (credential != null) {
-            rv.setOnClickPendingIntent(
-                R.id.widget_root,
-                WidgetPendingIntents.openCredential(context, credential.id),
-            )
-        } else {
-            rv.setOnClickPendingIntent(
-                R.id.widget_root,
-                WidgetPendingIntents.openCredential(context, null),
-            )
-        }
-        bindRefresh(rv, request, refreshKind, refreshDesc)
-        bindLogo(rv, request, credential?.providerId, 16f, show = credential != null)
-        val display = when {
-            unconfigured -> WidgetDisplayState.Unconfigured
-            credential == null || state == null -> WidgetDisplayState.NoData
-            else -> state
-        }
-        val showState = display == WidgetDisplayState.Unconfigured ||
-            display == WidgetDisplayState.NoData ||
-            display == WidgetDisplayState.NoMetrics ||
-            display == WidgetDisplayState.AuthFailed ||
-            (display == WidgetDisplayState.Disabled && credential?.hasData != true)
-        if (showState) {
-            rv.setViewVisibility(R.id.win_block, View.GONE)
-            rv.setViewVisibility(R.id.balance_block, View.GONE)
-            rv.setViewVisibility(R.id.values_block, View.GONE)
-            bindStateBlock(rv, request, display, micro = true)
-            rv.setContentDescription(
-                R.id.widget_root,
-                credential?.let { "${it.name}，${stateText(display)}" } ?: stateText(display),
-            )
-            return
-        }
-        rv.setViewVisibility(R.id.state_block, View.GONE)
-        val dim = WidgetStateResolver.overviewItemDimmed(display)
-        val alpha = if (dim) 0.55f else 1f
-        rv.setFloat(R.id.body_wrap, "setAlpha", alpha)
-        when (credential?.contentKind ?: WidgetCredentialContentKind.Windows) {
-            WidgetCredentialContentKind.Windows -> {
-                rv.setViewVisibility(R.id.win_block, View.VISIBLE)
-                rv.setViewVisibility(R.id.balance_block, View.GONE)
-                rv.setViewVisibility(R.id.values_block, View.GONE)
-                val metric = credential?.metrics?.firstOrNull()
-                val tone = WidgetTonePolicy.of(metric?.severity ?: WidgetMetricSeverity.Normal, dim)
-                rv.setTextViewText(R.id.micro_pct, percentText(metric))
-                rv.setTextColor(R.id.micro_pct, WidgetTonePolicy.textColor(theme, tone))
-                val bar = WidgetBitmapFactory.bar(
-                    context = context,
-                    percent = metric?.percent,
-                    fillColor = WidgetTonePolicy.fillColor(theme, tone),
-                    trackColor = theme.track,
-                    surfaceColor = theme.surface,
-                    heightDp = 5f,
-                    widthDp = 54f,
-                )
-                rv.setImageViewBitmap(R.id.micro_bar, bar)
-                rv.setContentDescription(R.id.micro_bar, dotsDescription(metric?.percent, 12))
-                val countdown = WidgetTimeFormatter.countdown(metric?.resetAtEpochMs, request.nowMs)
-                rv.setViewVisibility(R.id.micro_reset, if (countdown.isNullOrEmpty()) View.GONE else View.VISIBLE)
-                if (!countdown.isNullOrEmpty()) {
-                    rv.setTextViewText(R.id.micro_reset, countdown)
-                    rv.setTextColor(R.id.micro_reset, theme.muted)
-                }
-            }
-            WidgetCredentialContentKind.Balance -> {
-                rv.setViewVisibility(R.id.win_block, View.GONE)
-                rv.setViewVisibility(R.id.balance_block, View.VISIBLE)
-                rv.setViewVisibility(R.id.values_block, View.GONE)
-                val balance = credential?.balance
-                val amount = if (balance != null && balance.amountCore.length > 6) balance.compact else balance?.display ?: "—"
-                rv.setTextViewText(R.id.balance_amount, amount)
-                rv.setTextColor(R.id.balance_amount, theme.ink)
-            }
-            WidgetCredentialContentKind.Values -> {
-                rv.setViewVisibility(R.id.win_block, View.GONE)
-                rv.setViewVisibility(R.id.balance_block, View.GONE)
-                rv.setViewVisibility(R.id.values_block, View.VISIBLE)
-                val first = credential?.values?.firstOrNull()
-                rv.setTextViewText(R.id.value_label, first?.label.orEmpty())
-                rv.setTextColor(R.id.value_label, theme.muted)
-                rv.setTextViewText(R.id.value_value, first?.value ?: "—")
-                rv.setTextColor(R.id.value_value, theme.ink)
-            }
-        }
-        rv.setContentDescription(R.id.widget_root, overviewMicroDescription(credential, display, request.nowMs))
-    }
-
     private fun buildOverviewItem(
         request: WidgetRenderRequest,
-        itemLayout: Int,
-        tier: WidgetTier,
+        plan: OverviewPlan,
         credential: WidgetSnapshotCredential,
         state: WidgetDisplayState,
-        maxCells: Int,
-        logoSize: Float,
     ): RemoteViews {
         val context = request.context
         val theme = request.theme
+        val itemLayout = when (plan.mode) {
+            OverviewMode.Room -> R.layout.widget_overview_item_room
+            OverviewMode.Compact -> R.layout.widget_overview_item_compact
+            OverviewMode.Micro -> R.layout.widget_overview_item_micro
+        }
         val item = RemoteViews(context.packageName, itemLayout)
         item.setOnClickPendingIntent(
             R.id.overview_item_root,
             WidgetPendingIntents.openCredential(context, credential.id),
         )
-        bindLogo(item, request, credential.providerId, logoSize, show = true, logoId = R.id.item_logo)
+        // 每列左侧间距用 padding 实现（RemoteViews setLayoutParams 需 API 31；minSdk 29 不兼容）。
+        item.setViewPadding(R.id.overview_item_root, dp(context, plan.itemMarginStartDp), 0, 0, 0)
+        bindLogo(item, request, credential.providerId, plan.logoDp.toFloat(), show = true, logoId = R.id.item_logo)
         item.setTextViewText(R.id.item_alias, credential.name)
         item.setTextColor(R.id.item_alias, theme.ink)
+        item.setTextViewTextSize(R.id.item_alias, TypedValue.COMPLEX_UNIT_DIP, plan.aliasDp)
         val dim = WidgetStateResolver.overviewItemDimmed(state)
         item.setFloat(R.id.overview_item_root, "setAlpha", if (dim) 0.55f else 1f)
 
-        fun showRightText(text: String, color: Int, sizeSp: Float) {
+        fun showRightText(text: String, color: Int, asMessage: Boolean) {
             item.setViewVisibility(R.id.right_text, View.VISIBLE)
             item.setTextViewText(R.id.right_text, text)
             item.setTextColor(R.id.right_text, color)
-            item.setTextViewTextSize(R.id.right_text, TypedValue.COMPLEX_UNIT_SP, sizeSp)
-            if (itemLayout != R.layout.widget_overview_item_strip) {
-                item.setViewVisibility(R.id.item_cells, View.GONE)
-            }
+            val size = if (asMessage) minOf(plan.rightDp, 11f) else plan.rightDp
+            item.setTextViewTextSize(R.id.right_text, TypedValue.COMPLEX_UNIT_DIP, size)
+            item.setViewVisibility(R.id.item_cells, View.GONE)
         }
 
         when (state) {
-            WidgetDisplayState.AuthFailed ->
-                showRightText("需重新登录", theme.critical, 11f)
-            WidgetDisplayState.Disabled ->
-                showRightText("已停用", theme.muted, 11f)
-            WidgetDisplayState.NoData ->
-                showRightText("暂无数据", theme.muted, 11f)
-            WidgetDisplayState.NoMetrics ->
-                showRightText("暂无可用指标", theme.muted, 11f)
-            WidgetDisplayState.Unconfigured ->
-                showRightText("点击选择凭证", theme.muted, 11f)
+            WidgetDisplayState.AuthFailed -> showRightText("需重新登录", theme.critical, true)
+            WidgetDisplayState.Disabled -> showRightText("已停用", theme.muted, true)
+            WidgetDisplayState.NoData -> showRightText("暂无数据", theme.muted, true)
+            WidgetDisplayState.NoMetrics -> showRightText("暂无可用指标", theme.muted, true)
+            WidgetDisplayState.Unconfigured -> showRightText("点击选择凭证", theme.muted, true)
             else -> when (credential.contentKind) {
-                WidgetCredentialContentKind.Balance -> {
-                    val amount = credential.balance?.display ?: "—"
-                    val size = when (tier) {
-                        WidgetTier.Strip -> 13f
-                        WidgetTier.Card -> 13f
-                        WidgetTier.Grid2 -> 14f
-                        WidgetTier.Grid4 -> 15f
-                        WidgetTier.Micro -> 15f
-                    }
-                    showRightText(amount, theme.ink, size)
-                }
+                WidgetCredentialContentKind.Balance -> showRightText(credential.balance?.display ?: "—", theme.ink, false)
                 WidgetCredentialContentKind.Values -> {
                     val first = credential.values.firstOrNull()
-                    showRightText(first?.value ?: "—", theme.muted, 11.5f)
+                    showRightText(first?.value ?: "—", theme.muted, false)
                 }
                 WidgetCredentialContentKind.Windows -> {
-                    val isStrip = itemLayout == R.layout.widget_overview_item_strip
-                    val metrics = credential.metrics.take(maxCells)
-                    if (isStrip) {
-                        // Strip 单行：每列只有 图标 + %（12sp、无条，最早可比）——此时显示右侧文本。
+                    // 条目内多周期从左到右固定按规范顺序 5h → 周 → 月 → 加油 → 自定义。
+                    // 单行兜底（Micro / 极端超矮）每项只展示主周期（第 1 个）带 12 段刻度；其余形态最多 3 个周期格。
+                    val limit = if (plan.mode == OverviewMode.Micro) 1 else WidgetSizePolicy.OVERVIEW_CELLS
+                    val metrics = WidgetSizePolicy.sortedByPeriod(credential.metrics).take(limit)
+                    if (metrics.isEmpty()) {
+                        showRightText("—", theme.muted, false)
+                    } else {
                         item.setViewVisibility(R.id.right_text, View.GONE)
                         item.setViewVisibility(R.id.item_cells, View.VISIBLE)
-                        for (index in 0 until 2) {
-                            val cellRoot = cellRootId(index)
-                            val metric = metrics.getOrNull(index)
-                            if (metric == null) {
-                                item.setViewVisibility(cellRoot, View.GONE)
-                            } else {
-                                item.setViewVisibility(cellRoot, View.VISIBLE)
-                                val tone = WidgetTonePolicy.of(metric.severity, dim)
-                                bindPeriod(
-                                    rv = item,
-                                    iconId = cellIconId(index),
-                                    labelId = cellLabelId(index),
-                                    metric = metric,
-                                    iconColor = theme.muted,
-                                    labelColor = theme.muted,
-                                )
-                                item.setTextViewText(cellPctId(index), percentText(metric))
-                                item.setTextColor(cellPctId(index), WidgetTonePolicy.textColor(theme, tone))
-                            }
-                        }
-                        item.setContentDescription(
-                            R.id.overview_item_root,
-                            overviewItemDescription(credential, state, request.nowMs),
-                        )
-                        return item
-                    }
-                    item.setViewVisibility(R.id.right_text, View.GONE)
-                    item.setViewVisibility(R.id.item_cells, View.VISIBLE)
-                    val barHeight = when (tier) {
-                        WidgetTier.Card, WidgetTier.Grid2 -> 4f
-                        else -> 5f
-                    }
-                    for (index in 0 until 3) {
-                        val cellRoot = cellRootId(index)
-                        if (index == 2 && itemLayout == R.layout.widget_overview_item_card) break
-                        val metric = metrics.getOrNull(index)
-                        if (metric == null) {
-                            item.setViewVisibility(cellRoot, View.GONE)
-                        } else {
-                            item.setViewVisibility(cellRoot, View.VISIBLE)
+                        item.removeAllViews(R.id.item_cells)
+                        item.setViewPadding(R.id.item_cells, 0, dp(context, plan.cellsTopGapDp), 0, 0)
+                        val cellWidth = WidgetSizePolicy.overviewCellWidthDp(plan, request.widthDp, metrics.size)
+                        metrics.forEach { metric ->
                             val tone = WidgetTonePolicy.of(metric.severity, dim)
-                            bindOverviewCell(
-                                rv = item,
-                                index = index,
-                                metric = metric,
-                                tone = tone,
-                                theme = theme,
-                                context = context,
-                                hasBar = true,
-                                barHeightDp = barHeight,
+                            item.addView(
+                                R.id.item_cells,
+                                buildOverviewCell(request, metric, tone, plan, cellWidth),
                             )
                         }
                     }
@@ -1009,46 +699,62 @@ object WidgetRenderer {
         return item
     }
 
-    private fun bindOverviewCell(
-        rv: RemoteViews,
-        index: Int,
+    /** 总览条目内的单个周期小格：周期图标 + 百分比 + 12 段刻度（亮格=已用，告警色规则一致）。 */
+    private fun buildOverviewCell(
+        request: WidgetRenderRequest,
         metric: WidgetMetricData,
         tone: WidgetTone,
-        theme: WidgetVisualTheme,
-        context: Context,
-        hasBar: Boolean,
-        barHeightDp: Float,
-    ) {
-        val iconId = cellIconId(index)
-        val labelId = cellLabelId(index)
-        val pctId = cellPctId(index)
+        plan: OverviewPlan,
+        cellWidthDp: Float,
+    ): RemoteViews {
+        val theme = request.theme
+        val layout = if (plan.mode == OverviewMode.Room) {
+            R.layout.widget_overview_cell_room
+        } else {
+            R.layout.widget_overview_cell_compact
+        }
+        val cell = RemoteViews(request.context.packageName, layout)
         bindPeriod(
-            rv = rv,
-            iconId = iconId,
-            labelId = labelId,
+            rv = cell,
+            iconId = R.id.cell_icon,
+            labelId = null,
             metric = metric,
             iconColor = theme.muted,
             labelColor = theme.muted,
         )
-        rv.setTextViewText(pctId, percentText(metric))
-        rv.setTextColor(pctId, WidgetTonePolicy.textColor(theme, tone))
-        if (hasBar) {
-            val barId = cellBarId(index)
-            val bar = WidgetBitmapFactory.bar(
-                context = context,
-                percent = metric.percent,
-                fillColor = WidgetTonePolicy.fillColor(theme, tone),
-                trackColor = theme.track,
-                surfaceColor = theme.surface,
-                heightDp = barHeightDp,
-                widthDp = 60f,
-            )
-            rv.setImageViewBitmap(barId, bar)
-            rv.setContentDescription(
-                barId,
-                metric.percent?.let { "已用 $it%" } ?: "暂无用量",
-            )
+        // 窄小格（Compact 且列数较多）放不下「图标 + 百分比」时省略图标，百分比数字完整保留。
+        val cellNeeds = WidgetSizePolicy.OVERVIEW_CELL_ICON_DP + 2f + 2.35f * plan.pctDp
+        if (cellWidthDp < cellNeeds) {
+            cell.setViewVisibility(R.id.cell_icon, View.GONE)
         }
+        cell.setTextViewText(R.id.cell_pct, percentText(metric))
+        cell.setTextColor(R.id.cell_pct, WidgetTonePolicy.textColor(theme, tone))
+        cell.setTextViewTextSize(R.id.cell_pct, TypedValue.COMPLEX_UNIT_DIP, plan.pctDp)
+        val barHeight = when (plan.mode) {
+            OverviewMode.Room -> WidgetSizePolicy.OVERVIEW_ROOM_BAR_HEIGHT_DP
+            OverviewMode.Compact -> WidgetSizePolicy.OVERVIEW_COMPACT_BAR_HEIGHT_DP
+            OverviewMode.Micro -> if (plan.pctDp >= 8f) WidgetSizePolicy.OVERVIEW_COMPACT_BAR_HEIGHT_DP else 2f
+        }
+        val barGap = if (plan.mode == OverviewMode.Room) {
+            WidgetSizePolicy.OVERVIEW_ROOM_BAR_GAP_DP
+        } else {
+            WidgetSizePolicy.OVERVIEW_COMPACT_BAR_GAP_DP
+        }
+        val bar = WidgetBitmapFactory.dots(
+            context = request.context,
+            percent = metric.percent,
+            litColor = WidgetTonePolicy.fillColor(theme, tone),
+            trackColor = theme.track,
+            surfaceColor = theme.surface,
+            cells = WidgetSizePolicy.OVERVIEW_BAR_CELLS,
+            heightDp = barHeight,
+            widthDp = cellWidthDp,
+            gapDp = barGap,
+            allowPartial = tone != WidgetTone.Unavailable,
+        )
+        cell.setImageViewBitmap(R.id.cell_bar, bar)
+        cell.setContentDescription(R.id.cell_bar, dotsDescription(metric.percent, WidgetSizePolicy.OVERVIEW_BAR_CELLS))
+        return cell
     }
 
     private fun overviewCandidates(request: WidgetRenderRequest): List<WidgetSnapshotCredential> {
@@ -1057,22 +763,11 @@ object WidgetRenderer {
             WidgetOverviewSource.AllEnabled -> request.snapshot.credentials.filter { it.isEnabled }
             WidgetOverviewSource.Manual -> {
                 val byId = request.snapshot.credentials.associateBy { it.id }
-                config.limitedOverviewCredentialIds
-                    .mapNotNull { byId[it.toString()] }
-                    .filter { it.isEnabled }
+                // 手动选择的凭证即使已停用也展示（显示「已停用」），不隐藏。
+                config.limitedOverviewCredentialIds.mapNotNull { byId[it.toString()] }
             }
         }
         return selected.sortedWith(compareBy({ it.riskScore }, { it.sortOrder }))
-    }
-
-    private fun overviewSlotIds(tier: WidgetTier): IntArray = when (tier) {
-        WidgetTier.Strip, WidgetTier.Card -> intArrayOf(R.id.item_slot1, R.id.item_slot2)
-        WidgetTier.Grid2 -> intArrayOf(R.id.item_slot1, R.id.item_slot2, R.id.item_slot3, R.id.item_slot4)
-        WidgetTier.Grid4 -> intArrayOf(
-            R.id.item_slot1, R.id.item_slot2, R.id.item_slot3,
-            R.id.item_slot4, R.id.item_slot5, R.id.item_slot6,
-        )
-        WidgetTier.Micro -> intArrayOf()
     }
 
     // ------------------------------------------------------------------ shared bindings
@@ -1099,26 +794,6 @@ object WidgetRenderer {
         rv.setViewVisibility(logoId, View.VISIBLE)
         rv.setImageViewBitmap(logoId, bitmap)
         rv.setContentDescription(logoId, "供应商图标")
-    }
-
-    private fun bindHeaderLine(
-        rv: RemoteViews,
-        request: WidgetRenderRequest,
-        dim: Boolean,
-    ) {
-        val tier = request.tier
-        val bitmap = WidgetBitmapFactory.headerLine(
-            context = request.context,
-            headerA = request.theme.headerA,
-            headerB = request.theme.headerB,
-            lineColor = request.theme.line,
-            widthDp = tier.designWidthDp.toFloat(),
-            heightDp = 3f,
-            topRadiusDp = tier.radiusDp.toFloat(),
-        )
-        rv.setViewVisibility(R.id.header_line, View.VISIBLE)
-        rv.setImageViewBitmap(R.id.header_line, bitmap)
-        rv.setFloat(R.id.header_line, "setAlpha", if (dim) 0.5f else 1f)
     }
 
     private fun bindRefresh(
@@ -1270,35 +945,8 @@ object WidgetRenderer {
         return "已用 $percent%，$cells 格中亮 $lit 格"
     }
 
-    private fun cellRootId(index: Int): Int = when (index) {
-        0 -> R.id.cell_1
-        1 -> R.id.cell_2
-        else -> R.id.cell_3
-    }
-
-    private fun cellIconId(index: Int): Int = when (index) {
-        0 -> R.id.cell_1_icon
-        1 -> R.id.cell_2_icon
-        else -> R.id.cell_3_icon
-    }
-
-    private fun cellLabelId(index: Int): Int = when (index) {
-        0 -> R.id.cell_1_label
-        1 -> R.id.cell_2_label
-        else -> R.id.cell_3_label
-    }
-
-    private fun cellPctId(index: Int): Int = when (index) {
-        0 -> R.id.cell_1_pct
-        1 -> R.id.cell_2_pct
-        else -> R.id.cell_3_pct
-    }
-
-    private fun cellBarId(index: Int): Int = when (index) {
-        0 -> R.id.cell_1_bar
-        1 -> R.id.cell_2_bar
-        else -> R.id.cell_3_bar
-    }
+    private fun dp(context: Context, value: Int): Int =
+        (value * context.resources.displayMetrics.density + 0.5f).toInt()
 
     // ------------------------------------------------------------------ accessibility
 
@@ -1330,6 +978,7 @@ object WidgetRenderer {
         credential: WidgetSnapshotCredential?,
         visual: WidgetCredentialVisual,
         tier: WidgetTier,
+        fontScale: Float,
         nowMs: Long,
     ): String {
         if (credential == null) return stateText(visual.display)
@@ -1343,7 +992,8 @@ object WidgetRenderer {
         ) {
             when (credential.contentKind) {
                 WidgetCredentialContentKind.Windows -> {
-                    credential.metrics.take(if (tier == WidgetTier.Micro) 1 else 3).forEach { metric ->
+                    val maxMetrics = WidgetSizePolicy.credentialMaxMetrics(tier, fontScale)
+                    WidgetSizePolicy.sortedByPeriod(credential.metrics).take(maxMetrics).forEach { metric ->
                         val pct = metric.percent?.let { "已用 $it%" } ?: "暂无数据"
                         val reset = WidgetTimeFormatter.countdown(metric.resetAtEpochMs, nowMs)
                         parts += if (reset != null) "${metric.fullName}$pct，$reset 后重置" else "${metric.fullName}$pct"
@@ -1375,7 +1025,7 @@ object WidgetRenderer {
             parts += stateText(state)
         }
         when (credential.contentKind) {
-            WidgetCredentialContentKind.Windows -> credential.metrics.firstOrNull()?.let { metric ->
+            WidgetCredentialContentKind.Windows -> WidgetSizePolicy.sortedByPeriod(credential.metrics).take(3).forEach { metric ->
                 parts += metric.percent?.let { "${metric.fullName}已用 $it%" } ?: "${metric.fullName}暂无数据"
                 WidgetTimeFormatter.countdown(metric.resetAtEpochMs, nowMs)?.let { parts += "$it 后重置" }
             }
@@ -1397,10 +1047,4 @@ object WidgetRenderer {
         }
         return parts.joinToString("；")
     }
-
-    private fun overviewMicroDescription(
-        credential: WidgetSnapshotCredential?,
-        state: WidgetDisplayState,
-        nowMs: Long,
-    ): String = if (credential == null) stateText(state) else overviewItemDescription(credential, state, nowMs)
 }

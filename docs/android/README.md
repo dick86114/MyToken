@@ -133,16 +133,26 @@ cd android
 保留原组件 Provider 类名、receiver、旧组件 id 与 `credential_<id>` 旧配置键，桌面已添加的组件升级后不丢失。
 
 - **渲染层**：`WidgetRenderer` 纯函数式生成 `RemoteViews`（布局 XML 禁用 `?attr`，颜色用显式 ARGB，
-  位图经 `WidgetBitmapFactory` LRU 缓存并降采样）。单凭证 = 方向 C「信号卡」：12 格点阵信号排 +
-  3dp 主题票头细线，余额/积分卡不画空格（总额居中 + 构成右下角）；总览 = 方向 A「极简行」：
-  logo + 别名 + P2 左簇（周期图标 → % → 去「剩」倒计时）+ 连续细条，无点阵/无票头线，容量 1/2/2/4/6，
-  超出 `+N`，按风险优先排序。切换主题/深浅/状态/resize 全部直接 `AppWidgetManager.updateAppWidget`。
-- **尺寸**：自动随桌面实际尺寸（`onAppWidgetOptionsChanged` 立即重排）；`WidgetOptionsPolicy`
+  位图经 `WidgetBitmapFactory` LRU 缓存并降采样；仅用 API 16+ 的 RemoteViews 能力，兼容 minSdk 29）。
+  单凭证 = 方向 C「信号卡」：12 格点阵信号排（已去掉顶部票头细线），非 Micro 档统一同一套模板
+  `widget_credential_signal.xml`——缩小尺寸只让点阵排变短，logo（20dp）/别名/右上刷新（44dp 热区、
+  14dp 图标）/字号（主百分比 22sp，仅 2×2 Card 轻降 2sp）跨档一致；Micro 1×1 为物理极限紧凑档
+  （logo/别名/刷新仍保留，点阵 10 格 × 50dp）；余额/积分卡不画空格（总额居中 + 构成右下角）。
+  周期位置固定按规范顺序 `5h → 周 → 月 → 加油 → 自定义`（按周期 kind 稳定排序，第 1 个做主排、
+  第 2/3 个依次占次排左/右；风险/告警只换颜色，不再挪位）。
+  总览 = 方向 A「极简行」：全部所选凭证都展示（无容量截断、无 `+N`；`AllEnabled` 为全部启用凭证，
+  手动多选 ≤ 8），每项 logo + 别名 + 周期小格（周期图标 + % + **12 段刻度**，亮格=已用、告警色规则
+  与 App 极简模式一致，周期从左到右固定 `5h → 周 → 月 → 加油 → 自定义`），余额/数值/异常状态项走右侧文本；
+  按可用高度自动压缩（`WidgetSizePolicy.overviewPlan`：Room → Compact、字号缩放下限 0.8×、列数 1..3），
+  极端超矮时退到单行列表保证全部展示。切换主题/深浅/状态/resize 全部直接 `AppWidgetManager.updateAppWidget`。
+- **尺寸**：单凭证自动随桌面实际尺寸（`onAppWidgetOptionsChanged` 立即重排）；`WidgetOptionsPolicy`
   API 31+ 优先读 `OPTION_APPWIDGET_SIZES` 并以 `RemoteViews(Map<SizeF, RemoteViews>)` 按真实尺寸渲染，
   pre-31 按横竖屏 `MIN/MAX` options 回退；`WidgetSizePolicy` 划分 Micro / Strip / Card / Grid 4×2 /
-  Grid 4×4 五档阈值。已移除 `sizePreference` 固定尺寸偏好（旧配置字段忽略并保留）。
+  Grid 4×4 五档阈值。总览组件 `overview_widget_info.xml` **仅允许纵向调整**（`resizeMode="vertical"`），
+  `minWidth` / `minResizeWidth` / `maxResizeWidth` 固定 300dp（4 列），`minHeight="110dp"`；宽度不缩，
+  只上下调高度。已移除 `sizePreference` 固定尺寸偏好（旧配置字段忽略并保留）。
 - **主题**：`WidgetThemeResolver` 从 `core-ui` 的 `MyTokenThemes.widgetTheme` 推导六家族 × 浅/深 token
-  （笔触色 / 告警浅色深色 / 票头渐变）；外观默认跟随手机系统深浅（`WidgetThemeMode.FollowApp` = SYSTEM，
+  （笔触色 / 告警浅色深色）；外观默认跟随手机系统深浅（`WidgetThemeMode.FollowApp` = SYSTEM，
   `MyTokenApplication.onConfigurationChanged` 监测夜间模式切换实时重绘）；主题家族跟随 App 当前设置。
 - **状态**：`WidgetStateResolver` 纯函数状态机（正常/刷新中/失败/认证失败/停用/过期/无数据/无指标/未配置）；
   停用/过期不触发告警色，失败保留旧数据并显示红点，认证失败改用钥匙图标 + 文案。
@@ -156,7 +166,8 @@ cd android
   取消同样携带 `EXTRA_APPWIDGET_ID`；只看 `APPWIDGET_CONFIGURE` 动作；预览直接调用 `WidgetRenderer`
   渲染成位图（与真实组件同一套渲染器）；保存即落盘 + 立即重绘 + 入队刷新 + 同步调度。
 - **无障碍**：根视图合并朗读（名称、状态、各指标/余额/构成）；刷新热区 44×44dp 带 contentDescription；
-  点阵/细条附带「已用 X%，N 格中亮 M 格」语义；大字体按 `fontScale` 减少条目/列数并限制行数不溢出。
+  点阵/总览 12 段刻度附带「已用 X%，N 格中亮 M 格」语义；大字体按 `fontScale` 放大文字（上限 1.3×），
+  总览按高度压缩/换列、单凭证 4×1 Strip 大字体时只保留主排，1.3/1.5/2.0 均不溢出。
 - **后台周期刷新**：全局后台周期 `RefreshWorker` 与 `AppBackgroundRefreshDelegate` 已移除，
   启动时仅由 `LegacyRefreshCleanup` 取消旧版本遗留的 `mytoken-background-refresh` 唯一任务；
   刷新入口仅保留打开应用、手动刷新与桌面组件刷新。

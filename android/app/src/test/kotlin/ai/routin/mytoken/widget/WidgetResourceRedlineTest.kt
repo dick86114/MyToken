@@ -4,6 +4,7 @@ import ai.routin.mytoken.R
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,36 +40,29 @@ class WidgetResourceRedlineTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val allowedTags = setOf(
             "FrameLayout", "LinearLayout", "RelativeLayout", "TextView", "ImageView",
-            "ProgressBar", "View", "Space",
+            "ProgressBar",
         )
         val layoutDir = File(System.getProperty("user.dir") ?: ".", "src/main/res/layout")
         val layoutFiles = layoutDir.listFiles { f -> f.name.startsWith("widget_") && f.name.endsWith(".xml") }!!
-        assertTrue(layoutFiles.size >= 12)
         // 资源编译后通过 R 引用逐一加载检查。
         val layoutIds = listOf(
             R.layout.widget_credential_micro,
-            R.layout.widget_credential_strip,
-            R.layout.widget_credential_card,
-            R.layout.widget_credential_grid2,
-            R.layout.widget_credential_grid4,
-            R.layout.widget_overview_micro,
-            R.layout.widget_overview_strip,
-            R.layout.widget_overview_card,
-            R.layout.widget_overview_grid2,
-            R.layout.widget_overview_grid4,
-            R.layout.widget_overview_item_strip,
-            R.layout.widget_overview_item_card,
-            R.layout.widget_overview_item_grid2,
-            R.layout.widget_overview_item_grid4,
-            R.layout.widget_signal_row_strip_main,
-            R.layout.widget_signal_other_strip,
-            R.layout.widget_signal_row_card,
-            R.layout.widget_signal_secondary_grid2,
-            R.layout.widget_signal_row_grid4,
+            R.layout.widget_credential_signal,
+            R.layout.widget_overview,
+            R.layout.widget_overview_row,
+            R.layout.widget_overview_spacer,
+            R.layout.widget_overview_item_room,
+            R.layout.widget_overview_item_compact,
+            R.layout.widget_overview_item_micro,
+            R.layout.widget_overview_cell_room,
+            R.layout.widget_overview_cell_compact,
+            R.layout.widget_signal_row,
+            R.layout.widget_signal_cell,
+            R.layout.widget_values_row,
             R.layout.widget_value_cell,
-            R.layout.widget_value_cell_horizontal,
             R.layout.widget_fallback,
         )
+        assertEquals(layoutIds.size, layoutFiles.size)
         layoutIds.forEach { id ->
             val parser = context.resources.getLayout(id)
             val tags = mutableSetOf<String>()

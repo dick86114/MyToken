@@ -28,8 +28,6 @@ data class WidgetVisualTheme(
     val accentText: Int,
     val onAccent: Int,
     val unavailable: Int,
-    val headerA: Int,
-    val headerB: Int,
     val logoPlate: Int,
     val logoPlateBorder: Int,
 )
@@ -71,9 +69,6 @@ object WidgetThemeResolver {
             else -> accentText
         }
         val fillTrack = blend(accent, surface, 0.30f)
-        val stops = theme.headerGradientStops
-        val headerA = stops.firstOrNull()?.color?.toArgb() ?: theme.accent.toArgb()
-        val headerB = stops.lastOrNull()?.color?.toArgb() ?: theme.accent.toArgb()
         return WidgetVisualTheme(
             family = themeFamily,
             dark = dark,
@@ -90,8 +85,6 @@ object WidgetThemeResolver {
             accentText = accentText,
             onAccent = theme.onAccent.toArgb(),
             unavailable = theme.unavailable.toArgb(),
-            headerA = headerA,
-            headerB = headerB,
             logoPlate = theme.logoPlate.toArgb(),
             logoPlateBorder = theme.logoPlateBorder.toArgb(),
         )

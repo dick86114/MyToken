@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">MyToken</string>
     <string name="widget_credential_label">MyToken 凭证</string>
-    <string name="widget_credential_description">信号卡点阵组件：12 格信号排显示用量，支持六套主题与自动随桌面尺寸重排</string>
+    <string name="widget_credential_description">信号卡点阵组件：12 格信号排显示用量，周期固定顺序，缩小尺寸只缩进度排长度</string>
     <string name="widget_overview_label">MyToken 总览</string>
-    <string name="widget_overview_description">极简行总览组件：按风险优先展示多个凭证的用量、余额与积分</string>
+    <string name="widget_overview_description">极简行总览组件：全部所选凭证按 12 段刻度展示用量、余额与积分，仅可上下调整高度</string>
     <string name="widget_refresh">刷新用量</string>
 </resources>

@@ -5,11 +5,8 @@ import ai.routin.mytoken.domain.model.ProviderId
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
-import android.graphics.Shader
 import android.util.LruCache
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -18,8 +15,8 @@ import kotlin.math.roundToInt
 
 /**
  * 组件渲染用轻量位图（全部走 LRU 缓存、不手动 recycle）：
- * - 点阵信号排 / 连续细条：RGB_565、不透明底色（surface），每排一张小位图；
- * - 票头细线 / 刷新环弧 / 失败红点：ARGB_8888 小位图（需要圆角/透明）；
+ * - 点阵信号排（单凭证 12 格 / 总览 12 段刻度共用）：RGB_565、不透明底色（surface），每排一张小位图；
+ * - 刷新环弧 / 失败红点：ARGB_8888 小位图（需要圆角/透明）；
  * - logo 底盘：按档位尺寸预算很小（15–26dp），RGB 原色。
  * 同一次渲染内相同 key 返回同一个 Bitmap 实例，减少 RemoteViews 序列化体积。
  */
@@ -78,85 +75,6 @@ internal object WidgetBitmapFactory {
                 }
             }
         }
-        cache.put(key, bitmap)
-        return bitmap
-    }
-
-    @Synchronized
-    fun bar(
-        context: Context,
-        percent: Int?,
-        fillColor: Int,
-        trackColor: Int,
-        surfaceColor: Int,
-        heightDp: Float,
-        widthDp: Float,
-    ): Bitmap {
-        val density = context.resources.displayMetrics.density
-        val widthPx = max(1, ceil(widthDp * density).toInt())
-        val heightPx = max(1, ceil(heightDp * density).toInt())
-        val key = "bar:$widthPx:$heightPx:$percent:$fillColor:$trackColor:$surfaceColor"
-        cache.get(key)?.let { return it }
-        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.RGB_565)
-        val canvas = Canvas(bitmap)
-        canvas.drawColor(surfaceColor)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val radius = heightPx / 2f
-        paint.color = trackColor
-        canvas.drawRoundRect(0f, 0f, widthPx.toFloat(), heightPx.toFloat(), radius, radius, paint)
-        val value = (percent ?: 0).coerceIn(0, 100)
-        if (value > 0) {
-            val fillWidth = max(heightPx.toFloat(), widthPx * (value / 100f))
-            paint.color = fillColor
-            canvas.drawRoundRect(0f, 0f, fillWidth.coerceAtMost(widthPx.toFloat()), heightPx.toFloat(), radius, radius, paint)
-        }
-        cache.put(key, bitmap)
-        return bitmap
-    }
-
-    @Synchronized
-    fun headerLine(
-        context: Context,
-        headerA: Int,
-        headerB: Int,
-        lineColor: Int,
-        widthDp: Float,
-        heightDp: Float = 3f,
-        topRadiusDp: Float = 22f,
-    ): Bitmap {
-        val density = context.resources.displayMetrics.density
-        val widthPx = max(1, ceil(widthDp * density).toInt())
-        val heightPx = max(1, ceil(heightDp * density).toInt())
-        val key = "header:$widthPx:$heightPx:$headerA:$headerB:$lineColor:${topRadiusDp.toInt()}"
-        cache.get(key)?.let { return it }
-        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val radius = topRadiusDp * density
-        val clip = Path()
-        clip.addRoundRect(
-            RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()),
-            floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f),
-            Path.Direction.CW,
-        )
-        canvas.save()
-        canvas.clipPath(clip)
-        val linePx = max(1f, density)
-        val gradientHeight = max(1f, heightPx - linePx)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.shader = LinearGradient(
-            0f,
-            0f,
-            widthPx.toFloat(),
-            gradientHeight,
-            headerA,
-            headerB,
-            Shader.TileMode.CLAMP,
-        )
-        canvas.drawRect(0f, 0f, widthPx.toFloat(), gradientHeight, paint)
-        paint.shader = null
-        paint.color = lineColor
-        canvas.drawRect(0f, gradientHeight, widthPx.toFloat(), heightPx.toFloat(), paint)
-        canvas.restore()
         cache.put(key, bitmap)
         return bitmap
     }

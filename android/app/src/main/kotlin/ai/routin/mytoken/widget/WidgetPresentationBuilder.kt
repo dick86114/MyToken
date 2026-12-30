@@ -102,9 +102,12 @@ object WidgetPresentationBuilder {
 
         val progress = ordered.filter { it.presentation == UsageMetricPresentation.Progress }
         if (progress.isNotEmpty()) {
+            // 周期位置固定按规范顺序 5h → 周 → 月 → 加油 → 自定义；风险/告警只影响颜色与文案，
+            // 不再按风险优先重排视觉位置。
+            val canonical = progress.sortedBy { WidgetSizePolicy.periodRank(period(it).kind) }
             return WidgetCredentialContent(
                 kind = WidgetCredentialContentKind.Windows,
-                metrics = riskFirst(progress).take(MAX_PROGRESS_METRICS).map(::metricData),
+                metrics = canonical.take(MAX_PROGRESS_METRICS).map(::metricData),
             )
         }
 
@@ -194,20 +197,6 @@ object WidgetPresentationBuilder {
             "" -> "—"
             else -> text
         }
-    }
-
-    private fun riskFirst(metrics: List<UsageMetric>): List<UsageMetric> {
-        if (metrics.isEmpty()) return emptyList()
-        val bestIndex = metrics.indices.minByOrNull { riskOrder(severity(metrics[it])) } ?: 0
-        if (bestIndex == 0) return metrics
-        return listOf(metrics[bestIndex]) + metrics.filterIndexed { index, _ -> index != bestIndex }
-    }
-
-    private fun riskOrder(severity: WidgetMetricSeverity): Int = when (severity) {
-        WidgetMetricSeverity.Critical -> 0
-        WidgetMetricSeverity.Warning -> 1
-        WidgetMetricSeverity.Normal -> 2
-        WidgetMetricSeverity.Unavailable -> 3
     }
 
     private fun balanceData(
