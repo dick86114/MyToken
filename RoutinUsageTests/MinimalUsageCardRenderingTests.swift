@@ -71,6 +71,76 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             default: return progressColumnWidth
             }
         }
+
+        // MARK: 自适应别名列宽（计划 §6：MIN_COL=84 表格口径，M = clamp(ceil(maxW + 1), 48, 355 − progressMin(K))）
+        static let aliasColumnMin: CGFloat = 48
+        static let rowBudget: CGFloat = 355
+        static let aliasFallback: CGFloat = 83
+
+        static func progressMin(forK maxColumns: Int) -> CGFloat {
+            switch maxColumns {
+            case 3...: return 272
+            case 2: return 240
+            case 1: return 200
+            default: return 272
+            }
+        }
+
+        static func maxAliasLimit(forK maxColumns: Int) -> CGFloat {
+            rowBudget - progressMin(forK: maxColumns)
+        }
+
+        /// 按别名自然宽最大值（AppKit 12pt semibold，测试侧独立度量）与 K 计算 M；K ≤ 0 回退 83。
+        static func adaptiveAliasWidth(maxW: CGFloat, maxColumns k: Int) -> CGFloat {
+            guard k > 0 else { return aliasFallback }
+            let candidate = (maxW + 1).rounded(.up)
+            return min(max(candidate, aliasColumnMin), maxAliasLimit(forK: k))
+        }
+
+        /// 自适应布局参数（M、remaining = 355 − M、组左缘 x = 45 + M）。
+        struct Adaptive {
+            let maxW: CGFloat
+            let k: Int
+            let m: CGFloat
+            let remaining: CGFloat
+            let x: CGFloat
+
+            func columnWidth(for n: Int) -> CGFloat {
+                switch n {
+                case 0: return 0
+                case 1: return remaining
+                case 2: return (remaining - Spec.columnSpacing) / 2
+                default: return (remaining - 2 * Spec.columnSpacing) / 3
+                }
+            }
+
+            /// 指定 n 列的自适应进度区列宽（n 由调用方卡的实际进度列数给出）。
+            var groupWidth: CGFloat { remaining }
+        }
+    }
+
+    /// 与卡片别名一致的字体度量（AppKit 12pt semibold，不含 tracking；生产缓存同口径）。
+    private func specAliasWidth(_ alias: String) -> CGFloat {
+        textWidth(alias, size: Spec.aliasSize, weight: .semibold)
+    }
+
+    private func specAdaptive(
+        aliases: [String],
+        maxColumns k: Int
+    ) -> Spec.Adaptive {
+        let maxW = aliases.map { specAliasWidth($0) }.max() ?? 0
+        let m = Spec.adaptiveAliasWidth(maxW: maxW, maxColumns: k)
+        return Spec.Adaptive(
+            maxW: maxW,
+            k: k,
+            m: m,
+            remaining: Spec.rowBudget - m,
+            x: Spec.cardHorizontalPadding
+                + Spec.avatarSize
+                + Spec.headerSpacing
+                + m
+                + Spec.headerContentSpacing
+        )
     }
 
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -1343,12 +1413,966 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         }
     }
 
+    // MARK: - 别名列宽自适应（计划 §6：MIN_COL=84，M = clamp(ceil(maxW + 1), 48, 355 − progressMin(K))）
+
+    struct AdaptiveScenario {
+        let id: String
+        let states: [KeyUsageState]
+        let expectedK: Int
+        let expectedM: CGFloat
+        let expectedRemaining: CGFloat
+        let expectedX: CGFloat
+    }
+
+    private func adaptiveScenarios() -> [AdaptiveScenario] {
+        let worstVolcMetrics = [
+            progressMetric(
+                id: "fiveHour",
+                label: "近 5 小时",
+                used: 100,
+                windowEnd: now.addingTimeInterval((4 * 60 + 7) * 60)
+            ),
+            progressMetric(
+                id: "weekly",
+                label: "周",
+                used: 83,
+                windowEnd: now.addingTimeInterval((3 * 24 + 12) * 3600)
+            ),
+            progressMetric(
+                id: "monthly",
+                label: "月",
+                used: 28,
+                windowEnd: now.addingTimeInterval(18 * 86400)
+            )
+        ]
+        let balanceLarge = deepseekMetrics(
+            balance: decimal("12345.67"),
+            toppedUp: 10000,
+            granted: decimal("2345.67")
+        )
+        return [
+            // A 全短：maxW=亮-qq 32.879 → 夹 MIN_ALIAS=48；remaining=307；x=93。
+            AdaptiveScenario(
+                id: "A",
+                states: [
+                    makeState(name: "亮-qq", providerID: .opencode, metrics: openCodeMetrics()),
+                    makeState(
+                        name: "小米",
+                        providerID: .xiaomi,
+                        metrics: xiaomiMetrics(),
+                        metadata: ["usageKind": "plan"]
+                    ),
+                    makeState(name: "GLM", providerID: .glm, metrics: glmMetrics())
+                ],
+                expectedK: 3,
+                expectedM: 48,
+                expectedRemaining: 307,
+                expectedX: 93
+            ),
+            // B 混合：maxW=火山方舟-主力团队 101.103 → 夹 MAX_ALIAS(3)=83；与现状逐像素一致。
+            AdaptiveScenario(
+                id: "B",
+                states: [
+                    makeState(name: "GLM", providerID: .glm, metrics: glmMetrics()),
+                    makeState(name: "火山方舟-主力", providerID: .volcengine, metrics: volcengineMetrics()),
+                    makeState(name: "火山方舟-主力团队", providerID: .volcengine, metrics: volcengineMetrics())
+                ],
+                expectedK: 3,
+                expectedM: 83,
+                expectedRemaining: 272,
+                expectedX: 128
+            ),
+            // C 16 字：maxW=190.693 → 夹 83；与现状逐像素一致（别名 0.78 缩字 + 尾截断 + .help）。
+            AdaptiveScenario(
+                id: "C",
+                states: [
+                    makeState(
+                        name: "火山方舟团队主力凭证华东专用节点",
+                        providerID: .volcengine,
+                        metrics: volcengineMetrics()
+                    ),
+                    makeState(name: "亮-qq", providerID: .opencode, metrics: openCodeMetrics()),
+                    makeState(name: "GLM", providerID: .glm, metrics: glmMetrics())
+                ],
+                expectedK: 3,
+                expectedM: 83,
+                expectedRemaining: 272,
+                expectedX: 128
+            ),
+            // D1 单列：maxW=MiMo-办公室主力账号 121.233 → ceil(122.233)=123（+1 余量）；remaining=232；x=168。
+            AdaptiveScenario(
+                id: "D1",
+                states: [
+                    makeState(
+                        name: "小米",
+                        providerID: .xiaomi,
+                        metrics: xiaomiMetrics(),
+                        metadata: ["usageKind": "plan"]
+                    ),
+                    makeState(
+                        name: "小米备用号",
+                        providerID: .xiaomi,
+                        metrics: xiaomiMetrics(),
+                        metadata: ["usageKind": "plan"]
+                    ),
+                    makeState(
+                        name: "MiMo-办公室主力账号",
+                        providerID: .xiaomi,
+                        metrics: xiaomiMetrics(),
+                        metadata: ["usageKind": "plan"]
+                    )
+                ],
+                expectedK: 1,
+                expectedM: 123,
+                expectedRemaining: 232,
+                expectedX: 168
+            ),
+            // D2 双列长：maxW=StepFun 团队套餐-备用 129.480 → 夹 MAX_ALIAS(2)=115；2 列各 115；x=160。
+            AdaptiveScenario(
+                id: "D2",
+                states: [
+                    makeState(name: "GLM", providerID: .glm, metrics: glmMetrics()),
+                    makeState(name: "Routin", providerID: .routin, metrics: routinMetrics()),
+                    makeState(
+                        name: "StepFun 团队套餐-备用",
+                        providerID: .stepfun,
+                        metrics: stepfunMetrics(),
+                        metadata: ["usageKind": "plan"]
+                    )
+                ],
+                expectedK: 2,
+                expectedM: 115,
+                expectedRemaining: 240,
+                expectedX: 160
+            ),
+            // D2S 双列短：maxW=OpenDesign 72.140 → ceil(73.140)=74；2 列各 135.5；x=119。
+            AdaptiveScenario(
+                id: "D2S",
+                states: [
+                    makeState(name: "GLM", providerID: .glm, metrics: glmMetrics()),
+                    makeState(name: "Routin", providerID: .routin, metrics: routinMetrics()),
+                    makeState(name: "OpenDesign", providerID: .opendesign, metrics: openDesignMetrics())
+                ],
+                expectedK: 2,
+                expectedM: 74,
+                expectedRemaining: 281,
+                expectedX: 119
+            ),
+            // E 余额+进度：maxW=火山方舟-主力 77.266 → ceil(78.266)=79；remaining=276；x=124。
+            AdaptiveScenario(
+                id: "E",
+                states: [
+                    makeState(name: "DeepSeek", providerID: .deepseek, metrics: deepseekMetrics()),
+                    makeState(name: "亮-qq", providerID: .opencode, metrics: openCodeMetrics()),
+                    makeState(name: "火山方舟-主力", providerID: .volcengine, metrics: volcengineMetrics()),
+                    makeState(name: "GLM", providerID: .glm, metrics: glmMetrics())
+                ],
+                expectedK: 3,
+                expectedM: 79,
+                expectedRemaining: 276,
+                expectedX: 124
+            ),
+            // E2 大额余额边界：maxW=16 字 190.693 → 夹 83；x=128。
+            AdaptiveScenario(
+                id: "E2",
+                states: [
+                    makeState(name: "DeepSeek 企业主账号余额", providerID: .deepseek, metrics: balanceLarge),
+                    makeState(
+                        name: "火山方舟团队主力凭证华东专用节点",
+                        providerID: .volcengine,
+                        metrics: volcengineMetrics()
+                    ),
+                    makeState(name: "亮-qq", providerID: .opencode, metrics: openCodeMetrics()),
+                    makeState(name: "GLM", providerID: .glm, metrics: glmMetrics())
+                ],
+                expectedK: 3,
+                expectedM: 83,
+                expectedRemaining: 272,
+                expectedX: 128
+            ),
+            // E3 大额余额+单列：maxW=MiMo 主力账号（办公室专用）158.401 → 夹 MAX_ALIAS(1)=155；1 列 200；x=200。
+            AdaptiveScenario(
+                id: "E3",
+                states: [
+                    makeState(name: "DeepSeek 企业主账号余额", providerID: .deepseek, metrics: balanceLarge),
+                    makeState(
+                        name: "MiMo 主力账号（办公室专用）",
+                        providerID: .xiaomi,
+                        metrics: xiaomiMetrics(),
+                        metadata: ["usageKind": "plan"]
+                    )
+                ],
+                expectedK: 1,
+                expectedM: 155,
+                expectedRemaining: 200,
+                expectedX: 200
+            ),
+            // F 3 列最坏顶行：maxW=16 字 190.693 → 夹 83；x=128；3 列 84（顶行不缩字不溢出）。
+            AdaptiveScenario(
+                id: "F",
+                states: [
+                    makeState(
+                        name: "火山方舟团队主力凭证华东专用节点",
+                        providerID: .volcengine,
+                        metrics: worstVolcMetrics
+                    ),
+                    makeState(name: "亮-qq", providerID: .opencode, metrics: openCodeMetrics()),
+                    makeState(name: "GLM", providerID: .glm, metrics: glmMetrics())
+                ],
+                expectedK: 3,
+                expectedM: 83,
+                expectedRemaining: 272,
+                expectedX: 128
+            )
+        ]
+    }
+
+    @MainActor
+    private func verifyAdaptiveLayout(
+        scenario: AdaptiveScenario,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> (layout: MinimalAliasLayout, expected: Spec.Adaptive) {
+        // 生产纯函数按别名集合 + K 计算，与测试侧硬编码 Spec 独立测量结果对照。
+        let aliases = scenario.states.map { $0.configuration.displayName }
+        let maxW = aliases.map { specAliasWidth($0) }.max() ?? 0
+        let expected = Spec.Adaptive(
+            maxW: maxW,
+            k: scenario.expectedK,
+            m: Spec.adaptiveAliasWidth(maxW: maxW, maxColumns: scenario.expectedK),
+            remaining: Spec.rowBudget - Spec.adaptiveAliasWidth(
+                maxW: maxW,
+                maxColumns: scenario.expectedK
+            ),
+            x: Spec.cardHorizontalPadding
+                + Spec.avatarSize
+                + Spec.headerSpacing
+                + Spec.adaptiveAliasWidth(maxW: maxW, maxColumns: scenario.expectedK)
+                + Spec.headerContentSpacing
+        )
+        XCTAssertEqual(expected.m, scenario.expectedM, accuracy: 0.001, "\(scenario.id) 测试侧 M 期望", file: file, line: line)
+        XCTAssertEqual(expected.remaining, scenario.expectedRemaining, accuracy: 0.001, "\(scenario.id) 测试侧 remaining", file: file, line: line)
+        XCTAssertEqual(expected.x, scenario.expectedX, accuracy: 0.001, "\(scenario.id) 测试侧 x", file: file, line: line)
+
+        let layout = MinimalAliasLayout.adaptiveLayout(states: scenario.states, now: now)
+        XCTAssertEqual(layout.maxColumns, scenario.expectedK, "\(scenario.id) 生产 K", file: file, line: line)
+        XCTAssertEqual(layout.maxAliasWidth, maxW, accuracy: 0.001, "\(scenario.id) 生产 maxW", file: file, line: line)
+        XCTAssertEqual(layout.aliasColumnWidth, scenario.expectedM, accuracy: 0.001, "\(scenario.id) 生产 M", file: file, line: line)
+        XCTAssertEqual(layout.progressGroupWidth, scenario.expectedRemaining, accuracy: 0.001, "\(scenario.id) 生产 remaining", file: file, line: line)
+        XCTAssertEqual(layout.progressGroupLeftX, scenario.expectedX, accuracy: 0.001, "\(scenario.id) 生产 x", file: file, line: line)
+        XCTAssertEqual(layout.progressGroupLeftX + layout.progressGroupWidth, 400, accuracy: 0.001, "\(scenario.id) 组右缘 400", file: file, line: line)
+        XCTAssertEqual(layout.aliasColumnWidth, expected.m, accuracy: 0.001, "\(scenario.id) 生产/测试 M 一致", file: file, line: line)
+        XCTAssertFalse(layout.isFallback, "\(scenario.id) 不应回退", file: file, line: line)
+        return (layout, expected)
+    }
+
+    /// 进度卡逐像素几何断言：列宽、组左缘 x、右缘 400、列距 10、顶行贴列缘且不越列、别名不侵入进度区。
+    @MainActor
+    private func verifyAdaptiveProgressCard(
+        state: KeyUsageState,
+        scenario: AdaptiveScenario,
+        layout: MinimalAliasLayout,
+        colorScheme: ColorScheme,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws -> NSBitmapImageRep {
+        let content = MinimalUsageCardPresentation.content(
+            providerID: state.configuration.providerID,
+            metadata: state.configuration.metadata,
+            metrics: state.snapshot?.normalizedMetrics ?? [],
+            now: now
+        )
+        guard case let .windows(columns) = content else {
+            XCTFail("\(scenario.id) \(state.configuration.displayName) 应为窗口列", file: file, line: line)
+            return try renderCard(state: state, colorScheme: colorScheme, layout: layout)
+        }
+        let progressCount = columns.filter { $0.presentation == .progress }.count
+        let expectedColW = layout.columnWidth(for: progressCount)
+        XCTAssertEqual(
+            expectedColW,
+            Spec.Adaptive(
+                maxW: layout.maxAliasWidth,
+                k: layout.maxColumns,
+                m: layout.aliasColumnWidth,
+                remaining: layout.progressGroupWidth,
+                x: layout.progressGroupLeftX
+            ).columnWidth(for: progressCount),
+            accuracy: 0.001,
+            "\(scenario.id) 列宽公式",
+            file: file, line: line
+        )
+        XCTAssertGreaterThanOrEqual(expectedColW, 84, "\(scenario.id) 列宽 ≥ MIN_COL=84", file: file, line: line)
+        let expectedRight = 400 * scale
+        let expectedLeft = layout.progressGroupLeftX * scale
+        let image = try renderCard(state: state, colorScheme: colorScheme, layout: layout)
+        let runs = try barRuns(
+            in: image,
+            expectedColumns: progressCount,
+            expectedWidthPt: expectedColW
+        )
+        XCTAssertEqual(runs.count, progressCount, "\(scenario.id) 列数", file: file, line: line)
+        for (index, run) in runs.enumerated() {
+            let widthPt = CGFloat(run.end - run.start + 1) / scale
+            XCTAssertEqual(
+                widthPt,
+                expectedColW,
+                accuracy: 2,
+                "\(scenario.id) \(state.configuration.displayName) \(colorScheme) 第 \(index) 列列宽应 \(expectedColW)pt",
+                file: file, line: line
+            )
+            if index > 0 {
+                let gap = CGFloat(run.start - runs[index - 1].end - 1) / scale
+                XCTAssertEqual(gap, Spec.columnSpacing, accuracy: 2, "\(scenario.id) 列距 10pt", file: file, line: line)
+            }
+        }
+        let firstRun = try XCTUnwrap(runs.first)
+        let lastRun = try XCTUnwrap(runs.last)
+        XCTAssertEqual(
+            CGFloat(firstRun.start),
+            expectedLeft,
+            accuracy: 4,
+            "\(scenario.id) \(state.configuration.displayName) \(colorScheme) 进度条左缘应 \(layout.progressGroupLeftX)pt",
+            file: file, line: line
+        )
+        XCTAssertEqual(
+            CGFloat(lastRun.end + 1),
+            expectedRight,
+            accuracy: 4,
+            "\(scenario.id) \(state.configuration.displayName) \(colorScheme) 进度条右缘应 400pt",
+            file: file, line: line
+        )
+        // 顶行整体贴统一左缘 x、右缘 400。
+        let topRow = try topRowContentBounds(
+            in: image,
+            scanStartX: Int((layout.progressGroupLeftX - 4) * scale),
+            scanEndX: image.pixelsWide - Int(4 * scale),
+            yRange: Int(7 * scale)..<Int(18 * scale)
+        )
+        XCTAssertEqual(
+            topRow.minX,
+            expectedLeft,
+            accuracy: 8,
+            "\(scenario.id) \(state.configuration.displayName) \(colorScheme) 顶行左簇应贴统一左缘 x=\(layout.progressGroupLeftX)",
+            file: file, line: line
+        )
+        let hasResetTime = columns.contains { $0.resetText != nil }
+        if hasResetTime {
+            XCTAssertEqual(
+                topRow.maxX,
+                expectedRight,
+                accuracy: 8,
+                "\(scenario.id) \(state.configuration.displayName) \(colorScheme) 末列顶行应贴 400pt",
+                file: file, line: line
+            )
+        } else {
+            // 无重置时间（如小米套餐、无窗口截止）：顶行以左簇收尾，不越右缘，仍显示左簇。
+            XCTAssertLessThan(
+                topRow.maxX,
+                expectedRight - 30 * scale,
+                "\(scenario.id) \(state.configuration.displayName) \(colorScheme) 无重置时间时顶行以左簇收尾",
+                file: file, line: line
+            )
+            XCTAssertGreaterThanOrEqual(
+                topRow.maxX - topRow.minX,
+                20 * scale,
+                "\(scenario.id) \(state.configuration.displayName) 无重置时仍应显示周期图标与百分比左簇",
+                file: file, line: line
+            )
+        }
+        // 逐列顶行不得越出本列边界（不压列间 10pt 空隙）。
+        var colLeft = layout.progressGroupLeftX
+        for (index, run) in runs.enumerated() {
+            let runLeft = CGFloat(run.start) / scale
+            let runRight = CGFloat(run.end + 1) / scale
+            XCTAssertEqual(runLeft, colLeft, accuracy: 2, "\(scenario.id) 第 \(index) 列左缘", file: file, line: line)
+            let colTop = try topRowContentBounds(
+                in: image,
+                scanStartX: Int((runLeft - 3) * scale),
+                scanEndX: min(image.pixelsWide - Int(4 * scale), Int((runRight + 3) * scale)),
+                yRange: Int(7 * scale)..<Int(18 * scale)
+            )
+            XCTAssertGreaterThanOrEqual(
+                colTop.minX,
+                (runLeft - 1.5) * scale,
+                "\(scenario.id) 第 \(index) 列顶行不得越过列左缘",
+                file: file, line: line
+            )
+            XCTAssertLessThanOrEqual(
+                colTop.maxX,
+                (runRight + 1.5) * scale,
+                "\(scenario.id) 第 \(index) 列顶行不得越过列右缘（不溢出 / 不压邻列）",
+                file: file, line: line
+            )
+            colLeft += expectedColW + Spec.columnSpacing
+        }
+        // 别名墨迹：起点在 logo 之后（≥35pt），右缘不越过别名槽右缘（x − 10），更不侵入进度区。
+        let aliasRightLimit = (layout.progressGroupLeftX - Spec.headerContentSpacing) * scale
+        let aliasBounds = try contentBounds(
+            in: image,
+            xRange: Int((Spec.aliasStartPt - 2) * scale)..<Int(aliasRightLimit + 2),
+            yRange: Int(7 * scale)..<Int(18 * scale)
+        )
+        XCTAssertGreaterThanOrEqual(
+            aliasBounds.minX,
+            (Spec.aliasStartPt - 1) * scale,
+            "\(scenario.id) \(state.configuration.displayName) 别名墨迹起点应在 logo 之后",
+            file: file, line: line
+        )
+        XCTAssertLessThanOrEqual(
+            aliasBounds.maxX,
+            aliasRightLimit + 3,
+            "\(scenario.id) \(state.configuration.displayName) 别名墨迹不得越过别名槽右缘（x−10）",
+            file: file, line: line
+        )
+        XCTAssertLessThanOrEqual(
+            aliasBounds.maxX / scale + Spec.balanceAliasClearance,
+            layout.progressGroupLeftX,
+            "\(scenario.id) \(state.configuration.displayName) 别名墨迹右缘 + 2pt ≤ 进度区左缘",
+            file: file, line: line
+        )
+        print(
+            "MINIMAL_ALIAS_METRIC scenario=\(scenario.id) name=\(state.configuration.displayName) scheme=\(colorScheme == .dark ? "dark" : "light") K=\(layout.maxColumns) M=\(layout.aliasColumnWidth) remaining=\(layout.progressGroupWidth) x=\(layout.progressGroupLeftX) cols=\(progressCount) colW=\(expectedColW) runs=\(runs.map { "\($0.start)..\($0.end)" }.joined(separator: ",")) topRow=\(topRow.minX / scale)..\(topRow.maxX / scale) aliasInk=\(aliasBounds.minX / scale)..\(aliasBounds.maxX / scale)"
+        )
+        return image
+    }
+
+    @MainActor
+    func test极简自适应场景A全短别名进度区左移列变宽() throws {
+        let scenarios = adaptiveScenarios()
+        let scenarioA = try XCTUnwrap(scenarios.first { $0.id == "A" })
+        let (layout, expected) = try verifyAdaptiveLayout(scenario: scenarioA)
+        XCTAssertEqual(expected.m, 48, accuracy: 0.001)
+        XCTAssertEqual(layout.progressGroupWidth, 307, accuracy: 0.001)
+        XCTAssertEqual(layout.progressGroupLeftX, 93, accuracy: 0.001)
+        // 进度区左移 35pt（128 → 93），列宽 3 列 95.667 / 1 列 307 / 2 列 148.5。
+        XCTAssertEqual(128 - layout.progressGroupLeftX, 35, accuracy: 0.001)
+        XCTAssertEqual(layout.columnWidth(for: 3), (307 - 20) / 3, accuracy: 0.001)
+        XCTAssertEqual(layout.columnWidth(for: 1), 307, accuracy: 0.001)
+        XCTAssertEqual(layout.columnWidth(for: 2), 148.5, accuracy: 0.001)
+        for colorScheme in [ColorScheme.light, .dark] {
+            for state in scenarioA.states {
+                _ = try verifyAdaptiveProgressCard(
+                    state: state,
+                    scenario: scenarioA,
+                    layout: layout,
+                    colorScheme: colorScheme
+                )
+            }
+        }
+    }
+
+    @MainActor
+    func test极简自适应场景B混合与场景C超长别名保持现状口径且逐像素一致() throws {
+        let scenarios = adaptiveScenarios()
+        for id in ["B", "C"] {
+            let scenario = try XCTUnwrap(scenarios.first { $0.id == id })
+            let (layout, _) = try verifyAdaptiveLayout(scenario: scenario)
+            XCTAssertEqual(layout.aliasColumnWidth, 83, accuracy: 0.001, "\(id) 触 MAX_ALIAS(3)=83")
+            XCTAssertEqual(layout.progressGroupWidth, 272, accuracy: 0.001, "\(id) remaining 272")
+            XCTAssertEqual(layout.progressGroupLeftX, 128, accuracy: 0.001, "\(id) x 128")
+            for colorScheme in [ColorScheme.light, .dark] {
+                for state in scenario.states {
+                    let adaptive = try verifyAdaptiveProgressCard(
+                        state: state,
+                        scenario: scenario,
+                        layout: layout,
+                        colorScheme: colorScheme
+                    )
+                    // 与现状（未注入自适应布局 = 回退常量 M=83 / 272 / x=128）逐像素一致。
+                    let legacy = try renderCard(state: state, colorScheme: colorScheme)
+                    let diff = differingPixelCount(in: adaptive, comparedTo: legacy, threshold: 0.008)
+                    XCTAssertEqual(
+                        diff,
+                        0,
+                        "\(id) \(state.configuration.displayName) \(colorScheme) 应于现状逐像素一致（diff=\(diff)，允许 ±0.008 RGB 抖动）"
+                    )
+                }
+            }
+        }
+        // C 场景 16 字别名：槽 83pt（35..118），墨迹缩字/截断后填满槽且不越过槽右缘；.help 由源码断言钉住。
+        let scenarioC = try XCTUnwrap(scenarios.first { $0.id == "C" })
+        let layoutC = MinimalAliasLayout.adaptiveLayout(states: scenarioC.states, now: now)
+        let longState = scenarioC.states[0]
+        XCTAssertEqual(longState.configuration.displayName, "火山方舟团队主力凭证华东专用节点")
+        for colorScheme in [ColorScheme.light, .dark] {
+            let image = try renderCard(state: longState, colorScheme: colorScheme, layout: layoutC)
+            let slotEnd = (MinimalUsageCardMetrics.cardHorizontalPadding
+                + MinimalUsageCardMetrics.avatarSize
+                + MinimalUsageCardMetrics.headerSpacing
+                + layoutC.aliasColumnWidth) * scale
+            let bounds = try contentBounds(
+                in: image,
+                xRange: Int((Spec.aliasStartPt - 2) * scale)..<Int(slotEnd + 2),
+                yRange: Int(7 * scale)..<Int(18 * scale)
+            )
+            let inkWidthPt = (bounds.maxX - bounds.minX) / scale
+            XCTAssertLessThanOrEqual(bounds.maxX, slotEnd + 3, "C 别名墨迹不得越过 83pt 槽右缘")
+            XCTAssertGreaterThanOrEqual(bounds.minX, (Spec.aliasStartPt - 1) * scale, "C 别名起点在 logo 之后")
+            // 自然宽 190.69pt 在 83pt 槽内：缩字 + 尾截断后墨迹明显填满槽（> 70pt）但小于自然宽。
+            XCTAssertGreaterThan(inkWidthPt, 70, "C 长别名缩字/截断后应填满槽")
+            XCTAssertLessThan(inkWidthPt, specAliasWidth(longState.configuration.displayName) - 50, "C 长别名必须被缩字/截断")
+            print("MINIMAL_ALIAS_METRIC scenario=C-long scheme=\(colorScheme == .dark ? "dark" : "light") slotEndPt=\(slotEnd / scale) inkPt=\(bounds.minX / scale)..\(bounds.maxX / scale) inkWidthPt=\(inkWidthPt)")
+        }
+    }
+
+    @MainActor
+    func test极简自适应场景D单列双列上限与实测宽度() throws {
+        let scenarios = adaptiveScenarios()
+        for id in ["D1", "D2", "D2S"] {
+            let scenario = try XCTUnwrap(scenarios.first { $0.id == id })
+            let (layout, expected) = try verifyAdaptiveLayout(scenario: scenario)
+            switch id {
+            case "D1":
+                // 单列 M=123（121.233 + 1 上取整）→ remaining 232、x=168。
+                XCTAssertEqual(expected.m, 123, accuracy: 0.001)
+                XCTAssertEqual(layout.columnWidth(for: 1), 232, accuracy: 0.001)
+            case "D2":
+                // 双列长别名触 MAX_ALIAS(2)=115：2 列各 (240−10)/2=115、x=160。
+                XCTAssertEqual(expected.m, 115, accuracy: 0.001)
+                XCTAssertEqual(layout.columnWidth(for: 2), 115, accuracy: 0.001)
+            default:
+                // 双列不触上限：M=74（72.140 + 1 上取整）→ remaining 281、2 列各 135.5、x=119。
+                XCTAssertEqual(expected.m, 74, accuracy: 0.001)
+                XCTAssertEqual(layout.columnWidth(for: 2), 135.5, accuracy: 0.001)
+            }
+            for colorScheme in [ColorScheme.light, .dark] {
+                for state in scenario.states {
+                    _ = try verifyAdaptiveProgressCard(
+                        state: state,
+                        scenario: scenario,
+                        layout: layout,
+                        colorScheme: colorScheme
+                    )
+                }
+            }
+        }
+        // D2 长别名（StepFun 团队套餐-备用 129.48pt）在 115 槽内缩字但不越槽；D2S OpenDesign 原号完整。
+        let d2 = try XCTUnwrap(scenarios.first { $0.id == "D2" })
+        let d2Layout = MinimalAliasLayout.adaptiveLayout(states: d2.states, now: now)
+        let d2Long = d2.states[2]
+        for colorScheme in [ColorScheme.light, .dark] {
+            let image = try renderCard(state: d2Long, colorScheme: colorScheme, layout: d2Layout)
+            let slotEnd = (35 + d2Layout.aliasColumnWidth) * scale
+            let bounds = try contentBounds(
+                in: image,
+                xRange: Int((Spec.aliasStartPt - 2) * scale)..<Int(slotEnd + 2),
+                yRange: Int(7 * scale)..<Int(18 * scale)
+            )
+            let inkWidthPt = (bounds.maxX - bounds.minX) / scale
+            XCTAssertLessThanOrEqual(bounds.maxX, slotEnd + 3, "D2 长别名不得越过 115pt 槽右缘")
+            XCTAssertGreaterThan(inkWidthPt, 95, "D2 长别名在 115pt 槽内应接近填满（缩字约 ×0.9）")
+        }
+    }
+
+    @MainActor
+    func test极简自适应场景E余额卡与进度卡同屏不变量() throws {
+        let scenarios = adaptiveScenarios()
+        let yRange = balanceContentYRange
+        for id in ["E", "E2", "E3"] {
+            let scenario = try XCTUnwrap(scenarios.first { $0.id == id })
+            let (layout, _) = try verifyAdaptiveLayout(scenario: scenario)
+            let balanceState = scenario.states[0]
+            XCTAssertEqual(balanceState.configuration.providerID, .deepseek)
+            for colorScheme in [ColorScheme.light, .dark] {
+                // 进度卡：E 有 3 列 / 2 列两张；E2 三张进度卡（3/3/2 列）；E3 一张 1 列。
+                for state in scenario.states.dropFirst() {
+                    _ = try verifyAdaptiveProgressCard(
+                        state: state,
+                        scenario: scenario,
+                        layout: layout,
+                        colorScheme: colorScheme
+                    )
+                }
+                // 余额卡：总额居中 206 不变、构成右下角 400 不变（与现状同位置）。
+                let legacy = try renderCard(state: balanceState, colorScheme: colorScheme)
+                let adaptive = try renderCard(state: balanceState, colorScheme: colorScheme, layout: layout)
+                let legacyAmount = try amountBounds(in: legacy)
+                let amount = try amountBounds(in: adaptive)
+                XCTAssertEqual(amount.minX, legacyAmount.minX, accuracy: 2, "\(id) \(colorScheme) 余额总额左缘不随 M 改变")
+                XCTAssertEqual(amount.maxX, legacyAmount.maxX, accuracy: 2, "\(id) \(colorScheme) 余额总额右缘不随 M 改变")
+                let centerPt = (amount.minX + amount.maxX) / 2 / scale
+                XCTAssertEqual(centerPt, Spec.cardCenterX, accuracy: 4, "\(id) \(colorScheme) 余额总额中心 206pt")
+                XCTAssertEqual(amount.minX, legacyAmount.minX, accuracy: 1, "\(id) \(colorScheme) 余额总额零位移")
+                let legacyComposition = try XCTUnwrap(
+                    compositionBoundsIfPresent(in: legacy, amountMaxX: legacyAmount.maxX),
+                    "\(id) \(colorScheme) 现状应绘制构成"
+                )
+                let composition = try XCTUnwrap(
+                    compositionBoundsIfPresent(in: adaptive, amountMaxX: amount.maxX),
+                    "\(id) \(colorScheme) 自适应应绘制构成"
+                )
+                XCTAssertEqual(composition.minX, legacyComposition.minX, accuracy: 2, "\(id) \(colorScheme) 构成左缘零位移")
+                XCTAssertEqual(composition.maxX, legacyComposition.maxX, accuracy: 2, "\(id) \(colorScheme) 构成右缘零位移")
+                XCTAssertEqual(composition.maxX / scale, Spec.contentRightPt, accuracy: 3, "\(id) \(colorScheme) 构成右缘 400pt")
+                XCTAssertGreaterThanOrEqual(
+                    composition.minX - amount.maxX,
+                    Spec.balanceCompositionVisibleGap * scale,
+                    "\(id) \(colorScheme) 构成不压总额"
+                )
+                // 别名墨迹右缘 + 2pt ≤ 总额左缘（不重叠、不越界）。
+                let windowEdge = try aliasWindowRightEdge(in: adaptive, groupLeft: amount.minX)
+                let naturalWidth = specAliasWidth(balanceState.configuration.displayName)
+                let availableSlot = amount.minX / scale - Spec.headerContentSpacing
+                    - Spec.cardHorizontalPadding - Spec.avatarSize - Spec.headerSpacing
+                let expectedSlot = min(layout.aliasColumnWidth, availableSlot)
+                if id == "E3" {
+                    // 大额余额可让出槽 121.5 < M=155：别名槽被余额收紧，余额卡与现状逐像素一致。
+                    XCTAssertEqual(expectedSlot, availableSlot, accuracy: 0.001, "E3 别名槽被余额左槽收紧")
+                    XCTAssertLessThan(expectedSlot, layout.aliasColumnWidth - 20, "E3 余额左槽明显小于 M")
+                } else {
+                    XCTAssertEqual(
+                        expectedSlot,
+                        layout.aliasColumnWidth,
+                        accuracy: 0.001,
+                        "\(id) 余额可让出槽 ≥ M 时按 M 封顶"
+                    )
+                }
+                let slotEndPt = Spec.aliasStartPt + expectedSlot
+                let windowEnd = Int(amount.minX) - 1
+                let naturalRightPx = Int(
+                    (Spec.aliasStartPt + min(naturalWidth, expectedSlot) + 8) * scale
+                )
+                let invadingRange = windowEnd..<max(windowEnd, min(adaptive.pixelsWide, naturalRightPx))
+                let baseline = try renderCard(
+                    state: makeState(
+                        name: "x",
+                        providerID: balanceState.configuration.providerID,
+                        metrics: balanceState.snapshot?.normalizedMetrics ?? []
+                    ),
+                    colorScheme: colorScheme
+                )
+                let invadingEdge = rightmostDifferingPixelEdge(
+                    in: adaptive,
+                    comparedTo: baseline,
+                    xRange: invadingRange,
+                    yRange: yRange
+                )
+                let aliasRightEdgePt = max(windowEdge, CGFloat(invadingEdge)) / scale
+                XCTAssertLessThanOrEqual(
+                    aliasRightEdgePt + Spec.balanceAliasClearance,
+                    amount.minX / scale,
+                    "\(id) \(colorScheme) 余额卡别名墨迹右缘 + 2pt ≤ 总额左缘"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    amount.minX / scale - aliasRightEdgePt,
+                    Spec.balanceAliasGap,
+                    "\(id) \(colorScheme) 余额卡别名与总额保留可见间距"
+                )
+                XCTAssertLessThanOrEqual(
+                    aliasRightEdgePt,
+                    slotEndPt + 1.0,
+                    "\(id) \(colorScheme) 余额卡别名墨迹不越过 min(M, 余额左槽) 槽右缘"
+                )
+                // E：M=79 > 别名自然宽 59.6 → 别名完整、整卡与现状逐像素一致。
+                if id == "E" {
+                    let diff = differingPixelCount(in: adaptive, comparedTo: legacy, threshold: 0.008)
+                    XCTAssertEqual(diff, 0, "E \(colorScheme) 余额卡整卡应与现状逐像素一致（diff=\(diff)）")
+                }
+                print(
+                    "MINIMAL_ALIAS_BALANCE_METRIC scenario=\(id) scheme=\(colorScheme == .dark ? "dark" : "light") M=\(layout.aliasColumnWidth) x=\(layout.progressGroupLeftX) amountPt=\(amount.minX / scale)..\(amount.maxX / scale) centerPt=\(centerPt) compositionPt=\(composition.minX / scale)..\(composition.maxX / scale) aliasRightEdgePt=\(aliasRightEdgePt) aliasGapPt=\(amount.minX / scale - aliasRightEdgePt) slotEndPt=\(slotEndPt)"
+                )
+            }
+        }
+        // E3：大额余额可让出左槽 121.5 < M=155 → 别名槽被余额收紧到 121.5，余额卡与现状逐像素一致。
+        let e3 = try XCTUnwrap(scenarios.first { $0.id == "E3" })
+        let e3Layout = MinimalAliasLayout.adaptiveLayout(states: e3.states, now: now)
+        for colorScheme in [ColorScheme.light, .dark] {
+            let legacy = try renderCard(state: e3.states[0], colorScheme: colorScheme)
+            let adaptive = try renderCard(state: e3.states[0], colorScheme: colorScheme, layout: e3Layout)
+            let diff = differingPixelCount(in: adaptive, comparedTo: legacy, threshold: 0.008)
+            XCTAssertEqual(diff, 0, "E3 \(colorScheme) 余额卡别名槽被余额收紧到 121.5，应与现状逐像素一致（diff=\(diff)）")
+        }
+        // E2：M=83 → 余额卡别名槽封顶 83（现状 121.5），墨迹明显短于现状但总额/构成零位移。
+        let e2 = try XCTUnwrap(scenarios.first { $0.id == "E2" })
+        let e2Layout = MinimalAliasLayout.adaptiveLayout(states: e2.states, now: now)
+        for colorScheme in [ColorScheme.light, .dark] {
+            let legacy = try renderCard(state: e2.states[0], colorScheme: colorScheme)
+            let adaptive = try renderCard(state: e2.states[0], colorScheme: colorScheme, layout: e2Layout)
+            let legacyAmount = try amountBounds(in: legacy)
+            let amount = try amountBounds(in: adaptive)
+            let legacyEdge = try aliasWindowRightEdge(in: legacy, groupLeft: legacyAmount.minX) / scale
+            let adaptiveEdge = try aliasWindowRightEdge(in: adaptive, groupLeft: amount.minX) / scale
+            XCTAssertLessThan(
+                adaptiveEdge,
+                legacyEdge - 20,
+                "E2 \(colorScheme) 余额别名槽由 121.5 收紧到 83（墨迹右缘应明显左移）"
+            )
+            XCTAssertLessThanOrEqual(
+                adaptiveEdge,
+                Spec.aliasStartPt + 83 + 1.0,
+                "E2 \(colorScheme) 余额别名墨迹不得越过 83pt 槽右缘"
+            )
+            XCTAssertGreaterThan(adaptiveEdge, 60, "E2 \(colorScheme) 余额别名仍应可见")
+        }
+    }
+
+    @MainActor
+    func test极简自适应场景F最坏顶行84pt列不溢出且极端组合兜底() throws {
+        let scenarios = adaptiveScenarios()
+        let scenarioF = try XCTUnwrap(scenarios.first { $0.id == "F" })
+        let (layout, _) = try verifyAdaptiveLayout(scenario: scenarioF)
+        XCTAssertEqual(layout.columnWidth(for: 3), 84, accuracy: 0.001)
+        // 三列最坏顶行：100% 5h 4h07m / 83% 周 3d12h / 28% 月 18d 在 84pt 列内不减字满号绘制。
+        let worstState = scenarioF.states[0]
+        for colorScheme in [ColorScheme.light, .dark] {
+            let image = try verifyAdaptiveProgressCard(
+                state: worstState,
+                scenario: scenarioF,
+                layout: layout,
+                colorScheme: colorScheme
+            )
+            // 首列左簇（图标 12 + 2.5 + 100% 25.0）墨迹高度 ≥ 6.5pt：未触发 minimumScaleFactor(0.7)。
+            let cluster = try contentBounds(
+                in: image,
+                xRange: Int(layout.progressGroupLeftX * scale)..<Int((layout.progressGroupLeftX + 38) * scale),
+                yRange: Int(7 * scale)..<Int(18 * scale)
+            )
+            let inkHeightPt = (cluster.maxY - cluster.minY) / scale
+            XCTAssertGreaterThanOrEqual(
+                inkHeightPt,
+                6.5,
+                "F \(colorScheme) 首列 100% 5h 4h07m 应按 9.5pt 满号绘制（不缩字，墨迹高 \(inkHeightPt)pt）"
+            )
+            print("MINIMAL_ALIAS_TOPROW_METRIC scenario=F scheme=\(colorScheme == .dark ? "dark" : "light") colW=84 clusterInkPt=\(cluster.minX / scale)..\(cluster.maxX / scale) heightPt=\(inkHeightPt)")
+        }
+        // 合法 10 组边界（含 F 三列）在 84pt 列字体度量余量 ≥ 0.5pt（既有口径）。
+        let legal: [(name: String, metric: NormalizedUsageMetric, reset: String)] = [
+            ("100% 5h 4h07m", progressMetric(id: "fiveHour", label: "近 5 小时", used: 100, windowEnd: now.addingTimeInterval((4 * 60 + 7) * 60)), "4h07m"),
+            ("83% 周 3d12h", progressMetric(id: "weekly", label: "周", used: 83, windowEnd: now.addingTimeInterval((3 * 24 + 12) * 3600)), "3d12h"),
+            ("28% 月 18d", progressMetric(id: "monthly", label: "月", used: 28, windowEnd: now.addingTimeInterval(18 * 86400)), "18d")
+        ]
+        visualCheckLoop: for item in legal {
+            let period = MinimalUsageCardPresentation.period(for: item.metric)
+            let leadingWidth: CGFloat = period.icon == .text
+                ? textWidth(period.title, size: MinimalUsageCardMetrics.periodFallbackSize, weight: .semibold, monospacedDigit: true)
+                : MinimalUsageCardMetrics.periodIconSize
+            let percentWidth = textWidth(UsageFormatter.displayPercentText(item.metric.displayedPercent ?? 0), size: MinimalUsageCardMetrics.percentSize, weight: .semibold, monospacedDigit: true)
+            let resetWidth = textWidth(item.reset, size: MinimalUsageCardMetrics.resetSize, weight: .medium, monospacedDigit: true)
+            let required = leadingWidth + MinimalUsageCardMetrics.periodClusterSpacing + percentWidth
+                + MinimalUsageCardMetrics.periodMinimumGap + resetWidth
+            XCTAssertLessThanOrEqual(required, 84, "\(item.name) 应在 84pt 列内放下")
+            XCTAssertGreaterThanOrEqual(84 - required, 0.5, "\(item.name) 应保留 ≥0.5pt 余量")
+            _ = item.metric
+            continue visualCheckLoop
+        }
+        // 极端合成组合 `100% 30天 4h07m`（自然宽约 88.95pt > 84pt）：沿用既有 minimumScaleFactor(0.7) 兜底，
+        // 在 84pt 列内缩字后不溢出、不越列（保持既有行为并断言不失败）。
+        let extremeMetric = progressMetric(
+            id: "period-2592000",
+            label: "30 天用量",
+            used: 100,
+            windowEnd: now.addingTimeInterval((4 * 60 + 7) * 60)
+        )
+        let extremeColumn = presentationColumn(metric: extremeMetric, percent: 100, resetText: "4h07m")
+        for colorScheme in [ColorScheme.light, .dark] {
+            let columnImage = try renderColumn(extremeColumn, colorScheme: colorScheme)
+            let bounds = try contentBounds(
+                in: columnImage,
+                xRange: 0..<columnImage.pixelsWide,
+                yRange: Int(7 * scale)..<Int(18 * scale)
+            )
+            XCTAssertGreaterThanOrEqual(bounds.minX, -1, "极端组合 30天 左簇不越左缘")
+            XCTAssertLessThanOrEqual(
+                bounds.maxX,
+                84 * scale + 3,
+                "极端组合 100% 30天 4h07m 在 84pt 列内缩字兜底不溢出列右缘"
+            )
+            XCTAssertLessThan(
+                (bounds.maxX - bounds.minX) / scale,
+                textWidth("100% 30天 4h07m", size: MinimalUsageCardMetrics.percentSize, weight: .semibold, monospacedDigit: true)
+                    + 45,
+                "极端组合应缩字（不按自然宽溢出）"
+            )
+            print("MINIMAL_ALIAS_TOPROW_METRIC scenario=F-extreme scheme=\(colorScheme == .dark ? "dark" : "light") colW=84 inkPt=\(bounds.minX / scale)..\(bounds.maxX / scale)")
+        }
+    }
+
+    @MainActor
+    func test极简自适应布局动态重算与纯余额纯数值回退渲染() throws {
+        let scenarios = adaptiveScenarios()
+        let a = try XCTUnwrap(scenarios.first { $0.id == "A" })
+        let b = try XCTUnwrap(scenarios.first { $0.id == "B" })
+        let d2s = try XCTUnwrap(scenarios.first { $0.id == "D2S" })
+        let aLayout = MinimalAliasLayout.adaptiveLayout(states: a.states, now: now)
+        let bLayout = MinimalAliasLayout.adaptiveLayout(states: b.states, now: now)
+        let d2sLayout = MinimalAliasLayout.adaptiveLayout(states: d2s.states, now: now)
+
+        // 同一张 GLM 卡（2 列）：在 A（M=48, x=93）/ B（M=83, x=128）/ D2S（M=74, x=119）下进度区左缘随之重算，
+        // 说明 M 随当前可见列表/别名变化逐帧注入，不是卡片自身常量。
+        let glmState = try XCTUnwrap(a.states.first { $0.configuration.providerID == .glm })
+        let cases: [(layout: MinimalAliasLayout, cols: Int)] = [
+            (aLayout, 2), (bLayout, 2), (d2sLayout, 2)
+        ]
+        for colorScheme in [ColorScheme.light, .dark] {
+            for entry in cases {
+                let image = try renderCard(state: glmState, colorScheme: colorScheme, layout: entry.layout)
+                let runs = try barRuns(
+                    in: image,
+                    expectedColumns: entry.cols,
+                    expectedWidthPt: entry.layout.columnWidth(for: entry.cols)
+                )
+                XCTAssertEqual(
+                    CGFloat(runs[0].start) / scale,
+                    entry.layout.progressGroupLeftX,
+                    accuracy: 2,
+                    "动态布局：同一 GLM 卡在 M=\(entry.layout.aliasColumnWidth) 下左缘应 \(entry.layout.progressGroupLeftX)"
+                )
+                XCTAssertEqual(
+                    CGFloat(runs.last!.end + 1) / scale,
+                    400,
+                    accuracy: 2,
+                    "动态布局：右缘恒 400"
+                )
+            }
+        }
+
+        // 纯余额 / 纯数值 / 空列表 → 回退现状常数（M=83, remaining=272, x=128），不注入或注入 legacy 均一致。
+        let balanceStates = [
+            makeState(name: "DeepSeek 企业主账号余额", providerID: .deepseek, metrics: deepseekMetrics()),
+            makeState(name: "Grsai", providerID: .grsai, metrics: grsaiMetrics())
+        ]
+        let balanceLayout = MinimalAliasLayout.adaptiveLayout(states: balanceStates, now: now)
+        XCTAssertEqual(balanceLayout, .legacy)
+        XCTAssertTrue(balanceLayout.isFallback)
+        // 纯余额长别名不被 83pt 槽额外截断（回退现状：与未注入环境逐像素一致）。
+        for state in balanceStates {
+            for colorScheme in [ColorScheme.light, .dark] {
+                let legacy = try renderCard(state: state, colorScheme: colorScheme)
+                let injected = try renderCard(state: state, colorScheme: colorScheme, layout: balanceLayout)
+                let diff = differingPixelCount(in: injected, comparedTo: legacy, threshold: 0.008)
+                XCTAssertEqual(diff, 0, "纯余额回退 \(state.configuration.displayName) \(colorScheme) 应与现状逐像素一致（diff=\(diff)）")
+            }
+        }
+
+        // 纯数值（NewAPI 4 个 54pt 列）：即使注入自适应布局（K=0 → legacy），数值列仍 54pt、右缘 400。
+        let newAPIState = makeState(name: "NewAPI", providerID: .newAPI, metrics: newAPIMetrics())
+        let newAPILayout = MinimalAliasLayout.adaptiveLayout(states: [newAPIState], now: now)
+        XCTAssertEqual(newAPILayout, .legacy)
+        let expectedRight = Spec.contentRightPt * scale
+        let expectedFirstLeft = expectedRight - (4 * Spec.valueColumnWidth + 3 * Spec.columnSpacing) * scale
+        for colorScheme in [ColorScheme.light, .dark] {
+            let legacy = try renderCard(state: newAPIState, colorScheme: colorScheme)
+            let injected = try renderCard(state: newAPIState, colorScheme: colorScheme, layout: newAPILayout)
+            let diff = differingPixelCount(in: injected, comparedTo: legacy, threshold: 0.008)
+            XCTAssertEqual(diff, 0, "纯数值 NewAPI \(colorScheme) 应与现状逐像素一致（diff=\(diff)）")
+            let bounds = try topRowContentBounds(
+                in: injected,
+                scanStartX: Int(80 * scale),
+                scanEndX: injected.pixelsWide - Int(4 * scale),
+                yRange: Int(7 * scale)..<Int(18 * scale)
+            )
+            XCTAssertEqual(bounds.minX, expectedFirstLeft, accuracy: 8, "NewAPI 4 数值列首列左缘 154pt")
+            XCTAssertEqual(bounds.maxX, expectedRight, accuracy: 8, "NewAPI 4 数值列右缘 400pt")
+            // 4 列各 54pt：每列窗口内应有顶行墨迹；列间 10pt 间隙内应无墨（列不越界、不粘连）。
+            for index in 0..<4 {
+                let colLeft = 154 + CGFloat(index) * (Spec.valueColumnWidth + Spec.columnSpacing)
+                let colRight = colLeft + Spec.valueColumnWidth
+                let ink = contentBoundsIfPresent(
+                    in: injected,
+                    xRange: Int(colLeft * scale)..<Int((colRight - 0.5) * scale),
+                    yRange: Int(7 * scale)..<Int(18 * scale)
+                )
+                XCTAssertNotNil(ink, "NewAPI 第 \(index) 列 54pt 窗口内应有顶行墨迹")
+                if index < 3 {
+                    let gap = contentBoundsIfPresent(
+                        in: injected,
+                        xRange: Int((colRight + 1.5) * scale)..<Int((colRight + Spec.columnSpacing - 1.5) * scale),
+                        yRange: Int(7 * scale)..<Int(18 * scale)
+                    )
+                    XCTAssertNil(gap, "NewAPI 第 \(index) 与 \(index + 1) 列间 10pt 间隙内应无墨（列宽不超 54pt）")
+                }
+            }
+        }
+
+        // 无快照状态行（statusRow）也不进入进度列几何：注入自适应布局时身份区仍按可用宽度，不崩不溢出。
+        let noSnapshot = KeyUsageState(
+            configuration: KeyConfiguration(
+                id: UUID(),
+                name: "火山方舟团队主力凭证华东专用节点",
+                keySuffix: "test",
+                sortOrder: 0,
+                providerID: .opencode,
+                credentialKind: .apiKey
+            ),
+            snapshot: nil,
+            lastSuccessAt: nil,
+            isRefreshing: false,
+            isStale: false,
+            error: nil
+        )
+        let statusLayout = MinimalAliasLayout.adaptiveLayout(states: a.states + [noSnapshot], now: now)
+        for colorScheme in [ColorScheme.light, .dark] {
+            let image = try renderCard(state: noSnapshot, colorScheme: colorScheme, layout: statusLayout)
+            XCTAssertEqual(image.pixelsWide, Int(Spec.cardWidth * scale))
+        }
+    }
+
+    /// 自适应场景截图（A–F × 浅/深）：测试侧按弹窗同口径（`MinimalAliasLayout.adaptiveLayout(states:now:)`）
+    /// 一次算出整张 sheet 的统一布局，经 `renderedSheet` 注入环境后渲染真实 `MinimalUsageCardView`。
+    /// 未设置 `MYTOKEN_MINIMAL_ALIAS_SCREENSHOT_DIR` 时直接 return（CI 下为 no-op）。
+    @MainActor
+    func test极简自适应别名列宽截图与元数据输出() throws {
+        guard let reportDirectory = ProcessInfo.processInfo.environment["MYTOKEN_MINIMAL_ALIAS_SCREENSHOT_DIR"],
+              !reportDirectory.isEmpty else {
+            return
+        }
+        let directoryURL = URL(fileURLWithPath: reportDirectory, isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: directoryURL,
+            withIntermediateDirectories: true
+        )
+        for scenario in adaptiveScenarios() {
+            let layout = MinimalAliasLayout.adaptiveLayout(states: scenario.states, now: now)
+            let cardCount = CGFloat(scenario.states.count)
+            let height = cardCount * Spec.cardHeight + (cardCount - 1) * 7 + 28
+            for colorScheme in [ColorScheme.light, .dark] {
+                let suffix = colorScheme == .dark ? "dark" : "light"
+                let image = try writeScreenshot(
+                    content: renderedSheet(
+                        states: scenario.states,
+                        colorScheme: colorScheme,
+                        height: height,
+                        layout: layout
+                    ),
+                    width: 440,
+                    height: height,
+                    directoryURL: directoryURL,
+                    fileName: "\(scenario.id)-\(suffix).png"
+                )
+                XCTAssertEqual(image.pixelsWide, 880)
+                XCTAssertEqual(image.pixelsHigh, Int(height) * 2)
+                let aliases = scenario.states.map { $0.configuration.displayName }
+                let meta: [String: Any] = [
+                    "scenario": scenario.id,
+                    "scheme": suffix,
+                    "K": layout.maxColumns,
+                    "maxW": layout.maxAliasWidth,
+                    "M": layout.aliasColumnWidth,
+                    "remaining": layout.progressGroupWidth,
+                    "x": layout.progressGroupLeftX,
+                    "colW1": layout.columnWidth(for: 1),
+                    "colW2": layout.columnWidth(for: 2),
+                    "colW3": layout.columnWidth(for: 3),
+                    "cardCount": scenario.states.count,
+                    "aliases": aliases
+                ]
+                if let data = try? JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys]),
+                   let text = String(data: data, encoding: .utf8) {
+                    print("MINIMAL_ALIAS_SCENARIO_META \(text)")
+                }
+            }
+        }
+    }
+
     // MARK: - Rendering helpers
 
+    /// 渲染单卡：默认不注入 `minimalAliasLayout`（沿用回退现状常数 M=83 / remaining=272 / x=128）；
+    /// 传入 `layout` 时模拟弹窗按当前可见列表注入的统一布局（自适应路径）。
     @MainActor
     private func renderCard(
         state: KeyUsageState,
-        colorScheme: ColorScheme
+        colorScheme: ColorScheme,
+        layout: MinimalAliasLayout? = nil
     ) throws -> NSBitmapImageRep {
         let card = MinimalUsageCardView(state: state, now: now)
             .frame(width: Spec.cardWidth, height: Spec.cardHeight)
@@ -1359,6 +2383,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             )
             .environment(\.colorScheme, colorScheme)
             .environment(\.appProgressStyle, .segment)
+            .environment(\.minimalAliasLayout, layout ?? .legacy)
         let renderer = ImageRenderer(content: card)
         renderer.scale = scale
         renderer.proposedSize = ProposedViewSize(
@@ -1369,13 +2394,21 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         return NSBitmapImageRep(cgImage: cgImage)
     }
 
+    /// 卡片 sheet：与弹窗一致，按当前可见凭证集合一次计算统一布局并经环境下发（同一帧所有卡同一 M / x）。
+    @MainActor
+    private func sheetLayout(states: [KeyUsageState]) -> MinimalAliasLayout {
+        MinimalAliasLayout.adaptiveLayout(states: states, now: now)
+    }
+
     @MainActor
     private func renderedSheet(
         states: [KeyUsageState],
         colorScheme: ColorScheme,
-        height: CGFloat
+        height: CGFloat,
+        layout: MinimalAliasLayout? = nil
     ) -> some View {
         let renderDate = now
+        let resolvedLayout = layout ?? sheetLayout(states: states)
         return VStack(spacing: 7) {
             ForEach(Array(states.enumerated()), id: \.offset) { item in
                 MinimalUsageCardView(state: item.element, now: renderDate)
@@ -1390,6 +2423,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         )
         .environment(\.colorScheme, colorScheme)
         .environment(\.appProgressStyle, .segment)
+        .environment(\.minimalAliasLayout, resolvedLayout)
     }
 
     @MainActor
@@ -1399,6 +2433,8 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         height: CGFloat
     ) -> some View {
         let renderDate = now
+        // 余额 / 积分 sheet 为纯余额 → 弹窗布局回退现状常数（M=83、x=128），别名槽不额外封顶。
+        let resolvedLayout = MinimalAliasLayout.adaptiveLayout(states: states, now: now)
         return VStack(spacing: 7) {
             ForEach(Array(states.enumerated()), id: \.offset) { item in
                 MinimalUsageCardView(state: item.element, now: renderDate)
@@ -1413,6 +2449,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         )
         .environment(\.colorScheme, colorScheme)
         .environment(\.appProgressStyle, .segment)
+        .environment(\.minimalAliasLayout, resolvedLayout)
     }
 
     @MainActor
@@ -1859,9 +2896,42 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
         ]
     }
 
+    /// 两图逐像素差异数（RGB 通道最大差 > threshold 记为差异）。
+    private func differingPixelCount(
+        in bitmap: NSBitmapImageRep,
+        comparedTo baseline: NSBitmapImageRep,
+        threshold: CGFloat
+    ) -> Int {
+        guard bitmap.pixelsWide == baseline.pixelsWide,
+              bitmap.pixelsHigh == baseline.pixelsHigh else {
+            return Int.max
+        }
+        var count = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide
+            where colorDistance(rgb(bitmap, x: x, y: y), rgb(baseline, x: x, y: y)) > threshold {
+                count += 1
+            }
+        }
+        return count
+    }
+
     private func barRuns(
         in bitmap: NSBitmapImageRep,
         expectedColumns: Int
+    ) throws -> [(start: Int, end: Int)] {
+        try barRuns(
+            in: bitmap,
+            expectedColumns: expectedColumns,
+            expectedWidthPt: Spec.progressWidth(for: expectedColumns)
+        )
+    }
+
+    /// 按预期列宽（pt）识别进度条像素段：第 n 列列宽由调用方按列宽公式给出（自适应 / 回退现状）。
+    private func barRuns(
+        in bitmap: NSBitmapImageRep,
+        expectedColumns: Int,
+        expectedWidthPt: CGFloat
     ) throws -> [(start: Int, end: Int)] {
         let width = bitmap.pixelsWide
         let height = bitmap.pixelsHigh
@@ -1889,7 +2959,7 @@ final class MinimalUsageCardRenderingTests: XCTestCase {
             if let runStart = start, scanEndX - runStart >= 30 {
                 runs.append((runStart, scanEndX - 1))
             }
-            let expectedBarWidthPx = Int(Spec.progressWidth(for: expectedColumns) * scale)
+            let expectedBarWidthPx = Int(expectedWidthPt * scale)
             runs = runs.filter { abs(($0.end - $0.start + 1) - expectedBarWidthPx) <= 8 }
             guard runs.count == expectedColumns else { continue }
             let widths = runs.map { $0.end - $0.start + 1 }

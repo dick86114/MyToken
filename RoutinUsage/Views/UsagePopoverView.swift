@@ -663,9 +663,17 @@ private extension UsagePopoverView {
 
     @ViewBuilder
     private var minimalCardViews: some View {
+        // 极简档别名列宽自适应：按当前可见（筛选后）凭证列表的名字与进度列数一次算出
+        // 同帧全局 M / remaining / x（K 取可见列表内进度列数最大值；纯余额 / 纯数值 / 空列表
+        // 回退现状常数），下发同帧所有极简卡统一左缘；重命名 / 增删 / 筛选 / 切列表自动重算。
+        let aliasLayout = MinimalAliasLayout.adaptiveLayout(
+            states: filteredPopoverKeyIDs.compactMap { store.state(for: $0) },
+            now: Date()
+        )
         ForEach(filteredPopoverKeyIDs, id: \.self) { id in
             usageRow(for: id, density: .minimal)
         }
+        .environment(\.minimalAliasLayout, aliasLayout)
     }
 
     private var cardSpacing: CGFloat {
