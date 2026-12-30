@@ -69,6 +69,45 @@ function stepRunBlock(stepId) {
 
 const runBlocks = extractRunBlocks(workflowSource);
 
+// 解析 workflow_dispatch.inputs（仅本文件断言所需的字段；不依赖外部 YAML 库）。
+function parseWorkflowInputs(source) {
+  const lines = source.split(/\r?\n/);
+  const start = lines.findIndex((line) => /^\s{2}workflow_dispatch:\s*$/.test(line));
+  assert.notEqual(start, -1, '未找到 workflow_dispatch');
+  const inputsStart = lines.findIndex((line, index) => index > start && /^\s{4}inputs:\s*$/.test(line));
+  assert.notEqual(inputsStart, -1, '未找到 workflow_dispatch.inputs');
+  const parsed = {};
+  let current = null;
+  let listKey = null;
+  for (let index = inputsStart + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line.trim() === '' || line.trim().startsWith('#')) continue;
+    if (line.match(/^ */)[0].length <= 4) break;
+    const inputMatch = /^ {6}([A-Za-z0-9_-]+):\s*$/.exec(line);
+    if (inputMatch) {
+      current = inputMatch[1];
+      parsed[current] = { options: [] };
+      listKey = null;
+      continue;
+    }
+    assert.ok(current, `无法归属 inputs 行：${line}`);
+    const optionMatch = /^ {10}-\s+(.+)$/.exec(line);
+    if (listKey === 'options' && optionMatch) {
+      parsed[current].options.push(String(optionMatch[1]).trim().replace(/^['"]|['"]$/g, ''));
+      continue;
+    }
+    const fieldMatch = /^ {8}([a-z-]+):\s*(.*)$/.exec(line);
+    if (fieldMatch) {
+      const [, key, rawValue] = fieldMatch;
+      listKey = rawValue === '' ? key : null;
+      if (rawValue !== '') {
+        parsed[current][key] = String(rawValue).trim().replace(/^['"]|['"]$/g, '');
+      }
+    }
+  }
+  return parsed;
+}
+
 // 在临时工作目录里复制 scripts/*.mjs，避免 resolve 步骤写的 dist/ 污染仓库工作区。
 function makeSandbox(prefix) {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -162,6 +201,17 @@ test('workflow 接线：校验、解析资产、校验版本、提取 notes 均�
   // release-page-url 来自校验脚本输出，不再固定拼 v<version>（preview 的 v6.7.0 Release 不存在会 404）。
   assert.match(workflowSource, /release-page-url: \$\{\{ steps\.validate\.outputs\.release_page_url \}\}/);
   assert.doesNotMatch(workflowSource, /release-page-url: https:\/\/github\.com\/\$\{\{ github\.repository \}\}\/releases\/tag\/v/);
+  // allow-replace 输入存在且默认 false，仅接受 choice 的 false/true，且校验步骤通过 env 接收该输入。
+  const workflowInputs = parseWorkflowInputs(workflowSource);
+  assert.ok(workflowInputs['allow-replace'], '缺少 workflow_dispatch 输入 allow-replace');
+  assert.equal(workflowInputs['allow-replace'].default, 'false');
+  assert.deepEqual(workflowInputs['allow-replace'].options, ['false', 'true']);
+  assert.match(workflowInputs['allow-replace'].description, /仅 channel=preview/);
+  assert.match(workflowSource, /SYNC_ALLOW_REPLACE: \$\{\{ inputs\['allow-replace'\] \}\}/);
+  // publish_dist 只透传 validate 步骤校验后的输出，不直接透传原始 inputs。
+  assert.match(workflowSource, /^\s*allow-replace:\s*\$\{\{ steps\.validate\.outputs\.allow_replace \}\}\s*$/m);
+  assert.doesNotMatch(workflowSource, /allow-replace:\s*\$\{\{\s*inputs/);
+  assert.doesNotMatch(workflowSource, /allow-replace:\s*\$\{\{\s*steps\.resolve\.outputs/);
   // 发布动作保持固定 commit 与 channel 透传，且渠道不写死。
   assert.match(workflowSource, /publish-dist@acd68cb6acac594a7a166f3bcc2334653de3160d/);
   assert.match(workflowSource, /channel: \$\{\{ inputs\.channel \}\}/);
@@ -199,7 +249,8 @@ test('校验步骤（真实 YAML run 块）：preview/stable 写 GITHUB_OUTPUT r
     assert.equal(preview.status, 0, `preview validate 失败：\n${preview.stdout}\n${preview.stderr}`);
     assert.equal(
       readFileSync(outputPath, 'utf8'),
-      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/android-preview-6.7.0-1\n',
+      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/android-preview-6.7.0-1\n' +
+        'allow_replace=false\n',
     );
 
     writeFileSync(outputPath, '', 'utf8');
@@ -219,8 +270,56 @@ test('校验步骤（真实 YAML run 块）：preview/stable 写 GITHUB_OUTPUT r
     assert.equal(stable.status, 0, `stable validate 失败：\n${stable.stdout}\n${stable.stderr}`);
     assert.equal(
       readFileSync(outputPath, 'utf8'),
-      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/v6.6.7\n',
+      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/v6.6.7\n' +
+        'allow_replace=false\n',
     );
+
+    // preview + allow-replace=true（preview 2 替换 preview 1）：通过并输出 allow_replace=true。
+    writeFileSync(outputPath, '', 'utf8');
+    const previewReplace = runStep('validate', {
+      ...base,
+      env: {
+        ...base.env,
+        SYNC_PRODUCT: 'mytoken',
+        SYNC_PLATFORM: 'android',
+        SYNC_TAG: 'android-preview-6.7.0-2',
+        SYNC_CHANNEL: 'preview',
+        SYNC_ARCH: 'universal',
+        SYNC_VERSION: '6.7.0',
+        SYNC_VERSION_CODE: '6707',
+        SYNC_ALLOW_REPLACE: 'true',
+      },
+    });
+    assert.equal(
+      previewReplace.status,
+      0,
+      `preview+allow-replace=true validate 失败：\n${previewReplace.stdout}\n${previewReplace.stderr}`,
+    );
+    assert.equal(
+      readFileSync(outputPath, 'utf8'),
+      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/android-preview-6.7.0-2\n' +
+        'allow_replace=true\n',
+    );
+
+    // stable + allow-replace=true：validate 步骤以 ::error:: 退出 1 且不写任何输出。
+    writeFileSync(outputPath, '', 'utf8');
+    const stableReplace = runStep('validate', {
+      ...base,
+      env: {
+        ...base.env,
+        SYNC_PRODUCT: 'mytoken',
+        SYNC_PLATFORM: 'android',
+        SYNC_TAG: 'v6.6.7',
+        SYNC_CHANNEL: 'stable',
+        SYNC_ARCH: 'universal',
+        SYNC_VERSION: '6.6.7',
+        SYNC_VERSION_CODE: '6607',
+        SYNC_ALLOW_REPLACE: 'true',
+      },
+    });
+    assert.equal(stableReplace.status, 1);
+    assert.match(stableReplace.stderr, /::error::channel=stable 不允许 allow-replace=true/);
+    assert.equal(readFileSync(outputPath, 'utf8'), '');
 
     writeFileSync(outputPath, '', 'utf8');
     const bad = runStep('validate', {

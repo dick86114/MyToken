@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 校验手动补发国内分发源（sync-distribution.yml）的输入，并解析国内分发源清单里的发布页 URL。
 // 零依赖，供工作流与本地测试共用。CLI 读取 SYNC_* / GITHUB_REPOSITORY 环境变量，并把
-// release_page_url 写入 GITHUB_OUTPUT；未设置 GITHUB_OUTPUT 时打印到 stdout。
+// release_page_url 与 allow_replace 写入 GITHUB_OUTPUT；未设置 GITHUB_OUTPUT 时打印到 stdout。
 
 import { appendFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -22,6 +22,14 @@ export function parsePreviewTag(tag) {
   return { version: match[1], iteration: Number(match[2]) };
 }
 
+// allow-replace 只接受字面量 ''/false/true（空视为 false，即默认行为）；拒绝 yes/1/TRUE 等其它值。
+export function normalizeAllowReplace(value) {
+  const raw = value ?? '';
+  if (raw === '' || raw === 'false') return false;
+  if (raw === 'true') return true;
+  throw new Error(`allow-replace 只能是 true 或 false（收到：${String(raw)}）`);
+}
+
 export function validateSyncInputs(inputs) {
   const product = inputs.product ?? '';
   const platform = inputs.platform ?? '';
@@ -30,6 +38,7 @@ export function validateSyncInputs(inputs) {
   const arch = inputs.arch ?? '';
   const version = inputs.version ?? '';
   const versionCode = inputs.versionCode ?? '';
+  const allowReplace = normalizeAllowReplace(inputs.allowReplace);
 
   if (!PRODUCT_RE.test(product)) {
     throw new Error('product 格式非法');
@@ -78,6 +87,11 @@ export function validateSyncInputs(inputs) {
     throw new Error('只有 channel=preview 才能使用 android-preview- 开头的 tag');
   }
 
+  // 仅 preview 允许替换同版本预览包（例如 preview 2 替换 preview 1）；stable/beta 等通道传 true 一律拒绝。
+  if (allowReplace && channel !== 'preview') {
+    throw new Error(`channel=${channel} 不允许 allow-replace=true（仅 channel=preview 可替换同版本预览包）`);
+  }
+
   return { previewIteration };
 }
 
@@ -102,8 +116,10 @@ function main(env) {
     arch: env.SYNC_ARCH ?? '',
     version: env.SYNC_VERSION ?? '',
     versionCode: env.SYNC_VERSION_CODE ?? '',
+    allowReplace: env.SYNC_ALLOW_REPLACE ?? '',
   };
   const { previewIteration } = validateSyncInputs(inputs);
+  const allowReplace = normalizeAllowReplace(inputs.allowReplace);
   const releasePageUrl = resolveReleasePageUrl({
     channel: inputs.channel,
     repository: env.GITHUB_REPOSITORY ?? '',
@@ -111,7 +127,7 @@ function main(env) {
     version: inputs.version,
   });
 
-  const outputs = [`release_page_url=${releasePageUrl}`];
+  const outputs = [`release_page_url=${releasePageUrl}`, `allow_replace=${allowReplace}`];
   if (env.GITHUB_OUTPUT) {
     appendFileSync(env.GITHUB_OUTPUT, `${outputs.join('\n')}\n`, 'utf8');
   } else {

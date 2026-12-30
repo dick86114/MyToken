@@ -37,6 +37,14 @@ on:
         required: false
         default: ''
         type: string
+      allow-replace:
+        description: '允许替换同版本分发内容（仅 channel=preview 时可为 true；stable/beta 等其它通道传 true 会被拒绝），默认 false'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
 
 permissions:
   contents: read
@@ -66,10 +74,12 @@ jobs:
           SYNC_ARCH: ${{ inputs.arch }}
           SYNC_VERSION: ${{ inputs.version }}
           SYNC_VERSION_CODE: ${{ inputs['version-code'] }}
+          SYNC_ALLOW_REPLACE: ${{ inputs['allow-replace'] }}
         run: |
           set -euo pipefail
           # 既有 stable 校验保持不变；channel=preview 额外校验 platform=android、tag 形如
           # android-preview-<version>-<iteration> 且 tag 内版本与 inputs.version 一致。
+          # allow-replace 仅接受 true/false（空视为 false），且仅 channel=preview 可为 true。
           # 同时解析 release-page-url（stable: /releases/tag/v<version>，preview: /releases/tag/<tag>），
           # 逻辑与测试见 scripts/sync-distribution-inputs.mjs。
           node scripts/sync-distribution-inputs.mjs
@@ -134,6 +144,8 @@ jobs:
           file: dist/${{ steps.resolve.outputs.asset }}
           notes-file: dist/release-notes.md
           release-page-url: ${{ steps.validate.outputs.release_page_url }}
+          # 只透传 validate 步骤校验后的 allow_replace（true/false），不直接透传 inputs['allow-replace']。
+          allow-replace: ${{ steps.validate.outputs.allow_replace }}
 
       - name: 补发失败提示
         if: failure()
