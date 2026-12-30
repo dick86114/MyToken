@@ -17,6 +17,16 @@ class WidgetConfigStore(context: Context) {
         return migrateLegacySelection(appWidgetId, kind)
     }
 
+    /** 只读取配置中记录的 kind，供不知道组件类型的入口（如刷新广播）使用。 */
+    fun peekKind(appWidgetId: Int): WidgetKind? {
+        val raw = preferences.getString(configKey(appWidgetId), null) ?: return null
+        return runCatching {
+            WidgetKind.entries.firstOrNull {
+                it.name == JSONObject(raw).optString("kind", WidgetKind.Credential.name)
+            }
+        }.getOrNull()
+    }
+
     fun migrateLegacySelection(
         appWidgetId: Int,
         kind: WidgetKind = WidgetKind.Credential,
@@ -26,7 +36,6 @@ class WidgetConfigStore(context: Context) {
         val config = WidgetConfig(
             kind = kind,
             credentialId = credentialId,
-            style = WidgetDisplayStyle.Auto,
         )
         if (credentialId != null) {
             save(appWidgetId, config)
@@ -137,12 +146,9 @@ class WidgetConfigStore(context: Context) {
             "overviewCredentialIds",
             JSONArray(config.limitedOverviewCredentialIds.map(UUID::toString)),
         )
-        .put("style", config.style.name)
-        .put("primaryMetricId", config.primaryMetricId ?: JSONObject.NULL)
         .put("overviewSource", config.overviewSource.name)
         .put("themeMode", config.themeMode.name)
         .put("autoRefreshInterval", config.autoRefreshInterval.name)
-        .put("sizePreference", config.sizePreference.name)
 
     private fun decode(json: JSONObject): WidgetConfig = WidgetConfig(
         kind = WidgetKind.entries.firstOrNull {
@@ -150,19 +156,16 @@ class WidgetConfigStore(context: Context) {
         } ?: WidgetKind.Credential,
         credentialId = json.optString("credentialId")
             .takeIf { it.isNotBlank() && it != "null" }
-            ?.let(UUID::fromString),
+            ?.let { runCatching { UUID.fromString(it) }.getOrNull() },
         overviewCredentialIds = json.optJSONArray("overviewCredentialIds")
             ?.let { array ->
                 (0 until array.length()).mapNotNull { index ->
-                    array.optString(index).takeIf(String::isNotBlank)?.let(UUID::fromString)
+                    array.optString(index)
+                        .takeIf(String::isNotBlank)
+                        ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
                 }
             }
             .orEmpty(),
-        style = WidgetDisplayStyle.fromStorage(
-            json.optString("style", WidgetDisplayStyle.Auto.name)
-        ),
-        primaryMetricId = json.optString("primaryMetricId")
-            .takeIf { it.isNotBlank() && it != "null" },
         overviewSource = WidgetOverviewSource.fromStorage(
             json.optString("overviewSource", WidgetOverviewSource.AllEnabled.name)
         ),
@@ -171,9 +174,6 @@ class WidgetConfigStore(context: Context) {
         ),
         autoRefreshInterval = WidgetAutoRefreshInterval.fromStorage(
             json.optString("autoRefreshInterval").takeIf { it.isNotBlank() && it != "null" }
-        ),
-        sizePreference = WidgetSizePreference.fromStorage(
-            json.optString("sizePreference").takeIf { it.isNotBlank() && it != "null" }
         ),
     )
 

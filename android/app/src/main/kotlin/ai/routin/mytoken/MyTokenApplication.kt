@@ -5,13 +5,15 @@ import ai.routin.mytoken.core.refresh.LegacyRefreshCleanup
 import ai.routin.mytoken.core.diagnostics.AppLog
 import ai.routin.mytoken.core.diagnostics.AppLogLevel
 import ai.routin.mytoken.diagnostics.CrashLogWriter
-import ai.routin.mytoken.widget.CredentialWidgetUpdater
-import ai.routin.mytoken.widget.WidgetAutoRefreshScheduler
 import ai.routin.mytoken.widget.WidgetConfigStore
 import ai.routin.mytoken.widget.WidgetPresence
+import ai.routin.mytoken.widget.WidgetRefreshScheduler
+import ai.routin.mytoken.widget.WidgetSnapshotWriter
+import ai.routin.mytoken.widget.WidgetUpdateDispatcher
 import ai.routin.mytoken.widget.syncWidgetsOnCredentialChanges
 import ai.routin.mytoken.widget.syncWidgetsOnUsageChanges
 import android.app.Application
+import android.content.res.Configuration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +37,8 @@ open class MyTokenApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        lastNightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        lastFontScale = resources.configuration.fontScale
 
         // 应用内日志：用户长按「关于」即可导出，交给开发者排查。
         AppLog.init(this)
@@ -65,21 +69,24 @@ open class MyTokenApplication : Application() {
         appScope.launch {
             runCatching { LegacyRefreshCleanup.cancel(this@MyTokenApplication) }
         }
-        // 启动时按已保存组件配置同步自动刷新周期任务。
+        // 启动时按真实存在的组件同步自动刷新周期任务，并预热单一快照仓库。
         appScope.launch {
-            runCatching { WidgetAutoRefreshScheduler.sync(this@MyTokenApplication) }
+            runCatching { WidgetRefreshScheduler.sync(this@MyTokenApplication) }
+            runCatching { WidgetSnapshotWriter.syncFromGraph(this@MyTokenApplication) }
+            if (WidgetPresence.hasAnyWidgets(this@MyTokenApplication)) {
+                runCatching { WidgetUpdateDispatcher.updateAll(this@MyTokenApplication) }
+            }
         }
-        // 应用内切换外观或主题家族后，桌面上的组件立即跟随重绘（无组件时跳过）。
+        // 应用内切换主题家族后：刷新快照里的家族字段并重绘全部组件。
         appScope.launch {
             graph.displaySettingsStore.settings
-                .map { it.themeMode to it.themeFamily }
+                .map { it.themeFamily }
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
                     if (WidgetPresence.hasAnyWidgets(this@MyTokenApplication)) {
-                        runCatching {
-                            CredentialWidgetUpdater.updateAll(this@MyTokenApplication)
-                        }
+                        runCatching { WidgetSnapshotWriter.syncFromGraph(this@MyTokenApplication) }
+                        runCatching { WidgetUpdateDispatcher.updateAll(this@MyTokenApplication) }
                     }
                 }
         }
@@ -108,21 +115,45 @@ open class MyTokenApplication : Application() {
                 }
             }
         }
-        // 主应用刷新完成后同步重绘组件；组件自身的手动刷新仍走 WorkManager。
+        // 主应用刷新完成后写入快照并直接重绘组件（应用内刷新联动）。
         appScope.syncWidgetsOnUsageChanges(
             states = graph.refreshUseCase.states,
-            redrawAll = { ai.routin.mytoken.widget.CredentialWidgetUpdater.updateAll(this@MyTokenApplication) },
+            redrawAll = {
+                WidgetSnapshotWriter.syncFromGraph(this@MyTokenApplication)
+                if (WidgetPresence.hasAnyWidgets(this@MyTokenApplication)) {
+                    WidgetUpdateDispatcher.updateAll(this@MyTokenApplication)
+                }
+            },
         )
-        // 凭证删除/启停/改名后清理失效的组件配置并立即重绘（含删除最后一条的场景）。
+        // 凭证删除/启停/改名后清理失效的组件配置，同步快照并立即重绘（含删除最后一条的场景）。
         val widgetConfigStore = WidgetConfigStore(this)
         appScope.syncWidgetsOnCredentialChanges(
             credentials = graph.credentialRepository.observeCredentials(),
             pruneConfig = { existingIds -> widgetConfigStore.pruneMissingCredentials(existingIds) },
             redrawAll = {
+                WidgetSnapshotWriter.syncFromGraph(this@MyTokenApplication)
                 if (WidgetPresence.hasAnyWidgets(this@MyTokenApplication)) {
-                    CredentialWidgetUpdater.updateAll(this@MyTokenApplication)
+                    WidgetUpdateDispatcher.updateAll(this@MyTokenApplication)
                 }
             },
         )
+    }
+
+    private var lastNightMode: Int = -1
+    private var lastFontScale: Float = -1f
+
+    /** 系统夜间模式或字体缩放切换时实时重绘（FollowApp 外观 = SYSTEM 语义）。 */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val nightMode = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val fontScale = newConfig.fontScale
+        val changed = nightMode != lastNightMode || fontScale != lastFontScale
+        if (!changed) return
+        lastNightMode = nightMode
+        lastFontScale = fontScale
+        if (!WidgetPresence.hasAnyWidgets(this)) return
+        appScope.launch {
+            runCatching { WidgetUpdateDispatcher.updateAll(this@MyTokenApplication) }
+        }
     }
 }

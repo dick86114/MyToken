@@ -7,19 +7,6 @@ enum class WidgetKind {
     Overview,
 }
 
-/** 旧配置仍会持久化 style / primaryMetricId / overviewSource；布局由尺寸决定，保留字段仅为兼容。 */
-enum class WidgetDisplayStyle {
-    Auto,
-    FocusRing,
-    ScanBand,
-    SignalTiles;
-
-    companion object {
-        fun fromStorage(raw: String?): WidgetDisplayStyle =
-            entries.firstOrNull { it.name == raw } ?: Auto
-    }
-}
-
 enum class WidgetOverviewSource {
     AllEnabled,
     Manual;
@@ -30,36 +17,7 @@ enum class WidgetOverviewSource {
     }
 }
 
-enum class WidgetSizeKind {
-    Compact,
-    Wide,
-    Standard,
-    Expanded,
-}
-
-/** 配置页选择的组件尺寸偏好；Auto 跟随启动器实际尺寸，显式档位固定按该档排版。 */
-enum class WidgetSizePreference {
-    Auto,
-    Compact,
-    Wide,
-    Standard,
-    Expanded;
-
-    fun toSizeKind(): WidgetSizeKind? = when (this) {
-        Auto -> null
-        Compact -> WidgetSizeKind.Compact
-        Wide -> WidgetSizeKind.Wide
-        Standard -> WidgetSizeKind.Standard
-        Expanded -> WidgetSizeKind.Expanded
-    }
-
-    companion object {
-        fun fromStorage(raw: String?): WidgetSizePreference =
-            entries.firstOrNull { it.name == raw } ?: Auto
-    }
-}
-
-/** 组件外观：默认跟随应用外观；主题家族始终跟随应用设置。 */
+/** 组件外观：默认跟随手机系统深浅模式（SYSTEM 语义）；主题家族始终跟随应用设置。 */
 enum class WidgetThemeMode {
     FollowApp,
     Light,
@@ -86,16 +44,20 @@ enum class WidgetAutoRefreshInterval(val minutes: Long?) {
     }
 }
 
+/**
+ * v2 组件配置。
+ *
+ * 旧版本持久化的 `style` / `primaryMetricId` / `sizePreference` 字段不再生效：
+ * 布局由桌面实际尺寸自动决定，读取旧配置时这些字段被忽略，其余字段与旧
+ * widget id 原样保留。
+ */
 data class WidgetConfig(
     val kind: WidgetKind = WidgetKind.Credential,
     val credentialId: UUID? = null,
     val overviewCredentialIds: List<UUID> = emptyList(),
-    val style: WidgetDisplayStyle = WidgetDisplayStyle.Auto,
-    val primaryMetricId: String? = null,
     val overviewSource: WidgetOverviewSource = WidgetOverviewSource.AllEnabled,
     val themeMode: WidgetThemeMode = WidgetThemeMode.FollowApp,
     val autoRefreshInterval: WidgetAutoRefreshInterval = WidgetAutoRefreshInterval.default,
-    val sizePreference: WidgetSizePreference = WidgetSizePreference.Auto,
 ) {
     val limitedOverviewCredentialIds: List<UUID>
         get() = overviewCredentialIds.distinct().take(MAX_OVERVIEW_CREDENTIALS)

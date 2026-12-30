@@ -101,7 +101,8 @@ dependencies {
     // AppGraph 构造 Room 数据库时直接引用 androidx.room.Room，app 需要该依赖。
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
-    implementation("androidx.glance:glance-appwidget:1.1.0")
+    // 此前由已移除的 glance-appwidget 传递暴露的 DataStore 类型；data/feature 模块已在直接使用。
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
@@ -117,6 +118,8 @@ dependencies {
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.compose.ui:ui-test-manifest")
+    testImplementation("androidx.work:work-testing:2.9.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 
     androidTestImplementation(project(":feature-transfer"))
