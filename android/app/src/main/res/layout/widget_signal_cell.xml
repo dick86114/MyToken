@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="0dp"
     android:layout_height="wrap_content"
-    android:orientation="vertical">
+    android:layout_marginStart="4dp"
+    android:layout_weight="1"
+    android:orientation="vertical"
+    tools:ignore="SmallSp,RtlSymmetry">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -12,8 +16,8 @@
 
         <ImageView
             android:id="@+id/row_icon"
-            android:layout_width="11dp"
-            android:layout_height="11dp"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
             android:contentDescription="@null"
             android:scaleType="fitCenter" />
 
@@ -21,29 +25,29 @@
             android:id="@+id/row_name"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="3dp"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:textSize="10sp" />
+            android:textSize="10sp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/row_reset"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="3dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:textSize="9sp" />
+            android:textSize="9.5sp"
+            android:visibility="invisible" />
 
         <TextView
             android:id="@+id/row_pct"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:autoSizeMaxTextSize="11.5dp"
-            android:autoSizeMinTextSize="8dp"
-            android:autoSizeStepGranularity="1dp"
-            android:autoSizeTextType="uniform"
+            android:layout_marginStart="3dp"
             android:gravity="end"
             android:includeFontPadding="false"
             android:maxLines="1"
@@ -54,8 +58,8 @@
     <ImageView
         android:id="@+id/row_dots"
         android:layout_width="match_parent"
-        android:layout_height="8dp"
-        android:layout_marginTop="4dp"
+        android:layout_height="4dp"
+        android:layout_marginTop="1.5dp"
         android:contentDescription="@null"
         android:scaleType="fitXY" />
 </LinearLayout>

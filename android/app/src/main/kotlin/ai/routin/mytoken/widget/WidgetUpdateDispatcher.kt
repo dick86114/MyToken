@@ -100,6 +100,8 @@ object WidgetUpdateDispatcher {
         theme: WidgetVisualTheme,
         fontScale: Float,
         nowMs: Long,
+        widthDp: Int = tier.designWidthDp,
+        heightDp: Int = tier.designHeightDp,
     ): RemoteViews = WidgetRenderer.render(
         WidgetRenderRequest(
             context = context,
@@ -111,6 +113,8 @@ object WidgetUpdateDispatcher {
             theme = theme,
             fontScale = fontScale,
             nowMs = nowMs,
+            widthDp = widthDp,
+            heightDp = heightDp,
         )
     )
 
@@ -148,6 +152,8 @@ object WidgetUpdateDispatcher {
         }
         return renderRemoteViews(
             context, appWidgetId, kind, tier, config, snapshot, theme, fontScale, nowMs,
+            widthDp = fallback?.first ?: tier.designWidthDp,
+            heightDp = fallback?.second ?: tier.designHeightDp,
         )
     }
 
@@ -165,13 +171,17 @@ object WidgetUpdateDispatcher {
     ): RemoteViews {
         val map = LinkedHashMap<SizeF, RemoteViews>()
         sizes.forEach { size ->
+            val widthDp = size.width.roundToInt()
+            val heightDp = size.height.roundToInt()
             val tier = WidgetSizePolicy.tierFor(
-                widthDp = size.width.roundToInt(),
-                heightDp = size.height.roundToInt(),
+                widthDp = widthDp,
+                heightDp = heightDp,
                 kind = kind,
             )
             map[size] = renderRemoteViews(
                 context, appWidgetId, kind, tier, config, snapshot, theme, fontScale, nowMs,
+                widthDp = widthDp,
+                heightDp = heightDp,
             )
         }
         return RemoteViews(map)

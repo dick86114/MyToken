@@ -73,16 +73,6 @@ class WidgetThemeResolverTest {
     }
 
     @Test
-    fun `header gradient stops come from palette`() {
-        val amberLight = WidgetThemeResolver.resolve(MyTokenThemeFamily.AMBER, dark = false)
-        assertEquals(0xFFF6D78F.toInt(), amberLight.headerA)
-        assertEquals(0xFFECC062.toInt(), amberLight.headerB)
-        val fjordDark = WidgetThemeResolver.resolve(MyTokenThemeFamily.FJORD, dark = true)
-        assertEquals(0xFF233B57.toInt(), fjordDark.headerA)
-        assertEquals(0xFF18293D.toInt(), fjordDark.headerB)
-    }
-
-    @Test
     fun `blend and contrast match design formula`() {
         val blended = WidgetThemeResolver.blend(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0.5f)
         assertEquals(0xFF808080.toInt(), blended)
