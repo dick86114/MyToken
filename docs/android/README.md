@@ -129,42 +129,37 @@ cd android
 
 ## 桌面小组件
 
-桌面提供「MyToken 凭证」与「MyToken 总览」两个 Glance 组件，保留原组件 Provider 类名、
-receiver、action、旧组件 id 与 `credential_<id>` 旧配置键，桌面已添加的组件升级后不丢失。
+桌面提供「MyToken 凭证」与「MyToken 总览」两个经典 RemoteViews 组件（方案 B，已移除 Glance），
+保留原组件 Provider 类名、receiver、旧组件 id 与 `credential_<id>` 旧配置键，桌面已添加的组件升级后不丢失。
 
-- **主题**：`core-ui` 的 `MyTokenThemes.widgetTheme(family, dark)` 把六套主题家族 +
-  中性基础色板映射成纯数据 `MyTokenWidgetTheme`（surface / canvas / subtle / line /
-  ink / muted / accent / accentText / onAccent / 语义色 / 票头渐变色标等）。
-  Glance UI 不再读取 `widget_glance_*` 资源，统一使用 `ColorProvider(Color)`；
-  `widget_glance_*` 仅留给 `glance_widget_loading` 初始占位布局兜底。
-  组件外观可在配置页选择跟随应用 / 浅色 / 深色（`WidgetConfig.themeMode`），
-  主题家族始终跟随应用设置；告警语义色（正常/警告/严重/不可用）保持中性。
-  应用内主题变化由 `MyTokenApplication` 观察 `displaySettingsStore.settings` 去重后重绘组件，
-  `provideGlance` 每次渲染也读取最新设置。
-- **尺寸与排版**：`WidgetLayoutPolicy.kindFor(widthDp, heightDp)` 划分 Compact / Wide /
-  Standard / Expanded 四档，`SizeMode.Responsive` 声明 1x1 / 2x1 / 4x1 / 2x2 / 4x2 / 4x4
-  等尺寸；每档独立排版（不是等比缩放），统一卡片 22dp 圆角、主题 surface、发丝边、
-  票头渐变条、供应商 Logo、等宽数字、右上角刷新控件与「更新于 HH:mm」状态脚注。
-  总览按风险优先排序，超出容量显示 `+N`，每条可点击进入凭证详情。
-- **配置页**：`CredentialWidgetConfigActivity` 使用 `MyTokenTheme` 与设计组件，按供应商
-  分组选择凭证；支持外观、自动刷新（关闭 / 15 / 30 / 60 分钟，默认 30）、预览尺寸切换与
-  实时预览（总览含多凭证预览）；总览手动选择上限为 8 个。
-- **刷新**：右上角刷新按钮走 `WidgetRefreshAction`，立即点亮刷新态并加急一次性任务
-  `mytoken-widget-refresh-all`。自动刷新由 `WidgetAutoRefreshScheduler` 读取全部已配置
-  组件周期，取最短非关闭周期，以 `ExistingPeriodicWorkPolicy.UPDATE` 调度唯一周期任务
-  `mytoken-widget-auto-refresh`；全部关闭或无组件时取消。该任务与手动一次性任务互不取消，
-  周期刷新不点亮也不清除手动「正在获取」态。触发同步调度的时机：配置保存/删除、两个
-  Provider 的 `onEnabled`/`onDisabled`/`onUpdate`/`onDeleted` 以及应用启动初始化。
-  注意 WorkManager 周期任务最短 15 分钟，Doze 与 OEM 省电策略可能进一步延迟。
-- **冷启动与凭证变更**：冷进程回退缓存快照时标记 Stale 并按当前健康阈值重新归一化，
-  不再误报「数据已更新」；凭证删除/启停/改名会 debounce 后清理已失效的组件配置并重绘
-  （删除最后一条凭证同样触发），失效的单凭证选择置空、总览手动列表过滤失效 ID。
+- **渲染层**：`WidgetRenderer` 纯函数式生成 `RemoteViews`（布局 XML 禁用 `?attr`，颜色用显式 ARGB，
+  位图经 `WidgetBitmapFactory` LRU 缓存并降采样）。单凭证 = 方向 C「信号卡」：12 格点阵信号排 +
+  3dp 主题票头细线，余额/积分卡不画空格（总额居中 + 构成右下角）；总览 = 方向 A「极简行」：
+  logo + 别名 + P2 左簇（周期图标 → % → 去「剩」倒计时）+ 连续细条，无点阵/无票头线，容量 1/2/2/4/6，
+  超出 `+N`，按风险优先排序。切换主题/深浅/状态/resize 全部直接 `AppWidgetManager.updateAppWidget`。
+- **尺寸**：自动随桌面实际尺寸（`onAppWidgetOptionsChanged` 立即重排）；`WidgetOptionsPolicy`
+  API 31+ 优先读 `OPTION_APPWIDGET_SIZES` 并以 `RemoteViews(Map<SizeF, RemoteViews>)` 按真实尺寸渲染，
+  pre-31 按横竖屏 `MIN/MAX` options 回退；`WidgetSizePolicy` 划分 Micro / Strip / Card / Grid 4×2 /
+  Grid 4×4 五档阈值。已移除 `sizePreference` 固定尺寸偏好（旧配置字段忽略并保留）。
+- **主题**：`WidgetThemeResolver` 从 `core-ui` 的 `MyTokenThemes.widgetTheme` 推导六家族 × 浅/深 token
+  （笔触色 / 告警浅色深色 / 票头渐变）；外观默认跟随手机系统深浅（`WidgetThemeMode.FollowApp` = SYSTEM，
+  `MyTokenApplication.onConfigurationChanged` 监测夜间模式切换实时重绘）；主题家族跟随 App 当前设置。
+- **状态**：`WidgetStateResolver` 纯函数状态机（正常/刷新中/失败/认证失败/停用/过期/无数据/无指标/未配置）；
+  停用/过期不触发告警色，失败保留旧数据并显示红点，认证失败改用钥匙图标 + 文案。
+- **数据与刷新**：`WidgetSnapshotStore`（`filesDir/widget/widget-snapshot.json` 原子写 + `.bak` 备份 +
+  `revision`，不含密钥）是唯一快照源；`WidgetSnapshotWriter` 从仓储/用量状态/主题家族归一化写入；
+  `WidgetRefreshOrchestrator`（并发 3、去重、超时 20s、失败重试、`finally` 清刷新态并落盘失败结果）由
+  `WidgetRefreshWorker` 调用；手动刷新走显式 `PendingIntent` 广播（`WidgetRefreshReceiver` → 刷新中快照 →
+  直接重绘 → 入队唯一任务），不使用 `setExpedited`（Android 10/11 不走 expedited/`getForegroundInfo` 路径）。
+  `WidgetRefreshScheduler` 只按真实存在的 widget id 读配置并调度周期任务（15/30/60/关，网络约束）。
+- **配置页**：`CredentialWidgetConfigActivity` `exported=true`、`reconfigurable`、DayNight 主题；
+  取消同样携带 `EXTRA_APPWIDGET_ID`；只看 `APPWIDGET_CONFIGURE` 动作；预览直接调用 `WidgetRenderer`
+  渲染成位图（与真实组件同一套渲染器）；保存即落盘 + 立即重绘 + 入队刷新 + 同步调度。
+- **无障碍**：根视图合并朗读（名称、状态、各指标/余额/构成）；刷新热区 44×44dp 带 contentDescription；
+  点阵/细条附带「已用 X%，N 格中亮 M 格」语义；大字体按 `fontScale` 减少条目/列数并限制行数不溢出。
 - **后台周期刷新**：全局后台周期 `RefreshWorker` 与 `AppBackgroundRefreshDelegate` 已移除，
   启动时仅由 `LegacyRefreshCleanup` 取消旧版本遗留的 `mytoken-background-refresh` 唯一任务；
   刷新入口仅保留打开应用、手动刷新与桌面组件刷新。
-- **兼容**：`WidgetConfigStore.decode` 对缺失的 `themeMode` / `autoRefreshInterval` 给默认值
-  （跟随应用、30 分钟），继续解析旧字段 `style` / `primaryMetricId` / `overviewSource`，
-  未知枚举值回落到默认值；`loadAll()` 同时纳入仅存 `credential_<id>` 键的旧组件。
 
 ## 首页卡片与收合细节
 

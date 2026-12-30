@@ -8,16 +8,14 @@ import ai.routin.mytoken.core.ui.MyTokenSection
 import ai.routin.mytoken.core.ui.MyTokenTheme
 import ai.routin.mytoken.core.ui.MyTokenThemeFamily
 import ai.routin.mytoken.core.ui.MyTokenThemeTokens
-import ai.routin.mytoken.core.ui.MyTokenThemes
 import ai.routin.mytoken.core.ui.MyTokenType
 import ai.routin.mytoken.domain.model.Credential
-import ai.routin.mytoken.domain.model.UsageSnapshot
 import ai.routin.mytoken.feature.home.ProviderCatalog
-import ai.routin.mytoken.feature.settings.AppThemeMode
 import ai.routin.mytoken.feature.settings.DisplaySettings
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,6 +29,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -53,16 +52,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.glance.appwidget.GlanceAppWidget
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import java.util.UUID
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
+/**
+ * 组件配置页：
+ * - `exported=true` + `APPWIDGET_CONFIGURE`（第三方启动器可拉起）；
+ * - DayNight 窗口主题；取消结果也携带 `EXTRA_APPWIDGET_ID`；
+ * - 预览与真实组件共用 [WidgetRenderer]；无固定尺寸选项（自动随桌面）；
+ * - 保存立即落盘 + 直接重绘 + 入队刷新 + 同步自动刷新调度。
+ */
 class CredentialWidgetConfigActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,87 +78,79 @@ class CredentialWidgetConfigActivity : ComponentActivity() {
             AppWidgetManager.EXTRA_APPWIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID,
         ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        setResult(Activity.RESULT_CANCELED)
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            setResult(Activity.RESULT_CANCELED)
+            finish()
+            return
+        }
+        // 取消（含返回键）也带 EXTRA_APPWIDGET_ID 返回。
+        setResult(
+            Activity.RESULT_CANCELED,
+            Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
+        )
+        // 只接受系统/桌面发出的配置动作，避免被任意显式启动改写其他组件配置。
+        if (intent?.action != AppWidgetManager.ACTION_APPWIDGET_CONFIGURE) {
+            finish()
+            return
+        }
+        // 只配置本应用已绑定的组件：未绑定/伪造 id（widgetInfo == null）、其他包 Provider、
+        // 或不属于本应用两个 Provider 之一的 id 全部拒绝，避免导出 Activity 被任意拉起产生孤儿配置。
+        val widgetInfo = runCatching {
+            AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)
+        }.getOrNull()
+        if (!isOwnedWidgetProvider(packageName, widgetInfo?.provider)) {
             finish()
             return
         }
 
         val graph = (application as MyTokenApplication).graph
         val store = WidgetConfigStore(this)
-        val widgetInfo = AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)
-        val kind = if (
-            widgetInfo?.provider?.className?.endsWith("OverviewWidgetProvider") == true
-        ) {
-            WidgetKind.Overview
-        } else {
-            WidgetKind.Credential
-        }
+        val kind = WidgetUpdateDispatcher.resolveKind(this, appWidgetId)
         val initialConfig = store.load(appWidgetId, kind)
-        val initialSize = runCatching {
-            val options = AppWidgetManager.getInstance(this).getAppWidgetOptions(appWidgetId)
-            val widthDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
-            val heightDp = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
-            WidgetSizeResolver.resolve(
-                sizePreference = WidgetSizePreference.Auto,
-                widthDp = widthDp,
-                heightDp = heightDp,
-            )
-        }.getOrDefault(WidgetSizeKind.Standard)
+        val initialTier = resolveInitialTier(appWidgetId, kind)
+        val saveUseCase = WidgetConfigurationSaveUseCase(
+            save = store::save,
+            markRefreshing = { WidgetSnapshotStore(this).markRefreshing(true) },
+            redrawWidget = { id -> WidgetUpdateDispatcher.updateWidget(this, id, kind) },
+            enqueueRefresh = { id -> WidgetRefresher.enqueue(this, id) },
+            syncAutoRefresh = { WidgetRefreshScheduler.sync(this) },
+            log = ::logWidgetConfigSaved,
+        )
 
         setContent {
             val displaySettings by graph.displaySettingsStore.settings
                 .collectAsState(initial = DisplaySettings())
             val systemDark = isSystemInDarkTheme()
-            val darkTheme = when (displaySettings.themeMode) {
-                AppThemeMode.SYSTEM -> systemDark
-                AppThemeMode.LIGHT -> false
-                AppThemeMode.DARK -> true
-            }
             val credentials by remember { graph.credentialRepository.observeCredentials() }
                 .collectAsState(initial = emptyList())
-            val saveUseCase = remember(kind, appWidgetId) {
-                WidgetConfigurationSaveUseCase(
-                    save = store::save,
-                    enqueueRefresh = {
-                        WidgetRefresher.enqueue(this@CredentialWidgetConfigActivity)
-                    },
-                    redrawWidget = { widgetId ->
-                        val widget: GlanceAppWidget = when (kind) {
-                            WidgetKind.Credential -> CredentialGlanceWidget()
-                            WidgetKind.Overview -> OverviewGlanceWidget()
-                        }
-                        widget.update(
-                            this@CredentialWidgetConfigActivity,
-                            GlanceAppWidgetManager(this@CredentialWidgetConfigActivity)
-                                .getGlanceIdBy(widgetId),
-                        )
-                    },
-                    syncAutoRefresh = {
-                        WidgetAutoRefreshScheduler.sync(this@CredentialWidgetConfigActivity)
-                    },
-                )
+            var snapshot by remember { mutableStateOf(WidgetSnapshotStore(this).read()) }
+            LaunchedEffect(credentials) {
+                runCatching { WidgetSnapshotWriter.syncFromGraph(this@CredentialWidgetConfigActivity) }
+                snapshot = WidgetSnapshotStore(this@CredentialWidgetConfigActivity).read()
             }
-
-            MyTokenTheme(darkTheme = darkTheme, themeFamily = displaySettings.themeFamily) {
+            MyTokenTheme(darkTheme = systemDark, themeFamily = displaySettings.themeFamily) {
                 WidgetConfigurationScreen(
+                    appWidgetId = appWidgetId,
                     kind = kind,
                     initialConfig = initialConfig,
                     credentials = credentials.filter(Credential::isEnabled),
-                    appThemeMode = displaySettings.themeMode,
+                    snapshot = snapshot,
                     themeFamily = displaySettings.themeFamily,
                     systemDark = systemDark,
-                    initialSize = initialSize,
+                    initialTier = initialTier,
                     onSave = { config ->
-                        // 先落盘、入队刷新与同步自动刷新调度，然后立刻返回桌面；直接重绘放到
-                        // 应用级作用域，这样即使 Glance 合成较慢也不会卡住保存按钮。
                         saveUseCase.apply(appWidgetId, config)
                         (application as MyTokenApplication).appScope.launch {
-                            saveUseCase.redraw(appWidgetId)
-                            // 首次添加时启动器可能还没登记组件 id，稍后补一次重绘，
-                            // 避免离线情况下只有刷新任务而组件保持空白。
-                            kotlinx.coroutines.delay(1_200)
-                            saveUseCase.redraw(appWidgetId)
+                            runCatching {
+                                WidgetSnapshotWriter.syncFromGraph(this@CredentialWidgetConfigActivity)
+                            }
+                            runCatching {
+                                WidgetUpdateDispatcher.updateWidget(
+                                    this@CredentialWidgetConfigActivity,
+                                    appWidgetId,
+                                    kind,
+                                )
+                            }
                         }
                         setResult(
                             Activity.RESULT_OK,
@@ -163,36 +162,44 @@ class CredentialWidgetConfigActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun resolveInitialTier(appWidgetId: Int, kind: WidgetKind): WidgetTier = runCatching {
+        val options = AppWidgetManager.getInstance(this).getAppWidgetOptions(appWidgetId)
+        val sizes = WidgetOptionsPolicy.sizesFor(
+            options = options,
+            apiLevel = Build.VERSION.SDK_INT,
+            orientation = resources.configuration.orientation,
+        )
+        if (sizes.isNotEmpty()) {
+            WidgetSizePolicy.tierFor(
+                widthDp = sizes.first().first.roundToInt(),
+                heightDp = sizes.first().second.roundToInt(),
+                kind = kind,
+            )
+        } else {
+            WidgetSizePolicy.defaultTier(kind)
+        }
+    }.getOrDefault(WidgetSizePolicy.defaultTier(kind))
 }
 
 @Composable
 private fun WidgetConfigurationScreen(
+    appWidgetId: Int,
     kind: WidgetKind,
     initialConfig: WidgetConfig,
     credentials: List<Credential>,
-    appThemeMode: AppThemeMode,
+    snapshot: WidgetSnapshot,
     themeFamily: MyTokenThemeFamily,
     systemDark: Boolean,
-    initialSize: WidgetSizeKind,
+    initialTier: WidgetTier,
     onSave: (WidgetConfig) -> Unit,
 ) {
     val colors = MyTokenThemeTokens.colors
-    val context = LocalContext.current
-    val graph = (context.applicationContext as MyTokenApplication).graph
-    var snapshots by remember { mutableStateOf<Map<UUID, UsageSnapshot?>>(emptyMap()) }
-    LaunchedEffect(credentials) {
-        snapshots = loadWidgetConfigurationSnapshots(
-            credentialIds = credentials.map { it.id },
-            stateSnapshot = { id -> graph.refreshUseCase.states.value[id]?.snapshot },
-            cachedSnapshot = { id -> graph.credentialRepository.cachedSnapshot(id) },
-        )
-    }
     var selectedCredentialId by remember { mutableStateOf(initialConfig.credentialId) }
     var overviewSource by remember { mutableStateOf(initialConfig.overviewSource) }
     var overviewIds by remember { mutableStateOf(initialConfig.limitedOverviewCredentialIds) }
     var themeMode by remember { mutableStateOf(initialConfig.themeMode) }
     var autoRefreshInterval by remember { mutableStateOf(initialConfig.autoRefreshInterval) }
-    var sizePreference by remember { mutableStateOf(initialConfig.sizePreference) }
 
     val previewConfig = initialConfig.copy(
         kind = kind,
@@ -201,19 +208,16 @@ private fun WidgetConfigurationScreen(
         overviewSource = overviewSource,
         themeMode = themeMode,
         autoRefreshInterval = autoRefreshInterval,
-        sizePreference = sizePreference,
     )
     val uiState = resolveConfigurationUiState(
         config = previewConfig,
         credentials = credentials,
-        snapshots = snapshots,
-        size = initialSize,
+        previewTier = initialTier,
     )
-    val widgetTheme = remember(themeFamily, appThemeMode, themeMode, systemDark) {
+    val previewTheme = remember(themeFamily, themeMode, systemDark) {
         WidgetThemeResolver.resolve(
-            appThemeMode = appThemeMode,
-            widgetThemeMode = themeMode,
             themeFamily = themeFamily,
+            widgetThemeMode = themeMode,
             systemDark = systemDark,
         )
     }
@@ -240,7 +244,7 @@ private fun WidgetConfigurationScreen(
                         color = colors.ink,
                     )
                     Text(
-                        text = "主题跟随应用；组件尺寸可自动随桌面，或固定按某一档排版。",
+                        text = "主题家族跟随应用设置；外观默认跟随手机深浅模式；组件尺寸随桌面自动适配。",
                         style = MyTokenType.caption,
                         color = colors.muted,
                     )
@@ -257,50 +261,22 @@ private fun WidgetConfigurationScreen(
                             .padding(14.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        WidgetPreviewCard(
+                        WidgetRemotePreview(
+                            appWidgetId = appWidgetId,
                             kind = kind,
-                            presentation = uiState.preview,
-                            size = uiState.previewSize,
-                            theme = widgetTheme,
-                            modifier = Modifier.fillMaxWidth(0.92f),
+                            tier = uiState.previewTier,
+                            config = previewConfig,
+                            snapshot = snapshot,
+                            theme = previewTheme,
+                            modifier = Modifier.fillMaxWidth(0.9f),
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "组件尺寸",
-                                style = MyTokenType.caption,
-                                color = colors.muted,
-                            )
-                            SelectionChip(
-                                label = WidgetSizePreference.Auto.displayName(),
-                                selected = sizePreference == WidgetSizePreference.Auto,
-                                onClick = { sizePreference = WidgetSizePreference.Auto },
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            WidgetSizeKind.entries.forEach { size ->
-                                SelectionChip(
-                                    label = size.displayName(),
-                                    selected = sizePreference.toSizeKind() == size,
-                                    onClick = { sizePreference = size.sizePreference() },
-                                )
-                            }
-                        }
-                        Text(
-                            text = "「自动」随桌面拉伸切换排版；指定尺寸作为上限，桌面缩小时自动降级。",
-                            style = MyTokenType.caption,
-                            color = colors.muted,
-                        )
-                    }
+                    Text(
+                        text = "当前约 ${uiState.previewTier.displayName()}（预览与桌面组件使用同一套渲染器）；" +
+                            "拖拽拉伸后自动切换 Micro / Strip / Card / Grid 4×2 / Grid 4×4。",
+                        style = MyTokenType.caption,
+                        color = colors.muted,
+                    )
                 }
             }
 
@@ -319,7 +295,7 @@ private fun WidgetConfigurationScreen(
                         }
                     }
                     Text(
-                        text = "主题配色跟随应用设置：${themeFamily.displayName}",
+                        text = "主题配色跟随应用设置：${themeFamily.displayName}；「跟随应用」按手机系统深浅模式实时切换。",
                         style = MyTokenType.caption,
                         color = colors.muted,
                     )
@@ -361,10 +337,9 @@ private fun WidgetConfigurationScreen(
                             uiState.credentialGroups.forEach { group ->
                                 ProviderGroupHeader(group)
                                 group.credentials.forEach { credential ->
-                                    val selected = credential.id == selectedCredentialId
                                     CredentialChoiceRow(
                                         name = credential.name,
-                                        selected = selected,
+                                        selected = credential.id == selectedCredentialId,
                                         enabled = true,
                                         onClick = { selectedCredentialId = credential.id },
                                     )
@@ -471,7 +446,6 @@ private fun WidgetConfigurationScreen(
                             },
                             themeMode = themeMode,
                             autoRefreshInterval = autoRefreshInterval,
-                            sizePreference = sizePreference,
                         )
                     )
                 },
@@ -480,6 +454,51 @@ private fun WidgetConfigurationScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+}
+
+@Composable
+private fun WidgetRemotePreview(
+    appWidgetId: Int,
+    kind: WidgetKind,
+    tier: WidgetTier,
+    config: WidgetConfig,
+    snapshot: WidgetSnapshot,
+    theme: WidgetVisualTheme,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val fontScale = context.resources.configuration.fontScale
+    val bitmap = remember(appWidgetId, kind, tier, config, snapshot, theme, fontScale) {
+        runCatching {
+            WidgetPreviewBitmapRenderer.render(
+                context = context,
+                appWidgetId = appWidgetId,
+                kind = kind,
+                tier = tier,
+                config = config,
+                snapshot = snapshot,
+                theme = theme,
+                fontScale = fontScale,
+            )
+        }.getOrNull()
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap.asImageBitmap(),
+            contentDescription = "组件实时预览",
+            contentScale = ContentScale.Fit,
+            modifier = modifier.aspectRatio(
+                tier.designWidthDp.toFloat() / tier.designHeightDp.toFloat(),
+            ),
+        )
+    } else {
+        Text(
+            text = "预览暂不可用",
+            style = MyTokenType.caption,
+            color = MyTokenThemeTokens.colors.muted,
+            modifier = modifier,
+        )
     }
 }
 
@@ -586,7 +605,7 @@ private fun CredentialChoiceRow(
 }
 
 private fun WidgetThemeMode.displayName(): String = when (this) {
-    WidgetThemeMode.FollowApp -> "跟随应用"
+    WidgetThemeMode.FollowApp -> "跟随系统"
     WidgetThemeMode.Light -> "浅色"
     WidgetThemeMode.Dark -> "深色"
 }
@@ -598,24 +617,20 @@ private fun WidgetAutoRefreshInterval.displayName(): String = when (this) {
     WidgetAutoRefreshInterval.Min60 -> "1 小时"
 }
 
-private fun WidgetSizePreference.displayName(): String = when (this) {
-    WidgetSizePreference.Auto -> "自动（随桌面）"
-    WidgetSizePreference.Compact -> WidgetSizeKind.Compact.displayName()
-    WidgetSizePreference.Wide -> WidgetSizeKind.Wide.displayName()
-    WidgetSizePreference.Standard -> WidgetSizeKind.Standard.displayName()
-    WidgetSizePreference.Expanded -> WidgetSizeKind.Expanded.displayName()
+private fun WidgetTier.displayName(): String = when (this) {
+    WidgetTier.Micro -> "Micro 1×1"
+    WidgetTier.Strip -> "Strip 4×1"
+    WidgetTier.Card -> "Card 2×2"
+    WidgetTier.Grid2 -> "Grid 4×2"
+    WidgetTier.Grid4 -> "Grid 4×4"
 }
 
-private fun WidgetSizeKind.sizePreference(): WidgetSizePreference = when (this) {
-    WidgetSizeKind.Compact -> WidgetSizePreference.Compact
-    WidgetSizeKind.Wide -> WidgetSizePreference.Wide
-    WidgetSizeKind.Standard -> WidgetSizePreference.Standard
-    WidgetSizeKind.Expanded -> WidgetSizePreference.Expanded
-}
-
-private fun WidgetSizeKind.displayName(): String = when (this) {
-    WidgetSizeKind.Compact -> "1x1"
-    WidgetSizeKind.Wide -> "横条"
-    WidgetSizeKind.Standard -> "2x2"
-    WidgetSizeKind.Expanded -> "大尺寸"
-}
+/** 配置页只接受本应用两个小组件 Provider 绑定的 appWidgetId（与 resolveKind 一致）。 */
+internal fun isOwnedWidgetProvider(
+    packageName: String,
+    provider: android.content.ComponentName?,
+): Boolean =
+    provider != null &&
+        provider.packageName == packageName &&
+        (provider.className.endsWith("CredentialWidgetProvider") ||
+            provider.className.endsWith("OverviewWidgetProvider"))
