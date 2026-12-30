@@ -56,7 +56,9 @@ jobs:
           persist-credentials: false
 
       - name: 校验补发输入
+        id: validate
         env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
           SYNC_PRODUCT: ${{ inputs.product }}
           SYNC_PLATFORM: ${{ inputs.platform }}
           SYNC_TAG: ${{ inputs.tag }}
@@ -66,85 +68,49 @@ jobs:
           SYNC_VERSION_CODE: ${{ inputs['version-code'] }}
         run: |
           set -euo pipefail
-          [[ "${SYNC_PRODUCT}" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || {
-            echo "::error::product 格式非法"
-            exit 1
-          }
-          case "${SYNC_PLATFORM}" in
-            mac|android) ;;
-            *)
-              echo "::error::platform 只能是 mac 或 android"
-              exit 1
-              ;;
-          esac
-          [[ "${SYNC_CHANNEL}" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || {
-            echo "::error::channel 格式非法"
-            exit 1
-          }
-          [[ "${SYNC_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "::error::version 必须形如 6.5.8"
-            exit 1
-          }
-          [[ "${SYNC_TAG}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || {
-            echo "::error::tag 格式非法"
-            exit 1
-          }
-          if [[ "${SYNC_PLATFORM}" == "mac" ]]; then
-            if [[ "${SYNC_ARCH}" != "arm64" && "${SYNC_ARCH}" != "x86_64" ]]; then
-              echo "::error::mac 平台的 arch 只能是 arm64 或 x86_64"
-              exit 1
-            fi
-          else
-            if [[ "${SYNC_ARCH}" != "universal" ]]; then
-              echo "::error::android 平台的 arch 必须是 universal"
-              exit 1
-            fi
-            if [[ ! "${SYNC_VERSION_CODE}" =~ ^[1-9][0-9]*$ ]]; then
-              echo "::error::platform=android 时 version-code 必须是正整数"
-              exit 1
-            fi
-          fi
+          # 既有 stable 校验保持不变；channel=preview 额外校验 platform=android、tag 形如
+          # android-preview-<version>-<iteration> 且 tag 内版本与 inputs.version 一致。
+          # 同时解析 release-page-url（stable: /releases/tag/v<version>，preview: /releases/tag/<tag>），
+          # 逻辑与测试见 scripts/sync-distribution-inputs.mjs。
+          node scripts/sync-distribution-inputs.mjs
 
       - name: 从 GitHub Release 下载匹配资产
         id: resolve
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SYNC_PLATFORM: ${{ inputs.platform }}
+          SYNC_CHANNEL: ${{ inputs.channel }}
           SYNC_TAG: ${{ inputs.tag }}
           SYNC_ARCH: ${{ inputs.arch }}
           SYNC_VERSION: ${{ inputs.version }}
+          SYNC_VERSION_CODE: ${{ inputs['version-code'] }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          if [[ "${SYNC_PLATFORM}" == "mac" ]]; then
-            preferred="MyToken-${SYNC_VERSION}-${SYNC_ARCH}.dmg"
-            candidates=("${preferred}" "MyToken.dmg")
-          else
-            preferred="MyToken-${SYNC_VERSION}-android.apk"
-            candidates=("${preferred}" "MyToken-${SYNC_VERSION}-android-debug.apk")
-          fi
-
           if ! assets="$(gh release view "${SYNC_TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"; then
             echo "::error::无法读取 GitHub Release ${SYNC_TAG}，请确认 tag 存在且工作流有读取权限"
             exit 1
           fi
-          asset=""
-          for candidate in "${candidates[@]}"; do
-            if printf '%s\n' "${assets}" | grep -Fxq -- "${candidate}"; then
-              asset="${candidate}"
-              break
-            fi
-          done
-          if [[ -z "${asset}" ]]; then
+          # 候选匹配统一由脚本决定：stable 仅匹配 -android.apk / -android-debug.apk（或 mac dmg）；
+          # preview 按 tag 中的 iteration 匹配 -android-preview.<iter>.apk，缺失时才回退 -debug.apk。
+          if ! asset="$(printf '%s\n' "${assets}" | node scripts/resolve-distribution-asset.mjs)"; then
             echo "::error::Release ${SYNC_TAG} 中未找到 ${SYNC_VERSION} 对应的 ${SYNC_PLATFORM} 安装包资产"
             printf '%s\n' "${assets}"
             exit 1
           fi
-          echo "匹配资产：${asset}"
           echo "asset=${asset}" >> "$GITHUB_OUTPUT"
           gh release download "${SYNC_TAG}" --repo "${GITHUB_REPOSITORY}" --pattern "${asset}" --dir dist --clobber
+          # preview 无 latest.json 且 tag 指向 master 当前提交（build.gradle.kts 仍是上一个正式版），
+          # 改用 APK 内置更新日志校验 versionName/versionCode（旧版预览包无内置文件时仅告警）。
+          if [[ "${SYNC_CHANNEL}" == "preview" ]]; then
+            if ! node scripts/verify-preview-apk-version.mjs "dist/${asset}" "${SYNC_VERSION}" "${SYNC_VERSION_CODE}"; then
+              echo "::error::预览 APK ${asset} 的 versionName/versionCode 与补发输入不一致"
+              exit 1
+            fi
+          fi
           gh release view "${SYNC_TAG}" --repo "${GITHUB_REPOSITORY}" --json body --jq '.body // ""' > dist/release-body.md
           # 提取单平台纯发布说明（末尾单个换行），与自动发布传出的 notes-file 字节一致，避免幂等 409。
+          # preview 正文的「## Android 预览版」标题与维护者引用块会被剔除，只保留 release_notes 正文。
           if ! node scripts/sync-distribution-release-notes.mjs dist/release-body.md "${SYNC_PLATFORM}" dist/release-notes.md; then
             echo "::error::无法从 GitHub Release ${SYNC_TAG} 正文提取 ${SYNC_PLATFORM} 发布说明"
             exit 1
@@ -167,7 +133,7 @@ jobs:
           arch: ${{ inputs.arch }}
           file: dist/${{ steps.resolve.outputs.asset }}
           notes-file: dist/release-notes.md
-          release-page-url: https://github.com/${{ github.repository }}/releases/tag/v${{ inputs.version }}
+          release-page-url: ${{ steps.validate.outputs.release_page_url }}
 
       - name: 补发失败提示
         if: failure()
