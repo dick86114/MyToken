@@ -568,6 +568,9 @@ class WidgetRendererTest {
         val pct = findById(root, R.id.hero_pct) as TextView
         assertEquals(WidgetThemeResolver.resolve(MyTokenThemeFamily.AMBER, false).muted, pct.currentTextColor)
         assertEquals(0.5f, findById(root, R.id.win_block)?.alpha ?: 1f, 0.01f)
+        // M4：过期脚注「缓存 HH:mm」也必须保持中性 muted，不触发告警色。
+        val foot = findById(root, R.id.foot) as TextView
+        assertEquals(WidgetThemeResolver.resolve(MyTokenThemeFamily.AMBER, false).muted, foot.currentTextColor)
     }
 
     @Test
@@ -702,6 +705,138 @@ class WidgetRendererTest {
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------------ H1 regression: overview item logo
+
+    /**
+     * RemoteViews 会把每次 setter 记录为 Action（methodName + target viewId），apply 时对布局里
+     * 不存在的 id 静默 no-op。因此校验 logo 绑定正确与否不能只看 apply 结果，必须检查 RemoteViews
+     * 自身记录的 action 目标 id（含通过 addView 挂入的子 RemoteViews 的 action），这样在
+     * 「bindLogo 误写成 R.id.logo」的 H1 变异下测试会失败。
+     */
+    private data class RvAction(val method: String, val viewId: Int)
+
+    private fun getField(obj: Any, name: String): Any? = runCatching {
+        var cls: Class<*>? = obj.javaClass
+        while (cls != null) {
+            val field = runCatching { cls!!.getDeclaredField(name) }.getOrNull()
+            if (field != null) {
+                field.isAccessible = true
+                return@runCatching field.get(obj)
+            }
+            cls = cls.superclass
+        }
+        null
+    }.getOrNull()
+
+    private fun rvActions(remoteViews: android.widget.RemoteViews): List<RvAction> {
+        val result = mutableListOf<RvAction>()
+        fun collect(rv: android.widget.RemoteViews) {
+            val actions = getField(rv, "mActions") as? Collection<*> ?: return
+            actions.filterNotNull().forEach { action ->
+                val viewId = (getField(action, "viewId") as? Int) ?: -1
+                val rawMethod = getField(action, "methodName") as? String
+                if (rawMethod != null) {
+                    // RemoteViews 记录的是底层 View 方法名（setImageViewBitmap → setImageBitmap 等），
+                    // 这里归一化为 RemoteViews API 名，便于断言。
+                    val method = when (rawMethod) {
+                        "setImageBitmap" -> "setImageViewBitmap"
+                        "setImageResource" -> "setImageViewResource"
+                        "setVisibility" -> "setViewVisibility"
+                        else -> rawMethod
+                    }
+                    result += RvAction(method, viewId)
+                }
+                val nested = getField(action, "mNestedViews") as? android.widget.RemoteViews
+                if (nested != null) {
+                    collect(nested)
+                }
+            }
+        }
+        collect(remoteViews)
+        return result
+    }
+
+    @Test
+    fun `overview item logo actions target item_logo for strip card grid2 grid4 and logo for micro`() {
+        WidgetTier.entries.forEach { tier ->
+            val request = buildRequest(WidgetKind.Overview, tier, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal)
+            val actions = rvActions(WidgetRenderer.render(request))
+            if (tier == WidgetTier.Micro) {
+                // Micro 总览走独立布局 widget_overview_micro.xml（id=@+id/logo）。
+                val logoTargets = actions.filter { it.viewId == R.id.logo }
+                assertTrue("tier Micro: overview micro must bind R.id.logo bitmap", logoTargets.any { it.method == "setImageViewBitmap" })
+                assertTrue("tier Micro: overview micro must show R.id.logo", logoTargets.any { it.method == "setViewVisibility" })
+                assertTrue("tier Micro: overview micro must describe R.id.logo", logoTargets.any { it.method == "setContentDescription" })
+            } else {
+                // 条目布局 widget_overview_item_{strip,card,grid2,grid4}.xml 的 logo id 是 item_logo。
+                val itemLogoTargets = actions.filter { it.viewId == R.id.item_logo }
+                val wrongTargets = actions.filter { it.viewId == R.id.logo }
+                assertTrue(
+                    "tier $tier: overview must bind logo to R.id.item_logo " +
+                        "(item_logo=${itemLogoTargets.map { it.method }}, R.id.logo=${wrongTargets.map { it.method }})",
+                    itemLogoTargets.any { it.method == "setImageViewBitmap" },
+                )
+                assertTrue(
+                    "tier $tier: item_logo must be shown via setViewVisibility",
+                    itemLogoTargets.any { it.method == "setViewVisibility" },
+                )
+                assertTrue(
+                    "tier $tier: item_logo must get contentDescription",
+                    itemLogoTargets.any { it.method == "setContentDescription" },
+                )
+                // 条目布局没有 R.id.logo：任何对它写入都是 H1 变异形态，直接失败。
+                assertTrue(
+                    "tier $tier: overview must not target nonexistent R.id.logo (got ${wrongTargets.map { it.method }})",
+                    wrongTargets.isEmpty(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `overview item logo is visible with bitmap after inflate for every tier`() {
+        WidgetTier.entries.forEach { tier ->
+            val snapshot = WidgetTestFixtures.snapshot(
+                listOf(WidgetTestFixtures.windowsCredential(), WidgetTestFixtures.balanceCredential()),
+            )
+            val request = buildRequest(WidgetKind.Overview, tier, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal)
+                .copy(snapshot = snapshot)
+            val root = inflate(request)
+            val expectedId = if (tier == WidgetTier.Micro) R.id.logo else R.id.item_logo
+            val logoViews = collectViewsById(root, expectedId)
+            assertTrue("tier $tier: expected visible logo >= 1", logoViews.isNotEmpty())
+            logoViews.forEach { logo ->
+                assertEquals("tier $tier: logo must be VISIBLE", View.VISIBLE, logo.visibility)
+                assertTrue(
+                    "tier $tier: logo must have a bitmap",
+                    (logo as android.widget.ImageView).drawable != null,
+                )
+                assertEquals("tier $tier: logo description", "供应商图标", logo.contentDescription?.toString())
+            }
+            if (tier != WidgetTier.Micro) {
+                val shown = minOf(WidgetSizePolicy.overviewCapacity(tier, 1f), snapshot.credentials.size)
+                assertEquals(
+                    "tier $tier: every overview item must render its logo",
+                    shown,
+                    logoViews.size,
+                )
+            }
+        }
+    }
+
+    private fun collectViewsById(root: View, id: Int): List<View> {
+        val result = mutableListOf<View>()
+        fun walk(view: View) {
+            if (view.visibility != View.VISIBLE) return
+            if (view.id == id) result += view
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) walk(view.getChildAt(i))
+            }
+        }
+        walk(root)
+        return result
     }
 
     // ------------------------------------------------------------------ helpers

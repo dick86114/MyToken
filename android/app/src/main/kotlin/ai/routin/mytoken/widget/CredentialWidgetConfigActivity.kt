@@ -93,12 +93,12 @@ class CredentialWidgetConfigActivity : ComponentActivity() {
             finish()
             return
         }
-        // 只配置本应用的组件：若系统能查到 Provider 信息却属于其他应用，直接取消。
+        // 只配置本应用已绑定的组件：未绑定/伪造 id（widgetInfo == null）、其他包 Provider、
+        // 或不属于本应用两个 Provider 之一的 id 全部拒绝，避免导出 Activity 被任意拉起产生孤儿配置。
         val widgetInfo = runCatching {
             AppWidgetManager.getInstance(this).getAppWidgetInfo(appWidgetId)
         }.getOrNull()
-        val providerPackage = widgetInfo?.provider?.packageName
-        if (providerPackage != null && providerPackage != packageName) {
+        if (!isOwnedWidgetProvider(packageName, widgetInfo?.provider)) {
             finish()
             return
         }
@@ -624,3 +624,13 @@ private fun WidgetTier.displayName(): String = when (this) {
     WidgetTier.Grid2 -> "Grid 4×2"
     WidgetTier.Grid4 -> "Grid 4×4"
 }
+
+/** 配置页只接受本应用两个小组件 Provider 绑定的 appWidgetId（与 resolveKind 一致）。 */
+internal fun isOwnedWidgetProvider(
+    packageName: String,
+    provider: android.content.ComponentName?,
+): Boolean =
+    provider != null &&
+        provider.packageName == packageName &&
+        (provider.className.endsWith("CredentialWidgetProvider") ||
+            provider.className.endsWith("OverviewWidgetProvider"))

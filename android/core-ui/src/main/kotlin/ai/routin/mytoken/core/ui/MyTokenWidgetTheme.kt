@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.Color
 /**
  * 桌面小组件使用的一套纯数据主题 token。
  *
- * 组件运行在 Glance/RemoteViews 中，不能直接读取 CompositionLocal 或主题资源；
+ * 组件运行在 RemoteViews 中，不能直接读取 CompositionLocal 或主题资源；
  * 这里把 [MyTokenThemePalette] 与中性基础色板（[MyTokenLightColors]/[MyTokenDarkColors]）
  * 映射成普通 [Color]，供组件与配置页预览共用同一套视觉语言。
  *

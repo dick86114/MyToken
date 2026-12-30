@@ -152,6 +152,77 @@ class WidgetConfigurationTest {
     }
 
     @Test
+    fun `config activity rejects unbound app widget id with canceled result and id`() {
+        val intent = android.content.Intent(context, CredentialWidgetConfigActivity::class.java)
+            .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, 88)
+            .setAction(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+        val activity = org.robolectric.Robolectric.buildActivity(CredentialWidgetConfigActivity::class.java, intent)
+            .create()
+            .get()
+        assertTrue(activity.isFinishing)
+        val result = org.robolectric.Shadows.shadowOf(activity)
+        assertEquals(android.app.Activity.RESULT_CANCELED, result.resultCode)
+        assertEquals(88, result.resultIntent?.getIntExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, -1))
+    }
+
+    @Test
+    fun `config activity rejects other package provider with canceled result and id`() {
+        val shadowManager = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(context))
+        val foreign = android.appwidget.AppWidgetProviderInfo().apply {
+            provider = android.content.ComponentName("com.example.other", "com.example.other.CredentialWidgetProvider")
+        }
+        shadowManager.addBoundWidget(89, foreign)
+        val intent = android.content.Intent(context, CredentialWidgetConfigActivity::class.java)
+            .putExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, 89)
+            .setAction(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+        val activity = org.robolectric.Robolectric.buildActivity(CredentialWidgetConfigActivity::class.java, intent)
+            .create()
+            .get()
+        assertTrue(activity.isFinishing)
+        val result = org.robolectric.Shadows.shadowOf(activity)
+        assertEquals(android.app.Activity.RESULT_CANCELED, result.resultCode)
+        assertEquals(89, result.resultIntent?.getIntExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, -1))
+    }
+
+    @Test
+    fun `owned widget provider predicate accepts own credential and overview only`() {
+        val shadowManager = org.robolectric.Shadows.shadowOf(android.appwidget.AppWidgetManager.getInstance(context))
+        shadowManager.addBoundWidget(
+            90,
+            android.appwidget.AppWidgetProviderInfo().apply {
+                provider = android.content.ComponentName(context.packageName, OverviewWidgetProvider::class.java.name)
+            },
+        )
+        shadowManager.addBoundWidget(
+            91,
+            android.appwidget.AppWidgetProviderInfo().apply {
+                provider = android.content.ComponentName(context.packageName, CredentialWidgetProvider::class.java.name)
+            },
+        )
+        assertEquals(
+            context.packageName + "/" + OverviewWidgetProvider::class.java.name,
+            android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(90)?.provider?.flattenToString(),
+        )
+        val overview = android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(90)!!
+        val credential = android.appwidget.AppWidgetManager.getInstance(context).getAppWidgetInfo(91)!!
+        assertTrue(isOwnedWidgetProvider(context.packageName, overview.provider))
+        assertTrue(isOwnedWidgetProvider(context.packageName, credential.provider))
+        assertTrue(
+            !isOwnedWidgetProvider(
+                context.packageName,
+                android.content.ComponentName(context.packageName, WidgetRefreshReceiver::class.java.name),
+            ),
+        )
+        assertTrue(
+            !isOwnedWidgetProvider(
+                context.packageName,
+                android.content.ComponentName("com.example.other", "com.example.other.OverviewWidgetProvider"),
+            ),
+        )
+        assertTrue(!isOwnedWidgetProvider(context.packageName, null))
+    }
+
+    @Test
     fun `config activity manifest is exported and reconfigurable`() {
         val pm = context.packageManager
         val info = pm.getActivityInfo(

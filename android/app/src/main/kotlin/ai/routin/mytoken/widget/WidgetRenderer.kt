@@ -619,10 +619,8 @@ object WidgetRenderer {
         }
         rv.setViewVisibility(R.id.foot, View.VISIBLE)
         rv.setTextViewText(R.id.foot, foot)
-        rv.setTextColor(
-            R.id.foot,
-            if (visual.display == WidgetDisplayState.Stale) request.theme.warning else request.theme.muted,
-        )
+        // 停用/过期不触发告警色（中性 muted），与设计稿「过期 50% 透明（中性色）」一致。
+        rv.setTextColor(R.id.foot, request.theme.muted)
     }
 
     private fun bindStateBlock(
@@ -898,7 +896,7 @@ object WidgetRenderer {
             R.id.overview_item_root,
             WidgetPendingIntents.openCredential(context, credential.id),
         )
-        bindLogo(item, request, credential.providerId, logoSize, show = true)
+        bindLogo(item, request, credential.providerId, logoSize, show = true, logoId = R.id.item_logo)
         item.setTextViewText(R.id.item_alias, credential.name)
         item.setTextColor(R.id.item_alias, theme.ink)
         val dim = WidgetStateResolver.overviewItemDimmed(state)
@@ -1085,9 +1083,10 @@ object WidgetRenderer {
         providerId: String?,
         sizeDp: Float,
         show: Boolean,
+        logoId: Int = R.id.logo,
     ) {
         if (!show || providerId.isNullOrBlank()) {
-            rv.setViewVisibility(R.id.logo, View.GONE)
+            rv.setViewVisibility(logoId, View.GONE)
             return
         }
         val bitmap = WidgetBitmapFactory.logoPlate(
@@ -1097,9 +1096,9 @@ object WidgetRenderer {
             plateColor = request.theme.logoPlate,
             borderColor = request.theme.logoPlateBorder,
         )
-        rv.setViewVisibility(R.id.logo, View.VISIBLE)
-        rv.setImageViewBitmap(R.id.logo, bitmap)
-        rv.setContentDescription(R.id.logo, "供应商图标")
+        rv.setViewVisibility(logoId, View.VISIBLE)
+        rv.setImageViewBitmap(logoId, bitmap)
+        rv.setContentDescription(logoId, "供应商图标")
     }
 
     private fun bindHeaderLine(

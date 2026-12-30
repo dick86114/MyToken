@@ -161,7 +161,7 @@ object MyTokenThemes {
     }
 
     /**
-     * 桌面小组件（Glance RemoteViews）可用的纯数据主题：只返回 ARGB/Compose Color，
+     * 桌面小组件（RemoteViews）可用的纯数据主题：只返回 ARGB/Compose Color，
      * 不依赖 Compose Brush 或资源 id。告警语义色保持中性，主题只影响强调色与票头。
      */
     fun widgetTheme(
