@@ -227,7 +227,8 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertFalse(source.contains(
             ".frame(width: MinimalUsageCardMetrics.nameWidth"
         ))
-        // 所有窗口列统一走 MinimalWindowColumnsRow：1/2/3 列进度条按三列总宽 272pt 分配（272/131/84）。
+        // 所有窗口列统一走 MinimalWindowColumnsRow：回退现状时 1/2/3 列进度条按三列总宽 272pt 分配
+        // （272/131/84）；自适应时按弹窗下发的 progressGroupWidth（remaining = 355 − M）均分。
         XCTAssertTrue(source.contains("struct MinimalWindowColumnsRow: View"))
         XCTAssertTrue(source.contains("frame(width: preferredWidth, alignment: .leading)"))
         XCTAssertTrue(source.contains(
@@ -240,7 +241,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
             "var progressWidth: CGFloat = MinimalUsageCardMetrics.columnWidth"
         ))
         XCTAssertTrue(source.contains(
-            "MinimalUsageCardMetrics.progressColumnWidth(for: progressCount)"
+            "var progressGroupWidth: CGFloat = MinimalUsageCardMetrics.progressGroupWidth"
         ))
         XCTAssertTrue(source.contains(
             "MinimalWindowColumn(column: column, progressWidth: progressColumnWidth)"
@@ -250,6 +251,7 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         XCTAssertFalse(source.contains("isSingleProgressColumn"))
         XCTAssertFalse(source.contains("MinimalSingleProgressRow"))
         XCTAssertTrue(source.contains("MinimalWindowColumnsRow(columns: columns)"))
+        XCTAssertTrue(source.contains("progressGroupWidth: aliasLayout.progressGroupWidth"))
         let multiRowStart = try XCTUnwrap(
             source.range(of: "struct MinimalWindowColumnsRow: View")
         ).lowerBound
@@ -259,8 +261,9 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         let multiRowSource = source[multiRowStart..<multiRowEnd]
         XCTAssertTrue(multiRowSource.contains("progressCount"))
         XCTAssertTrue(multiRowSource.contains(
-            "MinimalUsageCardMetrics.progressColumnWidth(for: progressCount)"
+            "MinimalUsageCardMetrics.progressColumnWidth("
         ))
+        XCTAssertTrue(multiRowSource.contains("groupWidth: progressGroupWidth"))
         XCTAssertTrue(multiRowSource.contains(
             "MinimalWindowColumn(column: column, progressWidth: progressColumnWidth)"
         ))
@@ -1409,6 +1412,535 @@ final class MinimalUsageCardPresentationTests: XCTestCase {
         restored.applyBackup(settings.backupSettings)
         XCTAssertEqual(restored.usageCardDensity, .minimal)
     }
+
+    // MARK: - 别名列宽自适应（计划 §6：MIN_COL=84 表格口径，+1pt 余量）
+
+    func test极简别名自适应度量常量与分档() {
+        // MIN_COL=84 表格口径：progressMin(K)=272/240/200 → MAX_ALIAS(K)=83/115/155。
+        XCTAssertEqual(MinimalUsageCardMetrics.aliasColumnMin, 48, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.adaptiveRowBudget, 355, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.aliasColumnFallback, 83, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressMin(for: 0), 272, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressMin(for: 1), 200, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressMin(for: 2), 240, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressMin(for: 3), 272, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressMin(for: 4), 272, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.maxAliasLimit(for: 0), 83, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.maxAliasLimit(for: 1), 155, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.maxAliasLimit(for: 2), 115, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.maxAliasLimit(for: 3), 83, accuracy: 0.001)
+        // 回退现状口径常量（272 / 131 / 84）保持不变，供无进度卡 / 未注入环境使用。
+        XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 1), 272, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 2), 131, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.progressColumnWidth(for: 3), 84, accuracy: 0.001)
+        // 指定组宽均分：n=1 整条；n=2 (W−10)/2；n=3 (W−20)/3。
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.progressColumnWidth(for: 1, groupWidth: 307),
+            307,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.progressColumnWidth(for: 2, groupWidth: 307),
+            148.5,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.progressColumnWidth(for: 3, groupWidth: 307),
+            95.666666,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            MinimalUsageCardMetrics.progressColumnWidth(for: 0, groupWidth: 307),
+            0,
+            accuracy: 0.001
+        )
+    }
+
+    func test极简自适应别名宽度公式含加一余量与上下限夹取() {
+        // M = clamp(ceil(maxAliasWidth + 1), 48, MAX_ALIAS(K))：逐档验证 +1pt 余量、MIN_ALIAS 与 MAX_ALIAS 夹取。
+        func width(_ maxW: CGFloat, _ k: Int) -> CGFloat {
+            MinimalUsageCardMetrics.adaptiveAliasWidth(maxAliasWidth: maxW, maxColumns: k)
+        }
+        // MIN_ALIAS=48 夹取（短别名列表）。
+        XCTAssertEqual(width(0, 3), 48)
+        XCTAssertEqual(width(32.879, 3), 48)
+        XCTAssertEqual(width(46.0, 3), 48)
+        XCTAssertEqual(width(47.0, 3), 48)
+        // ceil(maxW + 1) 边界：47.001 → 49（+1 余量进入结果），47.673（火山方舟）→ 49。
+        XCTAssertEqual(width(47.001, 3), 49)
+        XCTAssertEqual(width(47.673, 3), 49)
+        XCTAssertEqual(width(81.0, 3), 82)
+        XCTAssertEqual(width(81.5, 3), 83)
+        XCTAssertEqual(width(82.0, 3), 83)
+        // MAX_ALIAS(K=3)=83 夹取。
+        XCTAssertEqual(width(82.5, 3), 83)
+        XCTAssertEqual(width(101.103, 3), 83)
+        XCTAssertEqual(width(190.693, 3), 83)
+        // K=2：MAX_ALIAS=115。
+        XCTAssertEqual(width(72.14, 2), 74)
+        XCTAssertEqual(width(113.0, 2), 114)
+        XCTAssertEqual(width(113.5, 2), 115)
+        XCTAssertEqual(width(114.0, 2), 115)
+        XCTAssertEqual(width(114.5, 2), 115)
+        XCTAssertEqual(width(129.48, 2), 115)
+        // K=1：MAX_ALIAS=155。
+        XCTAssertEqual(width(121.233, 1), 123)
+        XCTAssertEqual(width(153.0, 1), 154)
+        XCTAssertEqual(width(153.5, 1), 155)
+        XCTAssertEqual(width(154.0, 1), 155)
+        XCTAssertEqual(width(154.5, 1), 155)
+        XCTAssertEqual(width(158.401, 1), 155)
+        // K=3 中段正常值：E 场景 火山方舟-主力 77.266 → ceil(78.266)=79。
+        XCTAssertEqual(width(77.266, 3), 79)
+        // K ≤ 0 回退现状 83。
+        XCTAssertEqual(width(190.693, 0), 83)
+        XCTAssertEqual(width(0, 0), 83)
+    }
+
+    func test极简自适应布局纯函数场景与列宽公式() {
+        // 任务口径纯函数 adaptiveLayout(maxAliasWidth:maxColumns:)：M、remaining=355−M、x=45+M、colW 公式。
+        func layout(_ maxW: CGFloat, _ k: Int) -> MinimalAliasLayout {
+            MinimalAliasLayout.adaptiveLayout(maxAliasWidth: maxW, maxColumns: k)
+        }
+        struct Case {
+            let name: String
+            let maxW: CGFloat
+            let k: Int
+            let m: CGFloat
+            let remaining: CGFloat
+            let x: CGFloat
+        }
+        let cases: [Case] = [
+            // A 全短：maxW=亮-qq 32.879 → 夹 MIN_ALIAS=48。
+            Case(name: "A", maxW: 32.879, k: 3, m: 48, remaining: 307, x: 93),
+            // B 混合：maxW=火山方舟-主力团队 101.103 → 夹 MAX_ALIAS(3)=83。
+            Case(name: "B", maxW: 101.103, k: 3, m: 83, remaining: 272, x: 128),
+            // C 16 字：maxW=190.693 → 夹 83。
+            Case(name: "C", maxW: 190.693, k: 3, m: 83, remaining: 272, x: 128),
+            // D1 单列：maxW=121.233 → ceil(122.233)=123（+1 余量口径，阶段 1 报表为 122）。
+            Case(name: "D1", maxW: 121.233, k: 1, m: 123, remaining: 232, x: 168),
+            // D2 双列长：maxW=129.480 → 夹 MAX_ALIAS(2)=115。
+            Case(name: "D2", maxW: 129.480, k: 2, m: 115, remaining: 240, x: 160),
+            // D2S 双列短：maxW=OpenDesign 72.140 → ceil(73.140)=74（阶段 1 报表为 73）。
+            Case(name: "D2S", maxW: 72.140, k: 2, m: 74, remaining: 281, x: 119),
+            // E 余额+进度：maxW=火山方舟-主力 77.266 → ceil(78.266)=79（阶段 1 报表为 78）。
+            Case(name: "E", maxW: 77.266, k: 3, m: 79, remaining: 276, x: 124),
+            // E2 大额余额边界：maxW=190.693 → 夹 83。
+            Case(name: "E2", maxW: 190.693, k: 3, m: 83, remaining: 272, x: 128),
+            // E3 大额余额+单列：maxW=158.401 → 夹 MAX_ALIAS(1)=155。
+            Case(name: "E3", maxW: 158.401, k: 1, m: 155, remaining: 200, x: 200),
+            // F 最坏顶行：maxW=190.693 → 夹 83。
+            Case(name: "F", maxW: 190.693, k: 3, m: 83, remaining: 272, x: 128)
+        ]
+        for item in cases {
+            let value = layout(item.maxW, item.k)
+            XCTAssertEqual(value.maxColumns, item.k, "\(item.name) K")
+            XCTAssertEqual(value.maxAliasWidth, item.maxW, accuracy: 0.001, "\(item.name) maxW")
+            XCTAssertEqual(value.aliasColumnWidth, item.m, accuracy: 0.001, "\(item.name) M")
+            XCTAssertEqual(value.progressGroupWidth, item.remaining, accuracy: 0.001, "\(item.name) remaining")
+            XCTAssertEqual(value.progressGroupLeftX, item.x, accuracy: 0.001, "\(item.name) x")
+            XCTAssertFalse(value.isFallback, "\(item.name) 非回退")
+            // 不变量：remaining = 355 − M；x = 45 + M；右缘恒 400（x + remaining）。
+            XCTAssertEqual(value.progressGroupWidth, 355 - value.aliasColumnWidth, accuracy: 0.001)
+            XCTAssertEqual(value.progressGroupLeftX, 12 + 18 + 5 + value.aliasColumnWidth + 10, accuracy: 0.001)
+            XCTAssertEqual(value.progressGroupLeftX + value.progressGroupWidth, 400, accuracy: 0.001)
+            // colW 公式：n=1 整条 remaining；n=2 (remaining−10)/2；n=3 (remaining−20)/3。
+            XCTAssertEqual(value.columnWidth(for: 1), item.remaining, accuracy: 0.001)
+            XCTAssertEqual(value.columnWidth(for: 2), (item.remaining - 10) / 2, accuracy: 0.001)
+            XCTAssertEqual(value.columnWidth(for: 3), (item.remaining - 20) / 3, accuracy: 0.001)
+            XCTAssertEqual(value.columnWidth(for: 0), 0, accuracy: 0.001)
+            // MIN_COL=84 保护：该档最大列数 K 的列宽不低于 84pt（K=2 实际 ≥ 115、K=1 ≥ 200）。
+            XCTAssertGreaterThanOrEqual(value.columnWidth(for: item.k), 84, "\(item.name) colW(K) ≥ MIN_COL")
+            // 任意卡若出现 n ≤ K 的列数也都 ≥ 84。
+            for n in 1...max(1, item.k) {
+                XCTAssertGreaterThanOrEqual(value.columnWidth(for: n), 84, "\(item.name) colW(\(n)) ≥ 84")
+            }
+        }
+        // 回退现状：K=0（纯余额 / 纯数值 / 空列表）→ M=83、remaining=272、x=128。
+        let fallback = layout(190.693, 0)
+        XCTAssertEqual(fallback, .legacy)
+        XCTAssertTrue(fallback.isFallback)
+        XCTAssertEqual(fallback.aliasColumnWidth, 83, accuracy: 0.001)
+        XCTAssertEqual(fallback.progressGroupWidth, 272, accuracy: 0.001)
+        XCTAssertEqual(fallback.progressGroupLeftX, 128, accuracy: 0.001)
+        XCTAssertEqual(fallback.columnWidth(for: 1), 272, accuracy: 0.001)
+        XCTAssertEqual(fallback.columnWidth(for: 2), 131, accuracy: 0.001)
+        XCTAssertEqual(fallback.columnWidth(for: 3), 84, accuracy: 0.001)
+        XCTAssertEqual(MinimalAliasLayout.legacy.progressGroupLeftX, 128, accuracy: 0.001)
+        // K > 3 仍按 K=3 口径（含 3 列卡即 K=3）。
+        let overK = layout(32.879, 4)
+        XCTAssertEqual(overK.aliasColumnWidth, 48, accuracy: 0.001)
+        XCTAssertEqual(overK.progressGroupWidth, 307, accuracy: 0.001)
+        XCTAssertEqual(overK.progressGroupLeftX, 93, accuracy: 0.001)
+    }
+
+    func test极简自适应布局按别名集合计算与缓存度量() {
+        // adaptiveLayout(aliases:maxColumns:)：真实字体度量（12pt semibold，参考值 AppKit plain size）。
+        let shortList = MinimalAliasLayout.adaptiveLayout(
+            aliases: ["亮-qq", "小米", "GLM"],
+            maxColumns: 3
+        )
+        XCTAssertEqual(shortList.aliasColumnWidth, 48, accuracy: 0.001)
+        XCTAssertEqual(shortList.progressGroupWidth, 307, accuracy: 0.001)
+        XCTAssertEqual(shortList.progressGroupLeftX, 93, accuracy: 0.001)
+
+        let mixedList = MinimalAliasLayout.adaptiveLayout(
+            aliases: ["GLM", "火山方舟-主力", "火山方舟-主力团队"],
+            maxColumns: 3
+        )
+        XCTAssertEqual(mixedList.aliasColumnWidth, 83, accuracy: 0.001)
+        XCTAssertEqual(mixedList.progressGroupLeftX, 128, accuracy: 0.001)
+
+        let longList = MinimalAliasLayout.adaptiveLayout(
+            aliases: ["火山方舟团队主力凭证华东专用节点", "亮-qq", "GLM"],
+            maxColumns: 3
+        )
+        XCTAssertEqual(longList.aliasColumnWidth, 83, accuracy: 0.001)
+        XCTAssertEqual(longList.progressGroupLeftX, 128, accuracy: 0.001)
+
+        let singleColumn = MinimalAliasLayout.adaptiveLayout(
+            aliases: ["MiMo-办公室主力账号", "小米备用号", "小米"],
+            maxColumns: 1
+        )
+        XCTAssertEqual(singleColumn.aliasColumnWidth, 123, accuracy: 0.001)
+        XCTAssertEqual(singleColumn.progressGroupWidth, 232, accuracy: 0.001)
+        XCTAssertEqual(singleColumn.progressGroupLeftX, 168, accuracy: 0.001)
+
+        let twoColumn = MinimalAliasLayout.adaptiveLayout(
+            aliases: ["GLM", "Routin", "StepFun 团队套餐-备用"],
+            maxColumns: 2
+        )
+        XCTAssertEqual(twoColumn.aliasColumnWidth, 115, accuracy: 0.001)
+        XCTAssertEqual(twoColumn.progressGroupWidth, 240, accuracy: 0.001)
+        XCTAssertEqual(twoColumn.progressGroupLeftX, 160, accuracy: 0.001)
+        XCTAssertEqual(twoColumn.columnWidth(for: 2), 115, accuracy: 0.001)
+
+        let twoColumnShort = MinimalAliasLayout.adaptiveLayout(
+            aliases: ["GLM", "Routin", "OpenDesign"],
+            maxColumns: 2
+        )
+        XCTAssertEqual(twoColumnShort.aliasColumnWidth, 74, accuracy: 0.001)
+        XCTAssertEqual(twoColumnShort.progressGroupWidth, 281, accuracy: 0.001)
+        XCTAssertEqual(twoColumnShort.progressGroupLeftX, 119, accuracy: 0.001)
+        XCTAssertEqual(twoColumnShort.columnWidth(for: 2), 135.5, accuracy: 0.001)
+
+        let largeBalanceSingle = MinimalAliasLayout.adaptiveLayout(
+            aliases: ["DeepSeek 企业主账号余额", "MiMo 主力账号（办公室专用）"],
+            maxColumns: 1
+        )
+        XCTAssertEqual(largeBalanceSingle.aliasColumnWidth, 155, accuracy: 0.001)
+        XCTAssertEqual(largeBalanceSingle.progressGroupWidth, 200, accuracy: 0.001)
+        XCTAssertEqual(largeBalanceSingle.progressGroupLeftX, 200, accuracy: 0.001)
+
+        // 空列表 / K ≤ 0 → 回退现状（即使有很长别名）。
+        XCTAssertEqual(
+            MinimalAliasLayout.adaptiveLayout(aliases: [], maxColumns: 3),
+            .legacy
+        )
+        XCTAssertEqual(
+            MinimalAliasLayout.adaptiveLayout(aliases: ["火山方舟团队主力凭证华东专用节点"], maxColumns: 0),
+            .legacy
+        )
+
+        // 度量缓存：按别名缓存，同值一致；字体 12pt semibold（不含 tracking，较身份区略宽，保守）。
+        let expected = ("亮-qq" as NSString).size(
+            withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]
+        ).width
+        MinimalAliasWidthCache.shared.removeAll()
+        let first = MinimalUsageCardMetrics.naturalAliasWidth("亮-qq")
+        let second = MinimalUsageCardMetrics.naturalAliasWidth("亮-qq")
+        XCTAssertEqual(first, expected, accuracy: 0.001)
+        XCTAssertEqual(first, second, accuracy: 0.001)
+        XCTAssertEqual(MinimalUsageCardMetrics.nameSize, 12, accuracy: 0.001)
+        // 单字符 + 多字符宽度单调。
+        XCTAssertLessThan(
+            MinimalUsageCardMetrics.naturalAliasWidth("x"),
+            MinimalUsageCardMetrics.naturalAliasWidth("火山方舟团队主力凭证华东专用节点")
+        )
+    }
+
+    @MainActor
+    func test极简自适应布局按可见凭证列表动态重算() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // 空列表 → 回退现状。
+        XCTAssertEqual(MinimalAliasLayout.adaptiveLayout(states: [], now: now), .legacy)
+
+        let shortStates = [
+            makeState(name: "亮-qq", providerID: .opencode, metrics: openCodeMetrics(now: now), now: now),
+            makeState(name: "小米", providerID: .xiaomi, metrics: xiaomiMetrics(now: now), metadata: ["usageKind": "plan"], now: now),
+            makeState(name: "GLM", providerID: .glm, metrics: glmMetrics(now: now), now: now)
+        ]
+        let shortLayout = MinimalAliasLayout.adaptiveLayout(states: shortStates, now: now)
+        XCTAssertEqual(shortLayout.maxColumns, 3)
+        XCTAssertEqual(shortLayout.aliasColumnWidth, 48, accuracy: 0.001)
+        XCTAssertEqual(shortLayout.progressGroupLeftX, 93, accuracy: 0.001)
+        XCTAssertEqual(shortLayout.progressGroupWidth, 307, accuracy: 0.001)
+
+        // 重命名一个凭证为长别名（同一集合 K=3）→ 触 MAX_ALIAS(3)=83，M / x 重算。
+        var renamed = shortStates
+        let renamedConfig = KeyConfiguration(
+            id: shortStates[0].configuration.id,
+            name: "火山方舟团队主力凭证华东专用节点",
+            keySuffix: "test",
+            sortOrder: 0,
+            providerID: .opencode,
+            credentialKind: .apiKey
+        )
+        renamed[0] = KeyUsageState(
+            configuration: renamedConfig,
+            snapshot: shortStates[0].snapshot,
+            lastSuccessAt: shortStates[0].lastSuccessAt,
+            isRefreshing: false,
+            isStale: false,
+            error: nil
+        )
+        let renamedLayout = MinimalAliasLayout.adaptiveLayout(states: renamed, now: now)
+        XCTAssertEqual(renamedLayout.maxColumns, 3)
+        XCTAssertEqual(renamedLayout.aliasColumnWidth, 83, accuracy: 0.001)
+        XCTAssertEqual(renamedLayout.progressGroupLeftX, 128, accuracy: 0.001)
+
+        // 删掉 3 列 / 2 列卡，仅剩 1 列卡（K=1）→ 上限放宽到 155，别名按实测宽计算。
+        let singleStates = [
+            makeState(name: "小米", providerID: .xiaomi, metrics: xiaomiMetrics(now: now), metadata: ["usageKind": "plan"], now: now),
+            makeState(name: "MiMo-办公室主力账号", providerID: .xiaomi, metrics: xiaomiMetrics(now: now), metadata: ["usageKind": "plan"], now: now)
+        ]
+        let singleLayout = MinimalAliasLayout.adaptiveLayout(states: singleStates, now: now)
+        XCTAssertEqual(singleLayout.maxColumns, 1)
+        XCTAssertEqual(singleLayout.aliasColumnWidth, 123, accuracy: 0.001)
+        XCTAssertEqual(singleLayout.progressGroupLeftX, 168, accuracy: 0.001)
+
+        // 纯余额（无进度卡）→ K=0 回退现状常数（M=83 / remaining=272 / x=128）。
+        let balanceStates = [
+            makeState(name: "DeepSeek 企业主账号余额", providerID: .deepseek, metrics: balanceOnlyMetrics(), now: now),
+            makeState(name: "Grsai", providerID: .grsai, metrics: balanceOnlyMetrics(), now: now)
+        ]
+        let balanceLayout = MinimalAliasLayout.adaptiveLayout(states: balanceStates, now: now)
+        XCTAssertTrue(balanceLayout.isFallback)
+        XCTAssertEqual(balanceLayout, .legacy)
+        XCTAssertEqual(balanceLayout.maxColumns, 0)
+        XCTAssertEqual(balanceLayout.aliasColumnWidth, 83, accuracy: 0.001)
+        XCTAssertEqual(balanceLayout.progressGroupWidth, 272, accuracy: 0.001)
+        XCTAssertEqual(balanceLayout.progressGroupLeftX, 128, accuracy: 0.001)
+
+        // 纯数值列（NewAPI 4 个数值列，无进度列）→ 回退现状。
+        let valueStates = [
+            makeState(name: "NewAPI", providerID: .newAPI, metrics: newAPIMetrics(), now: now)
+        ]
+        let valueLayout = MinimalAliasLayout.adaptiveLayout(states: valueStates, now: now)
+        XCTAssertTrue(valueLayout.isFallback)
+        XCTAssertEqual(valueLayout, .legacy)
+
+        // 混合：余额 + 3 列进度卡 → K=3，别名集合含余额卡别名。
+        let mixedStates = [
+            makeState(name: "DeepSeek", providerID: .deepseek, metrics: balanceOnlyMetrics(), now: now),
+            makeState(name: "火山方舟-主力", providerID: .volcengine, metrics: volcengineMetrics(now: now), now: now)
+        ]
+        let mixedLayout = MinimalAliasLayout.adaptiveLayout(states: mixedStates, now: now)
+        XCTAssertEqual(mixedLayout.maxColumns, 3)
+        XCTAssertEqual(mixedLayout.aliasColumnWidth, 79, accuracy: 0.001)
+        XCTAssertEqual(mixedLayout.progressGroupLeftX, 124, accuracy: 0.001)
+
+        // 余额 + 1 列：K=1，maxW 可取余额卡别名（147 → 148）。
+        let balanceSingleStates = [
+            makeState(name: "DeepSeek 企业主账号余额", providerID: .deepseek, metrics: balanceOnlyMetrics(), now: now),
+            makeState(name: "小米", providerID: .xiaomi, metrics: xiaomiMetrics(now: now), metadata: ["usageKind": "plan"], now: now)
+        ]
+        let balanceSingleLayout = MinimalAliasLayout.adaptiveLayout(states: balanceSingleStates, now: now)
+        XCTAssertEqual(balanceSingleLayout.maxColumns, 1)
+        XCTAssertEqual(balanceSingleLayout.aliasColumnWidth, 148, accuracy: 0.001)
+        XCTAssertEqual(balanceSingleLayout.progressGroupLeftX, 193, accuracy: 0.001)
+
+        // 无快照（状态行）卡：不贡献 K（仍为 0），但其别名计入可见列表 maxW；有进度卡时别名集合含状态行别名。
+        let snapshotless = KeyUsageState(
+            configuration: KeyConfiguration(
+                id: UUID(),
+                name: "火山方舟团队主力凭证华东专用节点",
+                keySuffix: "test",
+                sortOrder: 0,
+                providerID: .opencode,
+                credentialKind: .apiKey
+            ),
+            snapshot: nil,
+            lastSuccessAt: nil,
+            isRefreshing: false,
+            isStale: false,
+            error: nil
+        )
+        let withStatusOnly = MinimalAliasLayout.adaptiveLayout(states: [snapshotless], now: now)
+        XCTAssertTrue(withStatusOnly.isFallback)
+        let withStatusAndProgress = MinimalAliasLayout.adaptiveLayout(
+            states: [snapshotless, makeState(name: "GLM", providerID: .glm, metrics: glmMetrics(now: now), now: now)],
+            now: now
+        )
+        XCTAssertEqual(withStatusAndProgress.maxColumns, 2)
+        XCTAssertEqual(withStatusAndProgress.aliasColumnWidth, 115, accuracy: 0.001)
+        XCTAssertEqual(withStatusAndProgress.progressGroupLeftX, 160, accuracy: 0.001)
+    }
+
+    func test极简别名自适应源码结构帮助提示与弹窗注入() throws {
+        let source = try TestSourceReader.read([
+            "RoutinUsage", "Views", "MinimalUsageCardView.swift"
+        ])
+        // 纯函数与常量集中。
+        XCTAssertTrue(source.contains("static let aliasColumnMin: CGFloat = 48"))
+        XCTAssertTrue(source.contains("static let adaptiveRowBudget: CGFloat = 355"))
+        XCTAssertTrue(source.contains("static let aliasColumnFallback: CGFloat = 83"))
+        XCTAssertTrue(source.contains("static func progressMin(for maxColumns: Int) -> CGFloat"))
+        XCTAssertTrue(source.contains("static func maxAliasLimit(for maxColumns: Int) -> CGFloat"))
+        XCTAssertTrue(source.contains("static func adaptiveAliasWidth(maxAliasWidth: CGFloat, maxColumns: Int) -> CGFloat"))
+        XCTAssertTrue(source.contains("struct MinimalAliasLayout: Equatable"))
+        XCTAssertTrue(source.contains("static func adaptiveLayout(maxAliasWidth: CGFloat, maxColumns: Int) -> MinimalAliasLayout"))
+        XCTAssertTrue(source.contains("static func adaptiveLayout(aliases: [String], maxColumns: Int) -> MinimalAliasLayout"))
+        XCTAssertTrue(source.contains("static func adaptiveLayout(states: [KeyUsageState], now: Date) -> MinimalAliasLayout"))
+        XCTAssertTrue(source.contains("final class MinimalAliasWidthCache"))
+        XCTAssertTrue(source.contains("var minimalAliasLayout: MinimalAliasLayout"))
+        XCTAssertTrue(source.contains("@Environment(\\.minimalAliasLayout) private var minimalAliasLayout"))
+        XCTAssertTrue(source.contains("static let legacy = MinimalAliasLayout("))
+        // 进度卡身份区按 M 封顶，与进度区 10pt 间距 → x = 45 + M。
+        XCTAssertTrue(source.contains("private var progressIdentityWidth: CGFloat"))
+        XCTAssertTrue(source.contains("private var progressIdentityHeader: some View"))
+        XCTAssertTrue(source.contains("private var identityColumn: some View"))
+        XCTAssertTrue(source.contains("frame(width: progressIdentityWidth, alignment: .leading)"))
+        XCTAssertTrue(source.contains("progressGroupWidth: aliasLayout.progressGroupWidth"))
+        // 余额卡：别名槽 = min(M, 余额可让出左槽)，回退现状时不封顶（nil）。
+        XCTAssertTrue(source.contains("var aliasColumnWidth: CGFloat? = nil"))
+        XCTAssertTrue(source.contains("aliasColumnWidth: aliasLayout.isFallback ? nil : aliasLayout.aliasColumnWidth"))
+        XCTAssertTrue(source.contains("let cappedIdentityWidth = MinimalUsageCardMetrics.avatarSize"))
+        XCTAssertTrue(source.contains("identityWidth = min(availableIdentityWidth, cappedIdentityWidth)"))
+        // 别名字段：完整别名 .help 与 0.78 缩字 / 尾截断；VoiceOver 语义沿用卡片合并 label。
+        let aliasStart = try XCTUnwrap(source.range(of: "private var aliasText: some View")).lowerBound
+        let aliasEnd = try XCTUnwrap(source.range(of: "private var progressIdentityHeader")).lowerBound
+        let aliasSlice = source[aliasStart..<aliasEnd]
+        XCTAssertTrue(aliasSlice.contains("Text(state.configuration.displayName)"))
+        XCTAssertTrue(aliasSlice.contains(".minimumScaleFactor(0.78)"))
+        XCTAssertTrue(aliasSlice.contains(".truncationMode(.tail)"))
+        XCTAssertTrue(aliasSlice.contains(".help(state.configuration.displayName)"))
+        XCTAssertTrue(aliasSlice.contains(".frame(maxWidth: .infinity, alignment: .leading)"))
+        XCTAssertFalse(aliasSlice.contains(".accessibilityLabel("))
+        XCTAssertFalse(aliasSlice.contains(".accessibilityElement("))
+
+        // 弹窗接入：按当前可见（筛选后）列表的凭证状态计算全局布局，经环境下发全部极简卡，无过渡动画。
+        let popover = try TestSourceReader.read([
+            "RoutinUsage", "Views", "UsagePopoverView.swift"
+        ])
+        let minimalStart = try XCTUnwrap(popover.range(of: "private var minimalCardViews: some View")).lowerBound
+        let minimalEnd = try XCTUnwrap(popover.range(of: "private var cardSpacing: CGFloat")).lowerBound
+        let minimalSlice = popover[minimalStart..<minimalEnd]
+        XCTAssertTrue(minimalSlice.contains("MinimalAliasLayout.adaptiveLayout("))
+        XCTAssertTrue(minimalSlice.contains("filteredPopoverKeyIDs.compactMap { store.state(for: $0) }"))
+        XCTAssertTrue(minimalSlice.contains(".environment(\\.minimalAliasLayout, aliasLayout)"))
+        XCTAssertTrue(minimalSlice.contains("usageRow(for: id, density: .minimal)"))
+        XCTAssertFalse(minimalSlice.contains("animation"))
+    }
+
+    // MARK: - 别名自适应测试夹具
+
+    private func makeState(
+        name: String,
+        providerID: ProviderID,
+        metrics: [NormalizedUsageMetric],
+        metadata: [String: String] = [:],
+        now: Date
+    ) -> KeyUsageState {
+        let configuration = KeyConfiguration(
+            id: UUID(),
+            name: name,
+            keySuffix: "test",
+            sortOrder: 0,
+            providerID: providerID,
+            credentialKind: .apiKey,
+            metadata: metadata
+        )
+        let snapshot = UsageSnapshot(
+            planName: name,
+            kind: .periodic,
+            fiveHour: nil,
+            weekly: nil,
+            token: nil,
+            allowedModels: [],
+            fetchedAt: now,
+            providerID: providerID,
+            credentialID: configuration.id,
+            metrics: metrics
+        )
+        return KeyUsageState(
+            configuration: configuration,
+            snapshot: snapshot,
+            lastSuccessAt: now,
+            isRefreshing: false,
+            isStale: false,
+            error: nil
+        )
+    }
+
+    private func glmMetrics(now: Date) -> [NormalizedUsageMetric] {
+        [
+            progressMetric(id: "five-hour", label: "5 小时用量", percent: 22, windowEnd: now.addingTimeInterval(4 * 3600)),
+            progressMetric(id: "weekly", label: "每周用量", percent: 83, windowEnd: now.addingTimeInterval(3 * 86400))
+        ]
+    }
+
+    private func openCodeMetrics(now: Date) -> [NormalizedUsageMetric] {
+        [
+            progressMetric(id: "fiveHour", label: "5 小时用量", percent: 54, windowEnd: now.addingTimeInterval(3600)),
+            progressMetric(id: "weekly", label: "每周用量", percent: 78, windowEnd: now.addingTimeInterval(5 * 86400)),
+            progressMetric(id: "monthly", label: "月", percent: 91, windowEnd: now.addingTimeInterval(12 * 86400))
+        ]
+    }
+
+    private func volcengineMetrics(now: Date) -> [NormalizedUsageMetric] {
+        [
+            progressMetric(id: "fiveHour", label: "近 5 小时", percent: 97, windowEnd: now.addingTimeInterval(38 * 60)),
+            progressMetric(id: "weekly", label: "周", percent: 65, windowEnd: now.addingTimeInterval(2 * 86400)),
+            progressMetric(id: "monthly", label: "月", percent: 28, windowEnd: now.addingTimeInterval(18 * 86400))
+        ]
+    }
+
+    private func xiaomiMetrics(now: Date) -> [NormalizedUsageMetric] {
+        [
+            progressMetric(id: "plan-total", label: "套餐总量", percent: 38, windowEnd: now.addingTimeInterval(12 * 86400))
+        ]
+    }
+
+    private func balanceOnlyMetrics() -> [NormalizedUsageMetric] {
+        [
+            NormalizedUsageMetric(
+                id: "balance",
+                label: "余额",
+                value: Decimal(string: "12345.67") ?? 0,
+                unit: .currency,
+                presentation: .balance,
+                semantic: .balance,
+                currencyCode: "CNY",
+                healthState: .normal
+            )
+        ]
+    }
+
+    private func newAPIMetrics() -> [NormalizedUsageMetric] {
+        [
+            NormalizedUsageMetric(
+                id: "today-token",
+                label: "今日 Token",
+                value: 1200,
+                unit: .token,
+                presentation: .value,
+                semantic: .value,
+                healthState: .normal
+            ),
+            NormalizedUsageMetric(
+                id: "one-day-token",
+                label: "近 24 小时 Token",
+                value: 3400,
+                unit: .token,
+                presentation: .value,
+                semantic: .value,
+                healthState: .normal
+            )
+        ]
+    }
+
+    // MARK: - 既有辅助
 
     private func progressMetric(
         id: String,

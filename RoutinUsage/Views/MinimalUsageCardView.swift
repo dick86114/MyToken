@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum MinimalUsageCardMetrics {
@@ -24,16 +25,65 @@ enum MinimalUsageCardMetrics {
     static let valueColumnWidth: CGFloat = 54
     /// 进度列宽：1 列 272pt 铺满；2 列各均分 (272-10)/2 = 131pt；3 列各 84pt；超 3 列回退 84pt。
     static func progressColumnWidth(for progressCount: Int) -> CGFloat {
+        progressColumnWidth(for: progressCount, groupWidth: progressGroupWidth)
+    }
+
+    /// 指定进度区总宽 `groupWidth` 下的进度列宽：n=1 整条；n=2 各半；n=3 各 1/3（列距 10pt）。
+    /// 回退默认 `progressGroupWidth = 272` 时即现状 272 / 131 / 84。
+    static func progressColumnWidth(for progressCount: Int, groupWidth: CGFloat) -> CGFloat {
         switch progressCount {
         case 0:
             return 0
         case 1:
-            return progressGroupWidth
+            return groupWidth
         case 2:
-            return (progressGroupWidth - columnSpacing) / 2
+            return (groupWidth - columnSpacing) / 2
         default:
-            return columnWidth
+            return (groupWidth - 2 * columnSpacing) / 3
         }
+    }
+
+    /// 别名列宽自适应（计划 §6，MIN_COL=84 表格口径）：
+    /// `M = clamp(ceil(maxAliasWidth + 1), aliasColumnMin, MAX_ALIAS(K))`，
+    /// `MAX_ALIAS(K) = adaptiveRowBudget − progressGroupMinimum(K)`（K=3→83、K=2→115、K=1→155）。
+    /// 内容行 388 = 左 12 + logo 18 + 间距 5 + 别名列 M + 组间距 10 + 进度区 (355 − M) + 右 12。
+    static let aliasColumnMin: CGFloat = 48
+    /// 内容行中别名列宽 + 进度区总宽的预算：388 − 12 − 18 − 5 − 10 − 12 = 355。
+    static let adaptiveRowBudget: CGFloat = 355
+    /// 无进度卡（纯余额 / 纯数值 / 空列表）回退现状常数：M=83、remaining=272、组左缘 x=128。
+    static let aliasColumnFallback: CGFloat = 83
+
+    /// 各档最大进度列数 K 的进度区最小总宽 progressMin(K)：K=3 → 272（3×84+2×10）、
+    /// K=2 → 240（2×115+10）、K=1 → 200；K=0 回退现状 272。
+    static func progressMin(for maxColumns: Int) -> CGFloat {
+        switch maxColumns {
+        case 3...:
+            return 272
+        case 2:
+            return 240
+        case 1:
+            return 200
+        default:
+            return progressGroupWidth
+        }
+    }
+
+    /// MAX_ALIAS(K) = 355 − progressMin(K)：K=3 → 83、K=2 → 115、K=1 → 155、K=0 → 83。
+    static func maxAliasLimit(for maxColumns: Int) -> CGFloat {
+        adaptiveRowBudget - progressMin(for: maxColumns)
+    }
+
+    /// 别名列宽纯函数：`M = clamp(ceil(maxAliasWidth + 1), 48, MAX_ALIAS(K))`；
+    /// K ≤ 0 时回退现状常数 83。
+    static func adaptiveAliasWidth(maxAliasWidth: CGFloat, maxColumns: Int) -> CGFloat {
+        guard maxColumns > 0 else { return aliasColumnFallback }
+        let candidate = (maxAliasWidth + 1).rounded(.up)
+        return min(max(candidate, aliasColumnMin), maxAliasLimit(for: maxColumns))
+    }
+
+    /// 别名自然宽（pt）：与身份区别名文本同一字体度量（12pt semibold，不含 tracking 略偏保守），按别名缓存。
+    static func naturalAliasWidth(_ alias: String) -> CGFloat {
+        MinimalAliasWidthCache.shared.width(for: alias)
     }
     static let columnTopHeight: CGFloat = 13
     static let columnTopSpacing: CGFloat = 2
@@ -520,8 +570,148 @@ enum MinimalUsageCardPresentation {
     }
 }
 
+/// 别名自然宽缓存：12pt semibold（与身份区别名文本同字体），按别名字符串缓存测量结果，
+/// 仅在出现新别名时测量一次；卡片每帧只做纯算术，不触发额外布局测量。
+final class MinimalAliasWidthCache: @unchecked Sendable {
+    static let shared = MinimalAliasWidthCache()
+    private let cache = NSCache<NSString, NSNumber>()
+    private let lock = NSLock()
+    private let font: NSFont
+
+    init(font: NSFont = NSFont.systemFont(ofSize: MinimalUsageCardMetrics.nameSize, weight: .semibold)) {
+        self.font = font
+        cache.countLimit = 512
+    }
+
+    func width(for alias: String) -> CGFloat {
+        let key = alias as NSString
+        lock.lock()
+        let cached = cache.object(forKey: key)
+        lock.unlock()
+        if let cached {
+            return CGFloat(cached.doubleValue)
+        }
+        let measured = (alias as NSString).size(withAttributes: [.font: font]).width
+        lock.lock()
+        cache.setObject(NSNumber(value: Double(measured)), forKey: key)
+        lock.unlock()
+        return measured
+    }
+
+    /// 测试用：清空缓存（不影响结果，只重置内存中的测量条目）。
+    func removeAll() {
+        lock.lock()
+        cache.removeAllObjects()
+        lock.unlock()
+    }
+}
+
+/// 极简弹窗别名列宽自适应布局（纯算术，每帧一次；同一渲染帧内所有卡共用同一实例）。
+/// `M = clamp(ceil(maxAliasWidth + 1), 48, MAX_ALIAS(K))`，`remaining = 355 − M`，
+/// 进度区左缘 `x = 12 + 18 + 5 + M + 10 = 45 + M`（相对卡片左缘），右缘恒 400。
+/// 无进度卡（K=0 / 空列表）时回退现状常数：M=83、remaining=272、x=128。
+struct MinimalAliasLayout: Equatable {
+    /// 当前可见列表内进度列数最大值 K（1/2/3；0 表示回退现状）。
+    let maxColumns: Int
+    /// 当前可见列表内别名自然宽最大值（pt）。
+    let maxAliasWidth: CGFloat
+    /// 全局别名列宽 M（pt）。
+    let aliasColumnWidth: CGFloat
+    /// 进度区总宽 remaining = 355 − M（pt）。
+    let progressGroupWidth: CGFloat
+    /// 进度区左缘 x = 45 + M（相对卡片左缘，pt）。
+    let progressGroupLeftX: CGFloat
+
+    /// 无进度卡回退现状：M=83、remaining=272、x=128。
+    static let legacy = MinimalAliasLayout(
+        maxColumns: 0,
+        maxAliasWidth: 0,
+        aliasColumnWidth: MinimalUsageCardMetrics.aliasColumnFallback,
+        progressGroupWidth: MinimalUsageCardMetrics.progressGroupWidth,
+        progressGroupLeftX: MinimalUsageCardMetrics.cardHorizontalPadding
+            + MinimalUsageCardMetrics.avatarSize
+            + MinimalUsageCardMetrics.headerSpacing
+            + MinimalUsageCardMetrics.aliasColumnFallback
+            + MinimalUsageCardMetrics.headerContentSpacing
+    )
+
+    var isFallback: Bool { maxColumns <= 0 }
+
+    /// 进度列数 n 的列宽：n=1 → remaining；n=2 → (remaining−10)/2；n=3 → (remaining−20)/3；n=0 → 0。
+    func columnWidth(for progressCount: Int) -> CGFloat {
+        MinimalUsageCardMetrics.progressColumnWidth(
+            for: progressCount,
+            groupWidth: progressGroupWidth
+        )
+    }
+
+    /// 由已测量的最大别名宽（pt）与最大进度列数 K 计算布局；K ≤ 0 时回退现状常数。
+    static func adaptiveLayout(maxAliasWidth: CGFloat, maxColumns: Int) -> MinimalAliasLayout {
+        guard maxColumns > 0 else { return .legacy }
+        let aliasColumn = MinimalUsageCardMetrics.adaptiveAliasWidth(
+            maxAliasWidth: maxAliasWidth,
+            maxColumns: maxColumns
+        )
+        let remaining = MinimalUsageCardMetrics.adaptiveRowBudget - aliasColumn
+        return MinimalAliasLayout(
+            maxColumns: maxColumns,
+            maxAliasWidth: maxAliasWidth,
+            aliasColumnWidth: aliasColumn,
+            progressGroupWidth: remaining,
+            progressGroupLeftX: MinimalUsageCardMetrics.cardHorizontalPadding
+                + MinimalUsageCardMetrics.avatarSize
+                + MinimalUsageCardMetrics.headerSpacing
+                + aliasColumn
+                + MinimalUsageCardMetrics.headerContentSpacing
+        )
+    }
+
+    /// 任务口径纯函数 `adaptiveLayout(aliases:maxColumns:)`：按当前可见列表全部别名自然宽
+    /// （字体度量 12pt semibold、按别名缓存）计算 M / remaining / x；空列表或 K ≤ 0 回退现状。
+    static func adaptiveLayout(aliases: [String], maxColumns: Int) -> MinimalAliasLayout {
+        guard !aliases.isEmpty, maxColumns > 0 else { return .legacy }
+        let maxWidth = aliases.map { MinimalUsageCardMetrics.naturalAliasWidth($0) }.max() ?? 0
+        return adaptiveLayout(maxAliasWidth: maxWidth, maxColumns: maxColumns)
+    }
+
+    /// 按当前弹窗可见凭证列表计算：别名取全部可见凭证的 `displayName`（含余额卡），
+    /// K 取有进度列的卡片的进度列数最大值（纯余额 / 纯数值 / 无快照 / 空列表 → K=0 → 回退现状）。
+    @MainActor
+    static func adaptiveLayout(states: [KeyUsageState], now: Date) -> MinimalAliasLayout {
+        guard !states.isEmpty else { return .legacy }
+        let aliases = states.map { $0.configuration.displayName }
+        var maxColumns = 0
+        for state in states {
+            let content = MinimalUsageCardPresentation.content(
+                providerID: state.configuration.providerID,
+                metadata: state.configuration.metadata,
+                metrics: state.snapshot?.normalizedMetrics ?? [],
+                now: now
+            )
+            guard case let .windows(columns) = content else { continue }
+            let progressCount = columns.filter { $0.presentation == .progress }.count
+            maxColumns = max(maxColumns, progressCount)
+        }
+        return adaptiveLayout(aliases: aliases, maxColumns: maxColumns)
+    }
+}
+
+private struct MinimalAliasLayoutKey: EnvironmentKey {
+    static let defaultValue: MinimalAliasLayout = .legacy
+}
+
+extension EnvironmentValues {
+    /// 弹窗级别名自适应布局（`UsagePopoverView.minimalCardViews` 按当前可见凭证列表注入；
+    /// 同帧所有极简卡共用同一 M / remaining / x）。未注入时回退现状常数。
+    var minimalAliasLayout: MinimalAliasLayout {
+        get { self[MinimalAliasLayoutKey.self] }
+        set { self[MinimalAliasLayoutKey.self] = newValue }
+    }
+}
+
 struct MinimalUsageCardView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.minimalAliasLayout) private var minimalAliasLayout
     @State private var showsFailureDetails = false
 
     let state: KeyUsageState
@@ -566,10 +756,11 @@ struct MinimalUsageCardView: View {
     }
 
     var body: some View {
-        // 单行极简卡：左侧 logo（点击刷新）+ 按可用宽度自适应的别名；
-        // 进度/数值用量区整体右对齐；余额/积分总额单独在卡片内容区水平居中，
-        // 构成小字贴内容区右下角并整体右对齐，由 MinimalBalanceHeaderLayout 让别名、
-        // 总额与构成三者协商宽度（别名不进入总额区域、构成不压到总额上）。
+        // 单行极简卡：左侧 logo（点击刷新）+ 别名；
+        // 进度卡由弹窗按可见列表统一的 `MinimalAliasLayout`（M / K）把别名列封顶到 M，
+        // 使同屏所有进度卡进度区左缘统一在 x = 45 + M（回退现状时 M=83、x=128）；
+        // 余额/积分总额在卡片内容区水平居中、构成小字贴内容区右下角，由 MinimalBalanceHeaderLayout
+        // 让别名、总额与构成三者协商宽度（别名槽 = min(M, 余额可让出左槽)，总额 / 构成位置不变）。
         Group {
             if let balance = balanceContent {
                 MinimalBalanceHeaderLayout(
@@ -577,7 +768,8 @@ struct MinimalUsageCardView: View {
                     minimumHeaderWidth: MinimalUsageCardMetrics.avatarSize
                         + MinimalUsageCardMetrics.headerSpacing
                         + MinimalUsageCardMetrics.balanceAliasMinimumWidth,
-                    compositionSpacing: MinimalUsageCardMetrics.balanceCompositionSpacing
+                    compositionSpacing: MinimalUsageCardMetrics.balanceCompositionSpacing,
+                    aliasColumnWidth: aliasLayout.isFallback ? nil : aliasLayout.aliasColumnWidth
                 ) {
                     identityHeader
                     MinimalBalanceAmountText(model: balance)
@@ -587,7 +779,7 @@ struct MinimalUsageCardView: View {
                 }
             } else {
                 HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerContentSpacing) {
-                    identityHeader
+                    identityColumn
 
                     contentRow
                         .layoutPriority(1)
@@ -605,19 +797,62 @@ struct MinimalUsageCardView: View {
         .accessibilityLabel(accessibilityLabel)
     }
 
+    /// 当前弹窗别名自适应布局：由弹窗经 `minimalAliasLayout` 环境注入（同一帧所有卡同值），
+    /// 单独使用时默认回退现状常数（M=83、remaining=272、x=128）。
+    private var aliasLayout: MinimalAliasLayout {
+        minimalAliasLayout
+    }
+
+    /// 该卡进度列的列数（无进度列 / 非进度卡 → 0）。
+    private var progressColumnCount: Int {
+        guard state.snapshot != nil, case let .windows(columns) = content else { return 0 }
+        return columns.filter { $0.presentation == .progress }.count
+    }
+
+    /// 进度卡身份区固定宽 = logo 18 + 头部间距 5 + 别名列 M（18 + 5 + 83 = 106pt）。
+    private var progressIdentityWidth: CGFloat {
+        MinimalUsageCardMetrics.avatarSize
+            + MinimalUsageCardMetrics.headerSpacing
+            + aliasLayout.aliasColumnWidth
+    }
+
     private var identityHeader: some View {
         HStack(alignment: .center, spacing: MinimalUsageCardMetrics.headerSpacing) {
             logoButton
 
-            Text(state.configuration.displayName)
-                .font(.system(size: MinimalUsageCardMetrics.nameSize, weight: .semibold))
-                .tracking(-0.01)
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            aliasText
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 别名文本：12pt semibold + tracking -0.01（与测量同字体）；超出槽宽时 0.78 缩字 + 尾截断，
+    /// 并始终以 `.help(完整别名)` 给出完整提示；VoiceOver 由卡片合并 label 朗读完整别名。
+    private var aliasText: some View {
+        Text(state.configuration.displayName)
+            .font(.system(size: MinimalUsageCardMetrics.nameSize, weight: .semibold))
+            .tracking(-0.01)
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(state.configuration.displayName)
+    }
+
+    /// 进度卡身份区：封顶到 18 + 5 + M，与右侧进度区 10pt 间距 → 进度区左缘 x = 45 + M。
+    private var progressIdentityHeader: some View {
+        identityHeader
+            .frame(width: progressIdentityWidth, alignment: .leading)
+    }
+
+    /// 身份列：进度卡固定 18 + 5 + M（同屏所有进度卡同一左缘）；非进度卡（数值列 / 状态行）
+    /// 保持现状按可用宽度自适应占用。
+    @ViewBuilder
+    private var identityColumn: some View {
+        if progressColumnCount > 0 {
+            progressIdentityHeader
+        } else {
+            identityHeader
+        }
     }
 
     /// 余额/积分型内容（有快照时）：总额居中、构成小字贴右下角，二者由布局保证不重叠。
@@ -630,12 +865,18 @@ struct MinimalUsageCardView: View {
     }
 
     /// 右侧用量区：余额态由 `balanceContent` 走「总额居中 + 构成右下角」布局、不会进入这里，
-    /// 因此只需处理窗口列与状态文案。
+    /// 因此只需处理窗口列与状态文案。进度列行按弹窗统一的 `aliasLayout.progressGroupWidth`
+    /// 均分（remaining = 355 − M）；非进度数值列行（NewAPI 4 列）保持现状右对齐 54pt 列。
     @ViewBuilder
     private var contentRow: some View {
         if state.snapshot != nil, case let .windows(columns) = content {
             if columns.isEmpty {
                 statusRow
+            } else if progressColumnCount > 0 {
+                MinimalWindowColumnsRow(
+                    columns: columns,
+                    progressGroupWidth: aliasLayout.progressGroupWidth
+                )
             } else {
                 MinimalWindowColumnsRow(columns: columns)
             }
@@ -784,14 +1025,19 @@ private struct MinimalLogoRefreshRing: View {
     }
 }
 
-/// 进度/数值列行：1/2/3 列进度条都占满三列总宽 272pt（1 列 272、2 列各 131、3 列各 84），
-/// 每列 P2 顶行「左簇 + 百分比 … 右侧去『剩』时间」+ 下方 12 段进度条；整体右对齐保留 12pt 安全边距。
+/// 进度/数值列行：进度列按弹窗统一的 `progressGroupWidth` 均分（回退现状 272pt 时即 1 列 272、
+/// 2 列各 131、3 列各 84；自适应时 remaining = 355 − M），每列 P2 顶行「左簇 + 百分比 … 右侧去『剩』
+/// 时间」+ 下方 12 段进度条；数值列保持 54pt；整体右对齐保留 12pt 安全边距。
 struct MinimalWindowColumnsRow: View {
     let columns: [MinimalUsageCardPresentation.Column]
+    var progressGroupWidth: CGFloat = MinimalUsageCardMetrics.progressGroupWidth
 
     private var progressColumnWidth: CGFloat {
         let progressCount = columns.filter { $0.presentation == .progress }.count
-        return MinimalUsageCardMetrics.progressColumnWidth(for: progressCount)
+        return MinimalUsageCardMetrics.progressColumnWidth(
+            for: progressCount,
+            groupWidth: progressGroupWidth
+        )
     }
 
     var body: some View {
@@ -1074,6 +1320,8 @@ private struct MinimalBalanceHeaderLayout: Layout {
     let minimumHeaderWidth: CGFloat
     /// 居中总额与右下角构成小字的最小水平净距。
     let compositionSpacing: CGFloat
+    /// 自适应别名列上限 M（nil = 回退现状：身份区按可用宽全额协商，不额外封顶）。
+    var aliasColumnWidth: CGFloat? = nil
 
     func sizeThatFits(
         proposal: ProposedViewSize,
@@ -1118,7 +1366,18 @@ private struct MinimalBalanceHeaderLayout: Layout {
         let maxAmountWidth = max(0, bounds.width - 2 * (minimumHeaderWidth + spacing))
         let amountWidth = min(naturalAmountWidth, maxAmountWidth)
         let amountX = bounds.minX + (bounds.width - amountWidth) / 2
-        let identityWidth = max(0, amountX - spacing - bounds.minX)
+        let availableIdentityWidth = max(0, amountX - spacing - bounds.minX)
+        // 别名槽 = min(M, 余额可让出左槽)：身份区提案宽封顶到 logo 18 + 头部间距 5 + M，
+        // 不改总额位置与构成右缘；回退现状（nil）时按可让出宽全额协商。
+        let identityWidth: CGFloat
+        if let aliasColumnWidth {
+            let cappedIdentityWidth = MinimalUsageCardMetrics.avatarSize
+                + MinimalUsageCardMetrics.headerSpacing
+                + aliasColumnWidth
+            identityWidth = min(availableIdentityWidth, cappedIdentityWidth)
+        } else {
+            identityWidth = availableIdentityWidth
+        }
 
         header.place(
             at: CGPoint(x: bounds.minX, y: bounds.midY),
