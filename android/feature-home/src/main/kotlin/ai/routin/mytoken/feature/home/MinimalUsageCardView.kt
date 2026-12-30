@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import java.time.Instant
+import kotlin.math.ceil
 
 /** 极简卡尺寸：整卡最小高 52dp、四角 16dp、视觉左内距 12dp / 右内距 14dp。 */
 internal object MinimalUsageCardMetrics {
@@ -109,6 +110,68 @@ internal object MinimalUsageCardMetrics {
      * 同时保住长英文词整词可读（≥ 4 列密排的 66dp 下限）。
      */
     val aliasSlotWidth = 72.dp
+
+    /**
+     * 别名列宽自适应（对齐 macOS PR #159，MIN_COL=84 表格口径）：进度卡别名列宽
+     * `M = clamp(ceil(maxAliasWidth + 1dp), aliasColumnMin, MAX_ALIAS(K))`。
+     * `MAX_ALIAS(K) = contentWidth − logo − gap − progressMin(K)`，progressMin(K) 以现网
+     * 固定 72dp 别名槽的 1–3 列进度区为基准：K=3 保持现网列宽不变形（MAX_ALIAS(3)=72dp），
+     * K=2 / K=1 相对现网分别放宽 32dp / 72dp（同 macOS 240/200 差值）→ 104dp / 144dp；
+     * 1/2 列另设进度列最低可读下限 [progressColumnMin]（56dp = 360dp 屏 3 列现网列宽）。
+     */
+    val aliasColumnMin = 48.dp
+
+    /** 1–2 列长别名触顶时进度列的最低可读下限（dp）：360dp 屏现网 3 列列宽 56dp。 */
+    val progressColumnMin = 56.dp
+
+    /** 现网固定 72dp 别名槽下的 1–3 列进度区总宽：contentWidth − logo 44 − 间距 10 − 72。 */
+    fun fallbackProgressAreaWidth(contentWidth: Dp): Dp = (
+        contentWidth - logoButtonWidth - leftRightGap - aliasSlotWidth
+        ).coerceAtLeast(0.dp)
+
+    /**
+     * 各档最大进度列数 K 的进度区最小总宽 progressMin(K)：
+     * K=3 保持现网 3 列口径（现网进度区）；K=2 相对现网 −32dp、K=1 相对现网 −72dp，
+     * 但 1/2 列均不低于最低可读列宽 [progressColumnMin]（1 列 ≥56dp，2 列 ≥2×56+10）。
+     */
+    fun progressMin(maxColumns: Int, contentWidth: Dp): Dp {
+        val current = fallbackProgressAreaWidth(contentWidth)
+        return when (maxColumns) {
+            1 -> maxOf(current - 72.dp, progressColumnMin)
+            2 -> maxOf(current - 32.dp, progressColumnMin * 2 + columnSpacing)
+            else -> current
+        }
+    }
+
+    /** MAX_ALIAS(K) = contentWidth − logo − gap − progressMin(K)，且不低于 [aliasColumnMin]。 */
+    fun maxAliasLimit(maxColumns: Int, contentWidth: Dp): Dp = (
+        contentWidth - logoButtonWidth - leftRightGap - progressMin(maxColumns, contentWidth)
+        ).coerceAtLeast(aliasColumnMin)
+
+    /**
+     * 别名列宽纯函数：`M = clamp(ceil(maxAliasWidth + 1dp), 48dp, MAX_ALIAS(K))`；
+     * K ≤ 0（纯余额 / 纯数值 / 4 列密排 / 空列表）回退现状固定槽 [aliasSlotWidth]。
+     */
+    fun adaptiveAliasWidth(
+        maxAliasWidthDp: Float,
+        maxColumns: Int,
+        contentWidth: Dp,
+    ): Dp {
+        if (maxColumns <= 0) return aliasSlotWidth
+        val candidate = ceil(maxAliasWidthDp + 1f).dp
+        return candidate.coerceIn(aliasColumnMin, maxAliasLimit(maxColumns, contentWidth))
+    }
+
+    /** 指定进度区总宽下 n 列列宽：(remaining − 列距×(n−1)) / n；n=1 占满 remaining。 */
+    fun progressColumnWidth(
+        progressCount: Int,
+        remaining: Dp,
+        spacing: Dp = columnSpacing,
+    ): Dp {
+        if (progressCount <= 0) return 0.dp
+        val gaps = spacing * (progressCount - 1).toFloat()
+        return ((remaining - gaps) / progressCount.toFloat()).coerceAtLeast(0.dp)
+    }
 
     /** P2 左簇：周期图标 12dp、图标与百分比间距 2.5dp、左右两段最小间距 1dp。 */
     val periodIconSize = 12.dp
@@ -275,9 +338,10 @@ internal fun MinimalUsageCard(
                         MinimalUsageCardMetrics.cardEndPadding.roundToPx()
                 }
             val windowColumns = (content as? MinimalCardContent.Windows)?.columns.orEmpty()
-            val isDenseColumns = windowColumns.size >= 4
+            val aliasLayout = LocalMinimalAliasLayout.current
             // 1–3 列：进度区占满内容区可用宽度（3 列等分 / 2 列等分 / 1 列单条铺满）；
-            // 4 列及以上（New API 数值列）沿用既有密排窄列，不挤掉左侧身份区。
+            // 别名列宽 M 由当前可见列表自适应（未注入 / 纯余额等回退 72dp）；4 列及以上沿用密排。
+            val isDenseColumns = windowColumns.size >= 4
             val fillsProgressArea = windowColumns.size in 1..3
             val rightGap = if (isDenseColumns) {
                 MinimalUsageCardMetrics.leftRightGapDense
@@ -286,6 +350,7 @@ internal fun MinimalUsageCard(
             }
             val logoPx = with(density) { MinimalUsageCardMetrics.logoButtonWidth.roundToPx() }
             val gapPx = with(density) { rightGap.roundToPx() }
+            val aliasSlotPx = with(density) { aliasLayout.aliasColumnWidth.roundToPx() }
             val denseColumnWidth = if (isDenseColumns) {
                 val columnCount = windowColumns.size
                 val columnSpacingPx = with(density) {
@@ -308,8 +373,7 @@ internal fun MinimalUsageCard(
             }
             val progressAreaWidthPx = if (fillsProgressArea) {
                 (
-                    contentWidthPx - logoPx - gapPx -
-                        with(density) { MinimalUsageCardMetrics.aliasSlotWidth.roundToPx() }
+                    contentWidthPx - logoPx - gapPx - aliasSlotPx
                     ).coerceAtLeast(0)
             } else {
                 0
@@ -346,6 +410,9 @@ internal fun MinimalUsageCard(
                     balance = content.balance,
                     contentWidthPx = contentWidthPx,
                     density = density,
+                    // 余额/积分卡别名槽 = min(M, 余额可用左槽)：自适应生效（列表含进度卡）时
+                    // 封顶到 M；纯余额 / 未注入回退现状不封顶。
+                    aliasWidthCapPx = if (aliasLayout.isFallback) null else aliasSlotPx,
                     modifier = rowModifier,
                 )
             } else {
@@ -360,7 +427,7 @@ internal fun MinimalUsageCard(
                         modifier = if (fillsProgressArea) {
                             Modifier.width(
                                 MinimalUsageCardMetrics.logoButtonWidth +
-                                    MinimalUsageCardMetrics.aliasSlotWidth,
+                                    with(density) { aliasSlotPx.toDp() },
                             )
                         } else {
                             Modifier.weight(1f)
@@ -389,6 +456,7 @@ private fun MinimalLeftCluster(
     card: CredentialCardUi,
     hasFailure: Boolean,
     onRefresh: () -> Unit,
+    aliasWidthCapPx: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -405,7 +473,9 @@ private fun MinimalLeftCluster(
                 .weight(1f)
                 .clearAndSetSemantics { },
         ) {
-            val availablePx = constraints.maxWidth
+            val availablePx = aliasWidthCapPx?.let { cap ->
+                minOf(constraints.maxWidth, cap)
+            } ?: constraints.maxWidth
             val measurer = rememberTextMeasurer()
             val density = LocalDensity.current
             val baseStyle = MyTokenType.minimalAlias
@@ -413,9 +483,12 @@ private fun MinimalLeftCluster(
             val fittedStyle = remember(name, baseStyle, availablePx, measurer, density) {
                 measurer.fittedAliasStyle(name, baseStyle, availablePx, density)
             }
+            val availableDp = with(density) { availablePx.toDp() }
             Text(
                 text = name,
                 modifier = Modifier
+                    // 封顶后别名节点宽 = min(可用槽, M)：进度卡恒为 M，余额卡为 min(M, 余额左槽)。
+                    .widthIn(max = availableDp)
                     .fillMaxWidth()
                     .testTag("credential_name_${card.credential.id}"),
                 style = fittedStyle,
@@ -1177,6 +1250,7 @@ private fun MinimalBalanceContent(
     balance: MinimalBalance,
     contentWidthPx: Int,
     density: Density,
+    aliasWidthCapPx: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MyTokenThemeTokens.colors
@@ -1230,6 +1304,7 @@ private fun MinimalBalanceContent(
             card = card,
             hasFailure = hasFailure,
             onRefresh = onRefresh,
+            aliasWidthCapPx = aliasWidthCapPx,
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .width(with(density) { identityWidthPx.toDp() }),

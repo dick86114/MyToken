@@ -43,6 +43,7 @@ import java.io.FileOutputStream
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -235,24 +236,43 @@ class MinimalUsageCardScreenshotTest {
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                cards.forEach { item ->
-                    CredentialUsageCard(
-                        card = item,
-                        usageCardDensity = UsageCardDensity.MINIMAL,
-                        onOpen = {},
-                        onRefresh = {},
-                        onRetry = {},
-                    )
+                // 与首页极简列表一致：按当前可见卡片的自适应别名布局下发同一 M。
+                MinimalAliasLayoutHost(
+                    cards = cards,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        cards.forEach { item ->
+                            CredentialUsageCard(
+                                card = item,
+                                usageCardDensity = UsageCardDensity.MINIMAL,
+                                onOpen = {},
+                                onRefresh = {},
+                                onRetry = {},
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 
-    private fun recordWindowCard(name: String, credential: Credential, columnIds: List<String>) {
+    private fun recordWindowCard(
+        name: String,
+        credential: Credential,
+        columnIds: List<String>,
+        expectedM: Float? = null,
+    ) {
         val cardTag = "credential_card_${credential.id}"
         val card = bounds(cardTag)
         val columns = bounds("minimal_usage_columns", cardTag)
         val logoRight = bounds("minimal_logo_${credential.id}").right.value
+        val alias = bounds("credential_name_${credential.id}", cardTag)
+        val aliasWidth = round(width(alias))
+        val progressRemaining = round(width(columns))
         val widths = columnIds.map { id -> round(width(bounds("minimal_column_$id", cardTag))) }
         val spacings = columnIds.zipWithNext().map { (a, b) ->
             round(bounds("minimal_column_$b", cardTag).left.value - bounds("minimal_column_$a", cardTag).right.value)
@@ -275,7 +295,10 @@ class MinimalUsageCardScreenshotTest {
             name,
             "cardWidthDp" to round(width(card)),
             "cardHeightDp" to round(card.bottom.value - card.top.value),
+            "aliasSlotWidthDp" to aliasWidth,
             "progressAreaLeftFromLogoDp" to round(columns.left.value - logoRight),
+            "progressAreaLeftFromCardDp" to round(columns.left.value - card.left.value),
+            "progressAreaWidthDp" to progressRemaining,
             "progressAreaRightInsetDp" to round(card.right.value - columns.right.value),
             "columnWidthsDp" to widths.joinToString("|"),
             "columnSpacingsDp" to spacings.joinToString("|"),
@@ -285,6 +308,26 @@ class MinimalUsageCardScreenshotTest {
         assertTrue("$name 顶行左右对齐", headAligned)
         assertTrue("$name 进度条与列等宽", barsEqualColumns)
         assertTrue("$name 进度区右缘距卡右 14dp", kotlin.math.abs(card.right.value - columns.right.value - 14f) <= 0.6f)
+        assertTrue(
+            "$name 别名右缘 + 10dp 间距 ≤ 进度区左缘（实 ${alias.right.value} vs ${columns.left.value}）",
+            alias.right.value <= columns.left.value - 10f + 0.6f,
+        )
+        if (expectedM != null) {
+            assertTrue(
+                "$name 别名槽宽 $aliasWidth 应 ≈ M=$expectedM",
+                kotlin.math.abs(aliasWidth - expectedM) <= 0.6f,
+            )
+            assertTrue(
+                "$name 进度区左缘相对卡左 ${round(columns.left.value - card.left.value)} 应为 54 + M = ${54f + expectedM}",
+                kotlin.math.abs(columns.left.value - card.left.value - (54f + expectedM)) <= 0.8f,
+            )
+            assertEquals(
+                "$name 进度区宽应为内容宽 − 54 − M",
+                round(width(card) - 14f - 54f - expectedM),
+                progressRemaining,
+                0.8,
+            )
+        }
     }
 
     private fun hasTag(tag: String, cardTag: String? = null): Boolean {
@@ -308,10 +351,11 @@ class MinimalUsageCardScreenshotTest {
         }
     }
 
-    private fun recordBalanceCard(name: String, credential: Credential) {
+    private fun recordBalanceCard(name: String, credential: Credential, expectedAliasCapDp: Float? = null) {
         val cardTag = "credential_card_${credential.id}"
         val card = bounds(cardTag)
         val amount = bounds("minimal_balance_amount", cardTag)
+        val alias = bounds("credential_name_${credential.id}", cardTag)
         val contentCenter = card.left.value + (width(card) - 14f) / 2f
         val amountCenterOffset = (amount.left.value + amount.right.value) / 2f - contentCenter
         val hasComposition = hasTag("minimal_balance_composition", cardTag)
@@ -333,6 +377,8 @@ class MinimalUsageCardScreenshotTest {
         entry(
             name,
             "cardWidthDp" to round(width(card)),
+            "aliasSlotWidthDp" to round(width(alias)),
+            "aliasAmountGapDp" to round(amount.left.value - alias.right.value),
             "amountCenterOffsetDp" to round(amountCenterOffset),
             "amountRightInsetDp" to round(card.right.value - amount.right.value),
             "hasComposition" to hasComposition,
@@ -341,6 +387,16 @@ class MinimalUsageCardScreenshotTest {
             "amountCompositionGapDp" to round(gap),
         )
         assertTrue("$name 总额水平居中（偏差 $amountCenterOffset）", kotlin.math.abs(amountCenterOffset) <= 1f)
+        assertTrue(
+            "$name 别名不得进入总额区域：aliasRight=${alias.right.value} amountLeft=${amount.left.value}",
+            alias.right.value <= amount.left.value - 10f + 0.6f,
+        )
+        if (expectedAliasCapDp != null) {
+            assertTrue(
+                "$name 余额别名槽 ${width(alias)} 应 ≤ M=$expectedAliasCapDp",
+                width(alias) <= expectedAliasCapDp + 0.6f,
+            )
+        }
         if (hasComposition) {
             assertTrue("$name 构成右对齐", kotlin.math.abs(compositionRightInset - 14f) <= 0.6f)
             assertTrue("$name 构成贴底 8dp", kotlin.math.abs(compositionBottomInset - 8f) <= 0.6f)
@@ -348,8 +404,153 @@ class MinimalUsageCardScreenshotTest {
         }
     }
 
+    private data class Scene(
+        val key: String,
+        val cards: List<CredentialCardUi>,
+        val expectedM: Float,
+        /** 进度卡：(card, columnIds)。 */
+        val progress: List<Pair<Credential, List<String>>>,
+        /** 余额卡：(card, 别名槽上限)。 */
+        val balances: List<Pair<Credential, Float>>,
+    )
+
+    private fun threeMetrics() = listOf(
+        progress("fiveHour", "近 5 小时", 45.0, endIn(4 * 60 + 7)),
+        progress("weekly", "周", 60.0, endIn((5 * 24 + 3) * 60)),
+        progress("monthly", "月", 30.0, endIn(11 * 24 * 60)),
+    )
+
+    private fun twoMetrics() = listOf(
+        progress("five-hour", "5 小时用量", 68.0, endIn(2 * 60 + 13)),
+        progress("weekly", "每周用量", 12.0, endIn((4 * 24 + 2) * 60)),
+    )
+
+    private fun oneMetric() = listOf(progress("plan-total", "套餐总量", 38.0, endIn(12 * 24 * 60)))
+
+    private fun balanceMetrics(amount: String = "12.40") = listOf(
+        balance(amount),
+        currencyValue("toppedUpBalance", "充值余额", "10.00"),
+        currencyValue("grantedBalance", "赠金余额", "2.40"),
+    )
+
+    /**
+     * A–F 场景（浅 / 深各一组；卡宽 379dp = 411dp 屏 − 左右 16dp，内容宽 365dp）：
+     * A 全短（K=3，M=48）；B 混合（K=3，长别名触上限 M=72）；C 超长 16 字（K=3，M=72）；
+     * D1 单列（K=1，MiMo-办公室主力账号 133.67 → M=135）；D2 双列长（K=2，StepFun 139 → M=104）；
+     * E 余额 + 进度同屏（K=3，M=72 → 余额别名槽 min(72, 左槽) = 72）。
+     */
+    private fun buildScenarios(): List<Scene> {
+        val aShort = credential("亮-qq", ProviderId.Glm)
+        val aMid = credential("小米", ProviderId.Volcengine)
+        val aOne = credential("GLM", ProviderId.Xiaomi, mapOf(CredentialMetadataKey.UsageKind to "plan"))
+        val bMid = credential("火山方舟-主力", ProviderId.Glm)
+        val bLong = credential("火山方舟-主力团队", ProviderId.Volcengine)
+        val cLong = credential("火山方舟团队主力凭证华东专用节点", ProviderId.Volcengine)
+        val cShort = credential("GLM", ProviderId.Glm)
+        val d1Long = credential("MiMo-办公室主力账号", ProviderId.Xiaomi, mapOf(CredentialMetadataKey.UsageKind to "plan"))
+        val d1Short = credential("小米备用号", ProviderId.Xiaomi, mapOf(CredentialMetadataKey.UsageKind to "plan"))
+        val d2Long = credential("StepFun 团队套餐-备用", ProviderId.Glm)
+        val d2Short = credential("Routin", ProviderId.Glm)
+        val eBalance = credential("DeepSeek 企业主账号余额", ProviderId.DeepSeek)
+        val eProgress = credential("火山方舟-主力", ProviderId.Volcengine)
+        val eShort = credential("亮-qq", ProviderId.Glm)
+        return listOf(
+            Scene(
+                key = "A-short",
+                cards = listOf(
+                    card(aMid, threeMetrics()),
+                    card(aShort, twoMetrics()),
+                    card(aOne, oneMetric()),
+                ),
+                expectedM = 48f,
+                progress = listOf(
+                    aMid to listOf("fiveHour", "weekly", "monthly"),
+                    aShort to listOf("five-hour", "weekly"),
+                    aOne to listOf("plan-total"),
+                ),
+                balances = emptyList(),
+            ),
+            Scene(
+                key = "B-mixed",
+                cards = listOf(card(bMid, twoMetrics()), card(bLong, threeMetrics())),
+                expectedM = 72f,
+                progress = listOf(
+                    bMid to listOf("five-hour", "weekly"),
+                    bLong to listOf("fiveHour", "weekly", "monthly"),
+                ),
+                balances = emptyList(),
+            ),
+            Scene(
+                key = "C-overlong",
+                cards = listOf(card(cLong, threeMetrics()), card(cShort, twoMetrics())),
+                expectedM = 72f,
+                progress = listOf(
+                    cLong to listOf("fiveHour", "weekly", "monthly"),
+                    cShort to listOf("five-hour", "weekly"),
+                ),
+                balances = emptyList(),
+            ),
+            Scene(
+                key = "D1-single",
+                cards = listOf(card(d1Long, oneMetric()), card(d1Short, oneMetric())),
+                expectedM = 135f,
+                progress = listOf(
+                    d1Long to listOf("plan-total"),
+                    d1Short to listOf("plan-total"),
+                ),
+                balances = emptyList(),
+            ),
+            Scene(
+                key = "D2-double",
+                cards = listOf(card(d2Long, twoMetrics()), card(d2Short, twoMetrics())),
+                expectedM = 104f,
+                progress = listOf(
+                    d2Long to listOf("five-hour", "weekly"),
+                    d2Short to listOf("five-hour", "weekly"),
+                ),
+                balances = emptyList(),
+            ),
+            Scene(
+                key = "E-balance-progress",
+                cards = listOf(
+                    card(eBalance, balanceMetrics()),
+                    card(eProgress, threeMetrics()),
+                    card(eShort, twoMetrics()),
+                ),
+                expectedM = 72f,
+                progress = listOf(
+                    eProgress to listOf("fiveHour", "weekly", "monthly"),
+                    eShort to listOf("five-hour", "weekly"),
+                ),
+                balances = listOf(eBalance to 72f),
+            ),
+        )
+    }
+
+    private fun recordScenario(scene: Scene, dark: Boolean) {
+        val prefix = "${scene.key}-${if (dark) "dark" else "light"}"
+        scene.progress.forEachIndexed { index, (credential, columnIds) ->
+            recordWindowCard("$prefix-progress-$index", credential, columnIds, expectedM = scene.expectedM)
+        }
+        scene.balances.forEachIndexed { index, (credential, cap) ->
+            recordBalanceCard("$prefix-balance-$index", credential, expectedAliasCapDp = cap)
+        }
+        // 同帧统一左缘：所有进度卡进度区左缘相对卡左 = 54 + M（容差 0.8dp）。
+        scene.progress.forEach { (credential, _) ->
+            val cardTag = "credential_card_${credential.id}"
+            val card = bounds(cardTag)
+            val columns = bounds("minimal_usage_columns", cardTag)
+            val left = round(columns.left.value - card.left.value)
+            assertTrue(
+                "$prefix ${credential.name} 统一左缘 $left 应为 ${54f + scene.expectedM}",
+                kotlin.math.abs(left - (54f + scene.expectedM)) <= 0.8f,
+            )
+        }
+    }
+
     @Test
     fun `capture minimal cards in light and dark with geometry verification`() {
+        val scenarios = buildScenarios()
         val customColumns = listOf(
             MinimalUsageCardPresentation.column(
                 progress("bonus-bonus", "加油包额度", 70.0, endIn(9 * 24 * 60)),
@@ -419,13 +620,16 @@ class MinimalUsageCardScreenshotTest {
             ),
         )
 
-        // setContent 每个测试只能调用一次：浅色 / 深色 / 自定义周期列用状态切换。
+        // setContent 每个测试只能调用一次：浅色 / 深色 / 自定义周期列 / A–F 场景用状态切换。
+        // 主列表含 16 字超长别名（215.33dp）→ K=3 上限 M=72dp（现网 3 列不变形）。
         var mode by mutableStateOf(0)
+        var sceneIndex by mutableStateOf(0)
+        var sceneDark by mutableStateOf(false)
         composeRule.setContent {
             when (mode) {
                 0 -> Cards(cards = cards, darkTheme = false)
                 1 -> Cards(cards = cards, darkTheme = true)
-                else -> MyTokenTheme(darkTheme = false) {
+                2 -> MyTokenTheme(darkTheme = false) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -441,16 +645,24 @@ class MinimalUsageCardScreenshotTest {
                         )
                     }
                 }
+                else -> Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("screenshot_scene"),
+                ) {
+                    Cards(cards = scenarios[sceneIndex].cards, darkTheme = sceneDark)
+                }
             }
         }
         captureRoot("after-light-all.png")
-        recordWindowCard("light-3col", three, listOf("fiveHour", "weekly", "monthly"))
-        recordWindowCard("light-2col", two, listOf("five-hour", "weekly"))
-        recordWindowCard("light-1col-no-reset", one, listOf("plan-total"))
-        recordWindowCard("light-3col-long-alias", longAlias, listOf("fiveHour", "weekly", "monthly"))
-        recordBalanceCard("light-balance", deepSeek)
+        // 主列表含 15 字超长别名：K=3 → M=72（上限），进度区 x=126、remaining=239、3 列 73dp。
+        recordWindowCard("light-3col", three, listOf("fiveHour", "weekly", "monthly"), expectedM = 72f)
+        recordWindowCard("light-2col", two, listOf("five-hour", "weekly"), expectedM = 72f)
+        recordWindowCard("light-1col-no-reset", one, listOf("plan-total"), expectedM = 72f)
+        recordWindowCard("light-3col-long-alias", longAlias, listOf("fiveHour", "weekly", "monthly"), expectedM = 72f)
+        recordBalanceCard("light-balance", deepSeek, expectedAliasCapDp = 72f)
         recordBalanceCard("light-points", grsai)
-        recordBalanceCard("light-large-amount-long-composition", largeAmount)
+        recordBalanceCard("light-large-amount-long-composition", largeAmount, expectedAliasCapDp = 72f)
 
         // 逐图标截图 + 像素身份：四个图标两两不同，周图标在「7」笔画处有墨迹。
         val iconIds = listOf("fiveHour" to "clock", "weekly" to "week", "monthly" to "calendar")
@@ -490,8 +702,8 @@ class MinimalUsageCardScreenshotTest {
         composeRule.runOnIdle { mode = 1 }
         composeRule.waitForIdle()
         captureRoot("after-dark-all.png")
-        recordWindowCard("dark-3col", three, listOf("fiveHour", "weekly", "monthly"))
-        recordBalanceCard("dark-balance", deepSeek)
+        recordWindowCard("dark-3col", three, listOf("fiveHour", "weekly", "monthly"), expectedM = 72f)
+        recordBalanceCard("dark-balance", deepSeek, expectedAliasCapDp = 72f)
 
         // 自定义周期短字 + 加油火焰（真实供应商清单到不了的列，单独渲染进度区）。
         composeRule.runOnIdle { mode = 2 }
@@ -500,6 +712,23 @@ class MinimalUsageCardScreenshotTest {
         captureNode("minimal_period_icon_bonus-bonus", "after-icon-flame.png")
         assertTrue("加油列应有火焰图标", hasTag("minimal_period_icon_bonus-bonus"))
         assertTrue("自定义周期列应回退短字", hasTag("minimal_label_period-30"))
+
+        // A–F 场景（全短 / 混合 / 超长 / 单列 / 双列 / 余额+进度）：浅 / 深各一组渲染图与几何自检。
+        scenarios.forEachIndexed { index, scene ->
+            listOf(false, true).forEach { dark ->
+                composeRule.runOnIdle {
+                    sceneIndex = index
+                    sceneDark = dark
+                    mode = 3
+                }
+                composeRule.waitForIdle()
+                recordScenario(scene, dark)
+                captureRoot(
+                    "scene-${scene.key}-${if (dark) "dark" else "light"}.png",
+                    contentTag = "screenshot_scene",
+                )
+            }
+        }
 
         val file = File(outputDir, "verify.json")
         file.writeText(

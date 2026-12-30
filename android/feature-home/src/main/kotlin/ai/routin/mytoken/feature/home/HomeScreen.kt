@@ -1056,31 +1056,37 @@ fun HomeScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             when (pageMode) {
                     // 极简模式固定单列单行列表，宽屏也不铺成多列瀑布流。
+                    // 别名列宽按当前可见列表最长别名自适应，同帧所有进度卡共用同一 M。
                     HomeScrollMode.MinimalList -> {
-                        MinimalHomeListPage(
+                        MinimalAliasLayoutHost(
                             cards = visibleCards,
-                            allCards = state.cards,
-                            listState = homeScrollStates.minimal,
-                            pageDensity = pageDensity,
-                            pageTag = pageTag,
-                            contentPadding = contentPadding,
-                            spacing = spacing,
-                            headerHeightPx = headerHeightPx,
-                            collapsedPx = collapsedPx,
-                            pullOffsetPx = pullOffsetPx,
-                            pageAreaBounds = pageAreaBounds.value,
-                            overlay = fullListOverlay,
-                            motionEnabled = motionEnabled,
-                            autoScrollHotZonePx = autoScrollHotZonePx,
-                            autoScrollMaxSpeedPxPerSec = autoScrollMaxSpeedPxPerSec,
-                            onOpenCredential = onOpenCredential,
-                            onRefreshCredential = onRefreshCredential,
-                            onManageCredentials = onManageCredentials,
-                            onReorderCredentials = onReorderCredentials,
-                            cardItem = { card, cardDensity, onOpen, onRefresh ->
-                                cardItem(card, cardDensity, onOpen, onRefresh)
-                            },
-                        )
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            MinimalHomeListPage(
+                                cards = visibleCards,
+                                allCards = state.cards,
+                                listState = homeScrollStates.minimal,
+                                pageDensity = pageDensity,
+                                pageTag = pageTag,
+                                contentPadding = contentPadding,
+                                spacing = spacing,
+                                headerHeightPx = headerHeightPx,
+                                collapsedPx = collapsedPx,
+                                pullOffsetPx = pullOffsetPx,
+                                pageAreaBounds = pageAreaBounds.value,
+                                overlay = fullListOverlay,
+                                motionEnabled = motionEnabled,
+                                autoScrollHotZonePx = autoScrollHotZonePx,
+                                autoScrollMaxSpeedPxPerSec = autoScrollMaxSpeedPxPerSec,
+                                onOpenCredential = onOpenCredential,
+                                onRefreshCredential = onRefreshCredential,
+                                onManageCredentials = onManageCredentials,
+                                onReorderCredentials = onReorderCredentials,
+                                cardItem = { card, cardDensity, onOpen, onRefresh ->
+                                    cardItem(card, cardDensity, onOpen, onRefresh)
+                                },
+                            )
+                        }
                     }
 
                     // 手机完整模式是单列列表，按行槽位上下拖拽排序；两个瀑布流模式
@@ -1493,11 +1499,17 @@ fun HomeScreen(
                                         shadowElevation = overlayShadowPx
                                     },
                             ) {
-                                cardItem(
-                                    card = overlayCard,
-                                    density = fullListOverlay.density,
-                                    onOpen = {},
-                                )
+                                // 拖拽浮层与列表同宽同布局，避免拖动时别名列回退到固定槽而跳动。
+                                MinimalAliasLayoutHost(
+                                    cards = visibleCards,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    cardItem(
+                                        card = overlayCard,
+                                        density = fullListOverlay.density,
+                                        onOpen = {},
+                                    )
+                                }
                             }
                         }
 
