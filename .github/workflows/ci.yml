@@ -47,6 +47,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: 校验 Xcode 26 与 macOS 26 SDK
         run: scripts/verify-xcode.sh
+      - name: 运行仓库脚本单元测试
+        run: node --test scripts/*.test.mjs
       - name: 安装 XcodeGen
         run: brew install xcodegen
       - name: 执行单元测试

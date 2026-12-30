@@ -33,6 +33,30 @@ const RELEASE_BODY_MACOS_FIRST =
 // 旧版兼容 Release android-v6.5.8 的纯文本正文（无平台标题、末尾无换行）。
 const LEGACY_PLAIN_BODY = PUBLISHED_NOTES.trimEnd();
 
+// 预览版 Release 正文（release-android.yml 的 preview 模板：`## Android 预览版` + 两行维护者引用提示 + release_notes）。
+// 样例对应已发布的 android-preview-6.7.0-1。
+const PREVIEW_ANDROID_NOTES =
+  '全新桌面小组件预览版：\n' +
+  '- 桌面小组件完全重做：单凭证组件升级为「信号卡」——12 格点阵一眼看出用量（≥80% 变琥珀、≥95% 变红），顶部主题色细线；余额/积分卡总额居中显示，充值/赠金构成小字放右下角。\n' +
+  '- 总览组件改为极简行样式：每个凭证一行/一格（logo、别名、周期图标与百分比、倒计时、细条），最多显示 6 项，超出显示 +N。\n' +
+  '- 尺寸自动随桌面大小调整排版；主题跟随手机系统深浅色与 App 主题家族。\n' +
+  '- 右上角刷新图标：点击立即刷新，刷新中显示进度环，失败显示红点与提示；配置页支持深色模式、保存后立即生效。\n' +
+  '- 修复之前点击刷新无反应、拖拽改变大小不重排、配置页打不开、Android 10/11 刷新失败、失败后一直显示正在获取等问题。\n' +
+  '- 本预览版仅供维护者测试，不会推送给正式用户。\n';
+
+const PREVIEW_BODY =
+  '## Android 预览版\n' +
+  '> 仅供维护者安装测试，不会通过应用内更新推送给正式用户。\n' +
+  '> 下载下方 APK 覆盖安装即可；需与正式版使用同一签名，且 versionCode 不低于当前版本。\n' +
+  PREVIEW_ANDROID_NOTES;
+
+const PREVIEW_MACOS_NOTES = 'macOS 预览版说明\n- 仅供测试\n';
+const PREVIEW_MACOS_BODY =
+  '## macOS 预览版\n' +
+  '> 仅供维护者安装测试，不会通过应用内更新推送给正式用户。\n' +
+  '> 下载下方安装包覆盖安装即可。\n' +
+  PREVIEW_MACOS_NOTES;
+
 function assertNoOuterWhitespaceAndSingleTrailingNewline(notes) {
   assert.equal(notes.endsWith('\n'), true);
   assert.equal(notes.endsWith('\n\n'), false);
@@ -149,6 +173,70 @@ test('正文为空、目标段为空或平台非法时报错', () => {
   assert.throws(() => extractReleaseNotes('正文', 'ios'), /不支持的平台/);
 });
 
+test('预览版正文（## Android 预览版 + 维护者引用块）剔除标题与引用块，只保留 release_notes 正文', () => {
+  const notes = extractReleaseNotes(PREVIEW_BODY, 'android');
+  assert.equal(notes, PREVIEW_ANDROID_NOTES);
+  assertNoOuterWhitespaceAndSingleTrailingNewline(notes);
+  assert.equal(notes.includes('Android 预览版'), false);
+  assert.equal(notes.includes('仅供维护者安装测试'), false);
+  assert.equal(notes.includes('下载下方 APK'), false);
+  // 正文末行本身的「本预览版仅供维护者测试」是 release_notes，必须保留。
+  assert.equal(notes.includes('- 本预览版仅供维护者测试，不会推送给正式用户。'), true);
+});
+
+test('预览版正文仅包含 Android 预览版段时，提取 mac 报错而不回退到整段 trim', () => {
+  assert.throws(() => extractReleaseNotes(PREVIEW_BODY, 'mac'), /缺少 ## macOS 段/);
+});
+
+test('预览版正文为空或只有维护者引用块时报错', () => {
+  assert.throws(
+    () => extractReleaseNotes('## Android 预览版\n> 仅供维护者安装测试。\n> 下载下方 APK。\n', 'android'),
+    /预览版 段内容为空/,
+  );
+  assert.throws(() => extractReleaseNotes('## Android 预览版\n\n', 'android'), /预览版 段内容为空/);
+});
+
+test('预览版 macOS 段可独立提取，且与 Android 预览版标题互为段边界', () => {
+  assert.equal(extractReleaseNotes(PREVIEW_MACOS_BODY, 'mac'), PREVIEW_MACOS_NOTES);
+  const combined =
+    '## Android 预览版\n' +
+    '> 仅供维护者安装测试。\n' +
+    '安卓正文\n\n' +
+    '## macOS 预览版\n' +
+    '> 仅供维护者安装测试。\n' +
+    'mac 正文\n';
+  assert.equal(extractReleaseNotes(combined, 'android'), '安卓正文\n');
+  assert.equal(extractReleaseNotes(combined, 'mac'), 'mac 正文\n');
+});
+
+test('预览版正文中 release_notes 自带的 > 引用保留，只剔除标题后的前导引用块', () => {
+  const body =
+    '## Android 预览版\n' +
+    '> 仅供维护者安装测试。\n' +
+    '> 下载下方 APK。\n' +
+    '更新说明：\n' +
+    '> 应用内引用提示\n' +
+    '- 条目\n';
+  assert.equal(
+    extractReleaseNotes(body, 'android'),
+    '更新说明：\n> 应用内引用提示\n- 条目\n',
+  );
+});
+
+test('预览版标题匹配兼容大小写、前后空白与 CRLF', () => {
+  const body = '  ##   android   预览版  \r\n> 维护者说明\r\n正文第一行\r\n\r\n正文第二行\r\n';
+  assert.equal(extractReleaseNotes(body, 'android'), '正文第一行\n\n正文第二行\n');
+});
+
+test('stable 正式平台段与 preview 标题共存时仍按各自平台提取且 stable 行为不回归', () => {
+  const body =
+    '## Android\n' + PUBLISHED_NOTES.trimEnd() + '\n\n' +
+    PREVIEW_BODY + '\n' +
+    '## macOS\n' + PUBLISHED_NOTES.trimEnd() + '\n';
+  assert.equal(extractReleaseNotes(body, 'android'), PUBLISHED_NOTES);
+  assert.equal(extractReleaseNotes(body, 'mac'), PUBLISHED_NOTES);
+});
+
 test('CLI 写出字节精确的 notes 文件；缺段时以 ::error:: 退出 1', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'sync-dist-notes-'));
   try {
@@ -160,6 +248,13 @@ test('CLI 写出字节精确的 notes 文件；缺段时以 ::error:: 退出 1',
     assert.deepEqual(notesBytes, Buffer.from(PUBLISHED_NOTES, 'utf8'));
     assert.equal(notesBytes.at(-1), 0x0a);
     assert.notEqual(notesBytes.at(-2), 0x0a);
+
+    writeFileSync(bodyPath, PREVIEW_BODY, 'utf8');
+    execFileSync(process.execPath, [scriptPath, bodyPath, 'android', notesPath], { stdio: 'pipe' });
+    const previewBytes = readFileSync(notesPath);
+    assert.deepEqual(previewBytes, Buffer.from(PREVIEW_ANDROID_NOTES, 'utf8'));
+    assert.equal(previewBytes.at(-1), 0x0a);
+    assert.notEqual(previewBytes.at(-2), 0x0a);
 
     writeFileSync(bodyPath, '## Android\n只有安卓\n', 'utf8');
     let failure;
