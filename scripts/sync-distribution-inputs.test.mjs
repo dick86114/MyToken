@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 
 import {
+  normalizeAllowReplace,
   parsePreviewTag,
   resolveReleasePageUrl,
   validateSyncInputs,
@@ -122,6 +123,64 @@ test('非 preview 通道拒绝 android-preview- 开头的 tag', () => {
   );
 });
 
+test('allow-replace：preview 可为 true/false，默认（空）视为 false', () => {
+  assert.deepEqual(validateSyncInputs({ ...PREVIEW_ANDROID, allowReplace: '' }), { previewIteration: 1 });
+  assert.deepEqual(validateSyncInputs({ ...PREVIEW_ANDROID, allowReplace: 'false' }), { previewIteration: 1 });
+  assert.deepEqual(validateSyncInputs({ ...PREVIEW_ANDROID, allowReplace: 'true' }), { previewIteration: 1 });
+  assert.deepEqual(validateSyncInputs(PREVIEW_ANDROID), { previewIteration: 1 });
+  // 预览版第 2 次测试替换同版本第 1 次：tag iteration=2、version 不变。
+  assert.deepEqual(
+    validateSyncInputs({
+      ...PREVIEW_ANDROID,
+      tag: 'android-preview-6.7.0-2',
+      allowReplace: 'true',
+    }),
+    { previewIteration: 2 },
+  );
+  assert.equal(normalizeAllowReplace(''), false);
+  assert.equal(normalizeAllowReplace(undefined), false);
+  assert.equal(normalizeAllowReplace('false'), false);
+  assert.equal(normalizeAllowReplace('true'), true);
+});
+
+test('allow-replace=true 在非 preview 通道（stable/beta/rc）一律拒绝', () => {
+  assert.throws(
+    () => validateSyncInputs({ ...STABLE_ANDROID, allowReplace: 'true' }),
+    /channel=stable 不允许 allow-replace=true（仅 channel=preview 可替换同版本预览包）/,
+  );
+  assert.throws(
+    () => validateSyncInputs({ ...STABLE_ANDROID, channel: 'beta', allowReplace: 'true' }),
+    /channel=beta 不允许 allow-replace=true（仅 channel=preview 可替换同版本预览包）/,
+  );
+  assert.throws(
+    () => validateSyncInputs({ ...STABLE_ANDROID, channel: 'rc', allowReplace: 'true' }),
+    /channel=rc 不允许 allow-replace=true（仅 channel=preview 可替换同版本预览包）/,
+  );
+  assert.throws(
+    () => validateSyncInputs({ ...STABLE_MAC, allowReplace: 'true' }),
+    /channel=stable 不允许 allow-replace=true（仅 channel=preview 可替换同版本预览包）/,
+  );
+  // 非 preview 通道显式传 false 与默认空值仍通过，行为不变。
+  assert.deepEqual(validateSyncInputs({ ...STABLE_ANDROID, allowReplace: 'false' }), {
+    previewIteration: null,
+  });
+  assert.deepEqual(validateSyncInputs({ ...STABLE_ANDROID, channel: 'beta', allowReplace: '' }), {
+    previewIteration: null,
+  });
+});
+
+test('allow-replace 只接受 true/false/空，任意通道的其它值都拒绝', () => {
+  for (const bad of ['yes', 'no', '1', '0', 'TRUE', 'FALSE', 'true ', ' true', 'on', 'off', 'allow']) {
+    for (const base of [STABLE_ANDROID, PREVIEW_ANDROID]) {
+      assert.throws(
+        () => validateSyncInputs({ ...base, allowReplace: bad }),
+        /allow-replace 只能是 true 或 false/,
+        `allowReplace=${JSON.stringify(bad)} 应被拒绝（channel=${base.channel}）`,
+      );
+    }
+  }
+});
+
 test('parsePreviewTag 只接受正整数 iteration 与 x.y.z 版本', () => {
   assert.deepEqual(parsePreviewTag('android-preview-6.7.0-1'), { version: '6.7.0', iteration: 1 });
   assert.equal(parsePreviewTag('android-preview-6.7.0-0'), null);
@@ -177,7 +236,8 @@ test('CLI 写 GITHUB_OUTPUT（preview 的 release_page_url 指向 preview tag，
     execFileSync(process.execPath, [scriptPath], { env: previewEnv, stdio: 'pipe' });
     assert.equal(
       readFileSync(outputPath, 'utf8'),
-      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/android-preview-6.7.0-1\n',
+      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/android-preview-6.7.0-1\n' +
+        'allow_replace=false\n',
     );
 
     writeFileSync(outputPath, '', 'utf8');
@@ -194,8 +254,92 @@ test('CLI 写 GITHUB_OUTPUT（preview 的 release_page_url 指向 preview tag，
     execFileSync(process.execPath, [scriptPath], { env: stableEnv, stdio: 'pipe' });
     assert.equal(
       readFileSync(outputPath, 'utf8'),
-      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/v6.6.7\n',
+      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/v6.6.7\n' +
+        'allow_replace=false\n',
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI allow_replace 输出：preview+true 为 true，preview+false/空为 false，stable/beta+true 与非法值退出 1 且不写 GITHUB_OUTPUT', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'sync-dist-inputs-allow-'));
+  try {
+    const outputPath = path.join(dir, 'output.txt');
+    const baseEnv = {
+      PATH: process.env.PATH,
+      GITHUB_REPOSITORY: 'dick86114/MyToken',
+      GITHUB_OUTPUT: outputPath,
+      SYNC_PRODUCT: 'mytoken',
+      SYNC_PLATFORM: 'android',
+      SYNC_ARCH: 'universal',
+    };
+    const previewEnv = {
+      ...baseEnv,
+      SYNC_TAG: 'android-preview-6.7.0-2',
+      SYNC_CHANNEL: 'preview',
+      SYNC_VERSION: '6.7.0',
+      SYNC_VERSION_CODE: '6707',
+    };
+    const runCli = (env) => {
+      writeFileSync(outputPath, '', 'utf8');
+      try {
+        execFileSync(process.execPath, [scriptPath], { env, stdio: 'pipe' });
+        return null;
+      } catch (error) {
+        return error;
+      }
+    };
+
+    assert.equal(runCli({ ...previewEnv, SYNC_ALLOW_REPLACE: 'true' }), null);
+    assert.equal(
+      readFileSync(outputPath, 'utf8'),
+      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/android-preview-6.7.0-2\n' +
+        'allow_replace=true\n',
+    );
+
+    assert.equal(runCli({ ...previewEnv, SYNC_ALLOW_REPLACE: 'false' }), null);
+    assert.equal(
+      readFileSync(outputPath, 'utf8'),
+      'release_page_url=https://github.com/dick86114/MyToken/releases/tag/android-preview-6.7.0-2\n' +
+        'allow_replace=false\n',
+    );
+
+    assert.equal(runCli({ ...previewEnv, SYNC_ALLOW_REPLACE: '' }), null);
+    assert.match(readFileSync(outputPath, 'utf8'), /^allow_replace=false$/m);
+    // 未设置 SYNC_ALLOW_REPLACE 与空值等价（默认 false）。
+    {
+      const { SYNC_ALLOW_REPLACE: _omitted, ...withoutAllow } = previewEnv;
+      assert.equal(runCli(withoutAllow), null);
+      assert.match(readFileSync(outputPath, 'utf8'), /^allow_replace=false$/m);
+    }
+
+    const stableEnv = {
+      ...baseEnv,
+      SYNC_TAG: 'v6.6.7',
+      SYNC_CHANNEL: 'stable',
+      SYNC_VERSION: '6.6.7',
+      SYNC_VERSION_CODE: '6607',
+    };
+    const stableTrue = runCli({ ...stableEnv, SYNC_ALLOW_REPLACE: 'true' });
+    assert.ok(stableTrue, 'stable+allow-replace=true 应退出非 0');
+    assert.equal(stableTrue.status, 1);
+    assert.match(String(stableTrue.stderr), /::error::channel=stable 不允许 allow-replace=true/);
+    assert.equal(readFileSync(outputPath, 'utf8'), '');
+
+    const betaTrue = runCli({ ...stableEnv, SYNC_CHANNEL: 'beta', SYNC_ALLOW_REPLACE: 'true' });
+    assert.ok(betaTrue, 'beta+allow-replace=true 应退出非 0');
+    assert.equal(betaTrue.status, 1);
+    assert.match(String(betaTrue.stderr), /::error::channel=beta 不允许 allow-replace=true/);
+    assert.equal(readFileSync(outputPath, 'utf8'), '');
+
+    for (const bad of ['yes', '1', 'TRUE']) {
+      const invalid = runCli({ ...previewEnv, SYNC_ALLOW_REPLACE: bad });
+      assert.ok(invalid, `SYNC_ALLOW_REPLACE=${bad} 应退出非 0`);
+      assert.equal(invalid.status, 1);
+      assert.match(String(invalid.stderr), /::error::allow-replace 只能是 true 或 false/);
+      assert.equal(readFileSync(outputPath, 'utf8'), '');
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
