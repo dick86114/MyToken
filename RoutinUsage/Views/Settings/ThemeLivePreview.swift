@@ -224,7 +224,7 @@ struct ThemePopoverPreview: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                Image(nsImage: NSImage(named: "PopoverColorBrandLogo") ?? NSApp.applicationIconImage)
+                Image("PopoverColorBrandLogo")
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
