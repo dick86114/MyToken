@@ -56,6 +56,8 @@ data class WidgetRenderRequest(
     val widthDp: Int = tier.designWidthDp,
     /** 卡片真实高度（dp）；≤ 0 时退回该档设计画布高。 */
     val heightDp: Int = tier.designHeightDp,
+    /** 单凭证进度条候选样式（生产走 [WidgetSizePolicy.CREDENTIAL_BAR_STYLE_DEFAULT]；测试/对比图可切 Segmented）。 */
+    val credentialBarStyle: WidgetSizePolicy.CredentialBarStyle = WidgetSizePolicy.CREDENTIAL_BAR_STYLE_DEFAULT,
 )
 
 /**
@@ -111,7 +113,7 @@ object WidgetRenderer {
                 WidgetPendingIntents.openCredential(context, credentialId),
             )
         }
-        rv.setContentDescription(R.id.widget_root, credentialDescription(credential, visual, tier, request.fontScale, request.nowMs))
+        rv.setContentDescription(R.id.widget_root, credentialDescription(credential, visual, tier, request.fontScale, request.nowMs, request.heightDp))
 
         // logo 与别名在所有档（含 Micro）都保持可见（不因尺寸变小而隐藏元素）。
         bindLogo(rv, request, credential?.providerId, credentialLogoSizes(tier), show = credential != null)
@@ -166,7 +168,7 @@ object WidgetRenderer {
         return rv
     }
 
-    /** logo 尺寸：非 Micro 档全部 20dp；Micro（1×1）15dp。 */
+    /** logo 尺寸：非 Micro 档全部 24dp（放大）；Micro（1×1）16dp（按 1×1 适配）。 */
     private fun credentialLogoSizes(tier: WidgetTier): Float =
         if (tier == WidgetTier.Micro) WidgetSizePolicy.MICRO_LOGO_DP else WidgetSizePolicy.CREDENTIAL_LOGO_DP
 
@@ -191,7 +193,7 @@ object WidgetRenderer {
     ) {
         // 周期位置固定按规范顺序 5h → 周 → 月 → 加油 → 自定义（老快照里风险优先的顺序也在此归一）。
         val metrics = WidgetSizePolicy.sortedByPeriod(credential?.metrics.orEmpty())
-            .take(WidgetSizePolicy.credentialMaxMetrics(tier, fontScale))
+            .take(WidgetSizePolicy.credentialMaxMetrics(tier, fontScale, request.heightDp))
         val nowMs = request.nowMs
         rv.setViewVisibility(R.id.win_block, View.VISIBLE)
         rv.setViewVisibility(R.id.balance_block, View.GONE)
@@ -241,22 +243,24 @@ object WidgetRenderer {
         }
         rv.setTextViewText(R.id.micro_pct, percentText(metric))
         rv.setTextColor(R.id.micro_pct, textColor)
-        bindDots(
+        bindProgress(
             rv = rv,
-            dotsId = R.id.micro_dots,
+            viewId = R.id.micro_dots,
             request = request,
             percent = metric?.percent,
             tone = tone,
-            cells = WidgetSizePolicy.MICRO_DOTS_CELLS,
-            heightDp = WidgetSizePolicy.MICRO_DOTS_HEIGHT_DP,
-            widthDp = WidgetSizePolicy.MICRO_DOTS_WIDTH_DP,
-            gapDp = WidgetSizePolicy.MICRO_DOTS_GAP_DP,
+            widthDp = WidgetSizePolicy.MICRO_BAR_WIDTH_DP,
+            heightDp = WidgetSizePolicy.MICRO_BAR_HEIGHT_DP,
+            segmented = request.credentialBarStyle == WidgetSizePolicy.CredentialBarStyle.Segmented &&
+                WidgetSizePolicy.MICRO_BAR_WIDTH_DP / WidgetSizePolicy.MICRO_SEGMENT_CELLS >= WidgetSizePolicy.MICRO_SEGMENT_MIN_CELL_WIDTH_DP,
+            cells = WidgetSizePolicy.MICRO_SEGMENT_CELLS,
+            gapDp = WidgetSizePolicy.MICRO_SEGMENT_GAP_DP,
         )
         // Micro 1×1 物理极限：主百分比固定 17dp（布局 autoSize 在 12..17 间适配宽度，不随系统大字体放大）。
         rv.setTextViewTextSize(R.id.micro_pct, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.MICRO_MAIN_PCT_SP)
     }
 
-    /** 主排信号行（非 Micro）：周期头（图标/短名/倒计时 + 大百分比）+ 12 格满宽点阵排。 */
+    /** 主排信号行（非 Micro）：周期头（图标/短名/倒计时 + 大百分比）+ 满宽粗进度条。 */
     private fun buildMainRow(
         request: WidgetRenderRequest,
         metric: WidgetMetricData,
@@ -267,6 +271,7 @@ object WidgetRenderer {
         val context = request.context
         val row = RemoteViews(context.packageName, R.layout.widget_signal_row)
         val contentWidth = WidgetSizePolicy.credentialContentWidthDp(tier, request.widthDp)
+        val showName = contentWidth >= WidgetSizePolicy.CREDENTIAL_MAIN_NAME_MIN_WIDTH_DP
         bindPeriod(
             rv = row,
             iconId = R.id.row_icon,
@@ -274,11 +279,11 @@ object WidgetRenderer {
             metric = metric,
             iconColor = theme.muted,
             labelColor = theme.muted,
-            alwaysShowName = true,
+            alwaysShowName = showName,
         )
         val reset = WidgetTimeFormatter.countdown(metric.resetAtEpochMs, request.nowMs)
-        val showReset = !reset.isNullOrEmpty() && contentWidth >= WidgetSizePolicy.MAIN_RESET_MIN_WIDTH_DP
-        row.setViewVisibility(R.id.row_reset, if (showReset) View.VISIBLE else View.INVISIBLE)
+        val showReset = showName && !reset.isNullOrEmpty() && contentWidth >= WidgetSizePolicy.MAIN_RESET_MIN_WIDTH_DP
+        row.setViewVisibility(R.id.row_reset, if (showReset) View.VISIBLE else View.GONE)
         if (showReset) {
             row.setTextViewText(R.id.row_reset, reset)
             row.setTextColor(R.id.row_reset, theme.muted)
@@ -293,19 +298,69 @@ object WidgetRenderer {
             TypedValue.COMPLEX_UNIT_DIP,
             WidgetSizePolicy.textDp(WidgetSizePolicy.credentialMainPctSp(tier), request.fontScale),
         )
-        val dotsWidth = WidgetSizePolicy.credentialMainDotsWidthDp(tier, request.widthDp)
-        bindDots(
+        val barWidth = WidgetSizePolicy.credentialMainDotsWidthDp(tier, request.widthDp)
+        bindProgress(
             rv = row,
-            dotsId = R.id.row_dots,
+            viewId = R.id.row_dots,
             request = request,
             percent = metric.percent,
             tone = tone,
-            cells = WidgetSizePolicy.CREDENTIAL_DOTS_CELLS,
-            heightDp = WidgetSizePolicy.CREDENTIAL_MAIN_DOTS_HEIGHT_DP,
-            widthDp = dotsWidth,
-            gapDp = WidgetSizePolicy.CREDENTIAL_MAIN_DOTS_GAP_DP,
+            widthDp = barWidth,
+            heightDp = WidgetSizePolicy.CREDENTIAL_MAIN_BAR_HEIGHT_DP,
+            segmented = request.credentialBarStyle == WidgetSizePolicy.CredentialBarStyle.Segmented &&
+                barWidth / WidgetSizePolicy.CREDENTIAL_SEGMENT_CELLS >= WidgetSizePolicy.SEGMENT_MIN_CELL_WIDTH_DP,
+            cells = WidgetSizePolicy.CREDENTIAL_SEGMENT_CELLS,
+            gapDp = WidgetSizePolicy.CREDENTIAL_MAIN_SEGMENT_GAP_DP,
         )
         return row
+    }
+
+    /** 粗进度条绑定：连续粗胶囊条（默认）或加粗 12 段刻度，视图形状不变（`row_dots` 沿用原 id）。 */
+    private fun bindProgress(
+        rv: RemoteViews,
+        viewId: Int,
+        request: WidgetRenderRequest,
+        percent: Int?,
+        tone: WidgetTone,
+        widthDp: Float,
+        heightDp: Float,
+        segmented: Boolean,
+        cells: Int,
+        gapDp: Float,
+    ) {
+        val bitmap = if (segmented) {
+            WidgetBitmapFactory.dots(
+                context = request.context,
+                percent = percent,
+                litColor = WidgetTonePolicy.fillColor(request.theme, tone),
+                trackColor = request.theme.track,
+                surfaceColor = request.theme.surface,
+                cells = cells,
+                heightDp = heightDp,
+                widthDp = widthDp,
+                gapDp = gapDp,
+                allowPartial = tone != WidgetTone.Unavailable,
+            )
+        } else {
+            WidgetBitmapFactory.bar(
+                context = request.context,
+                percent = percent,
+                fillColor = WidgetTonePolicy.fillColor(request.theme, tone),
+                trackColor = request.theme.track,
+                surfaceColor = request.theme.surface,
+                heightDp = heightDp,
+                widthDp = widthDp,
+            )
+        }
+        rv.setImageViewBitmap(viewId, bitmap)
+        rv.setContentDescription(
+            viewId,
+            if (segmented) {
+                dotsDescription(percent, cells)
+            } else {
+                percent?.let { "已用 $it%" } ?: "暂无用量"
+            },
+        )
     }
 
     /** 次排小格（非 Micro）：第 2、3 个周期按规范顺序从左到右并排，每格周期头 + 12 格点阵排。 */
@@ -332,7 +387,7 @@ object WidgetRenderer {
         )
         val reset = WidgetTimeFormatter.countdown(metric.resetAtEpochMs, request.nowMs)
         val resetVisible = showReset && !reset.isNullOrEmpty()
-        cell.setViewVisibility(R.id.row_reset, if (resetVisible) View.VISIBLE else View.INVISIBLE)
+        cell.setViewVisibility(R.id.row_reset, if (resetVisible) View.VISIBLE else View.GONE)
         if (resetVisible) {
             cell.setTextViewText(R.id.row_reset, reset)
             cell.setTextColor(R.id.row_reset, theme.muted)
@@ -342,16 +397,18 @@ object WidgetRenderer {
         cell.setTextViewText(R.id.row_pct, percentText(metric))
         cell.setTextColor(R.id.row_pct, WidgetTonePolicy.textColor(theme, tone))
         cell.setTextViewTextSize(R.id.row_pct, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_SECONDARY_PCT_SP, request.fontScale))
-        bindDots(
+        bindProgress(
             rv = cell,
-            dotsId = R.id.row_dots,
+            viewId = R.id.row_dots,
             request = request,
             percent = metric.percent,
             tone = tone,
-            cells = WidgetSizePolicy.CREDENTIAL_DOTS_CELLS,
-            heightDp = WidgetSizePolicy.CREDENTIAL_SECONDARY_DOTS_HEIGHT_DP,
             widthDp = cellWidth,
-            gapDp = WidgetSizePolicy.CREDENTIAL_SECONDARY_DOTS_GAP_DP,
+            heightDp = WidgetSizePolicy.CREDENTIAL_SECONDARY_BAR_HEIGHT_DP,
+            segmented = request.credentialBarStyle == WidgetSizePolicy.CredentialBarStyle.Segmented &&
+                cellWidth / WidgetSizePolicy.CREDENTIAL_SEGMENT_CELLS >= WidgetSizePolicy.SEGMENT_MIN_CELL_WIDTH_DP,
+            cells = WidgetSizePolicy.CREDENTIAL_SEGMENT_CELLS,
+            gapDp = WidgetSizePolicy.CREDENTIAL_SECONDARY_SEGMENT_GAP_DP,
         )
         return cell
     }
@@ -548,6 +605,7 @@ object WidgetRenderer {
             )
         }
         bindRefresh(rv, request, refreshKind, refreshDesc)
+        // 四周边距统一为 plan 的同一 outerPad（上/下/左/右相等）；标题行与内容区共用。
         rv.setViewPadding(
             R.id.widget_content,
             dp(context, plan.padStartDp),
@@ -555,18 +613,30 @@ object WidgetRenderer {
             dp(context, plan.padEndDp),
             dp(context, plan.padBottomDp),
         )
-        rv.setViewVisibility(R.id.header, if (request.widthDp >= 110) View.VISIBLE else View.GONE)
+        val hasHeader = request.widthDp >= 110
+        rv.setViewVisibility(R.id.header, if (hasHeader) View.VISIBLE else View.GONE)
+        // 标题行右侧为刷新热区（44dp 贴右上）预留，不压到「N 项」。
+        val headerReserve = if (hasHeader) maxOf(0, WidgetSizePolicy.OVERVIEW_REFRESH_HOTSPOT_DP - plan.padEndDp) else 0
+        rv.setViewPadding(
+            R.id.header,
+            0,
+            0,
+            dp(context, headerReserve),
+            0,
+        )
         rv.setTextViewText(R.id.overview_title, "总览")
         rv.setTextColor(R.id.overview_title, theme.muted)
         rv.setTextViewTextSize(R.id.overview_title, TypedValue.COMPLEX_UNIT_DIP, plan.titleDp)
         rv.setTextViewText(R.id.overview_count, if (unconfigured) "0 项" else "$total 项")
         rv.setTextColor(R.id.overview_count, theme.muted)
         rv.setTextViewTextSize(R.id.overview_count, TypedValue.COMPLEX_UNIT_DIP, plan.countDp)
+        // 标题行与内容区间距：overview_rows 顶部 padding = headerGap；内容区左右不加额外 padding。
+        // widget_content 四边 padding 均为 plan 的同一 outerPad（上/下/左/右相等）；条目不足一屏时底部留白为富余空间。
         rv.setViewPadding(
             R.id.overview_rows,
-            dp(context, WidgetSizePolicy.OVERVIEW_ROW_START_PAD_DP),
-            dp(context, if (request.widthDp >= 110) plan.headerGapDp else 0),
-            dp(context, WidgetSizePolicy.OVERVIEW_ROW_END_PAD_DP),
+            0,
+            dp(context, if (hasHeader) plan.headerGapDp else 0),
+            0,
             0,
         )
         rv.setContentDescription(
@@ -588,17 +658,27 @@ object WidgetRenderer {
         rv.setViewVisibility(R.id.state_block, View.GONE)
         rv.setViewVisibility(R.id.overview_rows, View.VISIBLE)
         rv.removeAllViews(R.id.overview_rows)
+        // 首行顶部留外边距、各行行距与列距：行距用每行顶部 padding（首行 0，此时由 overview_rows 顶部的 headerGap 承担，
+        // 无表头的窄 1×1 形态首行顶部 = outerPad 的一半与外边距协调）；列距用相邻列之间的固定宽 gap 占位，
+        // 条目自身 padding 全 0 —— 同列条目 View 宽严格相等，首列贴内容区左缘、末列贴右缘。
+        val colGapDp = plan.columnGapDp
+        val firstRowGapDp = if (hasHeader) 0 else plan.rowGapDp / 2
         val rows = candidates.chunked(plan.columns)
         rows.forEachIndexed { rowIndex, rowItems ->
             val row = RemoteViews(context.packageName, R.layout.widget_overview_row)
             row.setViewPadding(
                 R.id.overview_row_root,
                 0,
-                dp(context, if (rowIndex == 0) 0 else plan.rowGapDp),
+                dp(context, if (rowIndex == 0) firstRowGapDp else plan.rowGapDp),
                 0,
                 0,
             )
-            rowItems.forEach { credential ->
+            rowItems.forEachIndexed { colIndex, credential ->
+                if (colIndex > 0 && colGapDp > 0) {
+                    val gap = RemoteViews(context.packageName, R.layout.widget_overview_gap)
+                    gap.setViewPadding(R.id.overview_gap, dp(context, colGapDp), 0, 0, 0)
+                    row.addView(R.id.overview_row_root, gap)
+                }
                 row.addView(
                     R.id.overview_row_root,
                     buildOverviewItem(
@@ -609,10 +689,14 @@ object WidgetRenderer {
                     ),
                 )
             }
-            // 不满一行的最后一行：补空列占位（0dp + weight=1，同 padding），使已有条目列宽与其他行一致。
-            repeat(plan.columns - rowItems.size) {
+            // 不满一行的最后一行：补空列占位（0dp + weight=1，无 padding），使已有条目列宽与其他行一致。
+            repeat(plan.columns - rowItems.size) { index ->
+                if (colGapDp > 0 && (rowItems.size + index) > 0) {
+                    val gap = RemoteViews(context.packageName, R.layout.widget_overview_gap)
+                    gap.setViewPadding(R.id.overview_gap, dp(context, colGapDp), 0, 0, 0)
+                    row.addView(R.id.overview_row_root, gap)
+                }
                 val placeholder = RemoteViews(context.packageName, R.layout.widget_overview_spacer)
-                placeholder.setViewPadding(R.id.overview_spacer, dp(context, plan.itemMarginStartDp), 0, 0, 0)
                 row.addView(R.id.overview_row_root, placeholder)
             }
             rv.addView(R.id.overview_rows, row)
@@ -638,14 +722,16 @@ object WidgetRenderer {
             R.id.overview_item_root,
             WidgetPendingIntents.openCredential(context, credential.id),
         )
-        // 每列左侧间距用 padding 实现（RemoteViews setLayoutParams 需 API 31；minSdk 29 不兼容）。
-        item.setViewPadding(R.id.overview_item_root, dp(context, plan.itemMarginStartDp), 0, 0, 0)
         bindLogo(item, request, credential.providerId, plan.logoDp.toFloat(), show = true, logoId = R.id.item_logo)
         item.setTextViewText(R.id.item_alias, credential.name)
         item.setTextColor(R.id.item_alias, theme.ink)
         item.setTextViewTextSize(R.id.item_alias, TypedValue.COMPLEX_UNIT_DIP, plan.aliasDp)
         val dim = WidgetStateResolver.overviewItemDimmed(state)
         item.setFloat(R.id.overview_item_root, "setAlpha", if (dim) 0.55f else 1f)
+        // 右侧文本（余额/数值/状态）限制最大宽度并省略号收尾，避免长金额把别名挤成 0 宽或越出条目被裁切。
+        val itemWidthDp = WidgetSizePolicy.overviewItemWidthDp(plan, request.widthDp)
+        val rightMaxDp = (itemWidthDp * 0.56f).coerceAtLeast(20f).toInt()
+        item.setInt(R.id.right_text, "setMaxWidth", dp(context, rightMaxDp))
 
         fun showRightText(text: String, color: Int, asMessage: Boolean) {
             item.setViewVisibility(R.id.right_text, View.VISIBLE)
@@ -672,6 +758,7 @@ object WidgetRenderer {
                     // 条目内多周期从左到右固定按规范顺序 5h → 周 → 月 → 加油 → 自定义。
                     // 单行兜底（Micro / 极端超矮）每项只展示主周期（第 1 个）带 12 段刻度；其余形态最多 3 个周期格。
                     val limit = if (plan.mode == OverviewMode.Micro) 1 else WidgetSizePolicy.OVERVIEW_CELLS
+                    // 单行兜底形态只有主周期 1 格，格宽按整行条目宽计算（不再扣 3 格的 marginStart）。
                     val metrics = WidgetSizePolicy.sortedByPeriod(credential.metrics).take(limit)
                     if (metrics.isEmpty()) {
                         showRightText("—", theme.muted, false)
@@ -679,8 +766,14 @@ object WidgetRenderer {
                         item.setViewVisibility(R.id.right_text, View.GONE)
                         item.setViewVisibility(R.id.item_cells, View.VISIBLE)
                         item.removeAllViews(R.id.item_cells)
-                        item.setViewPadding(R.id.item_cells, 0, dp(context, plan.cellsTopGapDp), 0, 0)
-                        val cellWidth = WidgetSizePolicy.overviewCellWidthDp(plan, request.widthDp, metrics.size)
+                        if (plan.mode != OverviewMode.Micro) {
+                            item.setViewPadding(R.id.item_cells, 0, dp(context, plan.cellsTopGapDp), 0, 0)
+                        }
+                        val cellWidth = if (plan.mode == OverviewMode.Micro) {
+                            WidgetSizePolicy.overviewItemWidthDp(plan, request.widthDp)
+                        } else {
+                            WidgetSizePolicy.overviewCellWidthDp(plan, request.widthDp, metrics.size)
+                        }
                         metrics.forEach { metric ->
                             val tone = WidgetTonePolicy.of(metric.severity, dim)
                             item.addView(
@@ -724,7 +817,7 @@ object WidgetRenderer {
         )
         // 窄小格（Compact 且列数较多）放不下「图标 + 百分比」时省略图标，百分比数字完整保留。
         val cellNeeds = WidgetSizePolicy.OVERVIEW_CELL_ICON_DP + 2f + 2.35f * plan.pctDp
-        if (cellWidthDp < cellNeeds) {
+        if (plan.mode == OverviewMode.Micro || cellWidthDp < cellNeeds) {
             cell.setViewVisibility(R.id.cell_icon, View.GONE)
         }
         cell.setTextViewText(R.id.cell_pct, percentText(metric))
@@ -894,33 +987,6 @@ object WidgetRenderer {
         }
     }
 
-    private fun bindDots(
-        rv: RemoteViews,
-        dotsId: Int,
-        request: WidgetRenderRequest,
-        percent: Int?,
-        tone: WidgetTone,
-        cells: Int,
-        heightDp: Float,
-        widthDp: Float,
-        gapDp: Float,
-    ) {
-        val bitmap = WidgetBitmapFactory.dots(
-            context = request.context,
-            percent = percent,
-            litColor = WidgetTonePolicy.fillColor(request.theme, tone),
-            trackColor = request.theme.track,
-            surfaceColor = request.theme.surface,
-            cells = cells,
-            heightDp = heightDp,
-            widthDp = widthDp,
-            gapDp = gapDp,
-            allowPartial = tone != WidgetTone.Unavailable,
-        )
-        rv.setImageViewBitmap(dotsId, bitmap)
-        rv.setContentDescription(dotsId, dotsDescription(percent, cells))
-    }
-
     private fun periodIconRes(period: WidgetPeriodKind): Int = when (period) {
         WidgetPeriodKind.Clock -> R.drawable.ic_widget_clock
         WidgetPeriodKind.Week -> R.drawable.ic_widget_week
@@ -980,6 +1046,7 @@ object WidgetRenderer {
         tier: WidgetTier,
         fontScale: Float,
         nowMs: Long,
+        heightDp: Int = tier.designHeightDp,
     ): String {
         if (credential == null) return stateText(visual.display)
         val parts = mutableListOf(credential.name)
@@ -992,7 +1059,7 @@ object WidgetRenderer {
         ) {
             when (credential.contentKind) {
                 WidgetCredentialContentKind.Windows -> {
-                    val maxMetrics = WidgetSizePolicy.credentialMaxMetrics(tier, fontScale)
+                    val maxMetrics = WidgetSizePolicy.credentialMaxMetrics(tier, fontScale, heightDp)
                     WidgetSizePolicy.sortedByPeriod(credential.metrics).take(maxMetrics).forEach { metric ->
                         val pct = metric.percent?.let { "已用 $it%" } ?: "暂无数据"
                         val reset = WidgetTimeFormatter.countdown(metric.resetAtEpochMs, nowMs)

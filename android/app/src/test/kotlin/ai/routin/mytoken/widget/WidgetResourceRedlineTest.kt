@@ -51,6 +51,7 @@ class WidgetResourceRedlineTest {
             R.layout.widget_overview,
             R.layout.widget_overview_row,
             R.layout.widget_overview_spacer,
+            R.layout.widget_overview_gap,
             R.layout.widget_overview_item_room,
             R.layout.widget_overview_item_compact,
             R.layout.widget_overview_item_micro,

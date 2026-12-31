@@ -3,4 +3,5 @@
     android:id="@+id/overview_row_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:baselineAligned="false"
     android:orientation="horizontal" />

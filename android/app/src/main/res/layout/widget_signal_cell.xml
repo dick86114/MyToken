@@ -33,21 +33,21 @@
 
         <TextView
             android:id="@+id/row_reset"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="3dp"
-            android:layout_weight="1"
             android:ellipsize="end"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:textSize="9.5sp"
-            android:visibility="invisible" />
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/row_pct"
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="3dp"
+            android:layout_weight="1"
             android:gravity="end"
             android:includeFontPadding="false"
             android:maxLines="1"
@@ -58,8 +58,8 @@
     <ImageView
         android:id="@+id/row_dots"
         android:layout_width="match_parent"
-        android:layout_height="4dp"
-        android:layout_marginTop="1.5dp"
+        android:layout_height="6dp"
+        android:layout_marginTop="2dp"
         android:contentDescription="@null"
         android:scaleType="fitXY" />
 </LinearLayout>

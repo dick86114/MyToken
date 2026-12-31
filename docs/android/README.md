@@ -134,17 +134,22 @@ cd android
 
 - **渲染层**：`WidgetRenderer` 纯函数式生成 `RemoteViews`（布局 XML 禁用 `?attr`，颜色用显式 ARGB，
   位图经 `WidgetBitmapFactory` LRU 缓存并降采样；仅用 API 16+ 的 RemoteViews 能力，兼容 minSdk 29）。
-  单凭证 = 方向 C「信号卡」：12 格点阵信号排（已去掉顶部票头细线），非 Micro 档统一同一套模板
-  `widget_credential_signal.xml`——缩小尺寸只让点阵排变短，logo（20dp）/别名/右上刷新（44dp 热区、
-  14dp 图标）/字号（主百分比 22sp，仅 2×2 Card 轻降 2sp）跨档一致；Micro 1×1 为物理极限紧凑档
-  （logo/别名/刷新仍保留，点阵 10 格 × 50dp）；余额/积分卡不画空格（总额居中 + 构成右下角）。
+  单凭证 = 方向 C「信号卡」：**粗进度条**（默认连续粗胶囊条，主排 8dp / 次排 6dp；另一候选为加粗 12 段刻度，
+  由 `WidgetRenderRequest.credentialBarStyle` 切换，窄小格 < 5.4dp/格 自动退回连续条），已去掉顶部票头细线；
+  非 Micro 档统一同一套模板 `widget_credential_signal.xml`——缩小尺寸只让进度条变短，logo（24dp）/别名
+  （14.5sp）/右上刷新（44dp 热区、14dp 图标）/字号（主百分比 22sp，仅 2×2 Card 轻降 2sp）跨档一致；
+  Micro 1×1 为物理极限紧凑档（logo 16dp / 别名 9.5sp / 刷新仍保留，粗条 6dp × 50dp）；4×1 Strip 在
+  80dp 设计画布只画主排，真机最小高度 110dp 起显示主排 + 次排；余额/积分卡不画空格（总额居中 + 构成右下角）。
   周期位置固定按规范顺序 `5h → 周 → 月 → 加油 → 自定义`（按周期 kind 稳定排序，第 1 个做主排、
   第 2/3 个依次占次排左/右；风险/告警只换颜色，不再挪位）。
   总览 = 方向 A「极简行」：全部所选凭证都展示（无容量截断、无 `+N`；`AllEnabled` 为全部启用凭证，
   手动多选 ≤ 8），每项 logo + 别名 + 周期小格（周期图标 + % + **12 段刻度**，亮格=已用、告警色规则
-  与 App 极简模式一致，周期从左到右固定 `5h → 周 → 月 → 加油 → 自定义`），余额/数值/异常状态项走右侧文本；
-  按可用高度自动压缩（`WidgetSizePolicy.overviewPlan`：Room → Compact、字号缩放下限 0.8×、列数 1..3），
-  极端超矮时退到单行列表保证全部展示。切换主题/深浅/状态/resize 全部直接 `AppWidgetManager.updateAppWidget`。
+  与 App 极简模式一致，周期从左到右固定 `5h → 周 → 月 → 加油 → 自定义`），余额/数值/异常状态项走右侧文本
+  （右侧文本限宽 56% 单行省略，避免长金额挤压别名）；**四边外边距统一**（Room 14dp / Compact 10dp /
+  单行兜底 8dp，上=下=左=右），标题行与内容区间距 8/4/4dp，**条目行距与列距 ≥ 6dp**（Room 8dp、Compact 与
+  兜底 6dp；列距用相邻列间固定宽 gap 占位，同列条目等宽、列间距严格相等）；
+  按可用高度自动压缩（`WidgetSizePolicy.overviewPlan`：Room → Compact → 单行兜底 Micro，字号缩放优先、
+  列数 1..3（兜底最多 6 列），极端超矮仍全部展示不越界）。切换主题/深浅/状态/resize 全部直接 `AppWidgetManager.updateAppWidget`。
 - **尺寸**：单凭证自动随桌面实际尺寸（`onAppWidgetOptionsChanged` 立即重排）；`WidgetOptionsPolicy`
   API 31+ 优先读 `OPTION_APPWIDGET_SIZES` 并以 `RemoteViews(Map<SizeF, RemoteViews>)` 按真实尺寸渲染，
   pre-31 按横竖屏 `MIN/MAX` options 回退；`WidgetSizePolicy` 划分 Micro / Strip / Card / Grid 4×2 /
