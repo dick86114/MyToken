@@ -17,6 +17,17 @@ enum class WidgetOverviewSource {
     }
 }
 
+/** 总览排序方式：Auto = 现状风险优先；Manual = 按 overviewOrder 用户手动顺序（未列出的按 Auto 规则兜底）。 */
+enum class WidgetOverviewSortMode {
+    Auto,
+    Manual;
+
+    companion object {
+        fun fromStorage(raw: String?): WidgetOverviewSortMode =
+            entries.firstOrNull { it.name == raw } ?: Auto
+    }
+}
+
 /** 组件外观：默认跟随手机系统深浅模式（SYSTEM 语义）；主题家族始终跟随应用设置。 */
 enum class WidgetThemeMode {
     FollowApp,
@@ -56,6 +67,10 @@ data class WidgetConfig(
     val credentialId: UUID? = null,
     val overviewCredentialIds: List<UUID> = emptyList(),
     val overviewSource: WidgetOverviewSource = WidgetOverviewSource.AllEnabled,
+    /** 总览排序：默认 Auto（风险优先，旧配置缺省行为不变）；Manual 按 [overviewOrder]。 */
+    val overviewSortMode: WidgetOverviewSortMode = WidgetOverviewSortMode.Auto,
+    /** 手动排序顺序（UUID 字符串列表）；未列出的凭证按自动规则追加在后。 */
+    val overviewOrder: List<UUID> = emptyList(),
     val themeMode: WidgetThemeMode = WidgetThemeMode.FollowApp,
     val autoRefreshInterval: WidgetAutoRefreshInterval = WidgetAutoRefreshInterval.default,
 ) {

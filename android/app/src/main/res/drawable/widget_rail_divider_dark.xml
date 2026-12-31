@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 方向 F 轨道行间发丝分隔线（深色，显式 ARGB = MyTokenDarkColors.hairline #343A44；最后一行 GONE）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FF343A44" />
+</shape>

@@ -1,57 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 方向 F 共用单行小格兜底（dense）：logo 12 + 主读数 + 细刻度 2.5dp（圆角 6dp 小卡） -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/overview_item_root"
     android:layout_width="0dp"
     android:layout_height="wrap_content"
     android:layout_weight="1"
+    android:background="#FFFFFF"
     android:gravity="top"
     android:orientation="vertical"
+    android:paddingStart="2dp"
+    android:paddingTop="1dp"
+    android:paddingEnd="2dp"
+    android:paddingBottom="1dp"
     tools:ignore="SmallSp,RtlSymmetry">
 
     <LinearLayout
-        android:id="@+id/item_top"
+        android:id="@+id/item_row_a"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:baselineAligned="false"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <ImageView
             android:id="@+id/item_logo"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
+            android:layout_width="12dp"
+            android:layout_height="12dp"
             android:contentDescription="@null"
             android:scaleType="fitCenter" />
 
         <TextView
-            android:id="@+id/item_alias"
+            android:id="@+id/item_lead"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="3dp"
+            android:layout_marginStart="2dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:textSize="8sp"
             android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/right_text"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="3dp"
-            android:ellipsize="end"
-            android:includeFontPadding="false"
-            android:maxLines="1"
-            android:textSize="8sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/item_cells"
+    <ImageView
+        android:id="@+id/item_bar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
+        android:layout_height="2.5dp"
+        android:layout_marginTop="0.5dp"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
         android:visibility="gone" />
 </LinearLayout>

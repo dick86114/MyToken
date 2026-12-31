@@ -4,6 +4,6 @@
     <string name="widget_credential_label">MyToken 凭证</string>
     <string name="widget_credential_description">信号卡点阵组件：12 格信号排显示用量，周期固定顺序，缩小尺寸只缩进度排长度</string>
     <string name="widget_overview_label">MyToken 总览</string>
-    <string name="widget_overview_description">极简行总览组件：全部所选凭证按 12 段刻度展示用量、余额与积分，仅可上下调整高度</string>
+    <string name="widget_overview_description">粗刻度轨道总览组件：全部所选凭证逐条展示用量、余额与积分，12 段粗刻度进度条，支持自动/手动排序，仅可上下调整高度</string>
     <string name="widget_refresh">刷新用量</string>
 </resources>

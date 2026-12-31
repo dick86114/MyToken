@@ -52,11 +52,10 @@ class WidgetResourceRedlineTest {
             R.layout.widget_overview_row,
             R.layout.widget_overview_spacer,
             R.layout.widget_overview_gap,
-            R.layout.widget_overview_item_room,
-            R.layout.widget_overview_item_compact,
-            R.layout.widget_overview_item_micro,
-            R.layout.widget_overview_cell_room,
-            R.layout.widget_overview_cell_compact,
+            R.layout.widget_overview_item_rail,
+            R.layout.widget_overview_item_rail_compact,
+            R.layout.widget_overview_item_tall,
+            R.layout.widget_overview_item_dense,
             R.layout.widget_signal_row,
             R.layout.widget_signal_cell,
             R.layout.widget_values_row,
@@ -104,6 +103,12 @@ class WidgetResourceRedlineTest {
             R.drawable.ic_widget_stop,
             R.drawable.ic_widget_plus,
             R.drawable.ic_widget_alert,
+            R.drawable.widget_rail_divider_light,
+            R.drawable.widget_rail_divider_dark,
+            R.drawable.widget_rail_tile_light_r10,
+            R.drawable.widget_rail_tile_dark_r10,
+            R.drawable.widget_rail_tile_light_r6,
+            R.drawable.widget_rail_tile_dark_r6,
         )
         drawables.forEach { id ->
             assertTrue(context.getDrawable(id) != null)

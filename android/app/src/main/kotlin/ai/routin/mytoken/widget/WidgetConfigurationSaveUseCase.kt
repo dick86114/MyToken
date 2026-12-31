@@ -31,6 +31,8 @@ internal fun logWidgetConfigSaved(config: WidgetConfig) {
         "widget_config_saved",
         "kind=${config.kind.name} theme=${config.themeMode.name} " +
             "interval=${config.autoRefreshInterval.name} " +
-            "overviewSource=${config.overviewSource.name}",
+            "overviewSource=${config.overviewSource.name} " +
+            "overviewSortMode=${config.overviewSortMode.name} " +
+            "overviewOrderCount=${config.overviewOrder.size}",
     )
 }

@@ -73,16 +73,88 @@ class WidgetSizePolicyTest {
     }
 
     @Test
-    fun `overview plan picks comfortable columns and compresses with height`() {
-        // 300×300 8 项：Room 3 列×3 行或 2 列×4 行均可；高度降到 110 时压缩到 Compact 且列数增加。
-        val tall = WidgetSizePolicy.overviewPlan(8, 300, 300, 1f)
-        val short = WidgetSizePolicy.overviewPlan(8, 300, 110, 1f)
-        assertTrue(tall.rows * tall.columns >= 8)
-        assertTrue(short.rows * short.columns >= 8)
-        assertTrue("short height should be compressed or denser", short.mode == OverviewMode.Compact || short.columns >= tall.columns)
-        assertTrue("short pct not larger than tall", short.pctDp <= tall.pctDp + 0.01f)
-        // 宽度 < 110 走 Micro 兜底。
-        assertEquals(OverviewMode.Micro, WidgetSizePolicy.overviewPlan(3, 70, 70, 1f).mode)
+    fun `overview plan follows direction F stack stack2 tall dense chain`() {
+        // 方向 F 档位参照表（300dp 固定宽 · 8 项 · fontScale 1.0，与设计稿 direction-f TRUTH 表一致）。
+        val grid4 = WidgetSizePolicy.overviewPlan(8, 300, 300, 1f)
+        assertEquals(OverviewProfile.Stack, grid4.profile)
+        assertEquals(1, grid4.columns)
+        assertEquals(8, grid4.rows)
+        assertEquals(0.76f, grid4.scale, 0.001f)
+        assertTrue("300×300 单列轨道条目高约 29dp，实际 ${grid4.itemHeightDp}", grid4.itemHeightDp in 27f..31f)
+        assertEquals(12, grid4.barCells)
+        assertTrue("单列轨道满宽刻度 258dp 内容宽", grid4.contentWidthDp in 255f..272f)
+
+        // 300×200：stack2 2 列 × 4 行 ×1.0（设计稿 TRUTH 表 132×38.5dp，12 格）。
+        val h200 = WidgetSizePolicy.overviewPlan(8, 300, 200, 1f)
+        assertEquals(OverviewProfile.Stack2, h200.profile)
+        assertTrue("300×200 stack2 2×4：${h200.columns}×${h200.rows}", h200.columns == 2 && h200.rows == 4)
+        assertEquals(1.0f, h200.scale, 0.001f)
+
+        // 300×148：混排内容（含长余额）落 tall 4 列 × 2 行（设计稿 TRUTH 表 64.5×53dp，10 格）。
+        val grid2 = WidgetSizePolicy.overviewPlan(8, 300, 148, 1f)
+        assertEquals(OverviewProfile.Tall, grid2.profile)
+        assertEquals(4, grid2.columns)
+        assertEquals(2, grid2.rows)
+        assertEquals(10, grid2.barCells)
+
+        val h130 = WidgetSizePolicy.overviewPlan(8, 300, 130, 1f)
+        assertEquals(OverviewProfile.Tall, h130.profile)
+        assertEquals(4, h130.columns)
+        assertEquals(2, h130.rows)
+        assertEquals(10, h130.barCells)
+
+        val h110 = WidgetSizePolicy.overviewPlan(8, 300, 110, 1f)
+        assertEquals(OverviewProfile.Dense, h110.profile)
+        assertTrue("300×110 8 项兜底 3 列 × 3 行", h110.columns == 3 && h110.rows == 3)
+
+        val strip = WidgetSizePolicy.overviewPlan(8, 300, 80, 1f)
+        assertEquals(OverviewProfile.Dense, strip.profile)
+        val card = WidgetSizePolicy.overviewPlan(8, 148, 148, 1f)
+        assertEquals(OverviewProfile.Dense, card.profile)
+        val micro = WidgetSizePolicy.overviewPlan(8, 70, 70, 1f)
+        assertEquals(OverviewProfile.Dense, micro.profile)
+        assertFalse("1×1 无表头", micro.hasHeader)
+        val one = WidgetSizePolicy.overviewPlan(1, 300, 300, 1f)
+        assertEquals(OverviewProfile.Stack, one.profile)
+        assertEquals(1, one.columns)
+        val six = WidgetSizePolicy.overviewPlan(6, 300, 300, 1f)
+        assertEquals(OverviewProfile.Stack, six.profile)
+        assertEquals(6, six.rows)
+        assertTrue("6 项 300×300 可用 ×1.0 字号", six.scale >= 1f)
+        val two = WidgetSizePolicy.overviewPlan(2, 300, 148, 1f)
+        assertEquals(OverviewProfile.Stack, two.profile)
+        assertEquals(1, two.columns)
+        assertEquals(2, two.rows)
+    }
+
+    @Test
+    fun `overview plan font scale is capped at 1_3 and keeps all items equal height`() {
+        // 设计稿对 fs=2.0 未做 1.3 上限；生产按既有规则封顶 1.3（大字体不溢出）。
+        val capped = WidgetSizePolicy.overviewPlan(8, 300, 300, 2.0f)
+        val atCap = WidgetSizePolicy.overviewPlan(8, 300, 300, 1.3f)
+        assertEquals(atCap, capped)
+        listOf(1f, 1.3f, 2.0f).forEach { fs ->
+            val plan = WidgetSizePolicy.overviewPlan(8, 300, 148, fs)
+            assertTrue(plan.itemHeightDp >= 20f)
+            assertTrue("估算高度不超过画布 ${plan.estimatedHeightDp} <= 148", plan.estimatedHeightDp <= 148.5f)
+            assertTrue(plan.columns >= 1 && plan.rows * plan.columns >= 8)
+        }
+    }
+
+    @Test
+    fun `overview bar cells follow 4_8dp minimum rule`() {
+        // 格数优先 12；每格 < 4.8dp 时按 10/9/8/6/4 递减（与单凭证自适应同规则）。
+        assertEquals(12, OverviewPlanBuilder.cellsFor(258f))
+        assertEquals(12, OverviewPlanBuilder.cellsFor(69f))
+        assertEquals(10, OverviewPlanBuilder.cellsFor(64.6f))
+        assertEquals(10, OverviewPlanBuilder.cellsFor(60f))
+        assertEquals(8, OverviewPlanBuilder.cellsFor(48f))
+        assertEquals(6, OverviewPlanBuilder.cellsFor(36f))
+        assertEquals(4, OverviewPlanBuilder.cellsFor(20f))
+        assertEquals(12, WidgetSizePolicy.overviewPlan(8, 300, 300, 1f).barCells)
+        // 兜底 dense 的小格按列宽自动减格（不出现细竖条）。
+        val micro = WidgetSizePolicy.overviewPlan(8, 70, 70, 1f)
+        assertTrue("1×1 兜底格数 ${micro.barCells} 在 4..12", micro.barCells in 4..12)
     }
 
     @Test
