@@ -1,15 +1,14 @@
 # MyToken Android 客户端
 
 MyToken Android 是 macOS 菜单栏用量监控工具的移动端伴侣应用：从 Mac 扫码迁移
-凭证后，在手机上查看各供应商的用量、余额、剩余额度与重置时间，接收用量提醒，
-并支持 Routin 每日签到。
+凭证后，在手机上查看各供应商的用量、余额、剩余额度与重置时间，并接收用量提醒。
 
 面向使用者的图文说明见 [`使用手册.md`](使用手册.md)。
 
 ## 系统要求
 
 - **Android 10（API 29）或更高版本**。
-- 迁移扫码、通知提醒和签到需要真机；模拟器可运行但相机与通知体验受限。
+- 迁移扫码和通知提醒需要真机；模拟器可运行但相机与通知体验受限。
 
 ## 构建
 
@@ -33,7 +32,7 @@ cd android
 | `:data` | Room（凭证元数据 + usage snapshot 缓存）、Keystore 加密 secret 存储、DataStore 偏好/提醒状态 |
 | `:core` | 传输加密原语（X25519+HKDF+AES-GCM）、AndroidKeystoreSecretStore、提醒评估器、通知渠道、旧版后台刷新任务清理（`LegacyRefreshCleanup`） |
 | `:provider` | 各供应商用量适配器（Routin/DeepSeek/GLM/火山方舟/NewAPI）与 `ProviderRegistry` |
-| `:feature-home` | 首页用量仪表盘、详情页（含签到入口） |
+| `:feature-home` | 首页用量仪表盘、详情页与用量分享卡片 |
 | `:feature-credentials` | 凭证列表（启停/拖动排序）、凭证编辑器、独立于 Mac 的排序 DataStore |
 | `:feature-settings` | 刷新/主题/通知/数据迁移/关于设置 |
 | `:feature-transfer` | 扫码（CameraX + ML Kit）、局域网握手、解密、导入预览与事务导入 |
@@ -596,7 +595,6 @@ gh release upload v6.2.4 android/build/dist/latest.json --clobber
 - [ ] 全供应商迁移（含 accessKeyPair、已停用凭证）与重复导入（跳过/覆盖）。
 - [ ] 首次刷新、下拉/手动刷新、断网重试、会话过期提示。
 - [ ] 桌面组件自动刷新、打开应用刷新与用量/失效提醒（含通知权限拒绝后的静默降级；全局后台周期刷新已移除，仅保留旧任务清理）。
-- [ ] Routin 签到 Custom Tab 打开与回跳。
 - [ ] Keystore 密文在应用更新/重启后的可读性。
 - [ ] 手机竖屏可从左上角图标打开凭证抽屉，并在首页任意位置横滑切换左右抽屉；物理最边缘仍留给系统返回手势。
 - [ ] 全应用使用统一语义字号层级：页面标题、卡片主数值、数据标签和辅助说明各只保留一个常用级别，大字体下说明文字不低于 10sp。
