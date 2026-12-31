@@ -18,6 +18,7 @@ import java.io.File
 import kotlin.math.ceil
 import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -848,12 +849,12 @@ class WidgetRendererTest {
                     scales.forEach { fs ->
                         val plan = WidgetSizePolicy.overviewPlan(count, w, h, fs)
                         assertTrue("plan $count x$w x$h fs=$fs rows*cols", plan.rows * plan.columns >= count)
-                        if (w >= 280 && h >= 110 && plan.mode != OverviewMode.Micro) {
-                            // Compact/Room 双行格的可读下限：alias ≥ 9sp、pct ≥ 8.5sp；
-                            // 极端超矮（8 项 × h<134dp）才退到单行 Micro 兜底（alias 8sp）。
+                        if (w >= 280 && h >= 110 && plan.profile != OverviewProfile.Dense) {
+                            // stack/stack2/tall 的可读下限：alias ≥ 9dp、主 % ≥ 10dp（方向 F 规格）。
                             assertTrue("plan $count ${w}x$h fs=$fs alias=${plan.aliasDp}", plan.aliasDp >= 9f - 0.01f)
-                            assertTrue("plan $count ${w}x$h fs=$fs pct=${plan.pctDp}", plan.pctDp >= 8.5f - 0.01f)
+                            assertTrue("plan $count ${w}x$h fs=$fs lead=${plan.leadDp}", plan.leadDp >= 10f - 0.01f)
                         }
+                        assertTrue("plan $count ${w}x$h fs=$fs barCells", plan.barCells in 4..12)
                     }
                 }
             }
@@ -904,7 +905,7 @@ class WidgetRendererTest {
     }
 
     @Test
-    fun `overview period cells follow canonical order left to right and use 12 segment ticks`() {
+    fun `overview period order is lead then chips and uses coarse segment rail`() {
         val cred = WidgetTestFixtures.snapCredential(
             WidgetTestFixtures.credential(ProviderId.Volcengine, name = "火山方舟 · 团队主 Key"),
             listOf(
@@ -916,25 +917,23 @@ class WidgetRendererTest {
         val req = buildRequest(WidgetKind.Overview, WidgetTier.Grid2, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal)
             .copy(snapshot = WidgetTestFixtures.snapshot(listOf(cred)))
         val root = inflate(req)
-        val pctTexts = collectVisibleViews(root)
-            .filter { it.id == R.id.cell_pct }
-            .map { (it as TextView).text.toString() }
-        assertEquals(listOf("22%", "41%", "96%"), pctTexts)
-        val barViews = collectVisibleViews(root).filter { it.id == R.id.cell_bar }
-        assertEquals(3, barViews.size)
-        barViews.forEach { bar ->
-            val desc = bar.contentDescription?.toString().orEmpty()
-            assertTrue("overview bar description must be 12-segment: $desc", desc.contains("12 格中亮"))
-            assertTrue("overview bar uses tick bitmap with 12 cells", (bar as ImageView).drawable is android.graphics.drawable.BitmapDrawable)
-        }
+        // 主周期 = 规范化顺序第 1 个（5h）；第 2/3 个周期作 chip 按序排在其左（从左到右 5h → 周 → 月）。
+        assertEquals("22%", text(root, R.id.item_lead))
+        assertEquals("41%", text(root, R.id.item_chip_1_pct))
+        assertEquals("96%", text(root, R.id.item_chip_2_pct))
+        // 一行一条满宽粗刻度（不再是每周期一个小格）。
+        val bar = findById(root, R.id.item_bar) as ImageView
+        val desc = bar.contentDescription?.toString().orEmpty()
+        assertTrue("overview bar description must be 12-segment: $desc", desc.contains("12 格中亮"))
+        assertTrue("overview bar uses tick bitmap", bar.drawable is android.graphics.drawable.BitmapDrawable)
         // 告警色：96% critical、41% warning、22% ink。
         val theme = WidgetThemeResolver.resolve(MyTokenThemeFamily.AMBER, false)
-        val tv96 = collectVisibleViews(root).first { it.id == R.id.cell_pct && (it as TextView).text == "96%" } as TextView
-        val tv41 = collectVisibleViews(root).first { it.id == R.id.cell_pct && (it as TextView).text == "41%" } as TextView
-        val tv22 = collectVisibleViews(root).first { it.id == R.id.cell_pct && (it as TextView).text == "22%" } as TextView
-        assertEquals(theme.critical, tv96.currentTextColor)
-        assertEquals(theme.warning, tv41.currentTextColor)
-        assertEquals(theme.ink, tv22.currentTextColor)
+        assertEquals(theme.critical, (findById(root, R.id.item_chip_2_pct) as TextView).currentTextColor)
+        assertEquals(theme.warning, (findById(root, R.id.item_chip_1_pct) as TextView).currentTextColor)
+        assertEquals(theme.ink, (findById(root, R.id.item_lead) as TextView).currentTextColor)
+        // 周期 icon 与 % 成对，且不出现续期倒计时文本。
+        assertEquals(View.VISIBLE, findById(root, R.id.item_chip_1_icon)?.visibility)
+        assertTrue(collectTexts(root).none { it.contains("后") || it.contains("剩") })
     }
 
     @Test
@@ -946,7 +945,7 @@ class WidgetRendererTest {
         val req = buildRequest(WidgetKind.Overview, WidgetTier.Grid2, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal)
             .copy(snapshot = WidgetTestFixtures.snapshot(listOf(cred)))
         val root = inflate(req)
-        val bar = collectVisibleViews(root).first { it.id == R.id.cell_bar } as ImageView
+        val bar = collectVisibleViews(root).first { it.id == R.id.item_bar } as ImageView
         val bitmap = (bar.drawable as android.graphics.drawable.BitmapDrawable).bitmap
         val theme = WidgetThemeResolver.resolve(MyTokenThemeFamily.AMBER, false)
         val width = bitmap.width
@@ -954,7 +953,7 @@ class WidgetRendererTest {
         // 50% = 6 格全亮 + 第 7 格部分亮（0.08 阈值内）。逐格中心像素判断亮/轨道。
         val cells = WidgetSizePolicy.OVERVIEW_BAR_CELLS
         val density = root.resources.displayMetrics.density
-        val gapPx = WidgetSizePolicy.OVERVIEW_ROOM_BAR_GAP_DP * density
+        val gapPx = OverviewSpec.BAR_SEGMENT_GAP * density
         val cellWidth = (width - gapPx * (cells - 1)) / cells
         var fullyLit = 0
         for (index in 0 until cells) {
@@ -1358,7 +1357,7 @@ class WidgetRendererTest {
     }
 
     @Test
-    fun `overview items are spaced and outer padding is uniform across modes`() {
+    fun `overview items follow direction F spacing equal widths and planned outer margins`() {
         val density = context.resources.displayMetrics.density
         val many = (1..8).map { index -> WidgetTestFixtures.windowsCredential(name = "凭证 $index", sortOrder = index) }
         val snapshot = WidgetTestFixtures.snapshot(many)
@@ -1370,23 +1369,32 @@ class WidgetRendererTest {
             Case(148, 148, 1f), Case(110, 110, 1f), Case(70, 70, 1f),
         )
         cases.forEach { (w, h, scale) ->
-            val plan = WidgetSizePolicy.overviewPlan(8, w, h, scale)
-            val label = "overview 8 ${w}x$h fs=$scale mode=${plan.mode}"
-            // 四边外边距严格一致。
-            assertEquals("$label padLeft=padRight", plan.padStartDp, plan.padEndDp)
-            assertEquals("$label padTop=padBottom", plan.padTopDp, plan.padBottomDp)
-            assertEquals("$label padAll uniform", plan.padStartDp, plan.padTopDp)
-            // 非极端兜底（高度容得下计划）且宽 ≥ 110dp 时：行/列距 ≥ 6dp、标题间距 ≥ 4dp（四边外边距统一）。
-            if (w >= 180 && plan.estimatedHeightDp <= h + 0.5f) {
-                assertTrue("$label rowGap ≥ 6dp: ${plan.rowGapDp}", plan.rowGapDp >= 6)
-                assertTrue("$label columnGap ≥ 6dp: ${plan.columnGapDp}", plan.columnGapDp >= 6)
-                assertTrue("$label headerGap ≥ 4dp: ${plan.headerGapDp}", plan.headerGapDp >= 4)
-            }
             val tier = WidgetSizePolicy.tierFor(w, h, WidgetKind.Overview)
             val req = buildRequest(
                 WidgetKind.Overview, tier, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal,
                 fontScale = scale, widthDp = w, heightDp = h,
             ).copy(snapshot = snapshot)
+            // 与真实渲染同一套求解（内容感知，8 项 windows 默认内容与默认富样例档位可能不同）。
+            val plan = WidgetRenderer.overviewPlanFor(req)
+            val label = "overview 8 ${w}x$h fs=$scale ${plan.profile}"
+            // 左右外边距对称（F 规格：轨道 14 / 兜底 12(窄 4)），顶/底按 plan 的 12/10（紧凑 10/8 或 5/5）。
+            assertEquals("$label padLeft=padRight", plan.padStartDp, plan.padEndDp)
+            assertTrue("$label padStart ${plan.padStartDp}", plan.padStartDp in 4..14)
+            // 行距 / 列距：轨道 3 / 8；兜底 4 / 6（窄 3）。
+            if (plan.profile == OverviewProfile.Stack || plan.profile == OverviewProfile.Stack2) {
+                assertEquals("$label rail row gap", 3, plan.rowGapDp)
+                assertEquals("$label rail col gap", 8, plan.columnGapDp)
+                assertTrue("$label rail bar gap ${plan.barGapDp}", plan.barGapDp == 2f || plan.barGapDp == 1f)
+                assertTrue("$label rail bar height ${plan.barHeightDp}", plan.barHeightDp == 5f || plan.barHeightDp == 4f)
+            } else {
+                assertEquals("$label dense row gap", 4, plan.rowGapDp)
+            }
+            if (w >= 110) {
+                assertTrue("$label header gap ≥ 4", plan.headerGapDp >= 4)
+                assertTrue("$label has header", plan.hasHeader)
+            } else {
+                assertFalse("$label narrow has no header", plan.hasHeader)
+            }
             val root = inflate(req)
             assertNoOverflow(root, tier, label, widthDp = w, heightDp = h)
             assertNoHorizontalOverlap(root, label)
@@ -1396,7 +1404,6 @@ class WidgetRendererTest {
             val items = visible.filter { it.id == R.id.overview_item_root }
             assertEquals("$label all 8 items", 8, items.size)
             val itemBounds = items.map { boundsOf(root, it) }.sortedWith(compareBy({ it.top }, { it.left }))
-            // 外边距：首列/末列/顶行/底行内容到卡片边缘距离与 plan 的四边统一外边距一致。
             val firstRowTop = itemBounds.minOf { it.top }
             val lastRowBottom = itemBounds.maxOf { it.bottom }
             val leftEdge = itemBounds.minOf { it.left }
@@ -1404,18 +1411,17 @@ class WidgetRendererTest {
             val header = findById(root, R.id.header)?.takeIf { it.visibility == View.VISIBLE }
             assertEquals("$label content left pad", plan.padStartDp * density, leftEdge.toFloat(), 1f)
             assertEquals("$label content right pad", plan.padEndDp * density, (w * density - rightEdge).toFloat(), 1f)
+            assertTrue("$label content inside card", itemBounds.all { it.left >= contentBounds.left && it.right <= contentBounds.right })
             if (header != null) {
                 val headerBounds = boundsOf(root, header)
                 assertEquals("$label top pad", plan.padTopDp * density, headerBounds.top.toFloat(), 1f)
                 val gap = firstRowTop - headerBounds.bottom
-                // 条目块在内容区垂直居中：标题行与首行的空隙 ≥ headerGap（富余高度均匀分摊上下）。
                 assertTrue("$label header gap ${gap}px ≥ ${plan.headerGapDp}dp", gap >= plan.headerGapDp * density - 1.5f)
-                assertTrue("$label content bottom inside card (pad ≥ plan.padBottom)", (h * density - lastRowBottom) >= plan.padBottomDp * density - 1)
+                assertTrue("$label content bottom inside card", (h * density - lastRowBottom) >= plan.padBottomDp * density - 1)
             } else {
-                // 无表头（窄 1×1）：首行顶部 = outerPad + rowGap/2。
-                assertEquals("$label micro top pad + half row gap", (plan.padTopDp + plan.rowGapDp / 2) * density, firstRowTop.toFloat(), 1f)
+                assertEquals("$label narrow top pad", plan.padTopDp * density, firstRowTop.toFloat(), 1f)
             }
-            // 行间空隙 ≥ rowGap；同一行相邻列之间的空隙（含列间距）≥ columnGap。
+            // 行间空隙 = 行距（同一列上下两项之间的空隙按计划的行距）。
             val rows = itemBounds.groupBy { it.top }
             val rowTops = rows.keys.sorted()
             if (rowTops.size >= 2) {
@@ -1425,6 +1431,7 @@ class WidgetRendererTest {
                     assertTrue("$label row gap $gap px < rowGapDp=${plan.rowGapDp}", gap >= plan.rowGapDp * density - 1)
                 }
             }
+            // 列间距 = 列距（同一行相邻列之间的空隙）。
             rows.values.forEach { row ->
                 val sorted = row.sortedBy { it.left }
                 for (i in 0 until sorted.size - 1) {
@@ -1437,7 +1444,6 @@ class WidgetRendererTest {
                 val widths = itemBounds.map { it.right - it.left }
                 assertTrue("$label equal column widths (Δ=${widths.max() - widths.min()}px)", widths.max() - widths.min() <= 1)
             }
-            assertTrue("$label no item outside content", itemBounds.all { it.left >= contentBounds.left && it.right <= contentBounds.right })
         }
     }
 
@@ -1457,12 +1463,16 @@ class WidgetRendererTest {
                 assertNoOverflow(root, WidgetTier.Grid2, label, widthDp = 300, heightDp = height)
                 assertNoHorizontalOverlap(root, label)
                 assertNoTextClipping(root, label)
-                // 单行兜底形态仍保留 12 段刻度（每项主周期）。
-                val plan = WidgetSizePolicy.overviewPlan(8, 300, height, scale)
-                val bars = collectVisibleViews(root).filter { it.id == R.id.cell_bar }
-                val perItem = if (plan.mode == OverviewMode.Micro) 1 else 3
-                assertEquals("$label every item keeps its 12-segment bar (${plan.mode})", 8 * perItem, bars.size)
-                bars.forEach { assertTrue("$label bar uses 12-cell bitmap", it.contentDescription?.toString()?.contains("12 格中亮") == true) }
+                // 方向 F：每个周期项一条满宽粗刻度（按 plan.barCells 格，默认 12 格）；状态/兜底项无刻度。
+                val plan = WidgetRenderer.overviewPlanFor(req)
+                val bars = collectVisibleViews(root).filter { it.id == R.id.item_bar }
+                assertEquals("$label every windows item keeps one coarse bar (${plan.profile})", 8, bars.size)
+                bars.forEach {
+                    assertTrue(
+                        "$label bar description uses ${plan.barCells} cells",
+                        it.contentDescription?.toString()?.contains("${plan.barCells} 格中亮") == true,
+                    )
+                }
             }
         }
     }
@@ -2058,7 +2068,7 @@ class WidgetRendererTest {
                         )
                         val root = inflate(req)
                         val label = "overview equal-height ${w}x$h fs=$scale dark=$dark count=$count"
-                        val plan = WidgetSizePolicy.overviewPlan(count, w, h, scale)
+                        val plan = WidgetRenderer.overviewPlanFor(req)
                         val itemViews = collectVisibleViews(root).filter { it.id == R.id.overview_item_root }
                         assertEquals("$label renders all items", count, itemViews.size)
                         assertNoOverflow(root, tier, label, widthDp = w, heightDp = h)
@@ -2070,10 +2080,12 @@ class WidgetRendererTest {
                         assertEquals("$label all item heights equal (${heights.distinct()})", 1, heights.distinct().size)
                         val total = heights.first()
                         assertTrue("$label item height ≥ plan.itemHeightDp*${plan.itemHeightDp}", total >= ceil(plan.itemHeightDp * density - 0.001f).toInt() - 1)
-                        // 2) 顶部行在同一高度框内垂直居中（同一内容基线/水平中线）：item_top 高 = max(plan.topRowDp, 内容高)。
-                        val topViews = itemViews.map { findById(it, R.id.item_top)!! }
-                        topViews.forEach { top ->
-                            assertTrue("$label item_top height ≥ plan.topRowDp", top.height >= ceil(plan.topRowDp * density - 0.001f).toInt() - 1)
+                        // 2) 行 A 最小高度 = plan.rowADp（stack/stack2 写入 setMinimumHeight，内容垂直居中；tall/dense 自然高即可）。
+                        val rowAViews = itemViews.map { findById(it, R.id.item_row_a)!! }
+                        if (plan.profile == OverviewProfile.Stack || plan.profile == OverviewProfile.Stack2) {
+                            rowAViews.forEach { rowA ->
+                                assertTrue("$label row A height ≥ plan.rowADp", rowA.height >= ceil(plan.rowADp * density - 0.001f).toInt() - 1)
+                            }
                         }
                         // 3) 同行条目 top/bottom 完全对齐；跨行条目起点间距 = 条目高 + 行距（等比行网格）。
                         val rowGroups = bounds.groupBy { it.top }.values.map { it.sortedBy { b -> b.left } }
@@ -2087,16 +2099,15 @@ class WidgetRendererTest {
                             assertEquals("$label row pitch uniform ($deltas vs item=$total)", 1, deltas.distinct().size)
                             assertTrue("$label row pitch = item + rowGap", deltas.first() >= total + plan.rowGapDp * density - 1)
                         }
-                        // 4) 内容垂直对齐一致：同一行每个 item_top 在条目内的偏移相同（顶部对齐 + 顶部行等高居中）。
-                        val topOffsets = itemViews.zip(bounds).map { (v, b) -> boundsOf(root, findById(v, R.id.item_top)!!).top - b.top }
+                        // 4) 内容垂直对齐一致：同一行每个 row A 在条目内的偏移相同（顶部对齐）。
+                        val topOffsets = itemViews.zip(bounds).map { (v, b) -> boundsOf(root, findById(v, R.id.item_row_a)!!).top - b.top }
                         assertEquals("$label top-row offset uniform", 1, topOffsets.distinct().size)
-                        // 5) 周期项刻度起点对齐：可见 cell_bar 在条目内的相对 top 相同。
-                        val barOffsets = collectVisibleViews(root).filter { it.id == R.id.cell_bar }.map { bar ->
+                        // 5) 周期项刻度起点对齐：可见刻度在条目内的相对 top 相同（兜底 dense 无行 B 的项不参与）。
+                        val barOffsets = collectVisibleViews(root).filter { it.id == R.id.item_bar }.map { bar ->
                             val item = generateSequence(bar.parent as? View) { it.parent as? View }.first { it.id == R.id.overview_item_root }
                             boundsOf(root, bar).top - boundsOf(root, item).top
                         }.distinct()
                         if (barOffsets.size > 1) {
-                            // 极端兜底下 Logo/文字行高与估算的 1px 级差异允许 1px（xhdpi）。
                             assertTrue("$label bar offsets consistent ($barOffsets)", barOffsets.max() - barOffsets.min() <= 2)
                         }
                         checked++
@@ -2123,10 +2134,10 @@ class WidgetRendererTest {
             if (req.kind == WidgetKind.Overview) {
                 val items = collectVisibleViews(view).filter { it.id == R.id.overview_item_root }
                 if (items.isNotEmpty()) {
-                    val plan = WidgetSizePolicy.overviewPlan(items.size, req.widthDp, req.heightDp, req.fontScale)
+                    val plan = WidgetRenderer.overviewPlanFor(req)
                     val bs = items.map { boundsOf(view, it) }
-                    val topOffsets = items.zip(bs).map { (v, b) -> boundsOf(view, findById(v, R.id.item_top)!!).top - b.top }
-                    val barOffsets = collectVisibleViews(view).filter { it.id == R.id.cell_bar }.map { bar ->
+                    val topOffsets = items.zip(bs).map { (v, b) -> boundsOf(view, findById(v, R.id.item_row_a)!!).top - b.top }
+                    val barOffsets = collectVisibleViews(view).filter { it.id == R.id.item_bar }.map { bar ->
                         val item = generateSequence(bar.parent as? View) { it.parent as? View }.first { it.id == R.id.overview_item_root }
                         boundsOf(view, bar).top - boundsOf(view, item).top
                     }
@@ -2139,7 +2150,7 @@ class WidgetRendererTest {
                         bs.joinToString(",") { "${it.left}" },
                         topOffsets.joinToString(","),
                         barOffsets.distinct().sorted().joinToString(","),
-                        "${plan.rowGapDp}", "${plan.columnGapDp}", "${plan.padStartDp}", plan.mode.name, "%.2f".format(plan.itemHeightDp),
+                        "${plan.rowGapDp}", "${plan.columnGapDp}", "${plan.padStartDp}", plan.profile.name, "%.2f".format(plan.itemHeightDp),
                     ).joinToString("\t")
                 }
             }
@@ -2295,7 +2306,7 @@ class WidgetRendererTest {
             listOf(1f, 1.3f, 2.0f).forEach { fs ->
                 listOf(1, 2, 4, 6, 8).forEach { count ->
                     val plan = WidgetSizePolicy.overviewPlan(count, 300, h, fs)
-                    planRows += listOf("$h", "$fs", "$count", "300", plan.mode.name, "${plan.columns}", "${plan.rows}", "%.2f".format(plan.itemHeightDp), "%.2f".format(plan.topRowDp), "%.2f".format(plan.barHeightDp), "%.2f".format(plan.estimatedHeightDp), "${plan.padStartDp}", "${plan.rowGapDp}", "${plan.columnGapDp}").joinToString("\t")
+                    planRows += listOf("$h", "$fs", "$count", "300", plan.profile.name, "${plan.columns}", "${plan.rows}", "%.2f".format(plan.itemHeightDp), "%.2f".format(plan.rowADp), "%.2f".format(plan.barHeightDp), "%.2f".format(plan.estimatedHeightDp), "${plan.padStartDp}", "${plan.rowGapDp}", "${plan.columnGapDp}").joinToString("\t")
                 }
             }
         }

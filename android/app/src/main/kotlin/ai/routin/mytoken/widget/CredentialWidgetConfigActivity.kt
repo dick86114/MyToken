@@ -40,6 +40,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -183,7 +185,7 @@ class CredentialWidgetConfigActivity : ComponentActivity() {
 }
 
 @Composable
-private fun WidgetConfigurationScreen(
+internal fun WidgetConfigurationScreen(
     appWidgetId: Int,
     kind: WidgetKind,
     initialConfig: WidgetConfig,
@@ -198,6 +200,8 @@ private fun WidgetConfigurationScreen(
     var selectedCredentialId by remember { mutableStateOf(initialConfig.credentialId) }
     var overviewSource by remember { mutableStateOf(initialConfig.overviewSource) }
     var overviewIds by remember { mutableStateOf(initialConfig.limitedOverviewCredentialIds) }
+    var overviewSortMode by remember { mutableStateOf(initialConfig.overviewSortMode) }
+    var overviewOrder by remember { mutableStateOf(initialConfig.overviewOrder) }
     var themeMode by remember { mutableStateOf(initialConfig.themeMode) }
     var autoRefreshInterval by remember { mutableStateOf(initialConfig.autoRefreshInterval) }
 
@@ -206,6 +210,8 @@ private fun WidgetConfigurationScreen(
         credentialId = selectedCredentialId,
         overviewCredentialIds = overviewIds,
         overviewSource = overviewSource,
+        overviewSortMode = overviewSortMode,
+        overviewOrder = overviewOrder,
         themeMode = themeMode,
         autoRefreshInterval = autoRefreshInterval,
     )
@@ -365,7 +371,7 @@ private fun WidgetConfigurationScreen(
                         }
                         Text(
                             text = if (overviewSource == WidgetOverviewSource.AllEnabled) {
-                                "将展示全部已启用凭证（${uiState.overviewCredentials.size} 个），超出尺寸容量时按风险优先显示。"
+                                "将展示全部已启用凭证（${uiState.overviewCredentials.size} 个），全部展示、不截断。"
                             } else {
                                 "已选 ${selectedInOverview.size} / ${WidgetConfig.MAX_OVERVIEW_CREDENTIALS}"
                             },
@@ -410,6 +416,63 @@ private fun WidgetConfigurationScreen(
                         }
                     }
                 }
+                item {
+                    val displayedIds = uiState.overviewCredentials.map { it.id }
+                    val orderNow = OverviewSortUi.displayedOrder(displayedIds, overviewOrder)
+                    val byId = uiState.overviewCredentials.associateBy { it.id }
+                    MyTokenSection(title = "排序") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            WidgetOverviewSortMode.entries.forEach { mode ->
+                                SelectionChip(
+                                    label = if (mode == WidgetOverviewSortMode.Auto) "自动（风险优先）" else "手动顺序",
+                                    selected = overviewSortMode == mode,
+                                    onClick = {
+                                        overviewSortMode = mode
+                                        if (mode == WidgetOverviewSortMode.Manual && overviewOrder.isEmpty()) {
+                                            overviewOrder = displayedIds
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (overviewSortMode == WidgetOverviewSortMode.Auto) {
+                                "按风险优先自动排序（严重 → 警告 → 正常）。"
+                            } else {
+                                "按下方顺序展示；新增凭证排在末尾。手动顺序在配置页调整，保存后生效。"
+                            },
+                            style = MyTokenType.caption,
+                            color = colors.muted,
+                        )
+                        if (overviewSortMode == WidgetOverviewSortMode.Manual) {
+                            if (orderNow.isEmpty()) {
+                                Text(
+                                    text = "暂无可排序的凭证",
+                                    style = MyTokenType.body,
+                                    color = colors.muted,
+                                )
+                            } else {
+                                orderNow.forEachIndexed { index, id ->
+                                    val credential = byId[id] ?: return@forEachIndexed
+                                    OverviewSortRow(
+                                        name = credential.name,
+                                        canMoveUp = index > 0,
+                                        canMoveDown = index < orderNow.size - 1,
+                                        onMoveUp = {
+                                            overviewOrder = OverviewSortUi.move(displayedIds, orderNow, id, -1)
+                                        },
+                                        onMoveDown = {
+                                            overviewOrder = OverviewSortUi.move(displayedIds, orderNow, id, +1)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -443,6 +506,22 @@ private fun WidgetConfigurationScreen(
                                 overviewSource
                             } else {
                                 initialConfig.overviewSource
+                            },
+                            overviewSortMode = if (kind == WidgetKind.Overview) {
+                                overviewSortMode
+                            } else {
+                                initialConfig.overviewSortMode
+                            },
+                            overviewOrder = if (kind == WidgetKind.Overview) {
+                                val displayedIds = uiState.overviewCredentials.map { it.id }
+                                if (overviewSortMode == WidgetOverviewSortMode.Manual) {
+                                    OverviewSortUi.normalizeOrder(displayedIds, overviewOrder)
+                                } else {
+                                    // 自动模式仍保留已保存的手动顺序（用户切回手动时继续可用），只清理已不存在的凭证。
+                                    overviewOrder.filter { id -> credentials.any { it.id == id } }.distinct()
+                                }
+                            } else {
+                                initialConfig.overviewOrder
                             },
                             themeMode = themeMode,
                             autoRefreshInterval = autoRefreshInterval,
@@ -559,6 +638,79 @@ private fun ProviderGroupHeader(group: ProviderCredentialGroup) {
             color = colors.muted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun OverviewSortRow(
+    name: String,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+) {
+    val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
+    val shape = RoundedCornerShape(MyTokenRadius.inner)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.subtle)
+            .border(1.dp, colors.line, shape)
+            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = name,
+            modifier = Modifier.weight(1f),
+            style = MyTokenType.listTitle,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        SortArrowButton(
+            up = true,
+            enabled = canMoveUp,
+            onClick = onMoveUp,
+            contentDescription = "上移 $name",
+        )
+        SortArrowButton(
+            up = false,
+            enabled = canMoveDown,
+            onClick = onMoveDown,
+            contentDescription = "下移 $name",
+        )
+    }
+}
+
+@Composable
+private fun SortArrowButton(
+    up: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    contentDescription: String,
+) {
+    val colors = MyTokenThemeTokens.colors
+    val palette = MyTokenThemeTokens.palette
+    val shape = RoundedCornerShape(MyTokenRadius.inner)
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(shape)
+            .background(colors.surface)
+            .border(1.dp, colors.line, shape)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (up) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+            contentDescription = contentDescription,
+            tint = if (enabled) palette.accentText else colors.muted.copy(alpha = 0.35f),
+            modifier = Modifier.size(24.dp),
         )
     }
 }

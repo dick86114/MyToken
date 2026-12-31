@@ -46,6 +46,7 @@ class WidgetConfigStore(context: Context) {
     fun save(appWidgetId: Int, config: WidgetConfig) {
         val normalized = config.copy(
             overviewCredentialIds = config.limitedOverviewCredentialIds,
+            overviewOrder = config.overviewOrder.distinct(),
         )
         preferences.edit()
             .putString(configKey(appWidgetId), encode(normalized).toString())
@@ -96,12 +97,17 @@ class WidgetConfigStore(context: Context) {
     private fun pruneConfig(config: WidgetConfig, existingIds: Set<UUID>): WidgetConfig {
         val credentialId = config.credentialId?.takeIf { it in existingIds }
         val overviewIds = config.limitedOverviewCredentialIds.filter { it in existingIds }
-        if (credentialId == config.credentialId && overviewIds == config.overviewCredentialIds) {
+        val overviewOrder = config.overviewOrder.filter { it in existingIds }
+        if (credentialId == config.credentialId &&
+            overviewIds == config.overviewCredentialIds &&
+            overviewOrder == config.overviewOrder
+        ) {
             return config
         }
         return config.copy(
             credentialId = credentialId,
             overviewCredentialIds = overviewIds,
+            overviewOrder = overviewOrder,
         )
     }
 
@@ -147,6 +153,11 @@ class WidgetConfigStore(context: Context) {
             JSONArray(config.limitedOverviewCredentialIds.map(UUID::toString)),
         )
         .put("overviewSource", config.overviewSource.name)
+        .put("overviewSortMode", config.overviewSortMode.name)
+        .put(
+            "overviewOrder",
+            JSONArray(config.overviewOrder.map(UUID::toString)),
+        )
         .put("themeMode", config.themeMode.name)
         .put("autoRefreshInterval", config.autoRefreshInterval.name)
 
@@ -169,6 +180,18 @@ class WidgetConfigStore(context: Context) {
         overviewSource = WidgetOverviewSource.fromStorage(
             json.optString("overviewSource", WidgetOverviewSource.AllEnabled.name)
         ),
+        overviewSortMode = WidgetOverviewSortMode.fromStorage(
+            json.optString("overviewSortMode").takeIf { it.isNotBlank() && it != "null" }
+        ),
+        overviewOrder = json.optJSONArray("overviewOrder")
+            ?.let { array ->
+                (0 until array.length()).mapNotNull { index ->
+                    array.optString(index)
+                        .takeIf(String::isNotBlank)
+                        ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+                }
+            }
+            .orEmpty(),
         themeMode = WidgetThemeMode.fromStorage(
             json.optString("themeMode").takeIf { it.isNotBlank() && it != "null" }
         ),

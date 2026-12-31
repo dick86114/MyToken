@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 方向 F dense 单行小格（6dp 圆角 + 1dp 描边，深色 surface #1B1E24 / hairline #343A44）。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FF1B1E24" />
+    <corners android:radius="6dp" />
+    <stroke
+        android:width="1dp"
+        android:color="#FF343A44" />
+</shape>

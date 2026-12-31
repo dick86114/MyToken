@@ -65,7 +65,8 @@ data class WidgetRenderRequest(
  * 方案 B 渲染层：纯函数式生成 RemoteViews。
  * - 单凭证 = 方向 C「信号卡 Signal Grid」：12 格点阵信号排（无票头线）；非 Micro 档统一一套模板
  *   `widget_credential_signal.xml`，缩小尺寸只让点阵排变短（仅 2×2 Card 主百分比轻降 2sp）；
- * - 总览 = 方向 A「极简行」：展示全部所选凭证（无 `+N`），每项 12 段刻度，按可用高度自动压缩/换列。
+ * - 总览 = 方向 F「粗刻度轨道 Rail List」：展示全部所选凭证（无 `+N`），每条一行 1dp 分隔线 + 全列宽 12 段粗刻度，
+ *   按尺寸链 Stack 轨道（可放大到 ×1.12）→ Stack2 双列紧凑轨道 → Tall 4 列小格 → Dense 兜底；可选自动（风险优先）/手动排序。
  * 所有颜色用显式 ARGB 传入，XML 不出现 `?attr`；位图全部经 [WidgetBitmapFactory] 缓存复用。
  */
 object WidgetRenderer {
@@ -566,18 +567,21 @@ object WidgetRenderer {
         rv.setInt(R.id.widget_root, "setBackgroundResource", cardBackgroundRes(theme, request.tier))
 
         // 总览固定展示全部所选凭证（配置最多 8 项；全部启用模式下为全部启用凭证），不截断、不出现 +N。
+        // 排序：Auto = 风险优先（现状）；Manual = overviewOrder（未列出按自动规则兜底）。排序只改顺序不改颜色。
         val candidates = overviewCandidates(request)
         val total = candidates.size
+        val refreshing = request.snapshot.isRefreshing(request.nowMs)
+        val itemStates = candidates.associate { credential ->
+            credential.id to WidgetStateResolver.overviewItemState(request.snapshot, credential, request.nowMs)
+        }
+        val shapes = candidates.map { credential -> overviewShape(credential, itemStates.getValue(credential.id)) }
         val plan = WidgetSizePolicy.overviewPlan(
             itemCount = total.coerceAtLeast(1),
             widthDp = request.widthDp,
             heightDp = request.heightDp,
             fontScale = request.fontScale,
+            shapes = shapes,
         )
-        val refreshing = request.snapshot.isRefreshing(request.nowMs)
-        val itemStates = candidates.associate { credential ->
-            credential.id to WidgetStateResolver.overviewItemState(request.snapshot, credential, request.nowMs)
-        }
         val unconfigured = request.config.overviewSource == WidgetOverviewSource.Manual && candidates.isEmpty()
         val refreshKind = WidgetStateResolver.overviewRefreshKind(
             visible = candidates,
@@ -606,7 +610,7 @@ object WidgetRenderer {
             )
         }
         bindRefresh(rv, request, refreshKind, refreshDesc)
-        // 四周边距统一为 plan 的同一 outerPad（上/下/左/右相等）；标题行与内容区共用。
+        // 方向 F 外边距：轨道 左右 14 / 顶 12(紧凑 10) / 底 10(紧凑 8)；兜底小格 10/12 或 5/4（窄 1×1）。
         rv.setViewPadding(
             R.id.widget_content,
             dp(context, plan.padStartDp),
@@ -614,7 +618,7 @@ object WidgetRenderer {
             dp(context, plan.padEndDp),
             dp(context, plan.padBottomDp),
         )
-        val hasHeader = request.widthDp >= 110
+        val hasHeader = plan.hasHeader
         rv.setViewVisibility(R.id.header, if (hasHeader) View.VISIBLE else View.GONE)
         // 标题行右侧为刷新热区（44dp 贴右上）预留，不压到「N 项」。
         val headerReserve = if (hasHeader) maxOf(0, WidgetSizePolicy.OVERVIEW_REFRESH_HOTSPOT_DP - plan.padEndDp) else 0
@@ -631,8 +635,6 @@ object WidgetRenderer {
         rv.setTextViewText(R.id.overview_count, if (unconfigured) "0 项" else "$total 项")
         rv.setTextColor(R.id.overview_count, theme.muted)
         rv.setTextViewTextSize(R.id.overview_count, TypedValue.COMPLEX_UNIT_DIP, plan.countDp)
-        // 标题行与内容区间距：overview_rows 顶部 padding = headerGap；内容区左右不加额外 padding。
-        // widget_content 四边 padding 均为 plan 的同一 outerPad（上/下/左/右相等）；条目不足一屏时底部留白为富余空间。
         rv.setViewPadding(
             R.id.overview_rows,
             0,
@@ -659,26 +661,20 @@ object WidgetRenderer {
         rv.setViewVisibility(R.id.state_block, View.GONE)
         rv.setViewVisibility(R.id.overview_rows, View.VISIBLE)
         rv.removeAllViews(R.id.overview_rows)
-        // 首行顶部留外边距、各行行距与列距：行距用每行顶部 padding（首行 0，此时由 overview_rows 顶部的 headerGap 承担，
-        // 无表头的窄 1×1 形态首行顶部 = outerPad 的一半与外边距协调）；列距用相邻列之间的固定宽 gap 占位，
-        // 条目自身 padding 全 0 —— 同列条目 View 宽严格相等，首列贴内容区左缘、末列贴右缘。
         val colGapDp = plan.columnGapDp
-        val firstRowGapDp = if (hasHeader) 0 else plan.rowGapDp / 2
         val rows = candidates.chunked(plan.columns)
         rows.forEachIndexed { rowIndex, rowItems ->
             val row = RemoteViews(context.packageName, R.layout.widget_overview_row)
             row.setViewPadding(
                 R.id.overview_row_root,
                 0,
-                dp(context, if (rowIndex == 0) firstRowGapDp else plan.rowGapDp),
+                dp(context, if (rowIndex == 0) 0 else plan.rowGapDp),
                 0,
                 0,
             )
             rowItems.forEachIndexed { colIndex, credential ->
                 if (colIndex > 0 && colGapDp > 0) {
-                    val gap = RemoteViews(context.packageName, R.layout.widget_overview_gap)
-                    gap.setViewPadding(R.id.overview_gap, dp(context, colGapDp), 0, 0, 0)
-                    row.addView(R.id.overview_row_root, gap)
+                    row.addView(R.id.overview_row_root, overviewGap(context, colGapDp))
                 }
                 row.addView(
                     R.id.overview_row_root,
@@ -687,15 +683,15 @@ object WidgetRenderer {
                         plan = plan,
                         credential = credential,
                         state = itemStates.getValue(credential.id),
+                        shape = shapes[candidates.indexOf(credential)],
+                        lastRow = rowIndex == rows.lastIndex,
                     ),
                 )
             }
-            // 不满一行的最后一行：补空列占位（0dp + weight=1，无 padding），使已有条目列宽与其他行一致。
+            // 不满一行的最后一行：补空列占位（0dp + weight=1），使已有条目列宽与其他行一致。
             repeat(plan.columns - rowItems.size) { index ->
                 if (colGapDp > 0 && (rowItems.size + index) > 0) {
-                    val gap = RemoteViews(context.packageName, R.layout.widget_overview_gap)
-                    gap.setViewPadding(R.id.overview_gap, dp(context, colGapDp), 0, 0, 0)
-                    row.addView(R.id.overview_row_root, gap)
+                    row.addView(R.id.overview_row_root, overviewGap(context, colGapDp))
                 }
                 val placeholder = RemoteViews(context.packageName, R.layout.widget_overview_spacer)
                 row.addView(R.id.overview_row_root, placeholder)
@@ -705,92 +701,135 @@ object WidgetRenderer {
         return rv
     }
 
+    /** 测试/截图元数据用：按真实候选内容与排序计算的总览计划（与渲染同一套求解）。 */
+    internal fun overviewPlanFor(request: WidgetRenderRequest): OverviewPlan {
+        val candidates = overviewCandidates(request)
+        val states = candidates.associate { credential ->
+            credential.id to WidgetStateResolver.overviewItemState(request.snapshot, credential, request.nowMs)
+        }
+        val shapes = candidates.map { credential -> overviewShape(credential, states.getValue(credential.id)) }
+        return WidgetSizePolicy.overviewPlan(
+            itemCount = candidates.size.coerceAtLeast(1),
+            widthDp = request.widthDp,
+            heightDp = request.heightDp,
+            fontScale = request.fontScale,
+            shapes = shapes,
+        )
+    }
+
+    private fun overviewGap(context: Context, gapDp: Int): RemoteViews {
+        val gap = RemoteViews(context.packageName, R.layout.widget_overview_gap)
+        gap.setViewPadding(R.id.overview_gap, dp(context, gapDp), 0, 0, 0)
+        return gap
+    }
+
+    private data class OverviewMessage(val text: String, val critical: Boolean)
+
+    private fun overviewMessageFor(state: WidgetDisplayState): OverviewMessage? = when (state) {
+        WidgetDisplayState.AuthFailed -> OverviewMessage("需重新登录", true)
+        WidgetDisplayState.Disabled -> OverviewMessage("已停用", false)
+        WidgetDisplayState.NoData -> OverviewMessage("暂无数据", false)
+        WidgetDisplayState.NoMetrics -> OverviewMessage("暂无可用指标", false)
+        WidgetDisplayState.Unconfigured -> OverviewMessage("点击选择凭证", false)
+        else -> null
+    }
+
+    /** 总览条目内容摘要（布局求解与渲染共用，保证 plan 与实际绑定一致）。 */
+    private fun overviewShape(credential: WidgetSnapshotCredential, state: WidgetDisplayState): OverviewItemShape {
+        overviewMessageFor(state)?.let { message ->
+            return OverviewItemShape(
+                kind = OverviewShapeKind.Message,
+                message = message.text,
+                criticalMessage = message.critical,
+            )
+        }
+        return when (credential.contentKind) {
+            WidgetCredentialContentKind.Windows -> {
+                val metrics = WidgetSizePolicy.sortedByPeriod(credential.metrics).take(3)
+                val lead = metrics.firstOrNull()
+                val chips = metrics.drop(1).map { metric ->
+                    OverviewChipShape(
+                        label = metric.label,
+                        pctText = percentText(metric),
+                        textGlyph = metric.period == WidgetPeriodKind.Text,
+                        period = metric.period,
+                    )
+                }
+                OverviewItemShape(
+                    kind = OverviewShapeKind.Windows,
+                    leadText = percentText(lead),
+                    chips = chips,
+                )
+            }
+            WidgetCredentialContentKind.Balance -> OverviewItemShape(
+                kind = OverviewShapeKind.Balance,
+                amountFull = credential.balance?.display ?: "—",
+                amountCompact = credential.balance?.compact ?: "—",
+            )
+            WidgetCredentialContentKind.Values -> OverviewItemShape(
+                kind = OverviewShapeKind.Values,
+                values = credential.values.take(4).map { it.label to it.value },
+            )
+        }
+    }
+
     private fun buildOverviewItem(
         request: WidgetRenderRequest,
         plan: OverviewPlan,
         credential: WidgetSnapshotCredential,
         state: WidgetDisplayState,
+        shape: OverviewItemShape,
+        lastRow: Boolean,
     ): RemoteViews {
         val context = request.context
         val theme = request.theme
-        val itemLayout = when (plan.mode) {
-            OverviewMode.Room -> R.layout.widget_overview_item_room
-            OverviewMode.Compact -> R.layout.widget_overview_item_compact
-            OverviewMode.Micro -> R.layout.widget_overview_item_micro
+        val dim = WidgetStateResolver.overviewItemDimmed(state)
+        val layout = when (plan.profile) {
+            OverviewProfile.Stack -> R.layout.widget_overview_item_rail
+            OverviewProfile.Stack2 -> R.layout.widget_overview_item_rail_compact
+            OverviewProfile.Tall -> R.layout.widget_overview_item_tall
+            OverviewProfile.Dense -> R.layout.widget_overview_item_dense
         }
-        val item = RemoteViews(context.packageName, itemLayout)
-        // 第三轮反馈：总览每个条目统一高度——同行并排、上下行、左右列条目等高（周期/余额/数值/状态混排一致）。
-        // 条目最小高 = plan.itemHeightDp（原子项高度/刻度估算），顶部行最小高 = plan.topRowDp，
-        // 让 logo/别名/右侧文本在所有条目内同一高度框垂直居中，周期项刻度起点对齐。
-        item.setInt(R.id.overview_item_root, "setMinimumHeight", dpCeil(context, plan.itemHeightDp))
-        item.setInt(R.id.item_top, "setMinimumHeight", dpCeil(context, plan.topRowDp))
+        val item = RemoteViews(context.packageName, layout)
         item.setOnClickPendingIntent(
             R.id.overview_item_root,
             WidgetPendingIntents.openCredential(context, credential.id),
         )
+        item.setInt(R.id.overview_item_root, "setMinimumHeight", dpCeil(context, plan.itemHeightDp))
         bindLogo(item, request, credential.providerId, plan.logoDp.toFloat(), show = true, logoId = R.id.item_logo)
         item.setTextViewText(R.id.item_alias, credential.name)
         item.setTextColor(R.id.item_alias, theme.ink)
         item.setTextViewTextSize(R.id.item_alias, TypedValue.COMPLEX_UNIT_DIP, plan.aliasDp)
-        val dim = WidgetStateResolver.overviewItemDimmed(state)
-        item.setFloat(R.id.overview_item_root, "setAlpha", if (dim) 0.55f else 1f)
-        // 右侧文本（余额/数值/状态）限制最大宽度并省略号收尾，避免长金额把别名挤成 0 宽或越出条目被裁切。
-        val itemWidthDp = WidgetSizePolicy.overviewItemWidthDp(plan, request.widthDp)
-        val rightMaxDp = (itemWidthDp * 0.56f).coerceAtLeast(20f).toInt()
-        item.setInt(R.id.right_text, "setMaxWidth", dp(context, rightMaxDp))
-
-        fun showRightText(text: String, color: Int, asMessage: Boolean) {
-            item.setViewVisibility(R.id.right_text, View.VISIBLE)
-            item.setTextViewText(R.id.right_text, text)
-            item.setTextColor(R.id.right_text, color)
-            val size = if (asMessage) minOf(plan.rightDp, 11f) else plan.rightDp
-            item.setTextViewTextSize(R.id.right_text, TypedValue.COMPLEX_UNIT_DIP, size)
-            item.setViewVisibility(R.id.item_cells, View.GONE)
-        }
-
-        when (state) {
-            WidgetDisplayState.AuthFailed -> showRightText("需重新登录", theme.critical, true)
-            WidgetDisplayState.Disabled -> showRightText("已停用", theme.muted, true)
-            WidgetDisplayState.NoData -> showRightText("暂无数据", theme.muted, true)
-            WidgetDisplayState.NoMetrics -> showRightText("暂无可用指标", theme.muted, true)
-            WidgetDisplayState.Unconfigured -> showRightText("点击选择凭证", theme.muted, true)
-            else -> when (credential.contentKind) {
-                WidgetCredentialContentKind.Balance -> showRightText(credential.balance?.display ?: "—", theme.ink, false)
-                WidgetCredentialContentKind.Values -> {
-                    val first = credential.values.firstOrNull()
-                    showRightText(first?.value ?: "—", theme.muted, false)
-                }
-                WidgetCredentialContentKind.Windows -> {
-                    // 条目内多周期从左到右固定按规范顺序 5h → 周 → 月 → 加油 → 自定义。
-                    // 单行兜底（Micro / 极端超矮）每项只展示主周期（第 1 个）带 12 段刻度；其余形态最多 3 个周期格。
-                    val limit = if (plan.mode == OverviewMode.Micro) 1 else WidgetSizePolicy.OVERVIEW_CELLS
-                    // 单行兜底形态只有主周期 1 格，格宽按整行条目宽计算（不再扣 3 格的 marginStart）。
-                    val metrics = WidgetSizePolicy.sortedByPeriod(credential.metrics).take(limit)
-                    if (metrics.isEmpty()) {
-                        showRightText("—", theme.muted, false)
-                    } else {
-                        item.setViewVisibility(R.id.right_text, View.GONE)
-                        item.setViewVisibility(R.id.item_cells, View.VISIBLE)
-                        item.removeAllViews(R.id.item_cells)
-                        if (plan.mode != OverviewMode.Micro) {
-                            item.setViewPadding(R.id.item_cells, 0, dp(context, plan.cellsTopGapDp), 0, 0)
-                        }
-                        val cellWidth = if (plan.mode == OverviewMode.Micro) {
-                            WidgetSizePolicy.overviewItemWidthDp(plan, request.widthDp)
-                        } else {
-                            WidgetSizePolicy.overviewCellWidthDp(plan, request.widthDp, metrics.size)
-                        }
-                        metrics.forEach { metric ->
-                            val tone = WidgetTonePolicy.of(metric.severity, dim)
-                            item.addView(
-                                R.id.item_cells,
-                                buildOverviewCell(request, metric, tone, plan, cellWidth),
-                            )
-                        }
-                    }
-                }
+        // 方向 F：轨道根透明、无小卡边界，左上/右下 1dp 发丝分隔线（最后一行不画）；tall/dense 为圆角小卡。
+        when (plan.profile) {
+            OverviewProfile.Stack, OverviewProfile.Stack2 -> {
+                val body = R.id.item_body
+                item.setViewPadding(R.id.item_row_a, dp(context, plan.tilePadXDp), 0, dp(context, plan.tilePadXDp), 0)
+                item.setViewPadding(body, 0, dp(context, plan.tilePadYDp), 0, dp(context, plan.tilePadYDp))
+                val dividerH = if (lastRow) 0f else WidgetSizePolicy.OVERVIEW_DIVIDER_DP.toFloat()
+                item.setInt(R.id.item_body, "setMinimumHeight", dpCeil(context, plan.itemHeightDp - dividerH))
+                item.setInt(R.id.item_row_a, "setMinimumHeight", dpCeil(context, maxOf(plan.rowADp, plan.logoDp.toFloat())))
+                item.setViewVisibility(R.id.item_divider, if (lastRow) View.GONE else View.VISIBLE)
+                item.setInt(R.id.item_divider, "setBackgroundResource", if (theme.dark) R.drawable.widget_rail_divider_dark else R.drawable.widget_rail_divider_light)
+                item.setFloat(R.id.item_body, "setAlpha", if (dim) 0.55f else 1f)
+            }
+            OverviewProfile.Tall, OverviewProfile.Dense -> {
+                item.setViewPadding(R.id.overview_item_root, dp(context, plan.tilePadXDp), dp(context, plan.tilePadYDp), dp(context, plan.tilePadXDp), dp(context, plan.tilePadYDp))
+                item.setInt(
+                    R.id.overview_item_root,
+                    "setBackgroundResource",
+                    when {
+                        plan.profile == OverviewProfile.Tall && theme.dark -> R.drawable.widget_rail_tile_dark_r10
+                        plan.profile == OverviewProfile.Tall -> R.drawable.widget_rail_tile_light_r10
+                        theme.dark -> R.drawable.widget_rail_tile_dark_r6
+                        else -> R.drawable.widget_rail_tile_light_r6
+                    },
+                )
+                item.setInt(R.id.item_row_a, "setMinimumHeight", dpCeil(context, plan.rowADp))
+                item.setFloat(R.id.overview_item_root, "setAlpha", if (dim) 0.55f else 1f)
             }
         }
+        bindOverviewItemContent(item, request, plan, credential, state, shape, dim)
         item.setContentDescription(
             R.id.overview_item_root,
             overviewItemDescription(credential, state, request.nowMs),
@@ -798,59 +837,249 @@ object WidgetRenderer {
         return item
     }
 
-    /** 总览条目内的单个周期小格：周期图标 + 百分比 + 12 段刻度（亮格=已用，告警色规则一致）。 */
-    private fun buildOverviewCell(
+    private fun bindOverviewItemContent(
+        item: RemoteViews,
         request: WidgetRenderRequest,
-        metric: WidgetMetricData,
-        tone: WidgetTone,
         plan: OverviewPlan,
-        cellWidthDp: Float,
-    ): RemoteViews {
+        credential: WidgetSnapshotCredential,
+        state: WidgetDisplayState,
+        shape: OverviewItemShape,
+        dim: Boolean,
+    ) {
         val theme = request.theme
-        val layout = if (plan.mode == OverviewMode.Room) {
-            R.layout.widget_overview_cell_room
+        val message = overviewMessageFor(state)
+        when (plan.profile) {
+            OverviewProfile.Dense -> bindOverviewDense(item, request, plan, credential, shape, message, dim)
+            OverviewProfile.Tall -> bindOverviewTall(item, request, plan, credential, shape, message, dim)
+            OverviewProfile.Stack, OverviewProfile.Stack2 -> {
+                val withChips = plan.profile == OverviewProfile.Stack
+                when {
+                    message != null -> {
+                        item.setViewVisibility(R.id.item_lead, View.GONE)
+                        bindRailState(item, request, plan, message)
+                    }
+                    shape.kind == OverviewShapeKind.Windows -> {
+                        val tone = overviewLeadTone(credential, dim)
+                        item.setViewVisibility(R.id.item_lead, View.VISIBLE)
+                        item.setTextViewText(R.id.item_lead, shape.leadText)
+                        item.setTextColor(R.id.item_lead, WidgetTonePolicy.textColor(theme, tone))
+                        item.setTextViewTextSize(R.id.item_lead, TypedValue.COMPLEX_UNIT_DIP, plan.leadDp)
+                        if (withChips && shape.chips.isNotEmpty()) {
+                            item.setViewVisibility(R.id.item_chips, View.VISIBLE)
+                            val metrics = WidgetSizePolicy.sortedByPeriod(credential.metrics)
+                            shape.chips.take(2).forEachIndexed { index, chip ->
+                                bindChip(item, request, plan, index + 1, chip, metrics.getOrNull(index + 1), dim)
+                            }
+                        }
+                    }
+                    shape.kind == OverviewShapeKind.Balance -> {
+                        val full = OverviewPlanBuilder.useFullAmount(shape, plan.amountDp, plan.fitWidthDp)
+                        item.setViewVisibility(R.id.item_lead, View.GONE)
+                        item.setViewVisibility(R.id.item_amount, View.VISIBLE)
+                        item.setTextViewText(R.id.item_amount, if (full) shape.amountFull else shape.amountCompact)
+                        item.setTextColor(R.id.item_amount, theme.ink)
+                        item.setTextViewTextSize(R.id.item_amount, TypedValue.COMPLEX_UNIT_DIP, plan.amountDp)
+                    }
+                    shape.kind == OverviewShapeKind.Values -> {
+                        val cols = if (withChips) shape.values.take(4) else shape.values.take(1)
+                        item.setViewVisibility(R.id.item_lead, View.GONE)
+                        if (cols.isNotEmpty()) item.setViewVisibility(R.id.item_values, View.VISIBLE)
+                        cols.forEachIndexed { index, (label, value) ->
+                            bindOverviewValueColumn(item, request, plan, index + 1, label, value)
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        bindOverviewBar(item, request, plan, credential, state, dim)
+    }
+
+    private fun bindOverviewDense(
+        item: RemoteViews,
+        request: WidgetRenderRequest,
+        plan: OverviewPlan,
+        credential: WidgetSnapshotCredential,
+        shape: OverviewItemShape,
+        message: OverviewMessage?,
+        dim: Boolean,
+    ) {
+        val theme = request.theme
+        val text = if (message != null) message.text else OverviewPlanBuilder.denseFlatText(shape)
+        val (textDp, fits) = OverviewPlanBuilder.fitDenseText(text, plan.contentWidthDp)
+        val color = when {
+            message != null -> if (message.critical) theme.critical else theme.muted
+            shape.kind == OverviewShapeKind.Windows -> WidgetTonePolicy.textColor(theme, overviewLeadTone(credential, dim))
+            else -> theme.ink
+        }
+        // 物理极限（如 1×1 Micro 8 项）：放不下主读数时只保留 logo + 细刻度（设计稿 dense 兜底同口径）。
+        if (!fits && Regex("^\\d+%$|^—$").matches(text)) {
+            item.setViewVisibility(R.id.item_lead, View.GONE)
         } else {
-            R.layout.widget_overview_cell_compact
+            item.setTextViewText(R.id.item_lead, text)
+            item.setTextColor(R.id.item_lead, color)
+            item.setTextViewTextSize(R.id.item_lead, TypedValue.COMPLEX_UNIT_DIP, textDp)
         }
-        val cell = RemoteViews(request.context.packageName, layout)
-        bindPeriod(
-            rv = cell,
-            iconId = R.id.cell_icon,
-            labelId = null,
-            metric = metric,
-            iconColor = theme.muted,
-            labelColor = theme.muted,
-        )
-        // 窄小格（Compact 且列数较多）放不下「图标 + 百分比」时省略图标，百分比数字完整保留。
-        val cellNeeds = WidgetSizePolicy.OVERVIEW_CELL_ICON_DP + 2f + 2.35f * plan.pctDp
-        if (plan.mode == OverviewMode.Micro || cellWidthDp < cellNeeds) {
-            cell.setViewVisibility(R.id.cell_icon, View.GONE)
+    }
+
+    private fun bindOverviewTall(
+        item: RemoteViews,
+        request: WidgetRenderRequest,
+        plan: OverviewPlan,
+        credential: WidgetSnapshotCredential,
+        shape: OverviewItemShape,
+        message: OverviewMessage?,
+        dim: Boolean,
+    ) {
+        val theme = request.theme
+        when {
+            message != null -> {
+                item.setViewVisibility(R.id.item_lead, View.GONE)
+                item.setViewVisibility(R.id.item_state, View.VISIBLE)
+                item.setImageViewResource(R.id.item_state_icon, if (message.critical) R.drawable.ic_widget_key else R.drawable.ic_widget_stop)
+                val color = if (message.critical) theme.critical else theme.muted
+                item.setInt(R.id.item_state_icon, "setColorFilter", color)
+                item.setTextViewText(R.id.item_state_text, message.text)
+                item.setTextColor(R.id.item_state_text, color)
+                item.setTextViewTextSize(R.id.item_state_text, TypedValue.COMPLEX_UNIT_DIP, plan.stateTextDp)
+            }
+            shape.kind == OverviewShapeKind.Windows -> {
+                item.setViewVisibility(R.id.item_lead, View.VISIBLE)
+                item.setTextViewText(R.id.item_lead, shape.leadText)
+                item.setTextColor(R.id.item_lead, WidgetTonePolicy.textColor(theme, overviewLeadTone(credential, dim)))
+                item.setTextViewTextSize(R.id.item_lead, TypedValue.COMPLEX_UNIT_DIP, plan.leadDp)
+            }
+            shape.kind == OverviewShapeKind.Balance -> {
+                val text = OverviewPlanBuilder.tallSecondLine(shape, plan.contentWidthDp).first
+                item.setViewVisibility(R.id.item_lead, View.GONE)
+                item.setViewVisibility(R.id.item_amount, View.VISIBLE)
+                item.setTextViewText(R.id.item_amount, text)
+                item.setTextColor(R.id.item_amount, theme.ink)
+                item.setTextViewTextSize(R.id.item_amount, TypedValue.COMPLEX_UNIT_DIP, plan.amountDp)
+            }
+            shape.kind == OverviewShapeKind.Values -> {
+                val pair = shape.values.firstOrNull() ?: ("—" to "—")
+                item.setViewVisibility(R.id.item_lead, View.GONE)
+                item.setViewVisibility(R.id.item_value_1_label, View.VISIBLE)
+                item.setViewVisibility(R.id.item_value_1_value, View.VISIBLE)
+                item.setTextViewText(R.id.item_value_1_label, pair.first)
+                item.setTextColor(R.id.item_value_1_label, theme.muted)
+                item.setTextViewTextSize(R.id.item_value_1_label, TypedValue.COMPLEX_UNIT_DIP, plan.valueLabelDp)
+                item.setTextViewText(R.id.item_value_1_value, pair.second)
+                item.setTextColor(R.id.item_value_1_value, theme.ink)
+                item.setTextViewTextSize(R.id.item_value_1_value, TypedValue.COMPLEX_UNIT_DIP, plan.valueValueDp)
+            }
+            else -> Unit
         }
-        cell.setTextViewText(R.id.cell_pct, percentText(metric))
-        cell.setTextColor(R.id.cell_pct, WidgetTonePolicy.textColor(theme, tone))
-        cell.setTextViewTextSize(R.id.cell_pct, TypedValue.COMPLEX_UNIT_DIP, plan.pctDp)
-        // 刻度高度由 plan 统一给出（Room 4dp / Compact 3dp / 单行兜底 3dp 或 2dp），估算与绘制一致。
-        val barHeight = plan.barHeightDp
-        val barGap = if (plan.mode == OverviewMode.Room) {
-            WidgetSizePolicy.OVERVIEW_ROOM_BAR_GAP_DP
+    }
+
+    private fun bindChip(
+        item: RemoteViews,
+        request: WidgetRenderRequest,
+        plan: OverviewPlan,
+        slot: Int,
+        chip: OverviewChipShape,
+        metric: WidgetMetricData?,
+        dim: Boolean,
+    ) {
+        val theme = request.theme
+        val container = if (slot == 1) R.id.item_chip_1 else R.id.item_chip_2
+        val iconId = if (slot == 1) R.id.item_chip_1_icon else R.id.item_chip_2_icon
+        val textId = if (slot == 1) R.id.item_chip_1_text else R.id.item_chip_2_text
+        val pctId = if (slot == 1) R.id.item_chip_1_pct else R.id.item_chip_2_pct
+        item.setViewVisibility(container, View.VISIBLE)
+        if (chip.textGlyph) {
+            item.setViewVisibility(iconId, View.GONE)
+            item.setViewVisibility(textId, View.VISIBLE)
+            item.setTextViewText(textId, chip.label)
+            item.setTextColor(textId, theme.muted)
+            item.setTextViewTextSize(textId, TypedValue.COMPLEX_UNIT_DIP, maxOf(6f, plan.chipPctDp - 0.5f))
         } else {
-            WidgetSizePolicy.OVERVIEW_COMPACT_BAR_GAP_DP
+            item.setViewVisibility(iconId, View.VISIBLE)
+            item.setViewVisibility(textId, View.GONE)
+            item.setImageViewResource(iconId, periodIconRes(chip.period))
+            item.setInt(iconId, "setColorFilter", theme.muted)
         }
-        val bar = WidgetBitmapFactory.dots(
+        val tone = WidgetTonePolicy.of(metric?.severity ?: WidgetMetricSeverity.Unavailable, dim)
+        item.setTextViewText(pctId, chip.pctText)
+        item.setTextColor(pctId, WidgetTonePolicy.textColor(theme, tone))
+        item.setTextViewTextSize(pctId, TypedValue.COMPLEX_UNIT_DIP, plan.chipPctDp)
+    }
+
+    private fun bindOverviewValueColumn(
+        item: RemoteViews,
+        request: WidgetRenderRequest,
+        plan: OverviewPlan,
+        slot: Int,
+        label: String,
+        value: String,
+    ) {
+        val theme = request.theme
+        val ids = when (slot) {
+            1 -> Triple(R.id.item_value_1, R.id.item_value_1_label, R.id.item_value_1_value)
+            2 -> Triple(R.id.item_value_2, R.id.item_value_2_label, R.id.item_value_2_value)
+            3 -> Triple(R.id.item_value_3, R.id.item_value_3_label, R.id.item_value_3_value)
+            else -> Triple(R.id.item_value_4, R.id.item_value_4_label, R.id.item_value_4_value)
+        }
+        item.setViewVisibility(ids.first, View.VISIBLE)
+        item.setTextViewText(ids.second, label)
+        item.setTextColor(ids.second, theme.muted)
+        item.setTextViewTextSize(ids.second, TypedValue.COMPLEX_UNIT_DIP, plan.valueLabelDp)
+        item.setTextViewText(ids.third, value)
+        item.setTextColor(ids.third, theme.ink)
+        item.setTextViewTextSize(ids.third, TypedValue.COMPLEX_UNIT_DIP, plan.valueValueDp)
+    }
+
+    private fun bindRailState(item: RemoteViews, request: WidgetRenderRequest, plan: OverviewPlan, message: OverviewMessage) {
+        val theme = request.theme
+        item.setViewVisibility(R.id.item_state, View.VISIBLE)
+        item.setViewVisibility(R.id.item_state_icon, View.VISIBLE)
+        item.setImageViewResource(R.id.item_state_icon, if (message.critical) R.drawable.ic_widget_key else R.drawable.ic_widget_stop)
+        val color = if (message.critical) theme.critical else theme.muted
+        item.setInt(R.id.item_state_icon, "setColorFilter", color)
+        item.setTextViewText(R.id.item_state_text, message.text)
+        item.setTextColor(R.id.item_state_text, color)
+        item.setTextViewTextSize(R.id.item_state_text, TypedValue.COMPLEX_UNIT_DIP, plan.stateTextDp)
+    }
+
+    private fun overviewLeadTone(credential: WidgetSnapshotCredential, dim: Boolean): WidgetTone {
+        val lead = WidgetSizePolicy.sortedByPeriod(credential.metrics).firstOrNull()
+        return WidgetTonePolicy.of(lead?.severity ?: WidgetMetricSeverity.Unavailable, dim)
+    }
+
+    private fun bindOverviewBar(
+        item: RemoteViews,
+        request: WidgetRenderRequest,
+        plan: OverviewPlan,
+        credential: WidgetSnapshotCredential,
+        state: WidgetDisplayState,
+        dim: Boolean,
+    ) {
+        val theme = request.theme
+        val lead = WidgetSizePolicy.sortedByPeriod(credential.metrics).firstOrNull()
+        val showBar = credential.contentKind == WidgetCredentialContentKind.Windows &&
+            overviewMessageFor(state) == null &&
+            lead != null
+        if (!showBar) {
+            item.setViewVisibility(R.id.item_bar, View.GONE)
+            return
+        }
+        val tone = WidgetTonePolicy.of(lead!!.severity, dim)
+        val bitmap = WidgetBitmapFactory.dots(
             context = request.context,
-            percent = metric.percent,
+            percent = lead.percent,
             litColor = WidgetTonePolicy.fillColor(theme, tone),
             trackColor = theme.track,
             surfaceColor = theme.surface,
-            cells = WidgetSizePolicy.OVERVIEW_BAR_CELLS,
-            heightDp = barHeight,
-            widthDp = cellWidthDp,
-            gapDp = barGap,
+            cells = plan.barCells,
+            heightDp = plan.barHeightDp,
+            widthDp = plan.contentWidthDp,
+            gapDp = OverviewSpec.BAR_SEGMENT_GAP,
             allowPartial = tone != WidgetTone.Unavailable,
         )
-        cell.setImageViewBitmap(R.id.cell_bar, bar)
-        cell.setContentDescription(R.id.cell_bar, dotsDescription(metric.percent, WidgetSizePolicy.OVERVIEW_BAR_CELLS))
-        return cell
+        item.setViewVisibility(R.id.item_bar, View.VISIBLE)
+        item.setImageViewBitmap(R.id.item_bar, bitmap)
+        item.setContentDescription(R.id.item_bar, dotsDescription(lead.percent, plan.barCells))
     }
 
     private fun overviewCandidates(request: WidgetRenderRequest): List<WidgetSnapshotCredential> {
@@ -863,7 +1092,7 @@ object WidgetRenderer {
                 config.limitedOverviewCredentialIds.mapNotNull { byId[it.toString()] }
             }
         }
-        return selected.sortedWith(compareBy({ it.riskScore }, { it.sortOrder }))
+        return OverviewOrdering.order(selected, config)
     }
 
     // ------------------------------------------------------------------ shared bindings

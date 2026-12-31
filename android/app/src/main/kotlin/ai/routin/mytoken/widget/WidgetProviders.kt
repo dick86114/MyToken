@@ -69,5 +69,5 @@ abstract class WidgetProviderBase(
 /** 单凭证组件（方向 C 信号卡）；保留原类名兼容旧组件 id。 */
 class CredentialWidgetProvider : WidgetProviderBase(WidgetKind.Credential)
 
-/** 总览组件（方向 A 极简行）；保留原类名兼容旧组件 id。 */
+/** 总览组件（方向 F 粗刻度轨道 Rail List）；保留原类名兼容旧组件 id。 */
 class OverviewWidgetProvider : WidgetProviderBase(WidgetKind.Overview)

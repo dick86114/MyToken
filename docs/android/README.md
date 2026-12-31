@@ -154,17 +154,24 @@ cd android
   80dp 设计画布只画主排，真机最小高度 110dp 起显示主排 + 次排；余额/积分卡不画空格（总额居中 + 构成右下角）。
   周期位置固定按规范顺序 `5h → 周 → 月 → 加油 → 自定义`（按周期 kind 稳定排序，第 1 个做主排、
   第 2/3 个依次占次排左/右；风险/告警只换颜色，不再挪位）。
-  总览 = 方向 A「极简行」：全部所选凭证都展示（无容量截断、无 `+N`；`AllEnabled` 为全部启用凭证，
-  手动多选 ≤ 8），每项 logo + 别名 + 周期小格（周期图标 + % + **12 段刻度**，亮格=已用、告警色规则
-  与 App 极简模式一致，周期从左到右固定 `5h → 周 → 月 → 加油 → 自定义`），余额/数值/异常状态项走右侧文本
-  （右侧文本限宽 56% 单行省略，避免长金额挤压别名）；**四边外边距统一**（Room 14dp / Compact 10dp /
-  单行兜底 8dp，上=下=左=右），标题行与内容区间距 8/4/4dp，**条目行距与列距 ≥ 6dp**（Room 8dp、Compact 与
-  兜底 6dp；列距用相邻列间固定宽 gap 占位，同列条目等宽、列间距严格相等）；**条目等高**（第三轮试用反馈：
-  `OverviewPlan.itemHeightDp` 统一写入每个条目 `setMinimumHeight`，`topRowDp` 让 logo/别名/右侧文本的顶部行在同一
-  高度框内垂直居中，条目 `gravity=top`；同行并排、上下行、左右列条目严格等高，周期项 / 余额项 / 数值项 / 状态项 /
-  长别名混排也不参差，周期刻度起点对齐一行网格）；
-  按可用高度自动压缩（`WidgetSizePolicy.overviewPlan`：Room → Compact → 单行兜底 Micro，字号缩放优先、
-  列数 1..3（兜底最多 6 列），极端超矮仍全部展示不越界）。切换主题/深浅/状态/resize 全部直接 `AppWidgetManager.updateAppWidget`。
+  总览 = 方向 F「粗刻度轨道 Rail List」：全部所选凭证都展示（无容量截断、无 `+N`；`AllEnabled` 为全部启用凭证，
+  手动多选 ≤ 8），每条凭证 = 一条横向轨道（无卡片边界；条目间 1dp `hairline` 分隔线，最后一条不画）。
+  行 A：logo（16dp 随缩放）· 别名（弹性单行省略）· 其他周期小格（图标 + %）· 右侧主 %（16sp 基准，主周期按规范顺序
+  `5h → 周 → 月 → 加油 → 自定义` 首个，告警只重着色不挪位）；行 B：通栏 **12 段粗刻度条**（约 5dp 高、1dp 格距，
+  每格 ≥ 4.8dp，否则依次降到 10/9/8/6/4 格；亮格=已用、可部分亮次格；`WidgetBitmapFactory.dots` 缓存）。
+  余额项右侧贴右显示金额（约 14sp，不可用空格不画条）；New API 等数值项在右侧并排 4 组「标签+数值」列；
+  异常状态（认证失败/无数据/无指标/停用/未配置）右侧为图标 + 状态文案；停用/过期整条 α 0.55，刷新圆环/红点复用。
+  尺寸链：**Stack** 单列轨道（最多放大到 ×1.12，8 项 300×300 用 ×0.76）/ **Stack2** 双列紧凑轨道（去掉小格、保留主 %，
+  内边距 1dp、条高 4dp）/ **Tall** 4 列 × 2 行小格（logo 12dp + 别名 / 主读数 + 4dp 通栏粗刻度）/
+  **Dense** 兜底（110dp 高 3 列 × 3 行小格；Card 148 / Strip 80 / Micro 70 防御性兜底）。300×148 及以下、8 项落到
+  Tall/Dense（保留主读数 + 粗刻度，不出现 `+N`）。布局求解 `WidgetSizePolicy.overviewPlan`（`OverviewPlanBuilder`）
+  按实际内容字号字宽估算选取档位并统一写入 `setMinimumHeight` 保证等高等宽；条目行距（轨道 3dp / 小格 4dp）与列距
+  （8dp / 6dp / 窄 3dp）统一，`setAlpha` 处理停用/过期，`overviewPlan` 在渲染时按真实展示字符串求解，最小宽固定 300dp。
+  **排序**：配置页新增「排序」区，可选「自动（风险优先）」（默认，旧配置行为不变）或「手动顺序」（上下箭头调整，按钮
+  触控区 44dp，无新增依赖）；`WidgetConfig.overviewSortMode`（Auto/Manual）与 `overviewOrder`（UUID 列表）持久化到
+  SharedPreferences，旧配置缺省 Auto/空列表，未知值回退默认；`pruneMissingCredentials` 过滤已删除凭证 id；纯函数
+  `OverviewOrdering`（Auto = 风险分 + sortOrder；Manual = 先按 overviewOrder 列出，未列出的新/启用凭证按自动规则追加；
+  `AllEnabled` 同样生效，手动选择模式仅展示所选），渲染只改顺序不改颜色，保存后由 `WidgetUpdateDispatcher` 立即重绘。
 - **尺寸**：单凭证自动随桌面实际尺寸（`onAppWidgetOptionsChanged` 立即重排）；`WidgetOptionsPolicy`
   API 31+ 优先读 `OPTION_APPWIDGET_SIZES` 并以 `RemoteViews(Map<SizeF, RemoteViews>)` 按真实尺寸渲染，
   pre-31 按横竖屏 `MIN/MAX` options 回退；`WidgetSizePolicy` 划分 Micro / Strip / Card / Grid 4×2 /
@@ -186,9 +193,9 @@ cd android
   取消同样携带 `EXTRA_APPWIDGET_ID`；只看 `APPWIDGET_CONFIGURE` 动作；预览直接调用 `WidgetRenderer`
   渲染成位图（与真实组件同一套渲染器）；保存即落盘 + 立即重绘 + 入队刷新 + 同步调度。
 - **无障碍**：根视图合并朗读（名称、状态、各指标/余额/构成）；刷新热区 44×44dp 带 contentDescription；
-  刻度进度条/总览 12 段刻度附带「已用 X%，N 格中亮 M 格」语义（单凭证窄排按实际格数 N = 9/6/8 朗读，
+  刻度进度条与总览每项粗刻度附带「已用 X%，N 格中亮 M 格」语义（总览每条轨道整体朗读名称/状态/各指标）（单凭证窄排按实际格数 N = 9/6/8 朗读，
   连续条样式为「已用 X%」）；大字体按 `fontScale` 放大文字（上限 1.3×），
-  总览按高度压缩/换列、单凭证 4×1 Strip 大字体时只保留主排，1.3/1.5/2.0 均不溢出。
+  总览按尺寸链 Stack → Stack2 → Tall → Dense 压缩、单凭证 4×1 Strip 大字体时只保留主排，1.3/1.5/2.0 均不溢出。
 - **后台周期刷新**：全局后台周期 `RefreshWorker` 与 `AppBackgroundRefreshDelegate` 已移除，
   启动时仅由 `LegacyRefreshCleanup` 取消旧版本遗留的 `mytoken-background-refresh` 唯一任务；
   刷新入口仅保留打开应用、手动刷新与桌面组件刷新。
