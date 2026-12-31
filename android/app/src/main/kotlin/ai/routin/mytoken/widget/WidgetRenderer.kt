@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import kotlin.math.ceil
 import kotlin.math.floor
 
 internal enum class WidgetTone {
@@ -243,6 +244,7 @@ object WidgetRenderer {
         }
         rv.setTextViewText(R.id.micro_pct, percentText(metric))
         rv.setTextColor(R.id.micro_pct, textColor)
+        val microSpec = WidgetSizePolicy.credentialMainBarSpec(request.credentialBarStyle, WidgetTier.Micro, request.widthDp)
         bindProgress(
             rv = rv,
             viewId = R.id.micro_dots,
@@ -251,10 +253,9 @@ object WidgetRenderer {
             tone = tone,
             widthDp = WidgetSizePolicy.MICRO_BAR_WIDTH_DP,
             heightDp = WidgetSizePolicy.MICRO_BAR_HEIGHT_DP,
-            segmented = request.credentialBarStyle == WidgetSizePolicy.CredentialBarStyle.Segmented &&
-                WidgetSizePolicy.MICRO_BAR_WIDTH_DP / WidgetSizePolicy.MICRO_SEGMENT_CELLS >= WidgetSizePolicy.MICRO_SEGMENT_MIN_CELL_WIDTH_DP,
-            cells = WidgetSizePolicy.MICRO_SEGMENT_CELLS,
-            gapDp = WidgetSizePolicy.MICRO_SEGMENT_GAP_DP,
+            segmented = microSpec.segmented,
+            cells = microSpec.cells,
+            gapDp = microSpec.gapDp,
         )
         // Micro 1×1 物理极限：主百分比固定 17dp（布局 autoSize 在 12..17 间适配宽度，不随系统大字体放大）。
         rv.setTextViewTextSize(R.id.micro_pct, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.MICRO_MAIN_PCT_SP)
@@ -299,6 +300,7 @@ object WidgetRenderer {
             WidgetSizePolicy.textDp(WidgetSizePolicy.credentialMainPctSp(tier), request.fontScale),
         )
         val barWidth = WidgetSizePolicy.credentialMainDotsWidthDp(tier, request.widthDp)
+        val mainSpec = WidgetSizePolicy.credentialMainBarSpec(request.credentialBarStyle, tier, request.widthDp)
         bindProgress(
             rv = row,
             viewId = R.id.row_dots,
@@ -307,15 +309,14 @@ object WidgetRenderer {
             tone = tone,
             widthDp = barWidth,
             heightDp = WidgetSizePolicy.CREDENTIAL_MAIN_BAR_HEIGHT_DP,
-            segmented = request.credentialBarStyle == WidgetSizePolicy.CredentialBarStyle.Segmented &&
-                barWidth / WidgetSizePolicy.CREDENTIAL_SEGMENT_CELLS >= WidgetSizePolicy.SEGMENT_MIN_CELL_WIDTH_DP,
-            cells = WidgetSizePolicy.CREDENTIAL_SEGMENT_CELLS,
-            gapDp = WidgetSizePolicy.CREDENTIAL_MAIN_SEGMENT_GAP_DP,
+            segmented = mainSpec.segmented,
+            cells = mainSpec.cells,
+            gapDp = mainSpec.gapDp,
         )
         return row
     }
 
-    /** 粗进度条绑定：连续粗胶囊条（默认）或加粗 12 段刻度，视图形状不变（`row_dots` 沿用原 id）。 */
+    /** 粗进度条绑定：连续粗胶囊条或加粗刻度条，视图形状不变（`row_dots` 沿用原 id）。 */
     private fun bindProgress(
         rv: RemoteViews,
         viewId: Int,
@@ -397,6 +398,7 @@ object WidgetRenderer {
         cell.setTextViewText(R.id.row_pct, percentText(metric))
         cell.setTextColor(R.id.row_pct, WidgetTonePolicy.textColor(theme, tone))
         cell.setTextViewTextSize(R.id.row_pct, TypedValue.COMPLEX_UNIT_DIP, WidgetSizePolicy.textDp(WidgetSizePolicy.CREDENTIAL_SECONDARY_PCT_SP, request.fontScale))
+        val secondarySpec = WidgetSizePolicy.credentialSecondaryBarSpec(request.credentialBarStyle, tier, request.widthDp)
         bindProgress(
             rv = cell,
             viewId = R.id.row_dots,
@@ -405,10 +407,9 @@ object WidgetRenderer {
             tone = tone,
             widthDp = cellWidth,
             heightDp = WidgetSizePolicy.CREDENTIAL_SECONDARY_BAR_HEIGHT_DP,
-            segmented = request.credentialBarStyle == WidgetSizePolicy.CredentialBarStyle.Segmented &&
-                cellWidth / WidgetSizePolicy.CREDENTIAL_SEGMENT_CELLS >= WidgetSizePolicy.SEGMENT_MIN_CELL_WIDTH_DP,
-            cells = WidgetSizePolicy.CREDENTIAL_SEGMENT_CELLS,
-            gapDp = WidgetSizePolicy.CREDENTIAL_SECONDARY_SEGMENT_GAP_DP,
+            segmented = secondarySpec.segmented,
+            cells = secondarySpec.cells,
+            gapDp = secondarySpec.gapDp,
         )
         return cell
     }
@@ -718,6 +719,11 @@ object WidgetRenderer {
             OverviewMode.Micro -> R.layout.widget_overview_item_micro
         }
         val item = RemoteViews(context.packageName, itemLayout)
+        // 第三轮反馈：总览每个条目统一高度——同行并排、上下行、左右列条目等高（周期/余额/数值/状态混排一致）。
+        // 条目最小高 = plan.itemHeightDp（原子项高度/刻度估算），顶部行最小高 = plan.topRowDp，
+        // 让 logo/别名/右侧文本在所有条目内同一高度框垂直居中，周期项刻度起点对齐。
+        item.setInt(R.id.overview_item_root, "setMinimumHeight", dpCeil(context, plan.itemHeightDp))
+        item.setInt(R.id.item_top, "setMinimumHeight", dpCeil(context, plan.topRowDp))
         item.setOnClickPendingIntent(
             R.id.overview_item_root,
             WidgetPendingIntents.openCredential(context, credential.id),
@@ -823,11 +829,8 @@ object WidgetRenderer {
         cell.setTextViewText(R.id.cell_pct, percentText(metric))
         cell.setTextColor(R.id.cell_pct, WidgetTonePolicy.textColor(theme, tone))
         cell.setTextViewTextSize(R.id.cell_pct, TypedValue.COMPLEX_UNIT_DIP, plan.pctDp)
-        val barHeight = when (plan.mode) {
-            OverviewMode.Room -> WidgetSizePolicy.OVERVIEW_ROOM_BAR_HEIGHT_DP
-            OverviewMode.Compact -> WidgetSizePolicy.OVERVIEW_COMPACT_BAR_HEIGHT_DP
-            OverviewMode.Micro -> if (plan.pctDp >= 8f) WidgetSizePolicy.OVERVIEW_COMPACT_BAR_HEIGHT_DP else 2f
-        }
+        // 刻度高度由 plan 统一给出（Room 4dp / Compact 3dp / 单行兜底 3dp 或 2dp），估算与绘制一致。
+        val barHeight = plan.barHeightDp
         val barGap = if (plan.mode == OverviewMode.Room) {
             WidgetSizePolicy.OVERVIEW_ROOM_BAR_GAP_DP
         } else {
@@ -1013,6 +1016,10 @@ object WidgetRenderer {
 
     private fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
+
+    /** dp（浮点）向上取整为 px：最小高度不得向下取整，避免估算与实际差 1px 造成条目参差。 */
+    private fun dpCeil(context: Context, valueDp: Float): Int =
+        ceil(valueDp * context.resources.displayMetrics.density - 0.001f).toInt().coerceAtLeast(1)
 
     // ------------------------------------------------------------------ accessibility
 
