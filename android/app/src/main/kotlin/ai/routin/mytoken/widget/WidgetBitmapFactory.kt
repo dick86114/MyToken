@@ -21,7 +21,7 @@ import kotlin.math.roundToInt
  * 同一次渲染内相同 key 返回同一个 Bitmap 实例，减少 RemoteViews 序列化体积。
  */
 internal object WidgetBitmapFactory {
-    const val CACHE_CAPACITY = 64
+    const val CACHE_CAPACITY = 128
 
     private val cache = object : LruCache<String, Bitmap>(CACHE_CAPACITY) {}
 
@@ -74,6 +74,47 @@ internal object WidgetBitmapFactory {
                     canvas.drawRoundRect(left, 0f, litRight, heightPx.toFloat(), radius, radius, paint)
                 }
             }
+        }
+        cache.put(key, bitmap)
+        return bitmap
+    }
+
+    /**
+     * 连续粗进度条（胶囊圆角，填充比例精确）：位图高度 [heightDp] 为 ImageView 视图高，
+     * 彩条本身厚度 [thicknessDp] 在视图内垂直居中，上下以 surface 色铺底（与卡片底色一致、无痕）。
+     * 这样同一布局（固定视图高）可同时承载「连续粗条」与「粗分段刻度」两种候选样式。
+     */
+    @Synchronized
+    fun bar(
+        context: Context,
+        percent: Int?,
+        fillColor: Int,
+        trackColor: Int,
+        surfaceColor: Int,
+        heightDp: Float,
+        widthDp: Float,
+        thicknessDp: Float = heightDp,
+    ): Bitmap {
+        val density = context.resources.displayMetrics.density
+        val widthPx = max(1, ceil(widthDp * density).toInt())
+        val heightPx = max(1, ceil(heightDp * density).toInt())
+        val thicknessPx = max(1, ceil(thicknessDp * density).toInt()).coerceAtMost(heightPx)
+        val key = "bar:$widthPx:$heightPx:$thicknessPx:$percent:$fillColor:$trackColor:$surfaceColor"
+        cache.get(key)?.let { return it }
+        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.RGB_565)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(surfaceColor)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val top = ((heightPx - thicknessPx) / 2f).coerceAtLeast(0f)
+        val bottom = top + thicknessPx
+        val radius = thicknessPx / 2f
+        paint.color = trackColor
+        canvas.drawRoundRect(0f, top, widthPx.toFloat(), bottom, radius, radius, paint)
+        val value = (percent ?: 0).coerceIn(0, 100)
+        if (value > 0) {
+            val fillWidth = max(thicknessPx.toFloat(), widthPx * (value / 100f))
+            paint.color = fillColor
+            canvas.drawRoundRect(0f, top, fillWidth.coerceAtMost(widthPx.toFloat()), bottom, radius, radius, paint)
         }
         cache.put(key, bitmap)
         return bitmap

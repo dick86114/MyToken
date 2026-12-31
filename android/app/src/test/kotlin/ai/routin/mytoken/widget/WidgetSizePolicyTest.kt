@@ -87,6 +87,13 @@ class WidgetSizePolicyTest {
 
     @Test
     fun `credential main percentage only card is 2sp smaller and shared constants`() {
+        // 第二轮：logo 放大到 24dp（Micro 16dp）、别名 14.5sp、粗进度条主 8dp / 次 6dp。
+        assertEquals(24f, WidgetSizePolicy.CREDENTIAL_LOGO_DP, 0.01f)
+        assertEquals(16f, WidgetSizePolicy.MICRO_LOGO_DP, 0.01f)
+        assertEquals(14.5f, WidgetSizePolicy.CREDENTIAL_ALIAS_SP, 0.01f)
+        assertEquals(8f, WidgetSizePolicy.CREDENTIAL_MAIN_BAR_HEIGHT_DP, 0.01f)
+        assertEquals(6f, WidgetSizePolicy.CREDENTIAL_SECONDARY_BAR_HEIGHT_DP, 0.01f)
+        assertEquals(6f, WidgetSizePolicy.MICRO_BAR_HEIGHT_DP, 0.01f)
         assertEquals(22f, WidgetSizePolicy.CREDENTIAL_MAIN_PCT_SP, 0.01f)
         assertEquals(20f, WidgetSizePolicy.credentialMainPctSp(WidgetTier.Card), 0.01f)
         assertEquals(22f, WidgetSizePolicy.credentialMainPctSp(WidgetTier.Grid4), 0.01f)
@@ -96,15 +103,24 @@ class WidgetSizePolicyTest {
     }
 
     @Test
-    fun `credential secondary hides only for strip at large font`() {
+    fun `credential secondary hides only for strip at large font or below real min height`() {
         assertTrue(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Grid4, 2.0f))
         assertTrue(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Grid2, 2.0f))
         assertTrue(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Card, 2.0f))
-        assertFalse(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.3f))
-        assertFalse(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.1f))
-        assertTrue(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.0f))
+        assertTrue(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Grid4, 2.0f, 110))
+        assertFalse(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Micro, 1.0f))
+        // Strip 80dp 设计画布（低于真机 minHeight 110dp）：只保留主排；真机 110–129dp 完整显示。
+        assertFalse(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.0f))
+        assertFalse(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.0f, 80))
+        assertFalse(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.0f, WidgetSizePolicy.STRIP_SECONDARY_MIN_HEIGHT_DP - 1))
+        assertTrue(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.0f, WidgetSizePolicy.STRIP_SECONDARY_MIN_HEIGHT_DP))
+        assertTrue(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.0f, 110))
+        assertFalse(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.3f, 110))
+        assertFalse(WidgetSizePolicy.credentialSecondaryVisible(WidgetTier.Strip, 1.1f, 110))
         assertEquals(1, WidgetSizePolicy.credentialMaxMetrics(WidgetTier.Micro, 1.0f))
         assertEquals(3, WidgetSizePolicy.credentialMaxMetrics(WidgetTier.Card, 2.0f))
+        assertEquals(1, WidgetSizePolicy.credentialMaxMetrics(WidgetTier.Strip, 1.0f, 80))
+        assertEquals(3, WidgetSizePolicy.credentialMaxMetrics(WidgetTier.Strip, 1.0f, 110))
     }
 
     @Test
