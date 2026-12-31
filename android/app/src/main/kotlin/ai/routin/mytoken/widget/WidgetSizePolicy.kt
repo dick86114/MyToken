@@ -51,6 +51,15 @@ data class OverviewPlan(
     val rowGapDp: Int,
     val cellsTopGapDp: Int,
     val columnGapDp: Int,
+    /**
+     * 统一条目最小高度（dp）：渲染时写入每个条目的 `setMinimumHeight`，让同行并排、上下行、
+     * 左右列的条目严格等高（周期项 / 余额项 / 数值项 / 状态项混排也不参差）。
+     */
+    val itemHeightDp: Float,
+    /** 统一条目顶部行（logo + 别名 + 右侧文本）最小高度（dp）：所有条目顶部内容在同一高度框内垂直居中。 */
+    val topRowDp: Float,
+    /** 刻度条绘制高度（dp，与 `widget_overview_cell_*` 视图高一致，供位图与估算共用）。 */
+    val barHeightDp: Float,
     /** 估算总高度（dp），用于判定是否放得下。 */
     val estimatedHeightDp: Float,
 )
@@ -155,15 +164,20 @@ object WidgetSizePolicy {
     const val MICRO_REFRESH_ICON_DP = 11f
 
     /**
-     * 进度条候选样式（第二轮反馈：主人要「之前的粗进度条」）：
-     * - [Continuous]：连续粗胶囊条（旧 Glance `LinearProgressIndicator` 血统加粗，窄次排格也饱满）；
-     * - [Segmented]：加粗的 12 段刻度条（preview 1 的厚块观感）。
-     * 两者共用同一视图高度与视图 id（`row_dots` / `micro_dots`），只在位图绘制上不同。
+     * 进度条样式（第三轮反馈：主人要「刻度效果、而且是粗刻度」，默认见 [CREDENTIAL_BAR_STYLE_DEFAULT]）：
+     * - [Continuous]：连续粗胶囊条（旧 Glance `LinearProgressIndicator` 血统加粗）；
+     * - [Segmented]：PR #163 的粗 12 段候选——窄小格按 `条宽/格数` 阈值（主/次 5.4dp、Micro 4.8dp）退回连续条；
+     * - [SegmentedAdaptive]（**生产默认**）：粗刻度 + 窄格自适应——宽排保持 12 段/2dp（次排 1.5dp）格距与
+     *   Micro 10 段/1.4dp 格距不变；窄排除外（实际每格宽 < [ADAPTIVE_MIN_SEGMENT_CELL_DP] 4.8dp）时先收窄格距到
+     *   [ADAPTIVE_NARROW_SEGMENT_GAP_DP] 1dp，仍不足则减少格数（最少 [ADAPTIVE_MIN_SEGMENT_CELLS] 4 格），
+     *   让 Card 次排 / Card 最小宽次排 / Micro 也保持粗刻度观感；仅在极端窄条（4 格仍 < 4.8dp，合成尺寸）退回连续条。
+     * 三者共用同一视图高度与视图 id（`row_dots` / `micro_dots`），只在位图绘制上不同；
+     * 刻度亮格按 percent 连续填充（整格 + 下一格按比例部分亮），格数减少不改变填入比例。
      */
-    enum class CredentialBarStyle { Continuous, Segmented }
+    enum class CredentialBarStyle { Continuous, Segmented, SegmentedAdaptive }
 
-    /** 生产默认样式（协调者确认后落定；默认连续粗条）。 */
-    val CREDENTIAL_BAR_STYLE_DEFAULT = CredentialBarStyle.Continuous
+    /** 生产默认样式（第三轮反馈主人拍板：选窄格自适应粗刻度 SegmentedAdaptive）。 */
+    val CREDENTIAL_BAR_STYLE_DEFAULT = CredentialBarStyle.SegmentedAdaptive
 
     /** 进度条视图高度（dp；连续条=胶囊厚度居中，分段条=刻度高度）。主排加粗到 8dp，次排 6dp。 */
     const val CREDENTIAL_MAIN_BAR_HEIGHT_DP = 8f
@@ -182,6 +196,97 @@ object WidgetSizePolicy {
     const val MICRO_SEGMENT_MIN_CELL_WIDTH_DP = 4.8f
     const val MICRO_SEGMENT_WIDTH_DP = 50f
     const val MICRO_BAR_WIDTH_DP = 50f
+
+    /** 窄格自适应候选（[CredentialBarStyle.SegmentedAdaptive]）：格距下限与每格实际宽度下限（dp）。 */
+    const val ADAPTIVE_NARROW_SEGMENT_GAP_DP = 1f
+    const val ADAPTIVE_MIN_SEGMENT_CELL_DP = 4.8f
+    const val ADAPTIVE_MIN_SEGMENT_CELLS = 4
+
+    /** 单条进度条实际绘制规格（样式判定结果）。 */
+    data class CredentialBarSpec(
+        val segmented: Boolean,
+        val cells: Int,
+        val gapDp: Float,
+    ) {
+        /** 给定条宽下每格实际绘制宽度（dp，已扣除全部格距）。 */
+        fun cellWidthDp(widthDp: Float): Float =
+            if (cells <= 1) widthDp else (widthDp - gapDp * (cells - 1)) / cells
+    }
+
+    /**
+     * 按样式与条宽解析进度条绘制规格：
+     * - [CredentialBarStyle.Segmented]：沿用 PR #163 规则——`条宽 / 格数 ≥ legacyRatioThreshold`
+     *   （主/次排 5.4、Micro 4.8）才画刻度，否则退回连续条；
+     * - [CredentialBarStyle.SegmentedAdaptive]（生产默认）：先按原格距/格数画；实际格宽不足
+     *   [ADAPTIVE_MIN_SEGMENT_CELL_DP] 时收窄格距到 [ADAPTIVE_NARROW_SEGMENT_GAP_DP]，仍不足则减少格数
+     *   （最少 [ADAPTIVE_MIN_SEGMENT_CELLS]），保证每格宽度 ≥ 4.8dp 不出现细竖条；
+     *   仅当 4 格仍 < 4.8dp（极端合成尺寸）才退回连续条。
+     */
+    fun credentialBarSpec(
+        style: CredentialBarStyle,
+        widthDp: Float,
+        cells: Int,
+        gapDp: Float,
+        legacyRatioThreshold: Float,
+    ): CredentialBarSpec = when (style) {
+        CredentialBarStyle.Continuous -> CredentialBarSpec(false, cells, gapDp)
+        CredentialBarStyle.Segmented -> CredentialBarSpec(
+            segmented = widthDp / cells >= legacyRatioThreshold,
+            cells = cells,
+            gapDp = gapDp,
+        )
+        CredentialBarStyle.SegmentedAdaptive -> {
+            var gap = gapDp
+            var count = cells
+            fun cell(n: Int, g: Float) = if (n <= 1) widthDp else (widthDp - g * (n - 1)) / n
+            if (cell(count, gap) < ADAPTIVE_MIN_SEGMENT_CELL_DP) {
+                gap = ADAPTIVE_NARROW_SEGMENT_GAP_DP
+                while (count > ADAPTIVE_MIN_SEGMENT_CELLS && cell(count, gap) < ADAPTIVE_MIN_SEGMENT_CELL_DP) {
+                    count--
+                }
+            }
+            CredentialBarSpec(segmented = cell(count, gap) >= ADAPTIVE_MIN_SEGMENT_CELL_DP, cells = count, gapDp = gap)
+        }
+    }
+
+    /** 单凭证主排进度条规格。 */
+    fun credentialMainBarSpec(
+        style: CredentialBarStyle,
+        tier: WidgetTier,
+        widthDp: Int,
+    ): CredentialBarSpec {
+        val barWidth = credentialMainDotsWidthDp(tier, widthDp)
+        return if (tier == WidgetTier.Micro) {
+            credentialBarSpec(
+                style = style,
+                widthDp = MICRO_BAR_WIDTH_DP,
+                cells = MICRO_SEGMENT_CELLS,
+                gapDp = MICRO_SEGMENT_GAP_DP,
+                legacyRatioThreshold = MICRO_SEGMENT_MIN_CELL_WIDTH_DP,
+            )
+        } else {
+            credentialBarSpec(
+                style = style,
+                widthDp = barWidth,
+                cells = CREDENTIAL_SEGMENT_CELLS,
+                gapDp = CREDENTIAL_MAIN_SEGMENT_GAP_DP,
+                legacyRatioThreshold = SEGMENT_MIN_CELL_WIDTH_DP,
+            )
+        }
+    }
+
+    /** 单凭证次排小格进度条规格。 */
+    fun credentialSecondaryBarSpec(
+        style: CredentialBarStyle,
+        tier: WidgetTier,
+        widthDp: Int,
+    ): CredentialBarSpec = credentialBarSpec(
+        style = style,
+        widthDp = credentialSecondaryDotsWidthDp(tier, widthDp),
+        cells = CREDENTIAL_SEGMENT_CELLS,
+        gapDp = CREDENTIAL_SECONDARY_SEGMENT_GAP_DP,
+        legacyRatioThreshold = SEGMENT_MIN_CELL_WIDTH_DP,
+    )
 
     const val CREDENTIAL_MAIN_RESET_GONE_WIDTH_DP = 140f
     /** 主排短名省略阈值：内容宽不足时省掉短名（图标 + 大百分比优先，避免 100% 被挤）。 */
@@ -301,6 +406,8 @@ object WidgetSizePolicy {
     const val OVERVIEW_REFRESH_HOTSPOT_DP = 44
     /** 单行兜底形态最大列数（300dp 下最多 6 列 ≈ 42dp/项，仍可辨 12 段刻度；仅在列数更多才放得下时采用）。 */
     const val MICRO_MAX_COLUMNS = 6
+    /** 单行兜底小格刻度条与百分比行之间的间距（与 widget_overview_cell_compact.xml `cell_bar marginTop` 一致）。 */
+    const val MICRO_CELL_BAR_TOP_DP = 1f
 
     private const val MIN_ALIAS_DP = 9f
     private const val MIN_PCT_DP = 8.5f
@@ -433,6 +540,9 @@ object WidgetSizePolicy {
             rowGapDp = rowGap,
             cellsTopGapDp = cellsTop,
             columnGapDp = colGap,
+            itemHeightDp = itemHeight,
+            topRowDp = topRowH,
+            barHeightDp = barH,
             estimatedHeightDp = estimated,
         )
     }
@@ -476,6 +586,10 @@ object WidgetSizePolicy {
         val fallbackColumns = if (hasHeader) min(itemCount, maxColumns) else min(itemCount, maxColumns)
         val fallbackRows = ceil(itemCount.toFloat() / fallbackColumns).toInt().coerceAtLeast(1)
         val fallbackPad = 1
+        // 极端兜底（低于生产最小 300×110 的合成尺寸）：内容字号已缩到可读下限（4.5–5dp），
+        // 按实测自然行高 17dp 统一条目高（含 ~1dp 字体行高余量），保证全量展示时条目仍等高。
+        val fallbackTopRowH = max(8f, textH(4.5f))
+        val fallbackItemH = 17f
         return OverviewPlan(
             columns = fallbackColumns,
             rows = fallbackRows,
@@ -494,7 +608,10 @@ object WidgetSizePolicy {
             rowGapDp = 0,
             cellsTopGapDp = 0,
             columnGapDp = 2,
-            estimatedHeightDp = fallbackPad + fallbackPad + fallbackRows * (max(8f, textH(4.5f)) + max(5.5f, pctH(4.5f)) + 2.5f),
+            itemHeightDp = fallbackItemH,
+            topRowDp = fallbackTopRowH,
+            barHeightDp = 2f,
+            estimatedHeightDp = fallbackPad + fallbackPad + fallbackRows * fallbackItemH,
         )
     }
 
@@ -519,10 +636,11 @@ object WidgetSizePolicy {
         val pctBase = scaledText(if (hasHeader) 9.5f else 8.5f, fontScale, scale, pctMin)
         val widthPct = max(pctMin, (itemWidth - 2f) / 2.35f)
         val finalPct = min(pctBase, widthPct)
-        val barH = if (scale >= 0.6f) 3f else 2f
+        val barH = if (finalPct >= 8f) 3f else 2f
         val logo = if (hasHeader) OVERVIEW_MICRO_LOGO_DP else 8
         val topRowH = max(logo.toFloat(), max(textH(alias), textH(right)))
-        val rowH = topRowH + pctH(finalPct) + barH + 0.5f
+        // 单行兜底：小格 = 百分比行 + 1dp 间距（cell_bar marginTop）+ 刻度条，估算含 1dp 间距与 0.5dp 读数余量。
+        val rowH = topRowH + pctH(finalPct) + MICRO_CELL_BAR_TOP_DP + barH + 0.5f
         val rows = ceil(itemCount.toFloat() / columns).toInt().coerceAtLeast(1)
         val headerH: Float = if (hasHeader) pad + textH(title) + headerGap else (pad + pad).toFloat()
         val estimated = headerH + rows * rowH + (rows - 1) * rowGap + pad + 1f
@@ -544,6 +662,9 @@ object WidgetSizePolicy {
             rowGapDp = rowGap,
             cellsTopGapDp = 0,
             columnGapDp = colGap,
+            itemHeightDp = rowH,
+            topRowDp = topRowH,
+            barHeightDp = barH,
             estimatedHeightDp = estimated,
         )
     }

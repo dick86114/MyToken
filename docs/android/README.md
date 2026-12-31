@@ -134,8 +134,21 @@ cd android
 
 - **渲染层**：`WidgetRenderer` 纯函数式生成 `RemoteViews`（布局 XML 禁用 `?attr`，颜色用显式 ARGB，
   位图经 `WidgetBitmapFactory` LRU 缓存并降采样；仅用 API 16+ 的 RemoteViews 能力，兼容 minSdk 29）。
-  单凭证 = 方向 C「信号卡」：**粗进度条**（默认连续粗胶囊条，主排 8dp / 次排 6dp；另一候选为加粗 12 段刻度，
-  由 `WidgetRenderRequest.credentialBarStyle` 切换，窄小格 < 5.4dp/格 自动退回连续条），已去掉顶部票头细线；
+  单凭证 = 方向 C「信号卡」：**粗刻度进度条**（第三轮试用反馈：默认 `WidgetSizePolicy.CREDENTIAL_BAR_STYLE_DEFAULT =
+  CredentialBarStyle.SegmentedAdaptive`，主排 8dp / 次排 6dp，亮格=已用、下一格按比例可部分亮（阈值 0.08 格）、告警色规则沿用 `WidgetBitmapFactory.dots`），
+  已去掉顶部票头细线；刻度按条宽自适应、保证每格 ≥ 4.8dp 粗刻度（宽排 12/10 格不变，窄排先收格距到 1dp 再减格）：
+  | 档位 / 条 | 条宽 | 格数 | 格距 | 每格宽 |
+  |---|---|---|---|---|
+  | 主排 Grid 4×4 / Grid 4×2 / Strip（4×1 h≥110） | 272dp | 12 | 2dp | 20.83dp |
+  | 次排 Grid 4×4 / Grid 4×2 / Strip（4×1 h≥110，132dp） | 132dp | 12 | 1.5dp | 9.63dp |
+  | 主排 Card 2×2（148dp） | 120dp | 12 | 2dp | 8.17dp |
+  | 次排 Card 2×2（56dp） | 56dp | **9** | 1dp | 5.33dp |
+  | 主排 Card 最小宽 110dp | 82dp | 12 | 2dp | 5.00dp |
+  | 次排 Card 最小宽 110dp（37dp） | 37dp | **6** | 1dp | 5.33dp |
+  | Micro 1×1（50dp） | 50dp | **8** | 1dp | 5.38dp |
+  仅在极端合成窄条（4 格仍 < 4.8dp）才退回连续条；`CredentialBarStyle.Segmented` 保留为 PR #163 旧候选（窄格 < 5.4dp/格
+  自动退回连续条，如 Card 次排 56dp、最小宽次排 37dp），`Continuous` 仍可经 `WidgetRenderRequest.credentialBarStyle` 显式切换；
+  刻度无障碍文案按实际格数朗读「已用 X%，N 格中亮 M 格」（如次排「9 格中亮 4 格」），亮格/部分亮按百分比连续填充；
   非 Micro 档统一同一套模板 `widget_credential_signal.xml`——缩小尺寸只让进度条变短，logo（24dp）/别名
   （14.5sp）/右上刷新（44dp 热区、14dp 图标）/字号（主百分比 22sp，仅 2×2 Card 轻降 2sp）跨档一致；
   Micro 1×1 为物理极限紧凑档（logo 16dp / 别名 9.5sp / 刷新仍保留，粗条 6dp × 50dp）；4×1 Strip 在
@@ -147,7 +160,10 @@ cd android
   与 App 极简模式一致，周期从左到右固定 `5h → 周 → 月 → 加油 → 自定义`），余额/数值/异常状态项走右侧文本
   （右侧文本限宽 56% 单行省略，避免长金额挤压别名）；**四边外边距统一**（Room 14dp / Compact 10dp /
   单行兜底 8dp，上=下=左=右），标题行与内容区间距 8/4/4dp，**条目行距与列距 ≥ 6dp**（Room 8dp、Compact 与
-  兜底 6dp；列距用相邻列间固定宽 gap 占位，同列条目等宽、列间距严格相等）；
+  兜底 6dp；列距用相邻列间固定宽 gap 占位，同列条目等宽、列间距严格相等）；**条目等高**（第三轮试用反馈：
+  `OverviewPlan.itemHeightDp` 统一写入每个条目 `setMinimumHeight`，`topRowDp` 让 logo/别名/右侧文本的顶部行在同一
+  高度框内垂直居中，条目 `gravity=top`；同行并排、上下行、左右列条目严格等高，周期项 / 余额项 / 数值项 / 状态项 /
+  长别名混排也不参差，周期刻度起点对齐一行网格）；
   按可用高度自动压缩（`WidgetSizePolicy.overviewPlan`：Room → Compact → 单行兜底 Micro，字号缩放优先、
   列数 1..3（兜底最多 6 列），极端超矮仍全部展示不越界）。切换主题/深浅/状态/resize 全部直接 `AppWidgetManager.updateAppWidget`。
 - **尺寸**：单凭证自动随桌面实际尺寸（`onAppWidgetOptionsChanged` 立即重排）；`WidgetOptionsPolicy`
@@ -171,7 +187,8 @@ cd android
   取消同样携带 `EXTRA_APPWIDGET_ID`；只看 `APPWIDGET_CONFIGURE` 动作；预览直接调用 `WidgetRenderer`
   渲染成位图（与真实组件同一套渲染器）；保存即落盘 + 立即重绘 + 入队刷新 + 同步调度。
 - **无障碍**：根视图合并朗读（名称、状态、各指标/余额/构成）；刷新热区 44×44dp 带 contentDescription；
-  点阵/总览 12 段刻度附带「已用 X%，N 格中亮 M 格」语义；大字体按 `fontScale` 放大文字（上限 1.3×），
+  刻度进度条/总览 12 段刻度附带「已用 X%，N 格中亮 M 格」语义（单凭证窄排按实际格数 N = 9/6/8 朗读，
+  连续条样式为「已用 X%」）；大字体按 `fontScale` 放大文字（上限 1.3×），
   总览按高度压缩/换列、单凭证 4×1 Strip 大字体时只保留主排，1.3/1.5/2.0 均不溢出。
 - **后台周期刷新**：全局后台周期 `RefreshWorker` 与 `AppBackgroundRefreshDelegate` 已移除，
   启动时仅由 `LegacyRefreshCleanup` 取消旧版本遗留的 `mytoken-background-refresh` 唯一任务；

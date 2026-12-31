@@ -15,6 +15,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import kotlin.math.ceil
 import java.io.FileOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -395,29 +396,29 @@ class WidgetRendererTest {
 
     @Test
     fun `signal grid progress bar description matches bar style`() {
-        // 默认（连续粗条）：无障碍文案「已用 22%」。
-        val continuous = inflate(buildRequest(WidgetKind.Credential, WidgetTier.Grid2, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal))
-        val bar = findById(continuous, R.id.row_dots)
-        assertNotNull(bar)
-        assertEquals("已用 22%", bar!!.contentDescription?.toString())
-        // 主排进度图宽度 = 卡片内容宽（只随卡片宽度缩放），非硬编码。
-        val bitmap = (bar as ImageView).drawable as? android.graphics.drawable.BitmapDrawable
-        assertNotNull(bitmap)
-        val density = continuous.resources.displayMetrics.density
-        assertEquals((WidgetSizePolicy.credentialMainDotsWidthDp(WidgetTier.Grid2, 300) * density).toInt(), bitmap!!.bitmap.width)
-        // 粗分段候选：12 段粗刻度，文案「已用 22%，12 格中亮 2 格」（22% × 12 = 2.64 → 亮 2 格 + 部分第 3 格）。
-        val segmented = inflate(
-            buildRequest(
-                WidgetKind.Credential, WidgetTier.Grid2, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal,
-                barStyle = WidgetSizePolicy.CredentialBarStyle.Segmented,
-            ),
-        )
+        // 第三轮默认 = 粗 12 段刻度：无障碍文案「已用 22%，12 格中亮 2 格」（22% × 12 = 2.64 → 亮 2 格 + 部分第 3 格）。
+        val segmented = inflate(buildRequest(WidgetKind.Credential, WidgetTier.Grid2, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal))
         val seg = findById(segmented, R.id.row_dots)
+        assertNotNull(seg)
         assertEquals("已用 22%，12 格中亮 2 格", seg!!.contentDescription?.toString())
+        // 主排进度图宽度 = 卡片内容宽（只随卡片宽度缩放），非硬编码。
         val segBitmap = (seg as ImageView).drawable as? android.graphics.drawable.BitmapDrawable
         assertNotNull(segBitmap)
+        val density = segmented.resources.displayMetrics.density
         assertEquals((WidgetSizePolicy.credentialMainDotsWidthDp(WidgetTier.Grid2, 300) * density).toInt(), segBitmap!!.bitmap.width)
         assertEquals((WidgetSizePolicy.CREDENTIAL_MAIN_BAR_HEIGHT_DP * density).toInt(), segBitmap.bitmap.height)
+        // 连续粗条样式仍可通过 credentialBarStyle 显式选择：无障碍文案「已用 22%」。
+        val continuous = inflate(
+            buildRequest(
+                WidgetKind.Credential, WidgetTier.Grid2, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal,
+                barStyle = WidgetSizePolicy.CredentialBarStyle.Continuous,
+            ),
+        )
+        val bar = findById(continuous, R.id.row_dots)
+        assertEquals("已用 22%", bar!!.contentDescription?.toString())
+        val bitmap = (bar as ImageView).drawable as? android.graphics.drawable.BitmapDrawable
+        assertNotNull(bitmap)
+        assertEquals((WidgetSizePolicy.credentialMainDotsWidthDp(WidgetTier.Grid2, 300) * density).toInt(), bitmap!!.bitmap.width)
     }
 
     @Test
@@ -1207,7 +1208,7 @@ class WidgetRendererTest {
             WidgetTier.Grid4 to (300 to 200),
             WidgetTier.Grid4 to (300 to 300),
         )
-        val styles = listOf(WidgetSizePolicy.CredentialBarStyle.Continuous, WidgetSizePolicy.CredentialBarStyle.Segmented)
+        val styles = WidgetSizePolicy.CredentialBarStyle.entries
         styles.forEach { style ->
             sizes.forEach { (tier, wh) ->
                 listOf(1f, 1.3f, 2.0f).forEach { scale ->
@@ -1251,61 +1252,108 @@ class WidgetRendererTest {
     @Test
     fun `credential progress bars are thick continuous or thick segmented`() {
         val density = context.resources.displayMetrics.density
-        listOf(
-            WidgetTier.Grid2 to 300,
-            WidgetTier.Grid4 to 300,
-            WidgetTier.Strip to 300,
-            WidgetTier.Card to 148,
-            WidgetTier.Micro to 70,
-        ).forEach { (tier, width) ->
-            val height = if (tier == WidgetTier.Strip) 110 else tier.designHeightDp
+        // 第三轮：默认样式 = 窄格自适应粗刻度 SegmentedAdaptive（宽排 12/10 格、窄排减格保持粗刻度）。
+        assertEquals(WidgetSizePolicy.CredentialBarStyle.SegmentedAdaptive, WidgetSizePolicy.CREDENTIAL_BAR_STYLE_DEFAULT)
+        val sizes = listOf(
+            Triple(WidgetTier.Grid2, 300, 148),
+            Triple(WidgetTier.Grid4, 300, 300),
+            Triple(WidgetTier.Strip, 300, 110),
+            Triple(WidgetTier.Card, 148, 148),
+            Triple(WidgetTier.Card, 110, 110),
+            Triple(WidgetTier.Micro, 70, 70),
+        )
+        sizes.forEach { (tier, width, height) ->
             val normal = inflate(
-                buildRequest(WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal, heightDp = height),
+                buildRequest(WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal, widthDp = width, heightDp = height),
             )
             val theme = WidgetThemeResolver.resolve(MyTokenThemeFamily.AMBER, false)
             val main = findById(normal, R.id.row_dots) ?: findById(normal, R.id.micro_dots)!!
             val expectedBarDp = if (tier == WidgetTier.Micro) WidgetSizePolicy.MICRO_BAR_HEIGHT_DP else WidgetSizePolicy.CREDENTIAL_MAIN_BAR_HEIGHT_DP
-            assertEquals(expectedBarDp * density, main.height.toFloat(), 1f)
+            assertEquals("$tier main bar view height", expectedBarDp * density, main.height.toFloat(), 1f)
             val mainBitmap = (main as ImageView).drawable as android.graphics.drawable.BitmapDrawable
-            // 连续粗条：行中心线为满轨道，22% 位置之前为填充色（非点阵）。
-            val cy = mainBitmap.bitmap.height / 2
-            val w = mainBitmap.bitmap.width
-            val fillPixel = mainBitmap.bitmap.getPixel((w * 0.1f).toInt(), cy)
-            val trackPixel = mainBitmap.bitmap.getPixel((w - 2).toInt(), cy)
-            assertTrue("$tier continuous bar fill vs track", colorDistance(fillPixel, theme.fill) < colorDistance(fillPixel, theme.track))
-            assertTrue("$tier continuous bar track", colorDistance(trackPixel, theme.track) < colorDistance(trackPixel, theme.fill))
-            // 连续：整段填充（无分段间隙）——22% 起点到 20% 之间连续为填充色。
-            val midFill = mainBitmap.bitmap.getPixel((w * 0.15f).toInt(), cy)
-            assertTrue("$tier continuous fill has no gap", colorDistance(midFill, theme.fill) < 40)
-            // 条高（绘制像素）显著粗于旧点阵 5dp：主 8dp → 16px @xhdpi。
+            val label = "$tier ${width}dp"
+            // 默认（SegmentedAdaptive）主排：Grid/Strip/Card（含最小宽 110dp）12 段、Micro 8 段粗刻度（默认不再退化连续条）。
+            val expectedMainCells = if (tier == WidgetTier.Micro) 8 else 12
+            assertEquals("$label default main is segmented ticks", expectedMainCells, segmentedCells(main.contentDescription?.toString()))
+            val mainSpec = WidgetSizePolicy.credentialMainBarSpec(WidgetSizePolicy.CredentialBarStyle.SegmentedAdaptive, tier, width)
+            assertTrue("$label default main spec segmented", mainSpec.segmented)
+            assertEquals("$label default main spec cells", expectedMainCells, mainSpec.cells)
+            assertSegmentedGaps(label + " main", mainBitmap.bitmap, mainSpec, theme, density)
+            // 条高（绘制像素）保持粗度：主 8dp → 16px @xhdpi，Micro 6dp → 12px。
+            // 刻度条取首格中心列（避免取到格间隙的 surface 底色）统计绘制厚度。
+            val sampleX = if (mainSpec.segmented) {
+                ((mainBitmap.bitmap.width - mainSpec.gapDp * density * (mainSpec.cells - 1)) / mainSpec.cells / 2).toInt().coerceIn(0, mainBitmap.bitmap.width - 1)
+            } else {
+                mainBitmap.bitmap.width / 2
+            }
             var painted = 0
             for (y in 0 until mainBitmap.bitmap.height) {
-                if (colorDistance(mainBitmap.bitmap.getPixel(w / 2, y), theme.track) < 60) painted++
+                val px = mainBitmap.bitmap.getPixel(sampleX, y)
+                // 刻度条首格可能已亮（填充/告警色）或未亮（track），均与 surface 底色不同。
+                if (colorDistance(px, theme.surface) > 24) painted++
             }
-            assertEquals("$tier main bar painted thickness px", (expectedBarDp * density).toInt(), painted)
-            // 次排：6dp 粗条（Card 等仍显示次排）。
+            assertEquals("$label main bar painted thickness px", (expectedBarDp * density).toInt(), painted)
+            // 次排：6dp 粗条；默认样式全部为粗刻度——Grid/Strip 132dp → 12 格(1.5dp 格距，9.63dp/格)，
+            // Card 2×2 次排 56dp → 9 格(1dp 格距，5.33dp/格)，Card 最小宽 110dp 次排 37dp → 6 格(1dp 格距，5.33dp/格)。
             if (tier == WidgetTier.Card || tier == WidgetTier.Grid2 || tier == WidgetTier.Grid4) {
+                val expectedSecCells = when {
+                    tier == WidgetTier.Card && width == 148 -> 9
+                    tier == WidgetTier.Card && width == 110 -> 6
+                    else -> 12
+                }
+                val expectedSecGap = if (tier == WidgetTier.Card) 1f else 1.5f
                 val secondary = collectVisibleViews(normal).filter { it.id == R.id.row_dots && it !== main }
-                assertEquals("$tier secondary bars", 2, secondary.size)
-                secondary.forEach { assertEquals((WidgetSizePolicy.CREDENTIAL_SECONDARY_BAR_HEIGHT_DP * density).toInt(), it.height) }
+                assertEquals("$label secondary bars", 2, secondary.size)
+                secondary.forEach { bar ->
+                    assertEquals("$label secondary bar view height", (WidgetSizePolicy.CREDENTIAL_SECONDARY_BAR_HEIGHT_DP * density).toInt(), bar.height)
+                    val spec = WidgetSizePolicy.credentialSecondaryBarSpec(WidgetSizePolicy.CredentialBarStyle.SegmentedAdaptive, tier, width)
+                    assertEquals("$label default secondary cells", expectedSecCells, spec.cells)
+                    assertEquals("$label default secondary gap", expectedSecGap, spec.gapDp, 0.001f)
+                    assertEquals("$label secondary announces actual cells", expectedSecCells, segmentedCells(bar.contentDescription?.toString()))
+                    val bitmap = (bar as ImageView).drawable as android.graphics.drawable.BitmapDrawable
+                    assertSegmentedGaps(label + " secondary", bitmap.bitmap, spec, theme, density)
+                }
             }
-            // 粗分段候选：12 段 + 间隙（行中心线上轨道/填充交替 ≥ 12 段）。
-            val segReq = buildRequest(
-                WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal,
-                heightDp = height, barStyle = WidgetSizePolicy.CredentialBarStyle.Segmented,
+            // 显式 Continuous 样式：整段填充无间隙（旧行为保留供对比）。
+            val contRoot = inflate(
+                buildRequest(WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal, widthDp = width, heightDp = height, barStyle = WidgetSizePolicy.CredentialBarStyle.Continuous),
             )
-            val segRoot = inflate(segReq)
-            val seg = findById(segRoot, R.id.row_dots) ?: findById(segRoot, R.id.micro_dots)!!
-            val segBitmap = (seg as ImageView).drawable as android.graphics.drawable.BitmapDrawable
-            val cells = if (tier == WidgetTier.Micro) WidgetSizePolicy.MICRO_SEGMENT_CELLS else WidgetSizePolicy.CREDENTIAL_SEGMENT_CELLS
-            val gapPx = (if (tier == WidgetTier.Micro) WidgetSizePolicy.MICRO_SEGMENT_GAP_DP else WidgetSizePolicy.CREDENTIAL_MAIN_SEGMENT_GAP_DP) * density
-            val cellWidth = (segBitmap.bitmap.width - gapPx * (cells - 1)) / cells
-            var gaps = 0
-            for (i in 0 until cells - 1) {
-                val gapX = ((i + 1) * cellWidth + i * gapPx + gapPx / 2f).toInt()
-                if (colorDistance(segBitmap.bitmap.getPixel(gapX, segBitmap.bitmap.height / 2), theme.track) > 15) gaps++
-            }
-            assertTrue("$tier segmented candidate has visible gaps ($gaps/${cells - 1})", gaps >= cells - 1 - 1)
+            val contBar = findById(contRoot, R.id.row_dots) ?: findById(contRoot, R.id.micro_dots)!!
+            assertEquals("$label continuous description", "已用 22%", contBar.contentDescription?.toString())
+            val contBitmap = (contBar as ImageView).drawable as android.graphics.drawable.BitmapDrawable
+            val cy = contBitmap.bitmap.height / 2
+            val w = contBitmap.bitmap.width
+            val midFill = contBitmap.bitmap.getPixel((w * 0.15f).toInt(), cy)
+            assertTrue("$label continuous fill has no gap", colorDistance(midFill, theme.fill) < 40)
+        }
+    }
+
+    /** 无障碍文案「已用 X%，N 格中亮 M 格」解析 N；非刻度返回 -1。 */
+    private fun segmentedCells(description: String?): Int {
+        val desc = description.orEmpty()
+        if (!desc.contains("格中亮")) return -1
+        return Regex("(\\d+) 格中亮").find(desc)?.groupValues?.get(1)?.toInt() ?: -1
+    }
+
+    /** 位图实测：按 spec 计算格宽/格距，断言每道间隙中心是 surface 底色且 12 格中心为 track/填充色。 */
+    private fun assertSegmentedGaps(label: String, bitmap: Bitmap, spec: WidgetSizePolicy.CredentialBarSpec, theme: WidgetVisualTheme, density: Float) {
+        val gapPx = spec.gapDp * density
+        val cellPx = (bitmap.width - gapPx * (spec.cells - 1)) / spec.cells
+        val cy = bitmap.height / 2
+        var gaps = 0
+        for (i in 0 until spec.cells - 1) {
+            val gapX = ((i + 1) * cellPx + i * gapPx + gapPx / 2f).toInt().coerceIn(0, bitmap.width - 1)
+            val px = bitmap.getPixel(gapX, cy)
+            if (colorDistance(px, theme.surface) <= 24) gaps++
+        }
+        assertTrue("$label visible surface gaps ($gaps/${spec.cells - 1})", gaps >= spec.cells - 1 - 1)
+        // 每格中心必须是 track（未亮）或填充/告警色（已亮），即真实刻度块而非空槽。
+        for (i in 0 until spec.cells) {
+            val cx = (i * (cellPx + gapPx) + cellPx / 2f).toInt().coerceIn(0, bitmap.width - 1)
+            val px = bitmap.getPixel(cx, cy)
+            val isTrack = colorDistance(px, theme.track) <= 24
+            val isLit = colorDistance(px, theme.fill) <= 60 || colorDistance(px, theme.warning) <= 80 || colorDistance(px, theme.critical) <= 80
+            assertTrue("$label cell $i center must be track or lit (px=${Integer.toHexString(px)})", isTrack || isLit)
         }
     }
 
@@ -1421,21 +1469,144 @@ class WidgetRendererTest {
 
     @Test
     fun `bars in segmented candidate pick continuous on too narrow cells`() {
-        // Card 次排 56dp：12 段 → 每格约 3.7dp < 4.6dp 阈值，Segmented 候选自动退回连续条，避免细竖条。
-        val root = inflate(
+        // 显式 PR #163 Segmented 候选：Card 次排 56dp（12 格每格 3.29dp < 5.4 阈值）自动退回连续条（仅保留作旧候选对照）。
+        val legacyRoot = inflate(
             buildRequest(
                 WidgetKind.Credential, WidgetTier.Card, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal,
                 barStyle = WidgetSizePolicy.CredentialBarStyle.Segmented,
             ),
         )
-        val main = findById(root, R.id.row_dots)!!
-        assertEquals("Card main 120dp stays segmented", "已用 22%，12 格中亮 2 格", main.contentDescription?.toString())
-        val secondary = collectVisibleViews(root).filter { it.id == R.id.row_dots && it !== main }
-        assertEquals(2, secondary.size)
-        secondary.forEach {
+        val legacyMain = findById(legacyRoot, R.id.row_dots)!!
+        assertEquals("Card main 120dp stays segmented", "已用 22%，12 格中亮 2 格", legacyMain.contentDescription?.toString())
+        val legacySecondary = collectVisibleViews(legacyRoot).filter { it.id == R.id.row_dots && it !== legacyMain }
+        assertEquals(2, legacySecondary.size)
+        legacySecondary.forEach {
             val desc = it.contentDescription?.toString().orEmpty()
-            assertTrue("Card secondary 56dp too narrow -> continuous: $desc", desc.startsWith("已用 ") && !desc.contains("12 格"))
+            assertTrue("legacy Segmented Card secondary 56dp falls back continuous: $desc", desc.startsWith("已用 ") && !desc.contains("格中亮"))
         }
+
+        // 第三轮默认（SegmentedAdaptive）：同一 Card 2×2 次排 56dp 减到 9 格（1dp 格距、每格 5.33dp），仍为粗刻度；
+        // 无障碍文案按实际格数朗读「已用 22%，9 格中亮 2 格」（9 × 0.22 = 1.98 → 亮 1 格 + 第 2 格部分亮）。
+        val adaptiveRoot = inflate(
+            buildRequest(WidgetKind.Credential, WidgetTier.Card, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal),
+        )
+        val adaptiveMain = findById(adaptiveRoot, R.id.row_dots)!!
+        assertEquals("已用 22%，12 格中亮 2 格", adaptiveMain.contentDescription?.toString())
+        val adaptiveSecondary = collectVisibleViews(adaptiveRoot).filter { it.id == R.id.row_dots && it !== adaptiveMain }
+        assertEquals(2, adaptiveSecondary.size)
+        // 次排按视图树顺序 = 第 2、3 个周期（默认 fixture：weekly 54%、monthly 31%）：
+        // 9 格：9×0.54=4.86 → 亮 4 格；9×0.31=2.79 → 亮 2 格（文案为 floor 计数）。
+        assertEquals(
+            listOf("已用 54%，9 格中亮 4 格", "已用 31%，9 格中亮 2 格"),
+            adaptiveSecondary.map { it.contentDescription?.toString() },
+        )
+        // Card 最小宽 110dp 次排 37dp → 6 格（每格 5.33dp）：6×0.54=3.24 → 亮 3 格；6×0.31=1.86 → 亮 1 格。
+        val minwRoot = inflate(
+            buildRequest(WidgetKind.Credential, WidgetTier.Card, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal, widthDp = 110, heightDp = 110),
+        )
+        val minwMain = findById(minwRoot, R.id.row_dots)!!
+        assertEquals("已用 22%，12 格中亮 2 格", minwMain.contentDescription?.toString())
+        val minwSecondary = collectVisibleViews(minwRoot).filter { it.id == R.id.row_dots && it !== minwMain }
+        assertEquals(
+            listOf("已用 54%，6 格中亮 3 格", "已用 31%，6 格中亮 1 格"),
+            minwSecondary.map { it.contentDescription?.toString() },
+        )
+        // Micro 50dp → 8 格（1dp 格距、5.375dp/格）：8 × 0.22 = 1.76 → 亮 1 格。
+        val microRoot = inflate(buildRequest(WidgetKind.Credential, WidgetTier.Micro, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal))
+        assertEquals("已用 22%，8 格中亮 1 格", findById(microRoot, R.id.micro_dots)!!.contentDescription?.toString())
+    }
+
+    @Test
+    fun `narrow adaptive segments light cells proportionally across states`() {
+        // 减少格数后亮格/部分亮仍按 percent 连续填充：50% 在 6 格 = 3 整格、在 9 格 = 4 整格 + 第 5 格半亮；不量化到整格 50% 亮/灭边界。
+        /** 取次排第 1 格条（第 2 个周期 = weekly，使用传入 percent）或 Micro 主条。 */
+        fun inspect(tier: WidgetTier, width: Int, height: Int, percent: Int, health: UsageMetricHealthState, pickSecondary: Boolean): Pair<WidgetSizePolicy.CredentialBarSpec, Bitmap> {
+            val cred = WidgetTestFixtures.windowsCredential(
+                name = "比例凭证",
+                metrics = listOf(
+                    WidgetTestFixtures.progress("five-hour", "5 小时用量", 22, health = health),
+                    WidgetTestFixtures.progress("weekly", "每周用量", percent, health = health),
+                    WidgetTestFixtures.progress("monthly", "每月用量", 31),
+                ),
+            )
+            val req = buildRequest(WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, false, WidgetDisplayState.Normal, widthDp = width, heightDp = height).copy(
+                config = WidgetConfig(credentialId = java.util.UUID.fromString(cred.id)),
+                snapshot = WidgetTestFixtures.snapshot(listOf(cred)),
+            )
+            val root = inflate(req)
+            val main = findById(root, R.id.row_dots) ?: findById(root, R.id.micro_dots)!!
+            val secondary = collectVisibleViews(root).filter { it.id == R.id.row_dots && it !== main }
+            val bar = if (pickSecondary && secondary.isNotEmpty()) secondary.first() else main
+            val spec = if (pickSecondary && secondary.isNotEmpty()) {
+                WidgetSizePolicy.credentialSecondaryBarSpec(WidgetSizePolicy.CREDENTIAL_BAR_STYLE_DEFAULT, tier, width)
+            } else {
+                WidgetSizePolicy.credentialMainBarSpec(WidgetSizePolicy.CREDENTIAL_BAR_STYLE_DEFAULT, tier, width)
+            }
+            val bitmap = (bar as ImageView).drawable as android.graphics.drawable.BitmapDrawable
+            return spec to bitmap.bitmap
+        }
+        fun litFraction(bitmap: Bitmap, spec: WidgetSizePolicy.CredentialBarSpec, density: Float, litColor: Int, trackColor: Int): Float {
+            val gapPx = spec.gapDp * density
+            val cellPx = (bitmap.width - gapPx * (spec.cells - 1)) / spec.cells
+            val cy = bitmap.height / 2
+            var total = 0f
+            for (i in 0 until spec.cells) {
+                val left = i * (cellPx + gapPx)
+                val right = left + cellPx
+                val mid = ((left + right) / 2f).toInt().coerceIn(0, bitmap.width - 1)
+                val centerLit = colorDistance(bitmap.getPixel(mid, cy), litColor) < colorDistance(bitmap.getPixel(mid, cy), trackColor)
+                when {
+                    !centerLit -> { /* 0 */ }
+                    else -> {
+                        // 判定整格或部分亮：格子最右端（右-2px）也亮 → 整格；否则按次格与远端采样估计比例
+                        val edge = (right - 2f).toInt().coerceIn(0, bitmap.width - 1)
+                        val edgeLit = colorDistance(bitmap.getPixel(edge, cy), litColor) < colorDistance(bitmap.getPixel(edge, cy), trackColor)
+                        if (edgeLit) total += 1f else {
+                            // 找到格内填充边界：从 left 向右找首次变 track 的 x
+                            var frac = 0f
+                            for (x in left.toInt() until right.toInt()) {
+                                if (colorDistance(bitmap.getPixel(x.coerceIn(0, bitmap.width - 1), cy), trackColor) < colorDistance(bitmap.getPixel(x.coerceIn(0, bitmap.width - 1), cy), litColor)) {
+                                    frac = (x - left) / cellPx
+                                    break
+                                }
+                            }
+                            total += frac
+                        }
+                    }
+                }
+            }
+            return total
+        }
+        val density = context.resources.displayMetrics.density
+        // Card 2×2 次排 56dp → 9 格；取第二个周期（默认 fixture weekly 54%）作为副条：9 × 0.54 = 4.86 → 亮约 4.86 格。
+        listOf(
+            Triple(WidgetTier.Card, 148, 148),
+            Triple(WidgetTier.Card, 110, 110),
+        ).forEach { (tier, w, h) ->
+            val (spec, bitmap) = inspect(tier, w, h, 54, UsageMetricHealthState.Normal, pickSecondary = true)
+            assertTrue("${tier} ${w} secondary segmented ${spec}", spec.segmented)
+            assertEquals(if (w == 148) 9 else 6, spec.cells)
+            val theme = WidgetThemeResolver.resolve(MyTokenThemeFamily.AMBER, false)
+            val frac = litFraction(bitmap, spec, density, theme.fill, theme.track)
+            val expected = spec.cells * 0.54f
+            assertTrue("${tier} ${w} lit fraction $frac ≈ $expected", kotlin.math.abs(frac - expected) <= 1.1f)
+            // 50% 比例连续填充：9 格 → 4.5 格（第 5 格半亮），6 格 → 3 格整亮。
+            val (s50, b50) = inspect(tier, w, h, 50, UsageMetricHealthState.Normal, pickSecondary = true)
+            val f50 = litFraction(b50, s50, density, theme.fill, theme.track)
+            val e50 = s50.cells * 0.5f
+            assertTrue("${tier} ${w} 50% lit fraction $f50 ≈ $e50", kotlin.math.abs(f50 - e50) <= 0.75f)
+        }
+        // Micro 8 格，主周期 22%：8 × 0.22 = 1.76 → 约 1.76 格。
+        val (mSpec, mBitmap) = inspect(WidgetTier.Micro, 70, 70, 22, UsageMetricHealthState.Normal, pickSecondary = false)
+        assertEquals(8, mSpec.cells)
+        val mTheme = WidgetThemeResolver.resolve(MyTokenThemeFamily.AMBER, false)
+        val mFrac = litFraction(mBitmap, mSpec, density, mTheme.fill, mTheme.track)
+        assertTrue("micro lit fraction $mFrac ≈ 1.76", kotlin.math.abs(mFrac - 1.76f) <= 1.1f)
+        // 告警色：82% warning 在 9 格 → 亮格用 warning 色（非 fill）。
+        val (wSpec, wBitmap) = inspect(WidgetTier.Card, 148, 148, 82, UsageMetricHealthState.Warning, pickSecondary = true)
+        val wTheme = WidgetThemeResolver.resolve(MyTokenThemeFamily.AMBER, false)
+        val wFrac = litFraction(wBitmap, wSpec, density, wTheme.warning, wTheme.track)
+        assertTrue("warning lit fraction $wFrac ≈ ${wSpec.cells * 0.82f}", kotlin.math.abs(wFrac - wSpec.cells * 0.82f) <= 1.1f)
     }
 
     @Test
@@ -1758,7 +1929,10 @@ class WidgetRendererTest {
     }
 
     private fun writeBitmap(req: WidgetRenderRequest, file: File) {
-        val view = inflate(req)
+        writeBitmapFromView(req, inflate(req), file)
+    }
+
+    private fun writeBitmapFromView(req: WidgetRenderRequest, view: View, file: File) {
         val density = view.resources.displayMetrics.density
         val widthPx = (req.widthDp * density).toInt()
         val heightPx = (req.heightDp * density).toInt()
@@ -1784,4 +1958,352 @@ class WidgetRendererTest {
         FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
         assertTrue("scenario $fileName written", file.length() > 0)
     }
+
+    // ------------------------------------------------------------------ round 3
+
+    /** 第三轮混排夹具：周期项（1/2/3 周期）、余额项、数值项、状态项（认证失败/停用）、长别名。 */
+    private fun equalHeightMix(): List<WidgetSnapshotCredential> {
+        val onePeriod = WidgetTestFixtures.snapCredential(
+            WidgetTestFixtures.credential(ProviderId.Volcengine, name = "火山方舟 · 单个周期", sortOrder = 0),
+            listOf(WidgetTestFixtures.progress("five-hour", "5 小时用量", 44)),
+        )
+        val twoPeriods = WidgetTestFixtures.snapCredential(
+            WidgetTestFixtures.credential(ProviderId.Xiaomi, name = "小米 · 两个周期", sortOrder = 1),
+            listOf(
+                WidgetTestFixtures.progress("weekly", "每周用量", 54),
+                WidgetTestFixtures.progress("monthly", "每月用量", 73),
+            ),
+        )
+        val threePeriods = WidgetTestFixtures.snapCredential(
+            WidgetTestFixtures.credential(ProviderId.Volcengine, name = "火山方舟华东生产环境团队主账号", sortOrder = 2),
+            listOf(
+                WidgetTestFixtures.progress("five-hour", "5 小时用量", 100, health = UsageMetricHealthState.Critical),
+                WidgetTestFixtures.progress("weekly", "每周用量", 82, health = UsageMetricHealthState.Warning),
+                WidgetTestFixtures.progress("monthly", "每月用量", 96, health = UsageMetricHealthState.Critical),
+            ),
+        )
+        val balance = WidgetTestFixtures.balanceCredential(
+            name = "DeepSeek 企业预付",
+            total = "1234567.89",
+            toppedUp = "1000000.00",
+            granted = "234567.89",
+        )
+        val points = WidgetTestFixtures.snapCredential(
+            WidgetTestFixtures.credential(ProviderId.Grsai, name = "Grsai 设计团队主账号", sortOrder = 4),
+            listOf(
+                WidgetTestFixtures.balance("3800", currency = "积分", label = "剩余积分"),
+                WidgetTestFixtures.valueMetric("key-remaining", "本 Key 剩余积分", "1200", currency = "积分"),
+            ),
+        )
+        val values = WidgetTestFixtures.snapCredential(
+            WidgetTestFixtures.credential(ProviderId.NewAPI, name = "New API · 自建", sortOrder = 5),
+            listOf(
+                WidgetTestFixtures.valueMetric("today", "今日", "12.30"),
+                WidgetTestFixtures.valueMetric("day24", "24h", "45.60"),
+                WidgetTestFixtures.valueMetric("d7", "7d", "210.00"),
+                WidgetTestFixtures.valueMetric("d30", "30d", "880.00"),
+            ),
+        )
+        val authFailed = WidgetTestFixtures.snapCredential(
+            WidgetTestFixtures.credential(ProviderId.DeepSeek, name = "认证失败凭证", sortOrder = 6),
+            listOf(WidgetTestFixtures.progress("five-hour", "5 小时用量", 33)),
+            attempt = WidgetAttemptResult.Auth,
+        )
+        val disabled = WidgetTestFixtures.snapCredential(
+            WidgetTestFixtures.credential(ProviderId.Glm, name = "已停用凭证", sortOrder = 7),
+            listOf(
+                WidgetTestFixtures.progress("five-hour", "5 小时用量", 22),
+                WidgetTestFixtures.progress("weekly", "每周用量", 54),
+            ),
+            enabled = false,
+        )
+        // 长别名 + 长金额余额（right_text 最长）。
+        val longBalance = WidgetTestFixtures.balanceCredential(
+            name = "超长别名余额供应商充值账户名称测试",
+            total = "9876543.21",
+            toppedUp = "9000000.00",
+            granted = "876543.21",
+        )
+        return listOf(onePeriod, twoPeriods, threePeriods, balance, points, values, authFailed, disabled, longBalance)
+    }
+
+    @Test
+    fun `overview items share the same height across rows columns and mixed content`() {
+        val density = context.resources.displayMetrics.density
+        val mix = equalHeightMix()
+        data class Case(val width: Int, val height: Int)
+        val cases = listOf(
+            // Room 标准、Compact、单行兜底 Micro（含 8 项压缩到 110/130dp）与各档位画布。
+            Case(300, 300), Case(300, 200), Case(300, 148), Case(300, 130), Case(300, 110),
+            Case(148, 148), Case(110, 110), Case(300, 80), Case(70, 70),
+        )
+        var checked = 0
+        cases.forEach { (w, h) ->
+            listOf(1f, 1.3f, 2.0f).forEach { scale ->
+                listOf(false, true).forEach { dark ->
+                    listOf(1, 2, 4, 6, 8).forEach { count ->
+                        val items = mix.take(count)
+                        val tier = WidgetSizePolicy.tierFor(w, h, WidgetKind.Overview)
+                        val req = buildRequest(
+                            WidgetKind.Overview, tier, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal,
+                            fontScale = scale, widthDp = w, heightDp = h,
+                        ).copy(
+                            // 手动选择：已停用凭证也展示（显示「已停用」），保证混排里含停用状态项且全量展示。
+                            config = WidgetConfig(
+                                kind = WidgetKind.Overview,
+                                overviewSource = WidgetOverviewSource.Manual,
+                                overviewCredentialIds = items.map { java.util.UUID.fromString(it.id) },
+                            ),
+                            snapshot = WidgetTestFixtures.snapshot(items),
+                        )
+                        val root = inflate(req)
+                        val label = "overview equal-height ${w}x$h fs=$scale dark=$dark count=$count"
+                        val plan = WidgetSizePolicy.overviewPlan(count, w, h, scale)
+                        val itemViews = collectVisibleViews(root).filter { it.id == R.id.overview_item_root }
+                        assertEquals("$label renders all items", count, itemViews.size)
+                        assertNoOverflow(root, tier, label, widthDp = w, heightDp = h)
+                        assertNoHorizontalOverlap(root, label)
+                        assertNoTextClipping(root, label)
+                        val bounds = itemViews.map { boundsOf(root, it) }
+                        // 1) 所有条目（同行并排、上下行、左右列、不同内容类型）高度完全一致。
+                        val heights = bounds.map { it.bottom - it.top }
+                        assertEquals("$label all item heights equal (${heights.distinct()})", 1, heights.distinct().size)
+                        val total = heights.first()
+                        assertTrue("$label item height ≥ plan.itemHeightDp*${plan.itemHeightDp}", total >= ceil(plan.itemHeightDp * density - 0.001f).toInt() - 1)
+                        // 2) 顶部行在同一高度框内垂直居中（同一内容基线/水平中线）：item_top 高 = max(plan.topRowDp, 内容高)。
+                        val topViews = itemViews.map { findById(it, R.id.item_top)!! }
+                        topViews.forEach { top ->
+                            assertTrue("$label item_top height ≥ plan.topRowDp", top.height >= ceil(plan.topRowDp * density - 0.001f).toInt() - 1)
+                        }
+                        // 3) 同行条目 top/bottom 完全对齐；跨行条目起点间距 = 条目高 + 行距（等比行网格）。
+                        val rowGroups = bounds.groupBy { it.top }.values.map { it.sortedBy { b -> b.left } }
+                        rowGroups.forEach { row ->
+                            assertEquals("$label same-row items share top", 1, row.map { it.top }.distinct().size)
+                            assertEquals("$label same-row items share bottom", 1, row.map { it.bottom }.distinct().size)
+                        }
+                        if (rowGroups.size >= 2) {
+                            val tops = rowGroups.map { it.first().top }.sorted()
+                            val deltas = tops.zipWithNext { a, b -> b - a }
+                            assertEquals("$label row pitch uniform ($deltas vs item=$total)", 1, deltas.distinct().size)
+                            assertTrue("$label row pitch = item + rowGap", deltas.first() >= total + plan.rowGapDp * density - 1)
+                        }
+                        // 4) 内容垂直对齐一致：同一行每个 item_top 在条目内的偏移相同（顶部对齐 + 顶部行等高居中）。
+                        val topOffsets = itemViews.zip(bounds).map { (v, b) -> boundsOf(root, findById(v, R.id.item_top)!!).top - b.top }
+                        assertEquals("$label top-row offset uniform", 1, topOffsets.distinct().size)
+                        // 5) 周期项刻度起点对齐：可见 cell_bar 在条目内的相对 top 相同。
+                        val barOffsets = collectVisibleViews(root).filter { it.id == R.id.cell_bar }.map { bar ->
+                            val item = generateSequence(bar.parent as? View) { it.parent as? View }.first { it.id == R.id.overview_item_root }
+                            boundsOf(root, bar).top - boundsOf(root, item).top
+                        }.distinct()
+                        if (barOffsets.size > 1) {
+                            // 极端兜底下 Logo/文字行高与估算的 1px 级差异允许 1px（xhdpi）。
+                            assertTrue("$label bar offsets consistent ($barOffsets)", barOffsets.max() - barOffsets.min() <= 2)
+                        }
+                        checked++
+                    }
+                }
+            }
+        }
+        assertTrue("matrix ran", checked >= 9 * 3 * 2 * 5)
+    }
+
+    @Test
+    fun `generate round3 feedback screenshots`() {
+        val base = System.getenv("MYTOKEN_WIDGET_R3_DIR") ?: return
+        val root = File(base)
+        val afterDir = File(root, "after").apply { mkdirs() }
+        val overviewDir = File(root, "after").apply { mkdirs() }
+        val beforeDir = File(root, "before_preview3").apply { mkdirs() }
+        // 总览截图同时输出条目实测几何（Robolectric 渲染后的真实 bounds，供 verify.py 对照像素）：
+        // overview_bounds.tsv 列：file, width, height, fs, count, cols, rows, itemHeightsPx, itemWidthsPx, topsPx, leftsPx, topOffsetsPx, barOffsetsPx, rowGapDp, colGapDp, padDp, mode, itemHeightDp
+        val boundsRows = mutableListOf("file\twidth\theight\tfs\tcount\tplanCols\tplanRows\titemHeightsPx\titemWidthsPx\ttopsPx\tleftsPx\ttopOffsetsPx\tbarOffsetsPx\trowGapDp\tcolGapDp\tpadDp\tmode\titemHeightDp")
+        fun toDir(dir: File, req: WidgetRenderRequest, name: String) {
+            val view = inflate(req)
+            writeBitmapFromView(req, view, File(dir, name))
+            if (req.kind == WidgetKind.Overview) {
+                val items = collectVisibleViews(view).filter { it.id == R.id.overview_item_root }
+                if (items.isNotEmpty()) {
+                    val plan = WidgetSizePolicy.overviewPlan(items.size, req.widthDp, req.heightDp, req.fontScale)
+                    val bs = items.map { boundsOf(view, it) }
+                    val topOffsets = items.zip(bs).map { (v, b) -> boundsOf(view, findById(v, R.id.item_top)!!).top - b.top }
+                    val barOffsets = collectVisibleViews(view).filter { it.id == R.id.cell_bar }.map { bar ->
+                        val item = generateSequence(bar.parent as? View) { it.parent as? View }.first { it.id == R.id.overview_item_root }
+                        boundsOf(view, bar).top - boundsOf(view, item).top
+                    }
+                    boundsRows += listOf(
+                        name, "${req.widthDp}", "${req.heightDp}", "%.1f".format(req.fontScale), "${items.size}",
+                        "${plan.columns}", "${plan.rows}",
+                        bs.joinToString(",") { "${it.bottom - it.top}" },
+                        bs.joinToString(",") { "${it.right - it.left}" },
+                        bs.joinToString(",") { "${it.top}" },
+                        bs.joinToString(",") { "${it.left}" },
+                        topOffsets.joinToString(","),
+                        barOffsets.distinct().sorted().joinToString(","),
+                        "${plan.rowGapDp}", "${plan.columnGapDp}", "${plan.padStartDp}", plan.mode.name, "%.2f".format(plan.itemHeightDp),
+                    ).joinToString("\t")
+                }
+            }
+        }
+
+        // 1) 单凭证核心矩阵（5 档 × 6 家族 × 浅深 × 9 状态）：after/。
+        WidgetTier.entries.forEach { tier ->
+            MyTokenThemeFamily.entries.forEach { family ->
+                listOf(false, true).forEach { dark ->
+                    val mode = if (dark) "dark" else "light"
+                    val states = if (family == MyTokenThemeFamily.AMBER) allStates else listOf(WidgetDisplayState.Normal, WidgetDisplayState.Refreshing, WidgetDisplayState.Failed, WidgetDisplayState.Stale)
+                    states.forEach { state ->
+                        val req = buildRequest(WidgetKind.Credential, tier, family, dark, state)
+                        toDir(afterDir, req, "credential_${tier.name.lowercase()}_${family.name.lowercase()}_${mode}_${state.name.lowercase()}.png")
+                    }
+                }
+            }
+        }
+        // 2) 真实高度：Strip 80/110/120dp；Card 最小宽 110dp；Grid2 130dp。
+        val narrowHeights = listOf(80, 110, 120)
+        narrowHeights.forEach { h ->
+            listOf(false, true).forEach { dark ->
+                val req = buildRequest(WidgetKind.Credential, WidgetTier.Strip, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, widthDp = 300, heightDp = h)
+                toDir(afterDir, req, "scenario_credential_strip_h${h}_${if (dark) "dark" else "light"}.png")
+            }
+        }
+        listOf(false, true).forEach { dark ->
+            toDir(afterDir, buildRequest(WidgetKind.Credential, WidgetTier.Card, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, widthDp = 110, heightDp = 110), "scenario_credential_card_minw110_${if (dark) "dark" else "light"}.png")
+            toDir(afterDir, buildRequest(WidgetKind.Credential, WidgetTier.Card, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, widthDp = 148, heightDp = 148), "scenario_credential_card_148_${if (dark) "dark" else "light"}.png")
+            toDir(afterDir, buildRequest(WidgetKind.Credential, WidgetTier.Grid2, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, widthDp = 300, heightDp = 130), "scenario_credential_grid2_h130_${if (dark) "dark" else "light"}.png")
+        }
+        // 3) 内容专项（与第二轮 rich 相同）：告警/低余额、余额长额、积分、New API 数值列、长别名。
+        richCredentials().forEachIndexed { index, cred ->
+            listOf(WidgetTier.Grid2, WidgetTier.Grid4, WidgetTier.Card, WidgetTier.Strip, WidgetTier.Micro).forEach { tier ->
+                listOf(false, true).forEach { dark ->
+                    val h = if (tier == WidgetTier.Strip) 110 else tier.designHeightDp
+                    val req = buildRequest(WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, heightDp = h)
+                        .copy(config = WidgetConfig(credentialId = java.util.UUID.fromString(cred.id)), snapshot = WidgetTestFixtures.snapshot(listOf(cred)))
+                    toDir(afterDir, req, "scenario_credential_rich${index}_${cred.name.take(6).replace(" ", "")}_${tier.name.lowercase()}_${if (dark) "dark" else "light"}.png")
+                }
+            }
+        }
+        // 4) 总览：8 项压缩矩阵（h=300/200/148/130/110 × fs 1.0/1.3/2.0 × 浅深）、1/2/4/6/8 项 Grid4、rich 混排、各档位。
+        val many = (1..8).map { index -> WidgetTestFixtures.windowsCredential(name = "凭证 $index", sortOrder = index) }
+        listOf(300, 200, 148, 130, 110).forEach { h ->
+            listOf(false, true).forEach { dark ->
+                listOf(1f, 1.3f, 2.0f).forEach { fs ->
+                    val req = buildRequest(WidgetKind.Overview, WidgetTier.Grid2, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, fontScale = fs, widthDp = 300, heightDp = h)
+                        .copy(snapshot = WidgetTestFixtures.snapshot(many))
+                    toDir(overviewDir, req, "scenario_overview_8items_h${h}_fs${"%.1f".format(fs)}_${if (dark) "dark" else "light"}.png")
+                }
+            }
+        }
+        listOf(1, 2, 4, 6, 8).forEach { count ->
+            listOf(false, true).forEach { dark ->
+                val req = buildRequest(WidgetKind.Overview, WidgetTier.Grid4, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal)
+                    .copy(snapshot = WidgetTestFixtures.snapshot(many.take(count)))
+                toDir(overviewDir, req, "scenario_overview_${count}items_grid4_${if (dark) "dark" else "light"}.png")
+            }
+        }
+        listOf(WidgetTier.Grid4, WidgetTier.Grid2, WidgetTier.Strip, WidgetTier.Card, WidgetTier.Micro).forEach { tier ->
+            listOf(false, true).forEach { dark ->
+                val items = richCredentials().take(if (tier == WidgetTier.Grid4 || tier == WidgetTier.Grid2) 8 else 4)
+                val req = buildRequest(WidgetKind.Overview, tier, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, heightDp = if (tier == WidgetTier.Strip) 110 else tier.designHeightDp)
+                    .copy(snapshot = WidgetTestFixtures.snapshot(items))
+                toDir(overviewDir, req, "scenario_overview_rich_${tier.name.lowercase()}_${if (dark) "dark" else "light"}.png")
+            }
+        }
+        // 5) 总览：1/2 周期、余额、状态、长别名混排在 300×300 / 300×148 / 300×110。
+        val mixStates = richCredentials().take(4) + listOf(
+            WidgetTestFixtures.snapCredential(
+                WidgetTestFixtures.credential(ProviderId.Volcengine, name = "火山方舟 · 单个周期", sortOrder = 5),
+                listOf(WidgetTestFixtures.progress("five-hour", "5 小时用量", 44)),
+            ),
+            WidgetTestFixtures.snapCredential(
+                WidgetTestFixtures.credential(ProviderId.Xiaomi, name = "小米 · 两个周期", sortOrder = 6),
+                listOf(WidgetTestFixtures.progress("weekly", "每周用量", 54), WidgetTestFixtures.progress("monthly", "每月用量", 73)),
+            ),
+            WidgetTestFixtures.windowsCredential(name = "凭证 7", sortOrder = 7),
+            WidgetTestFixtures.windowsCredential(name = "凭证 8", sortOrder = 8),
+        )
+        listOf(300, 200, 148, 130, 110).forEach { h ->
+            listOf(false, true).forEach { dark ->
+                val req = buildRequest(WidgetKind.Overview, WidgetTier.Grid2, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, widthDp = 300, heightDp = h)
+                    .copy(snapshot = WidgetTestFixtures.snapshot(mixStates))
+                toDir(overviewDir, req, "scenario_overview_mixed_h${h}_${if (dark) "dark" else "light"}.png")
+            }
+        }
+        // 6) 窄格对照：显式 PR #163 Segmented 候选（窄排退回连续条）截图：candidates/legacy_segmented/；
+        //    默认（SegmentedAdaptive）已在 after/ 与 after/adaptive 中。另出窄排各状态（告警 82/96、严重 100、停用、认证失败、低余额）截图。
+        val legacyDir = File(root, "candidates/legacy_segmented").apply { mkdirs() }
+        listOf(false, true).forEach { dark ->
+            WidgetTier.entries.forEach { tier ->
+                val mode = if (dark) "dark" else "light"
+                toDir(legacyDir, buildRequest(WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, barStyle = WidgetSizePolicy.CredentialBarStyle.Segmented), "legacy_segmented_credential_${tier.name.lowercase()}_${mode}_normal.png")
+            }
+            toDir(legacyDir, buildRequest(WidgetKind.Credential, WidgetTier.Card, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, widthDp = 110, heightDp = 110, barStyle = WidgetSizePolicy.CredentialBarStyle.Segmented), "legacy_segmented_scenario_credential_card_minw110_${if (dark) "dark" else "light"}.png")
+            toDir(legacyDir, buildRequest(WidgetKind.Credential, WidgetTier.Card, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, widthDp = 148, heightDp = 148, barStyle = WidgetSizePolicy.CredentialBarStyle.Segmented), "legacy_segmented_scenario_credential_card_148_${if (dark) "dark" else "light"}.png")
+        }
+        // 窄排状态：Card 2×2（次排 9 格）、Card 最小宽 110（次排 6 格）、Micro（8 格）——告警/严重/停用/认证失败/低余额。
+        val narrowStates = listOf(
+            WidgetDisplayState.Normal, WidgetDisplayState.Disabled, WidgetDisplayState.AuthFailed,
+            WidgetDisplayState.Stale, WidgetDisplayState.Failed, WidgetDisplayState.Refreshing,
+        )
+        listOf(Triple(WidgetTier.Card, 148, 148), Triple(WidgetTier.Card, 110, 110), Triple(WidgetTier.Micro, 70, 70)).forEach { (tier, w, h) ->
+            listOf(false, true).forEach { dark ->
+                narrowStates.forEach { state ->
+                    toDir(
+                        afterDir,
+                        buildRequest(WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, dark, state, widthDp = w, heightDp = h),
+                        "narrow_state_${tier.name.lowercase()}_${w}_${state.name.lowercase()}_${if (dark) "dark" else "light"}.png",
+                    )
+                }
+                // 告警 82（warning）/ 严重 100+82(告警) 的 rich 凭证在窄排的表现。
+                richCredentials().take(2).forEachIndexed { index, cred ->
+                    val req = buildRequest(WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, widthDp = w, heightDp = h)
+                        .copy(config = WidgetConfig(credentialId = java.util.UUID.fromString(cred.id)), snapshot = WidgetTestFixtures.snapshot(listOf(cred)))
+                    toDir(afterDir, req, "narrow_alert${index}_${tier.name.lowercase()}_${w}_${if (dark) "dark" else "light"}.png")
+                }
+            }
+        }
+        // 7) preview 3 对照（单凭证 Continuous）：当前分支按显式 Continuous 画一份（文件名前缀 preview3_）。
+        listOf(false, true).forEach { dark ->
+            WidgetTier.entries.forEach { tier ->
+                val req = buildRequest(WidgetKind.Credential, tier, MyTokenThemeFamily.AMBER, dark, WidgetDisplayState.Normal, barStyle = WidgetSizePolicy.CredentialBarStyle.Continuous)
+                toDir(beforeDir, req, "preview3_credential_${tier.name.lowercase()}_${if (dark) "dark" else "light"}.png")
+            }
+        }
+        // 8) 条规格表（供 verify.py 对照）：每档主排/次排实际（样式, 格数, 格距, 每格宽）。
+        val specRows = mutableListOf<String>()
+        fun specLine(label: String, tier: WidgetTier, width: Int, style: WidgetSizePolicy.CredentialBarStyle, spec: WidgetSizePolicy.CredentialBarSpec, barWidth: Float) {
+            specRows += listOf(label, style.name, spec.segmented.toString(), spec.cells.toString(), spec.gapDp.toString(), "%.2f".format(spec.cellWidthDp(barWidth)), "${barWidth}").joinToString("\t")
+        }
+        listOf(
+            Triple(WidgetTier.Grid4, 300, 300), Triple(WidgetTier.Grid2, 300, 148), Triple(WidgetTier.Strip, 300, 80),
+            Triple(WidgetTier.Strip, 300, 110), Triple(WidgetTier.Card, 148, 148), Triple(WidgetTier.Card, 110, 110),
+            Triple(WidgetTier.Micro, 70, 70),
+        ).forEach { (tier, w, h) ->
+            WidgetSizePolicy.CredentialBarStyle.entries.forEach { style ->
+                val mainSpec = WidgetSizePolicy.credentialMainBarSpec(style, tier, w)
+                val mainWidth = if (tier == WidgetTier.Micro) WidgetSizePolicy.MICRO_BAR_WIDTH_DP else WidgetSizePolicy.credentialMainDotsWidthDp(tier, w)
+                specLine("credential main $tier ${w}x$h", tier, w, style, mainSpec, mainWidth)
+                if (WidgetSizePolicy.credentialSecondaryVisible(tier, 1f, h)) {
+                    val secSpec = WidgetSizePolicy.credentialSecondaryBarSpec(style, tier, w)
+                    specLine("credential secondary $tier ${w}x$h", tier, w, style, secSpec, WidgetSizePolicy.credentialSecondaryDotsWidthDp(tier, w))
+                }
+            }
+        }
+        File(root, "bar_specs.tsv").writeText(specRows.joinToString("\n") + "\n")
+        // 9) 总览布局计划表（供 verify.py 对照，取渲染时真实采用的 plan 与条目实测高度）。
+        val planRows = mutableListOf<String>()
+        listOf(300, 200, 148, 130, 110).forEach { h ->
+            listOf(1f, 1.3f, 2.0f).forEach { fs ->
+                listOf(1, 2, 4, 6, 8).forEach { count ->
+                    val plan = WidgetSizePolicy.overviewPlan(count, 300, h, fs)
+                    planRows += listOf("$h", "$fs", "$count", "300", plan.mode.name, "${plan.columns}", "${plan.rows}", "%.2f".format(plan.itemHeightDp), "%.2f".format(plan.topRowDp), "%.2f".format(plan.barHeightDp), "%.2f".format(plan.estimatedHeightDp), "${plan.padStartDp}", "${plan.rowGapDp}", "${plan.columnGapDp}").joinToString("\t")
+                }
+            }
+        }
+        File(root, "overview_plans.tsv").writeText("height	fs	count	width	mode	cols	rows	itemHeight	topRow	barH	estimated	pad	rowGap	colGap\n" + planRows.joinToString("\n") + "\n")
+        File(root, "overview_bounds.tsv").writeText(boundsRows.joinToString("\n") + "\n")
+        assertTrue(File(afterDir, "credential_grid2_amber_light_normal.png").length() > 0)
+        assertTrue(File(overviewDir, "scenario_overview_8items_h300_fs1.0_light.png").length() > 0)
+    }
+
+
 }

@@ -48,7 +48,8 @@ internal object WidgetBitmapFactory {
         val widthPx = max(1, ceil(widthDp * density).toInt())
         val heightPx = max(1, ceil(heightDp * density).toInt())
         val gapPx = gapDp * density
-        val key = "dots:$widthPx:$heightPx:$cells:${gapPx.toInt()}:$percent:$litColor:$trackColor:$surfaceColor:$allowPartial"
+        // 缓存 key 含精确格距（dp），避免 1.0/1.2/1.4dp 等小数格距取整后撞 key。
+        val key = "dots:$widthPx:$heightPx:$cells:$gapDp:$percent:$litColor:$trackColor:$surfaceColor:$allowPartial"
         cache.get(key)?.let { return it }
         val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.RGB_565)
         val canvas = Canvas(bitmap)
